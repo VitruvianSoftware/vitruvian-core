@@ -1,0 +1,236 @@
+{
+  "scenario": {
+    "name": "bg_instant_scroll",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "scroll down",
+    "replies": ["done"]
+  },
+  "app_notes_file": null,
+  "client": [
+    {
+      "type": "session.create",
+      "data": {
+        "client": "Freefall.app/0.2",
+        "displays": [
+          {
+            "id": 1,
+            "width_pt": 1512,
+            "height_pt": 982,
+            "scale": 2,
+            "origin": [0, 0]
+          }
+        ],
+        "modes": ["dry-run", "background"],
+        "mode": "background",
+        "input_backend": "dry-run",
+        "capabilities": ["ax.query", "ax.elements", "live", "voice.out"],
+        "target_app": "com.apple.notes"
+      }
+    },
+    {
+      "binary": {
+        "kind": 1,
+        "ts": 0.5,
+        "seq": 17,
+        "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
+      }
+    },
+    {
+      "type": "media.frame.meta",
+      "id": "evt_c2",
+      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "ts": 0.1,
+      "data": {
+        "seq": 17,
+        "width": 128,
+        "height": 96,
+        "display": 1,
+        "scale": 2.0,
+        "changed_rect": []
+      }
+    },
+    {
+      "type": "client.state",
+      "id": "evt_c3",
+      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "ts": 0.1,
+      "data": {
+        "held": [],
+        "frontmost_app": null,
+        "pointer": {
+          "x": 10,
+          "y": 10
+        }
+      }
+    },
+    {
+      "type": "input.text.append",
+      "id": "evt_c4",
+      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "ts": 0.1,
+      "data": {
+        "text": "scroll down"
+      }
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c5",
+      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000001",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 7
+    }
+  ],
+  "brain": [
+    {
+      "type": "session.created",
+      "id": "evt_29e890b23f7f46ff897a0a9430ec9aef",
+      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "ts": 0.00036595799610950053,
+      "data": {
+        "session": "s_20b5b60535504c1abce4f29b396ce524",
+        "brain": "freefall/0.2",
+        "provider": "fake:script",
+        "decider": "fake",
+        "voice_local": false
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_d9be342ca4b549c6a250d6b481ce0c3c",
+      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "ts": 0.000411540997447446,
+      "data": {
+        "label": "Listening"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_16a8049eb7754a9ca52d0ca7e384c8b1",
+      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "ts": 0.001236874988535419,
+      "data": {
+        "task_id": 1,
+        "title": "scroll down",
+        "state": "active",
+        "notes": [],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_62a2732ae6d447698a3a8e3d2f0ad2f7",
+      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "ts": 0.0015566249785479158,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "target": {
+          "x": 64,
+          "y": 48,
+          "display": 1
+        },
+        "frame_seq": 17
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_92f0b1098d2b4d3db3a9f59e7a78f3a8",
+      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "ts": 0.0017289579845964909,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_47ac856148e54c548fd9fcbca64b0801",
+      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "ts": 0.0017831659934017807,
+      "data": {
+        "label": "Working"
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_84491cb0f8304173976f4efdf1611675",
+      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "ts": 0.0018067079945467412,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000001",
+            "line": "scroll 64 48 0 360",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "background",
+            "target": {
+              "x": 64,
+              "y": 48,
+              "display": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_16354a0e45b4419785c196ed941f1c57",
+      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "ts": 0.0020067909790668637,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "obs": 0.8,
+        "net": 0.0,
+        "inf": 0.0,
+        "line": 0.0,
+        "disp": 0.4,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_86363330ded24e4f969719e64877d889",
+      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "ts": 0.0021823749993927777,
+      "data": {
+        "task_id": 1,
+        "title": "scroll down",
+        "state": "done",
+        "notes": ["instant: scroll 64 48 0 360 (ok)"],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_48a35765b2fd4288bc0c94eb297c5bf2",
+      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "ts": 0.0022118749911896884,
+      "data": {
+        "label": "Listening"
+      }
+    }
+  ],
+  "model_calls": [],
+  "decisions": []
+}

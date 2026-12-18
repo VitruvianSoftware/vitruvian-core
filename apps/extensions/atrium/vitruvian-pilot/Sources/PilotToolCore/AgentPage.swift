@@ -1,0 +1,142 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import VitruvianToolKit
+import VitruvianToolProtocol
+
+/// The block ids of the agent's part of the island.
+public enum AgentBlocks {
+    public static let task = "task"
+    public static let mode = "mode"
+    public static let app = "targetApp"
+    public static let stop = "stop"
+    public static let model = "model"
+    public static let key = "apiKey"
+    /// `allow.<id>` / `deny.<id>`: answers that name the confirmation they
+    /// answer, so a late click (a notification, an old page) never answers
+    /// a newer one. A block id is letters, digits, dots, hyphens and
+    /// underscores only (the app refuses the whole page otherwise).
+    public static func allow(_ id: String) -> String { "allow.\(id)" }
+    public static func deny(_ id: String) -> String { "deny.\(id)" }
+
+    /// The answer a block id carries: (approved, confirmation id), or nil.
+    public static func answer(_ block: String) -> (Bool, String)? {
+        if block.hasPrefix("allow.") { return (true, String(block.dropFirst("allow.".count))) }
+        if block.hasPrefix("deny.") { return (false, String(block.dropFirst("deny.".count))) }
+        return nil
+    }
+}
+
+public extension AgentState {
+    /// The agent's part of the island: what to do, in which mode, what it
+    /// is doing, the last tasks, and the model it plans with.
+    /// `composer`: the app draws a field's own submit button (`ui.composer`);
+    /// without it, Return submits.
+    @UITreeBuilder
+    func blocks(ready: Bool, composer: Bool) -> [UIBlock] {
+        heading("Ask Pilot")
+        choice(AgentBlocks.mode, title: "Mode", value: mode.rawValue,
+               options: AgentMode.allCases.map { UIChoiceOption(value: $0.rawValue, title: .plain($0.title)) },
+               enabled: !busy)
+        text(.plain(mode.help), style: .secondary)
+        choice(AgentBlocks.app, title: "App", value: targetApp ?? "",
+               options: [UIChoiceOption(value: "", title: "Whole screen")]
+                   + AgentApps.running(keeping: targetApp).map { UIChoiceOption(value: $0, title: .plain($0)) },
+               enabled: !busy)
+        field(AgentBlocks.task, placeholder: "What should Pilot do?", submitTitle: composer ? "Run" : nil,
+              submitIcon: composer ? "play.fill" : nil, clearOnSubmit: composer ? true : nil)
+        if !ready {
+            text("Pilot needs Screen Recording and Accessibility for Vitruvian Atrium before it can see or act.",
+                 style: .secondary)
+        }
+        row(nil, .plain(statusTitle), subtitle: statusDetail.map { .plain($0) }, icon: statusIcon)
+        if let confirm {
+            text(.plain("Pilot wants to: \(confirm.summary)"))
+            button(AgentBlocks.allow(confirm.id), "Allow")
+            button(AgentBlocks.deny(confirm.id), "Deny")
+        }
+        if busy {
+            button(AgentBlocks.stop, "Stop")
+        }
+        if let said {
+            text(.plain("Pilot: \(said)"))
+        }
+        if let error {
+            text(.plain(error), style: .secondary)
+        }
+        if !steps.isEmpty {
+            list("steps", steps.enumerated().map { i, s in
+                UIListRow(id: "step\(i)", title: .plain(s), icon: s.hasPrefix("Would: ") ? "eye" : "checkmark")
+            })
+        }
+        if !history.isEmpty {
+            list("history", history.map { t in
+                UIListRow(id: t.id, title: .plain(t.title), subtitle: (t.note ?? t.state).isEmpty ? nil : .plain(t.note ?? t.state),
+                          icon: AgentState.icon(for: t.state))
+            })
+        }
+        divider()
+        field(AgentBlocks.model, title: "Model", value: model, placeholder: .plain(AgentModels.defaultSpec),
+              submitTitle: composer ? "Use" : nil)
+        text("vendor:model. A model on this Mac through Ollama needs no key; anthropic:, openai:, gemini: and openrouter: models need one.",
+             style: .secondary)
+        if AgentModels.keyName(for: model) != nil {
+            field(AgentBlocks.key, title: .plain(hasKey ? "API key (saved)" : "API key"), kind: .secret,
+                  submitTitle: composer ? "Save" : nil, clearOnSubmit: composer ? true : nil)
+            text("Kept in your Keychain; Pilot gives it only to its own brain.", style: .secondary)
+        }
+    }
+
+    var statusTitle: String {
+        switch phase {
+        case .idle: return pending == nil ? "Ready" : "Starting"
+        case .starting: return "Starting the brain"
+        case .ready: return label.isEmpty ? "Ready" : label
+        case .failed: return "Stopped"
+        }
+    }
+
+    var statusDetail: String? {
+        switch phase {
+        case .ready, .idle: return "\(mode.title), \(model)"
+        case .starting: return model
+        case .failed(let why): return why
+        }
+    }
+
+    var statusIcon: String {
+        switch phase {
+        case .failed: return "xmark.octagon"
+        case .starting: return "hourglass"
+        case .ready where label == "Waiting for you": return "hand.raised"
+        case .ready where busy: return "bolt.horizontal"
+        default: return "checkmark.circle"
+        }
+    }
+
+    static func icon(for state: String) -> String {
+        switch state {
+        case "done": return "checkmark.circle"
+        case "active": return "bolt.horizontal"
+        case "stopped": return "xmark.octagon"
+        default: return "circle"
+        }
+    }
+}

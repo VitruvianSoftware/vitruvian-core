@@ -27,6 +27,7 @@
 //! Every part is held to what the Python brain does: see the parity tests.
 
 pub mod acting;
+pub mod app_notes;
 pub mod crop;
 pub mod decide;
 pub mod drawing;
@@ -34,12 +35,18 @@ pub mod egress;
 pub mod element_gate;
 pub mod frame;
 pub mod instant;
+pub mod modes;
+pub mod owner;
 pub mod planner;
+pub mod point;
+pub mod privacy;
 pub mod prompt;
 pub mod providers;
 pub mod pyjson;
+pub mod routines;
 pub mod safety;
 pub mod server;
 pub mod session;
+pub mod stream_guard;
 pub mod tasks;
 pub mod textrules;

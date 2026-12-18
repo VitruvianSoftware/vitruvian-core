@@ -97,16 +97,612 @@ async fn any_other_path_is_refused() {
 }
 
 #[tokio::test]
-async fn a_drive_session_is_refused_and_closed() {
+async fn a_drive_session_without_consent_is_closed() {
     let url = brain().await;
     let (mut ws, _) = connect_async(format!("{url}{}", freefall_protocol::SESSION_PATH))
         .await
         .unwrap();
     ws.send(Message::Text(create("drive"))).await.unwrap();
-    let error = next_text(&mut ws).await.unwrap();
-    assert_eq!(error["data"]["code"], "dry_run_only");
+    refused_as(first_answer_after(&mut ws).await, INVALID_CREATE);
+}
+
+/// The next thing the brain sends: an event, or how it closed.
+async fn first_answer_after<S>(ws: &mut S) -> Answer
+where
+    S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), ws.next()).await {
+            Ok(Some(Ok(Message::Text(t)))) => {
+                return Answer::Event(serde_json::from_str(&t).unwrap());
+            }
+            Ok(Some(Ok(Message::Close(Some(c))))) => {
+                return Answer::Closed(Some((c.code, c.reason.to_string())));
+            }
+            Ok(Some(Ok(Message::Close(None)))) | Ok(None) => return Answer::Closed(None),
+            Ok(Some(Ok(_))) => continue,
+            other => panic!("no answer: {other:?}"),
+        }
+    }
+}
+
+// The owner token (Freefall public #958): a brain the app started serves
+// that app only, and only it may turn confirmations off.
+
+use pilot_brain::owner::{self, APP_ROLE, BRAIN_ROLE, Owner};
+use pilot_brain::server::{INVALID_CREATE, Options};
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+const TOKEN: &str = "test-owner-token-00000000000000000000000000000000";
+
+async fn brain_with(options: Options, replies: &[&str]) -> String {
+    let listener = pilot_brain::server::bind(0).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(pilot_brain::server::serve_configured(
+        listener,
+        Arc::new(Scripted::new(replies)),
+        Arc::new(pilot_brain::decide::Fake::default()),
+        "fake",
+        options,
+    ));
+    format!("ws://{addr}{}", freefall_protocol::SESSION_PATH)
+}
+
+fn apps_brain() -> Options {
+    Options {
+        owner: Some(Arc::new(Owner::new(TOKEN.into()))),
+        ..Options::default()
+    }
+}
+
+/// session.create with these fields added to its data.
+fn create_with(fields: Value) -> String {
+    let mut env: Value = serde_json::from_str(&create("dry-run")).unwrap();
+    for (k, v) in fields.as_object().unwrap() {
+        env["data"][k] = v.clone();
+    }
+    env.to_string()
+}
+
+fn proved(nonce: &str) -> Value {
+    json!({"owner_nonce": nonce, "owner_proof": owner::proof(TOKEN, APP_ROLE, nonce)})
+}
+
+#[derive(Debug)]
+enum Answer {
+    Event(Value),
+    Closed(Option<(CloseCode, String)>),
+}
+
+/// Sends `first` and returns the brain's first answer: an event, or the close.
+async fn first_answer(url: &str, first: Message) -> Answer {
+    let (mut ws, _) = connect_async(url).await.unwrap();
+    ws.send(first).await.unwrap();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .expect("the brain went quiet")
+        {
+            Some(Ok(Message::Text(t))) => return Answer::Event(serde_json::from_str(&t).unwrap()),
+            Some(Ok(Message::Close(c))) => {
+                return Answer::Closed(c.map(|c| (c.code, c.reason.to_string())));
+            }
+            None | Some(Err(_)) => return Answer::Closed(None),
+            Some(Ok(_)) => {}
+        }
+    }
+}
+
+fn refused_as(answer: Answer, reason: &str) {
+    match answer {
+        Answer::Closed(Some((code, why))) => {
+            assert_eq!((code, why.as_str()), (CloseCode::Policy, reason));
+        }
+        Answer::Closed(None) => panic!("closed without a reason"),
+        Answer::Event(e) => panic!("got a session: {e}"),
+    }
+}
+
+#[tokio::test]
+async fn the_apps_brain_gives_another_local_client_no_session() {
+    let url = brain_with(apps_brain(), &[]).await;
+    let n = "b".repeat(40);
+    let wrong = format!("wrong-token-{}", "0".repeat(32));
+    let strangers = [
+        json!({}),
+        json!({"owner_token": TOKEN}),
+        json!({"owner_nonce": n, "owner_proof": owner::proof(&wrong, APP_ROLE, &n)}),
+        json!({"owner_nonce": n, "owner_proof": "0".repeat(64)}),
+        json!({"owner_nonce": "short", "owner_proof": owner::proof(TOKEN, APP_ROLE, "short")}),
+        // The brain's own answer replayed as the app's proof.
+        json!({"owner_nonce": "a".repeat(64), "owner_proof": owner::proof(TOKEN, BRAIN_ROLE, &"a".repeat(64))}),
+        json!({"owner_nonce": 12345, "owner_proof": null}),
+    ];
+    for fields in strangers {
+        let answer = first_answer(&url, Message::Text(create_with(fields.clone()))).await;
+        refused_as(answer, owner::STRANGER);
+    }
+}
+
+#[tokio::test]
+async fn the_brain_proves_the_owner_token_only_to_the_app_and_once() {
+    let url = brain_with(apps_brain(), &[]).await;
+    let nonce = "c".repeat(48);
+    let Answer::Event(created) =
+        first_answer(&url, Message::Text(create_with(proved(&nonce)))).await
+    else {
+        panic!("the app got no session");
+    };
+    assert_eq!(created["type"], "session.created");
+    assert_eq!(
+        created["data"]["owner_proof"],
+        owner::proof(TOKEN, BRAIN_ROLE, &nonce)
+    );
+    assert!(!created.to_string().contains(TOKEN));
+    // The same proof again (a replay of what the app sent) is refused.
+    let again = first_answer(&url, Message::Text(create_with(proved(&nonce)))).await;
+    refused_as(again, owner::STRANGER);
+}
+
+#[tokio::test]
+async fn a_brain_started_by_hand_proves_nothing_and_serves_anyone() {
+    let url = brain_with(Options::default(), &[]).await;
+    for fields in [
+        proved(&"d".repeat(40)),
+        json!({"owner_token": TOKEN}),
+        json!({}),
+    ] {
+        let Answer::Event(created) = first_answer(&url, Message::Text(create_with(fields))).await
+        else {
+            panic!("no session");
+        };
+        assert_eq!(created["type"], "session.created");
+        assert!(created["data"].get("owner_proof").is_none(), "{created}");
+    }
+}
+
+#[tokio::test]
+async fn a_first_event_that_is_not_session_create_is_refused() {
+    let url = brain_with(Options::default(), &[]).await;
+    let firsts = [
+        Message::Text("not json".into()),
+        Message::Text(json!({"type": "input.text.append", "data": {"text": "hi"}}).to_string()),
+        Message::Text(json!({"type": "session.create", "data": []}).to_string()),
+        Message::Text(json!({"type": "session.create"}).to_string()),
+        Message::Binary(vec![1, 2, 3]),
+    ];
+    for first in firsts {
+        refused_as(first_answer(&url, first).await, INVALID_CREATE);
+    }
+}
+
+/// A white JPEG, as a client's binary screen frame.
+fn frame_message(seq: u32) -> Message {
+    let img = image::RgbImage::from_pixel(128, 96, image::Rgb([255, 255, 255]));
+    let mut jpeg = vec![];
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+        .encode_image(&img)
+        .unwrap();
+    let mut msg = vec![1u8];
+    msg.extend(0.5f64.to_be_bytes());
+    msg.extend(seq.to_be_bytes());
+    msg.extend(jpeg);
+    Message::Binary(msg)
+}
+
+/// The gate's verdict on the model's first line, for a client that sends
+/// `fields` in session.create to a brain with `options`.
+async fn first_verdict(options: Options, fields: Value) -> (String, String) {
+    let url = brain_with(options, &["press cmd+return\ndone \"sent\""]).await;
+    let (mut ws, _) = connect_async(&url).await.unwrap();
+    ws.send(Message::Text(create_with(fields))).await.unwrap();
+    let created = next_text(&mut ws).await.unwrap();
+    let session = created["data"]["session"].as_str().unwrap().to_string();
+    ws.send(frame_message(17)).await.unwrap();
+    let task = json!({"type": "input.text.append", "id": "evt_c1", "session": session, "ts": 0.2,
+                      "data": {"text": "send the reply"}});
+    ws.send(Message::Text(task.to_string())).await.unwrap();
+    loop {
+        let ev = next_text(&mut ws).await.expect("the session ended");
+        if ev["type"] == "computer.safety.finished" {
+            let d = &ev["data"];
+            return (
+                d["outcome"].as_str().unwrap().into(),
+                d["reason"].as_str().unwrap().into(),
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_the_app_turns_confirmations_off() {
+    let off = json!({"confirmations": false});
+    let asks = ("confirm".to_string(), "sends: cmd+return".to_string());
+    let runs = (
+        "allow".to_string(),
+        "sends: cmd+return (confirmations off)".to_string(),
+    );
+    // The app that started the brain.
+    let mut app = proved(&"e".repeat(40));
+    app["confirmations"] = json!(false);
+    assert_eq!(first_verdict(apps_brain(), app).await, runs);
+    // Any client of a brain started by hand: confirmations stay on.
+    assert_eq!(first_verdict(Options::default(), off.clone()).await, asks);
+    // The brain's own setting applies to every client...
+    let brain_off = || Options {
+        confirmations: false,
+        ..Options::default()
+    };
+    assert_eq!(first_verdict(brain_off(), json!({})).await, runs);
+    // ...and any client may turn them back on.
+    let on = json!({"confirmations": true});
+    assert_eq!(first_verdict(brain_off(), on).await, asks);
+}
+
+/// A model that writes one line, then waits for the test before it writes
+/// the rest of its reply.
+struct Halting {
+    go_on: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl pilot_brain::planner::Planner for Halting {
+    fn provider(&self) -> &str {
+        "fake:halting"
+    }
+
+    fn stream(
+        &self,
+        _call: &pilot_brain::planner::ModelCall,
+        sink: &mut dyn FnMut(pilot_brain::planner::Chunk) -> bool,
+    ) -> Result<(), String> {
+        use pilot_brain::planner::Chunk::Plain;
+        sink(Plain("click 20 20\ndo".into()));
+        let waited = self
+            .go_on
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10));
+        sink(Plain("ne \"clicked\"\n".into()));
+        waited.map_err(|_| "the test never let the reply go on".into())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_runs_while_the_model_is_still_writing() {
+    let (go_on, wait) = std::sync::mpsc::channel();
+    let listener = pilot_brain::server::bind(0).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(pilot_brain::server::serve_configured(
+        listener,
+        Arc::new(Halting {
+            go_on: std::sync::Mutex::new(wait),
+        }),
+        Arc::new(pilot_brain::decide::Fake::default()),
+        "fake",
+        Options::default(),
+    ));
+    let url = format!("ws://{addr}{}", freefall_protocol::SESSION_PATH);
+    let (mut ws, _) = connect_async(&url).await.unwrap();
+    ws.send(Message::Text(create_with(json!({}))))
+        .await
+        .unwrap();
+    let created = next_text(&mut ws).await.unwrap();
+    let session = created["data"]["session"].as_str().unwrap().to_string();
+    ws.send(frame_message(17)).await.unwrap();
+    let task = json!({"type": "input.text.append", "id": "evt_c1", "session": session, "ts": 0.2,
+                      "data": {"text": "click the button"}});
+    ws.send(Message::Text(task.to_string())).await.unwrap();
+    // The click reaches the client while the model is still writing its
+    // reply: a brain that read the reply whole would send nothing here.
+    let click = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let ev = next_text(&mut ws).await.expect("the session ended");
+            if ev["type"] == "computer.commands" {
+                return ev["data"]["cmds"][0]["line"].clone();
+            }
+        }
+    })
+    .await
+    .expect("no line ran before the reply ended");
+    assert_eq!(click, "click 20 20");
+    go_on.send(()).unwrap();
+}
+
+/// A model whose reply starts over with other lines, then keeps writing:
+/// it notes whether the brain still wanted the rest.
+struct StartsOver {
+    still_read: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl pilot_brain::planner::Planner for StartsOver {
+    fn provider(&self) -> &str {
+        "fake:starts-over"
+    }
+
+    fn stream(
+        &self,
+        _call: &pilot_brain::planner::ModelCall,
+        sink: &mut dyn FnMut(pilot_brain::planner::Chunk) -> bool,
+    ) -> Result<(), String> {
+        let d = |text: &str, offset, attempt| pilot_brain::planner::Chunk::Delta {
+            text: text.into(),
+            offset,
+            attempt,
+        };
+        sink(d("click 20 20\n", 0, 0));
+        sink(d("click 30 30\n", 0, 1));
+        // The brain stops listening once the reply cannot be trusted: the
+        // call may stop here instead of streaming a plan that never runs.
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let mut read = true;
+        while read && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            read = sink(d("done \"x\"\n", 12, 1));
+        }
+        self.still_read
+            .store(read, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_that_starts_over_with_other_lines_stops_being_read() {
+    let still_read = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let listener = pilot_brain::server::bind(0).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(pilot_brain::server::serve_configured(
+        listener,
+        Arc::new(StartsOver {
+            still_read: still_read.clone(),
+        }),
+        Arc::new(pilot_brain::decide::Fake::default()),
+        "fake",
+        Options::default(),
+    ));
+    let url = format!("ws://{addr}{}", freefall_protocol::SESSION_PATH);
+    let (mut ws, _) = connect_async(&url).await.unwrap();
+    ws.send(Message::Text(create_with(json!({}))))
+        .await
+        .unwrap();
+    let created = next_text(&mut ws).await.unwrap();
+    let session = created["data"]["session"].as_str().unwrap().to_string();
+    ws.send(frame_message(17)).await.unwrap();
+    let task = json!({"type": "input.text.append", "id": "evt_c1", "session": session, "ts": 0.2,
+                      "data": {"text": "click the button"}});
+    ws.send(Message::Text(task.to_string())).await.unwrap();
+    // The first line runs; answer it so the session goes on.
+    let cmd_id = loop {
+        let ev = next_text(&mut ws).await.expect("the session ended");
+        if ev["type"] == "computer.commands" {
+            break ev["data"]["cmds"][0]["cmd_id"].clone();
+        }
+    };
+    let result = json!({"type": "computer.command.results", "id": "evt_c2", "session": session, "ts": 0.3,
+                        "data": {"results": [{"cmd_id": cmd_id, "ok": true}]}});
+    ws.send(Message::Text(result.to_string())).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(3500)).await;
     assert!(
-        next_text(&mut ws).await.is_none(),
-        "the connection ends after the refusal"
+        !still_read.load(std::sync::atomic::Ordering::SeqCst),
+        "the brain kept reading a reply it no longer trusts"
+    );
+}
+
+/// The first answer to a `session.create` with `fields`, from a brain with
+/// `options`.
+async fn create_answer(options: Options, fields: Value) -> Answer {
+    let url = brain_with(options, &["done"]).await;
+    let (mut ws, _) = connect_async(&url).await.unwrap();
+    ws.send(Message::Text(create_with(fields))).await.unwrap();
+    first_answer_after(&mut ws).await
+}
+
+fn created(answer: Answer) -> Value {
+    match answer {
+        Answer::Event(ev) if ev["type"] == "session.created" => ev,
+        other => panic!("expected session.created, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn drive_needs_consent_from_the_app_or_the_brains_setting() {
+    let drive = |consent: Value| json!({"mode": "drive", "modes": ["dry-run", "drive"], "drive_consent": consent});
+    // Any client of a brain started by hand: consent alone is not enough.
+    refused_as(
+        create_answer(Options::default(), drive(json!(true))).await,
+        INVALID_CREATE,
+    );
+    // The brain's own setting lets any client that asks drive...
+    let allowed = || Options {
+        drive_allowed: true,
+        ..Options::default()
+    };
+    created(create_answer(allowed(), drive(json!(true))).await);
+    // ...but only one that asks.
+    refused_as(
+        create_answer(allowed(), drive(json!(false))).await,
+        INVALID_CREATE,
+    );
+    refused_as(
+        create_answer(allowed(), drive(json!("yes"))).await,
+        INVALID_CREATE,
+    );
+    // The app that started the brain asks, and drives.
+    let mut app = proved(&"d".repeat(40));
+    for (k, v) in drive(json!(true)).as_object().unwrap() {
+        app[k] = v.clone();
+    }
+    created(create_answer(apps_brain(), app).await);
+}
+
+#[tokio::test]
+async fn a_mode_the_client_does_not_offer_is_refused() {
+    // Background asked for but not offered.
+    let fields = json!({"mode": "background", "modes": ["dry-run"]});
+    refused_as(
+        create_answer(Options::default(), fields).await,
+        INVALID_CREATE,
+    );
+    // Offered and asked: a session.
+    let fields = json!({"mode": "background", "modes": ["dry-run", "background"], "target_app": "com.apple.notes"});
+    created(create_answer(Options::default(), fields).await);
+}
+
+#[tokio::test]
+async fn guide_mode_is_refused_by_name_until_it_is_ported() {
+    let fields = json!({"mode": "guide", "modes": ["dry-run", "guide"]});
+    match create_answer(Options::default(), fields).await {
+        Answer::Event(ev) => {
+            assert_eq!(ev["data"]["code"], "mode_unavailable");
+        }
+        other => panic!("expected a mode_unavailable error, got {other:?}"),
+    }
+}
+
+/// A real model's stand-in (not a scripted one): it replies `reply` to
+/// every turn, and counts the turns.
+struct Planning {
+    reply: &'static str,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl pilot_brain::planner::Planner for Planning {
+    fn provider(&self) -> &str {
+        "test:planning"
+    }
+
+    fn stream(
+        &self,
+        _call: &pilot_brain::planner::ModelCall,
+        sink: &mut dyn FnMut(pilot_brain::planner::Chunk) -> bool,
+    ) -> Result<(), String> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        sink(pilot_brain::planner::Chunk::Plain(self.reply.into()));
+        Ok(())
+    }
+}
+
+/// A Drive session of a brain that allows Drive, planning with `planner`.
+async fn drive_session(
+    planner: Arc<dyn pilot_brain::planner::Planner>,
+) -> (
+    impl futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+    impl futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+    String,
+) {
+    let listener = pilot_brain::server::bind(0).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(pilot_brain::server::serve_configured(
+        listener,
+        planner,
+        Arc::new(pilot_brain::decide::Fake::default()),
+        "fake",
+        Options {
+            drive_allowed: true,
+            ..Options::default()
+        },
+    ));
+    let url = format!("ws://{addr}{}", freefall_protocol::SESSION_PATH);
+    let (ws, _) = connect_async(&url).await.unwrap();
+    let (mut tx, mut rx) = ws.split();
+    let fields = json!({"mode": "drive", "modes": ["dry-run", "drive"], "drive_consent": true});
+    tx.send(Message::Text(create_with(fields))).await.unwrap();
+    let created = next_text(&mut rx).await.unwrap();
+    assert_eq!(created["type"], "session.created", "{created}");
+    let session = created["data"]["session"].as_str().unwrap().to_string();
+    tx.send(frame_message(17)).await.unwrap();
+    (tx, rx, session)
+}
+
+fn event(session: &str, kind: &str, data: Value) -> Message {
+    Message::Text(
+        json!({"type": kind, "id": "evt_t", "session": session, "ts": 0.2, "data": data})
+            .to_string(),
+    )
+}
+
+/// The next event of `kind`, skipping others.
+async fn next_of<S>(rx: &mut S, kind: &str) -> Value
+where
+    S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    loop {
+        let ev = tokio::time::timeout(Duration::from_secs(10), next_text(rx))
+            .await
+            .unwrap_or_else(|_| panic!("no {kind} event"))
+            .expect("the session ended");
+        if ev["type"] == kind {
+            return ev;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn withdrawn_drive_consent_leaves_drive() {
+    // The scripted model may not act in Drive; once consent is withdrawn
+    // the session is back in dry-run, where it may.
+    let (mut tx, mut rx, session) = drive_session(Arc::new(Scripted::new(&["done \"ok\""]))).await;
+    tx.send(event(
+        &session,
+        "input.text.append",
+        json!({"text": "click the button"}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        next_of(&mut rx, "error").await["data"]["code"],
+        "dry_run_only"
+    );
+    let state = json!({"held": [], "pointer": {"x": 1, "y": 1}, "drive_consent": false});
+    tx.send(event(&session, "client.state", state))
+        .await
+        .unwrap();
+    tx.send(event(
+        &session,
+        "input.text.append",
+        json!({"text": "click the button"}),
+    ))
+    .await
+    .unwrap();
+    let task = next_of(&mut rx, "task.updated").await;
+    assert_eq!(task["data"]["state"], "active", "{task}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_in_drive_stops_the_task() {
+    // In Background the model would get another turn to work around an
+    // unknown app; in Drive, where the real pointer and keyboard are in
+    // play, every refusal stops the task.
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let planner = Arc::new(Planning {
+        reply: "open \"Notez\"\n",
+        calls: calls.clone(),
+    });
+    let (mut tx, mut rx, session) = drive_session(planner).await;
+    tx.send(event(
+        &session,
+        "input.text.append",
+        json!({"text": "find my shopping list"}),
+    ))
+    .await
+    .unwrap();
+    let cmds = next_of(&mut rx, "computer.commands").await;
+    assert_eq!(cmds["data"]["cmds"][0]["mode"], "drive");
+    let cmd_id = cmds["data"]["cmds"][0]["cmd_id"].clone();
+    let refused = json!({"results": [{"cmd_id": cmd_id, "ok": false, "at": 1.0,
+                                      "error": "open_not_found: no app or folder by that name"}]});
+    tx.send(event(&session, "computer.command.results", refused))
+        .await
+        .unwrap();
+    let ended = loop {
+        let t = next_of(&mut rx, "task.updated").await;
+        if t["data"]["state"] != "active" {
+            break t;
+        }
+    };
+    assert_eq!(ended["data"]["state"], "stopped", "{ended}");
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "a second turn was planned"
     );
 }

@@ -78,14 +78,21 @@ swift_library(
     ],
 )
 
+# With Pilot's agent against the real Rust brain: its self-test (the
+# scripted Demo model in dry-run, blank frames) needs no permission.
 swift_test(
     name = "PilotToolCoreTests",
     size = "small",
     srcs = glob(["Tests/PilotToolCoreTests/*.swift"]),
-    data = ["vitruvian-tool.json"],
+    data = [
+        "vitruvian-tool.json",
+        ":pilot-brain",
+    ],
+    env = {"PILOT_BRAIN": "$(rootpath :pilot-brain)"},
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
+        ":FreefallClient",
         ":PilotToolCore",
         "//packages/vitruvian-sdk:VitruvianToolKit",
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
@@ -377,16 +384,20 @@ PILOT_BRAIN_DEPS = [
     "@crates//:futures-util",
     "@crates//:base64",
     "@crates//:getrandom",
+    "@crates//:hmac",
     "@crates//:image",
     "@crates//:serde_json",
+    "@crates//:sha2",
     "@crates//:fancy-regex",
     "@crates//:icu_casemap",
     "@crates//:icu_normalizer",
     "@crates//:icu_properties",
     "@crates//:libc",
+    "@crates//:rustls",
     "@crates//:tokio",
     "@crates//:tokio-tungstenite",
     "@crates//:ureq",
+    "@crates//:webpki-roots",
 ]
 
 rust_library(
@@ -437,6 +448,35 @@ rust_test(
 )
 
 rust_test(
+    name = "pilot_brain_stream_guard_parity_test",
+    size = "small",
+    srcs = ["brain/tests/stream_guard_parity.rs"],
+    crate_root = "brain/tests/stream_guard_parity.rs",
+    data = ["brain/tests/fixtures/stream_guard.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"STREAM_GUARD": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/stream_guard.json"},
+    deps = [
+        ":pilot_brain",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_test(
+    name = "pilot_brain_modes_parity_test",
+    size = "small",
+    srcs = ["brain/tests/modes_parity.rs"],
+    crate_root = "brain/tests/modes_parity.rs",
+    data = ["brain/tests/fixtures/modes.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"MODES": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/modes.json"},
+    deps = [
+        ":freefall_lines",
+        ":pilot_brain",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_test(
     name = "pilot_brain_risk_parity_test",
     size = "small",
     srcs = [
@@ -451,6 +491,7 @@ rust_test(
         ":freefall_gate",
         ":freefall_lines",
         ":pilot_brain",
+        "@crates//:base64",
         "@crates//:serde_json",
     ],
 )
@@ -477,6 +518,92 @@ rust_test(
     env = {"INSTANT": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/instant.json"},
     deps = [
         ":pilot_brain",
+        "@crates//:serde_json",
+    ],
+)
+
+# The pointer pieces against the Python answers: wire bytes, decoding,
+# gestures, lanes, URL checks (brain/tests/fixtures/record_pointer.py).
+# The recorder's scripted dexter-server, ported, for the tests that need one.
+rust_library(
+    name = "pilot_fake_dexter",
+    testonly = True,
+    srcs = ["brain/tests/support/fake_dexter.rs"],
+    crate_name = "pilot_fake_dexter",
+    edition = FREEFALL_RUST_EDITION,
+    deps = [
+        ":pilot_brain",
+        "@crates//:futures-util",
+        "@crates//:image",
+        "@crates//:serde_json",
+        "@crates//:tokio",
+        "@crates//:tokio-tungstenite",
+    ],
+)
+
+# The pointer client against the pinned Python: pacing, the frame Dexter
+# sees, the privacy check, and whole runs against a scripted dexter-server
+# (brain/tests/fixtures/record_pointer_lane.py writes the fixture).
+rust_test(
+    name = "pilot_brain_pointer_lane_parity_test",
+    size = "small",
+    srcs = ["brain/tests/pointer_lane_parity.rs"],
+    data = ["brain/tests/fixtures/pointer_lane.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"POINTER_LANE": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/pointer_lane.json"},
+    deps = [
+        ":pilot_brain",
+        ":pilot_fake_dexter",
+        "@crates//:base64",
+        "@crates//:image",
+        "@crates//:serde_json",
+        "@crates//:sha2",
+        "@crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "pilot_brain_pointer_parity_test",
+    size = "small",
+    srcs = ["brain/tests/pointer_parity.rs"],
+    data = ["brain/tests/fixtures/pointer.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"POINTER": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/pointer.json"},
+    deps = [
+        ":pilot_brain",
+        "@crates//:serde_json",
+        "@crates//:sha2",
+    ],
+)
+
+# Routines against the Python answers: reading, matching, recording,
+# resolving (brain/tests/fixtures/record_routines.py writes the fixture).
+rust_test(
+    name = "pilot_brain_routines_parity_test",
+    size = "small",
+    srcs = ["brain/tests/routines_parity.rs"],
+    data = ["brain/tests/fixtures/routines.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"ROUTINES": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/routines.json"},
+    deps = [
+        ":freefall_lines",
+        ":pilot_brain",
+        "@crates//:serde_json",
+    ],
+)
+
+# Per-app notes against the Python store, plain_note and `freefall notes`
+# (brain/tests/fixtures/record_app_notes.py writes the fixture).
+rust_test(
+    name = "pilot_brain_app_notes_parity_test",
+    size = "small",
+    srcs = ["brain/tests/app_notes_parity.rs"],
+    data = ["brain/tests/fixtures/app_notes.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"APP_NOTES": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/app_notes.json"},
+    deps = [
+        ":pilot_brain",
+        "@crates//:base64",
         "@crates//:serde_json",
     ],
 )
@@ -516,13 +643,14 @@ rust_test(
 
 rust_test(
     name = "pilot_brain_parity_test",
-    size = "small",
+    size = "medium",
     srcs = ["brain/tests/turn_parity.rs"],
     data = glob(["brain/tests/fixtures/scenarios/*.json"]),
     edition = FREEFALL_RUST_EDITION,
     env = {"SCENARIOS": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/scenarios"},
     deps = [
         ":pilot_brain",
+        ":pilot_fake_dexter",
         "@crates//:base64",
         "@crates//:image",
         "@crates//:serde_json",
@@ -539,6 +667,7 @@ rust_test(
         ":freefall_protocol",
         ":pilot_brain",
         "@crates//:futures-util",
+        "@crates//:image",
         "@crates//:serde_json",
         "@crates//:tokio",
         "@crates//:tokio-tungstenite",

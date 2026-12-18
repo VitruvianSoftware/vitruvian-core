@@ -16,24 +16,42 @@ client (Swift, compiled unmodified from `upstream/app/Sources/`) and replaces
 the brain with Rust behind the same contract. Atrium replaces Freefall's
 menu-bar shell. See [`UPSTREAM.md`](./UPSTREAM.md) for exactly what is kept.
 
-**This first version is a feasibility preview.** It answers whether an Atrium
-extension can do what Pilot needs, using Freefall's own code:
+**This version is a preview you can use.** Type what you want in the island
+panel and Pilot plans it with a model and acts:
 
-- **See the screen.** `Check screen capture` captures one frame with Freefall's
-  `ScreenCapturer` (ScreenCaptureKit) through Atrium's Screen Recording grant.
-- **Draw over every app.** `Show the overlay` puts Freefall's companion overlay
-  (`OverlayController`, a click-through panel at screen-saver level) on screen
-  for three seconds, then confirms the window server listed its windows.
+- **Ask Pilot.** The panel's box takes a task; Pilot starts its Rust brain
+  (`bin/pilot-brain`) the way Freefall's app starts its own (a fresh owner
+  token and the model's key in the child's environment only; the brain exits
+  when `bin/tool` goes away), connects Freefall's client session to it, and
+  sends the task. Labels (Thinking, Working, Waiting for you), what Pilot
+  says, and the last five tasks show in the panel; Stop ends a task.
+- **Modes.** Dry run (the default: Pilot shows what it would do and sends
+  nothing), Background (it clicks and types inside app windows while your
+  pointer and keyboard stay yours) and Drive (it moves your pointer and types;
+  Esc twice takes over). Changing the mode starts a new session.
+- **Model.** `vendor:model`, by default `ollama:gemma4:26b` on this Mac (no
+  key, no cost). A cloud model (`anthropic:`, `openai:`, `gemini:`,
+  `openrouter:`, `deepseek:`) takes an API key, saved in your Keychain under
+  Pilot's own service and given only to its brain.
+- **Self-test.** `Pilot: Self-Test` runs the scripted Demo model in dry-run
+  on blank frames through the real brain and session, as Freefall's app
+  `--self-test` does, so it needs no permission.
 
-It does not plan, click or type anything yet.
+The earlier checks stay: `Check screen capture` captures one frame with
+Freefall's `ScreenCapturer` through Atrium's Screen Recording grant, and `Show
+the overlay` shows Freefall's companion overlay for three seconds.
+
+Not yet: push-to-talk (typing only), Guide mode.
 
 ## Interface
 
-- **Island panel `pilot`:** both permissions (Screen Recording, Accessibility)
-  with links to their System Settings panes, the last result of each check,
-  and a button for each.
-- **Commands:** `checkScreen` ("Pilot: Check Screen Capture"), `showOverlay`
-  ("Pilot: Show the Overlay"), in the command bar.
+- **Island panel `pilot`:** the task box, the mode, what Pilot is doing, the
+  last tasks, Stop, the model and its key; then both permissions (Screen
+  Recording, Accessibility) with links to their System Settings panes, the
+  last result of each check, and a button for each.
+- **Commands:** `checkScreen` ("Pilot: Check Screen Capture"), `selfTest`
+  ("Pilot: Self-Test"), `showOverlay` ("Pilot: Show the Overlay"), in the
+  command bar.
 - **Closed-island status:** busy while a check runs, attention when Atrium
   lacks a permission, failure when a check failed, otherwise ok.
 - **Activation:** `onLaunch`. The tool stays running so its status is current,
@@ -97,13 +115,15 @@ built from upstream's own Rust crates (the protocol types, the command line
 grammar and the safety gate's rules, `upstream/clients/`) plus Pilot's session
 code (`brain/src/`).
 
-**What it does today:** dry-run sessions planned by a real model or by
+**What it does today:** sessions in dry-run, Background and Drive, planned by a real model or by
 Freefall's scripted ones (`fake:demo`, the default, and `fake:script`): the handshake, screen
 frames, client state, and a typed task planned over up to six turns. Each
 turn builds Freefall's prompt (the system prompt and the turn's context:
 task, task list, notes, screenshot, confirmed commands, feedback, client
-state), parses the reply, feeds rejected lines back, checks each line (the
-safety verdict and the repeat guard), sends it and waits for its result. The
+state), reads the reply as the model writes it, feeds rejected lines back,
+and runs each line as soon as it is complete: it checks the line (the
+safety verdict and the repeat guard), sends it and waits for its result,
+while the rest of the reply is still arriving. The
 model can keep notes on the active task and manage a task list (`task add`,
 `task activate`, `task done`), zoom into part of the screen (`inspect`: the
 crop comes back as an extra image next turn) and copy part of it as a
@@ -114,6 +134,61 @@ asked (the model asked the user something), after six turns, stuck
 (repeating itself), stopped (a denied line, or Esc twice), on its time limit
 or on an error, with Python's messages ("Model call failed (...)" when the
 model's server refuses or breaks off).
+
+**Done is checked, not taken on trust:** when the model writes `done`, the
+decider looks at the newest screenshot and answers how likely it is that
+the claimed effect happened (Freefall's `step_done` question, with the
+target app's element names and values when it has them). Below 0.5 the task
+ends unverified, its note "Not verified: <the model's claim>", so it never
+reads as a success. A decider that fails or says nothing leaves the task
+done, as in Freefall. In dry-run the screen never changes, so a decider that
+cannot see the effect says so.
+
+**Background and Drive:** a client offers the modes it supports in
+`session.create` and asks for one. Drive needs the user's consent, and only
+the app that started the brain may give it (any other client only when the
+brain is started with `FREEFALL_DRIVE_ALLOWED=1`); a refused session is
+closed with Freefall's reason. Withdrawing consent mid-session stops the
+task. A scripted model never acts outside dry-run (`dry_run_only`), except in
+Background for a client bound to one app, as in Freefall. When a line really
+acts, the brain:
+
+- asks the user in the app before a line the safety gate would ask about
+  (`confirm.request`), and runs it only when they say yes;
+- refuses system-wide shortcuts in Background (and screenshot chords in
+  Private Drive), with the rest of that turn, and tells the model why;
+- refuses a Windows Drive `type` line over 1,000 characters;
+- waits for the screen to react after a turn (a frame that changed, captured
+  after the input), and tells the model when a click or Return changed
+  nothing; a done whose own action changed nothing is not done;
+- asks the decider whether the task is already done while the model plans
+  the next turn, and stops there when it is (p >= 0.8);
+- watches for an unexpected screen change while a turn runs and asks the
+  decider whether the plan is stale;
+- waits while the app holds frames (a password field it cannot hide), up to
+  30 seconds;
+- reports when the app responded to each line, and says once per task when
+  a `copy` replaced the clipboard.
+
+A refusal the model can work around (an unknown app name) gets another turn
+in Background, never in Drive, where the real pointer and keyboard are in
+play. Drive gets 10 turns, the other modes 6. Guide mode is refused by name
+(`mode_unavailable`) until it is ported.
+
+**Each line once, even over a bad connection:** a reply can reach the brain
+with a piece sent twice, pieces out of order, or the whole reply started
+over after a reconnect. Freefall's stream guard (`brain/src/stream_guard.rs`)
+puts it back together so every line runs once, in order. A piece that
+arrives early waits for the gap before it. A reply that starts over passes
+on only what is new, and only if it agrees with the lines that already ran;
+if it does not, it is a different plan, so the turn stops and the model is
+told to look at the screen again. If a gap never fills, the lines after it
+do not run and the model is told. A reply that breaks off with an error ends
+the task; lines planned but not yet run when it broke off do not run. When
+the model's server could not read the model's own reply (Ollama's tool-call
+parser choking on XML-like text, Freefall's public #1060) and nothing of the
+turn was planned, the turn is planned once more with a note to answer in
+plain lines; a second time ends the task.
 
 **Models:** `--provider VENDOR:MODEL` plans with a real model, through
 Freefall's adapters ported to Rust (`brain/src/providers/`):
@@ -200,9 +275,9 @@ element (`box #3 "Delete it"`, which follows the element), and points
   drawing) and a drawing that moved with its window reach the model as one
   line each: the running task's feedback, or the next task's hints.
 
-`point` followed by an instruction needs Freefall's pointer model, which
-Pilot does not have: as Freefall without one, the model is told to use
-click, move and scroll lines instead.
+`point` followed by an instruction goes to Freefall's pointer model when
+one is set up (see the pointer lane below); without one, as in Freefall,
+the model is told to use click, move and scroll lines instead.
 
 **Instant commands:** short requests run at once, without a model call, as
 in Freefall: "scroll down", "scroll up 5", "page down", "scroll down two
@@ -217,6 +292,63 @@ to the model. The lines go through the safety gate and the client like a
 model's, and a refused or failed one ends the task with a short message.
 Typed text carries no pointer, so "click" asks you to point and say it
 (speech is not ported yet) and a scroll lands at the middle of the screen.
+
+**Per-app notes:** short instructions for one app ("In Mail, sign emails
+with 'Best, Sam'") reach the model only while that app is the session's
+target app, or else the app the client reports in front, as in Freefall.
+They are kept in Freefall's own file (`~/.freefall/app-notes.json`, or under
+`FREEFALL_DATA_DIR`), so Pilot and Freefall on one Mac share them: at most
+10 apps, 5 notes each, 200 characters a note, one owner-only file changed
+under a lock. `pilot-brain notes` lists, adds, removes and clears them as
+`freefall notes` does, and `--json` prints the answer the Swift client's
+Settings reads. In the prompt each note is cleaned of anything that could
+pass for instructions (code fences, chat-template tokens, role tags), and
+the prompt says notes never override the safety rules; the gate does not
+read them. A client turns them off for a session with session.create
+`app_notes: false`; `FREEFALL_APP_NOTES=0` turns them off for the brain.
+Unlike Freefall, Pilot reads no config file, so the two variables are the
+only settings.
+
+**Routines:** a task that finished in a client bound to one app, capturing
+only that app (Private mode), comes back with the routine it may be saved
+as, when the client says it keeps routines (session.create capability
+`routines`): the request, the app, and its steps, each a press, focus or
+search-field type on an element named by role and label, or "plan" for
+anything else. Nothing raw is kept: no coordinates, keys, typed text or
+values, and a request that names a password, or any text that looks like a
+key, is never offered. The client sends the routines it saved
+(`routines.set`); "run <name>" (or the Run button) replays one without a
+model, in its own app only: each step must match exactly one enabled element
+outside a dialog, and goes through the safety gate and the client like any
+line. A step that cannot be found, or that the client refuses without
+acting, hands the task to the model with what already ran; a step the gate
+denies or the client fails stops it. History replays never run or record
+routines. As in Freefall.
+
+**Pointer lane:** Freefall can hand a `point "Click Apply"` line to a fast
+pointing model, a dexter-server, that watches the app's frames and answers
+with mouse rows. Set `FREEFALL_POINTER=dexter` and `FREEFALL_DEXTER_URL`
+(or `FREEFALL_POINTER=dexter:ws://host:port/ws`), as for Freefall; the
+server's key goes in `FREEFALL_DEXTER_KEY`. A bad setting stops the brain
+at start. Only a client capturing one target app (Private capture) gets the
+lane, and the model is told about `point` only then. The lane streams that
+app's frames at the server's rate, each with a small arrow where its last
+point was (Pillow's drawing of Freefall's arrow, pixel for pixel), asks for
+a step every few frames, and turns each step into an ordinary line (`move`,
+`click`, `double`, `click X Y right`, `scroll`, and a hold sent only as one
+`drag` when released). Each line gets a command id, the safety gate and the
+client's answer like any other, one at a time while frames keep going. In
+dry-run it ends at the first press, since nothing on screen changes for
+Dexter to see; otherwise at Dexter's done or impossible, after 20 seconds,
+or when Dexter would click a third time or scroll an eleventh (pressing
+again because nothing happened). The model hears how it went (`pointer pressed, 2 steps, ...`).
+A ws:// URL to another host is refused unless
+`FREEFALL_DEXTER_ALLOW_CLEARTEXT` is set, and with
+`FREEFALL_POINTER_GUARD_BOX` a frame more than 2% lit outside that box never
+leaves the brain. Not as in Python: the JPEG around the arrow is this
+crate's encoder, not libjpeg's, and a line the lane stops waiting for (after
+10 seconds) is not cancelled; the session finishes it. Pilot tells the
+server it is `vitruvian-pilot`.
 
 **Risk scores:** every line that could change something (a click, a key,
 typing, a drag) is scored for risk from 0 to 4 by a decider, which sees the
@@ -253,26 +385,81 @@ Freefall's safety are ported ahead of the modes that need them:
   server at a loopback address). Pilot has no such caller yet; this is
   ready for the first.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays 81
+**Only the app that started the brain may loosen its safety:** the app
+can start the brain with a fresh random token in `FREEFALL_OWNER_TOKEN`, as
+Freefall's app does. The brain takes the token out of its environment at
+once, then serves that app only: any other local program that connects is
+closed before it gets a session ("this brain serves only the app that
+started it"). The token itself never crosses the connection. The app proves
+it holds it with a one-time code and a signature of it (HMAC-SHA256), and
+the brain signs the code back in `session.created`, so each side knows the
+other is real and a captured message cannot be replayed. A brain started
+by hand, with no token, serves any local client.
+
+**Turning confirmations off:** with confirmations off, a line that would
+ask first runs instead, noted "(confirmations off)". Quit and close
+shortcuts (Cmd+Q, Cmd+W, Alt+F4, Ctrl+W and the like) still ask, and deny
+rules still hold. Only the app that started the brain can turn them off,
+in its `session.create`; any client can turn them back on.
+`FREEFALL_CONFIRMATIONS=false` turns them off for every session.
+
+**How it is held to Python:** `:pilot_brain_parity_test` replays 169
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
-runs may differ (ids, timestamps, measured times, when the frame arrived),
+runs may differ (ids, timestamps, measured times, when the frame arrived,
+how many milliseconds a pointer run took),
 plus the brain's name and the agent's name in the prompt (Vitruvian Pilot,
 not Freefall). It replays the scripted sessions a second time with the
 replies streamed, a few characters at a time, from a model server over
-HTTP. `:pilot_brain_gate_parity_test` runs 42 sequences of lines (136
-lines, on macOS, Windows and Linux) through the gate one after another and
-requires Python's verdict, reason and risk for each, plus Python's deny and
+HTTP. `:pilot_brain_gate_parity_test` runs 61 sequences of lines (196
+lines, on macOS, Windows and Linux, 19 of them with confirmations off)
+through the gate one after another and requires Python's verdict, reason
+and risk for each, plus Python's deny and
 agent rules on 66 texts. `:pilot_brain_risk_parity_test` holds the keyword
 check to Python's on 86 texts (eight languages, fullwidth and lookalike
 letters, invisible characters, accents) and the gate's risk verdicts to
 Python's in 45 decider cases, with the requests the JSON and Decisions
-deciders send. `:pilot_brain_instant_parity_test` holds the instant commands to Python's on
+deciders send, and the done check's question in 72 cases (offline, fake, failing, structured and
+Decisions deciders; good, fenced, out-of-range, wrong-type, incomplete and refused answers), each
+with the screenshot and the request sent. `:pilot_brain_instant_parity_test` holds the instant commands to Python's on
 1,278 cases (phrases in six contexts: platform, the app in front, a recent scroll),
 the lines planned for every match on several frames, links, browser names and
 pointer positions. `:pilot_brain_element_gate_parity_test` holds the element checks to
-Python's on 407 lines against one element table. `:pilot_brain_egress_parity_test` holds the allow-list to
+Python's on 407 lines against one element table. `:pilot_brain_app_notes_parity_test` holds the per-app notes
+to Python's: 28 notes files read, 64 changes with the file's exact bytes after each, 31 runs of the
+`notes` command (text and JSON), name matching and the cleaning of 47 notes.
+`:pilot_brain_routines_parity_test` holds routines to Python's: reading 27 steps, 14 routines and 18
+catalogs, 17 "run" matches, 22 steps resolved on an element table, 18 recorded tasks and the handoff hint.
+`:pilot_brain_pointer_parity_test` holds the pointer pieces to Python's: 29 client messages and 54
+msgpack values byte for byte, 81 server messages decoded or refused with Python's message, 26
+gestures, 11 lanes, 48 URLs, 18 hosts and 26 pointer settings. `:pilot_brain_pointer_lane_parity_test`
+holds the pointer client to Python's: 720 steps of request pacing, 7 run summaries, 87 frames as
+Dexter sees them (cut out, arrow drawn, at every edge) pixel for pixel, the lit area of 14 frames,
+18 privacy checks, and 33 whole runs against a scripted dexter-server (done, pressed, impossible,
+timeouts, refusals, limits, keepalives, a button exactly at the threshold, a guard tripping mid-run,
+a resized window), each recorded five times in
+Python and only what every run agreed on kept. The replayed sessions include 9 with the lane on,
+7 that turn confirmations off or on, as the app that started the brain or as another client,
+and 12 whose replies arrive through Freefall's unreliable transport (repeats, reordering, a restart
+that agrees and one that does not, a gap, a break part way) or that its model server cannot read,
+and 8 whose done check passes, fails, sits on the threshold or rounds, reads the app's elements
+or carries a long claim, with every done question compared word for word, and 17 in Background
+or Drive (a click that changes the screen, one that does not, a frame captured before the input,
+the same frame again, a frame that arrives after the input but was captured before it (and one captured after), the early done check, the verifier saying not yet until the turns run out, a
+refused shortcut, confirmations answered yes and no, a recoverable refusal, the clipboard notice,
+an instant command, and a scripted model refused). Which lines got an app response is compared as
+a set: when it is reported depends on timing, in Python as here.
+`:pilot_brain_modes_parity_test` holds each mode's line rules to Python's: 1,104 `press` lines on
+three platforms (refused in Background, in Private Drive), 134 `type` lines around the Windows Drive
+limit counted in characters, and which client refusals each mode lets the model work around.
+`:pilot_brain_stream_guard_parity_test` holds the stream guard to Python's on 251 chunk sequences
+(3,805 chunks), the guard's whole state compared after every chunk.
+`:pilot_brain_server_test` holds the owner check to Python's: its signatures match Python's,
+strangers (no proof, a wrong token, a replayed or relabelled proof, a bad code) are closed, a
+proof is good once, and the confirmations setting reaches the gate only from the app. It also
+checks that a line reaches the client while the model is still writing the rest of its reply.
+`:pilot_brain_egress_parity_test` holds the allow-list to
 Python's on 258 checks and the acting lock to Python's file, permissions
 and refusals, with another process holding it. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
 for 32 recorded calls (replies, refusals, broken streams, keys echoed in
@@ -283,18 +470,16 @@ answers.
 
 **Not yet ported, so refused or not done:**
 
-- Any mode but dry-run. A client asking for background, drive or guide gets
-  `dry_run_only` and the connection ends. Only part of the Python safety gate
-  is ported (rules, the risk-check verbs and the unknown-focus confirmation),
-  so nothing this brain plans may reach an app yet.
+- Guide mode (explain, point and draw; never act): refused by name.
+- Letting go of a held mouse button where it went down when a run ends
+  mid-drag (Freefall moves back first); the client still releases held input
+  when a task stops.
 - Some of Freefall's models: realtime and live voice (`openai-realtime`,
   `gemini-live`), Gemini computer use, the Vercel gateway and ChatGPT
-  sign-in (`codex`); asked for, they are refused by name. A reply is read
-  whole before its lines run, where Python runs each line as it arrives; a
-  reply that breaks off part way runs none of its lines. No proxy is used.
+  sign-in (`codex`); asked for, they are refused by name. No proxy is used.
   The TypeSafe Jev and Nemotron deciders (refused by name).
-- Not yet: Freefall's pointer model (`point` with an instruction), voice, Live mode, routines, a
-  real done check (a decider looking at the screen).
+- Not yet: voice, Live mode, and the owner-only control channel MCP
+  clients reach the app's brain through.
 
 ```sh
 bazel run //apps/extensions/atrium/vitruvian-pilot:pilot-brain -- --port 8765
@@ -304,6 +489,7 @@ bazel test //apps/extensions/atrium/vitruvian-pilot:pilot_brain_parity_test \
   //apps/extensions/atrium/vitruvian-pilot:pilot_brain_server_test \
   //apps/extensions/atrium/vitruvian-pilot:freefall_gate_parity_test \
   //apps/extensions/atrium/vitruvian-pilot:freefall_lines_parity_test
+bazel run //apps/extensions/atrium/vitruvian-pilot:pilot-brain -- notes add Mail "Sign emails with 'Best, Sam'"
 ```
 
 ## Roadmap
@@ -316,7 +502,8 @@ bazel test //apps/extensions/atrium/vitruvian-pilot:pilot_brain_parity_test \
    models through Freefall's adapters ported to Rust.
 3. **Rust brain, part 2:** the rest of the safety gate, then the lines still
    refused (point, drawing).
-4. **Pilot drives:** connect Freefall's Swift client session to the Rust brain
-   inside `bin/tool`, with push-to-talk through Atrium's shortcut surface and
-   speech-to-text from Vitruvian Scribe's engine.
+4. **Pilot drives (in progress):** Freefall's Swift client session connected
+   to the Rust brain inside `bin/tool`, with typed tasks in Dry run,
+   Background and Drive; next, push-to-talk through Atrium's shortcut surface
+   and speech-to-text from Vitruvian Scribe's engine.
 5. **Live mode** (realtime voice and screen), which is a preview upstream.

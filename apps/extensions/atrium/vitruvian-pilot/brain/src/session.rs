@@ -52,29 +52,35 @@
 //! 0-1000 grid), and a failed call ends the task as "Model call failed".
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use freefall_gate::{Platform as GatePlatform, Rules};
 use freefall_lines::commands::is_coord_verb;
 use freefall_lines::{Command, LineParser, Parsed};
 use freefall_protocol::brain::{
-    ClientEvent, CommandResult, Incoming, Platform as WirePlatform, SessionCreate, encode_brain,
+    Capture, ClientEvent, CommandResult, Incoming, Platform as WirePlatform, SessionCreate,
+    encode_brain,
 };
 use freefall_pycompat::text::repr;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc, oneshot};
 
+use crate::app_notes::AppNotes;
 use crate::crop::{crop_png, inspect};
 use crate::decide::Decider;
 use crate::drawing::{self, StrokeLimit};
 use crate::element_gate::{Element, command_element, parser_elements};
 use crate::frame::{Frame, KIND_FRAME, jpeg_size, parse_header};
 use crate::instant::{self, Intent};
-use crate::planner::{Message, ModelCall, Planner};
+use crate::planner::{Chunk, Message, ModelCall, Planner};
+use crate::point::dexter::{self as pointer_lane, DexterPointer, PointResult};
 use crate::prompt::{Context, Platform, SystemPrompt};
 use crate::pyjson::{Ordered, dumps, envelope_data};
+use crate::routines::{self, Catalog, Recording, Routine};
 use crate::safety::{Assessment, Plan, RISK_THRESHOLD, RISK_TIMEOUT, RiskCheck, TypedLine, check};
+use crate::stream_guard::StreamGuard;
 use crate::tasks::{Status, TaskStore};
 use freefall_lines::draw::{self as draw_lines, DrawBudget};
 use freefall_lines::elements::{ElementStore, ElementTable, MAX_ELEMENTS};
@@ -145,7 +151,9 @@ const RECOVERY_HINTS: &[(&str, &str)] = &[
 ];
 const MAX_RECOVERIES: u32 = 2;
 
-fn recovery_hint(code: &str) -> Option<&'static str> {
+/// `RECOVERY_HINTS`: the planner hint for a client refusal it may work
+/// around, by its code (whether the mode allows it: `modes::may_recover`).
+pub fn recovery_hint(code: &str) -> Option<&'static str> {
     RECOVERY_HINTS
         .iter()
         .find(|(c, _)| *c == code)
@@ -156,10 +164,10 @@ fn recovery_hint(code: &str) -> Option<&'static str> {
 pub const MAX_TURNS: u32 = 6;
 /// `max_seconds`: a task's time limit.
 const MAX_SECONDS: Duration = Duration::from_secs(120);
-/// The fake decider's answer to "is the task done?"; Python finishes unless
-/// the answer is strictly below `done_threshold`.
-const FAKE_DONE_ANSWER: f64 = 0.5;
+/// `done_threshold`: a done check below this does not count as done.
 const DONE_THRESHOLD: f64 = 0.5;
+/// `_decide`'s time limit for a decision off the gate's path.
+const DECIDE_TIMEOUT: Duration = Duration::from_secs(8);
 const NO_FRAMES: &str = "no frames captured (Screen Recording permission? The Mac app also holds frames while Accessibility is off or a focused password field cannot be hidden)";
 
 struct Inner {
@@ -215,6 +223,186 @@ struct Inner {
     /// "again" and "a little more" repeat it.
     last_scroll: Option<(f64, i64, i64)>,
     job: Option<tokio::task::JoinHandle<()>>,
+    /// The user's per-app notes (`app_notes.json`), None when they are not
+    /// sent: none given to the session, or the client turned them off
+    /// (session.create `app_notes: false`).
+    app_notes: Option<AppNotes>,
+    /// What the client captures (session.create `capture`): "app" (only the
+    /// target app's windows) or "screen".
+    capture_mode: String,
+    /// The routines this client sent (`routines.set`), by name.
+    routines: Catalog,
+    /// Whether the gate asks before what cannot be undone (`confirmations`):
+    /// the brain's own setting, which session.create may turn on, and off
+    /// only for the app that started the brain.
+    confirmations: bool,
+    /// This client proved the owner token of the app that started the
+    /// brain (`Session.owner`): only it may loosen the brain's settings.
+    owner: bool,
+    /// The brain's half of the owner proof, sent back in session.created.
+    owner_proof: Option<String>,
+    /// The modes this client offers (`self.modes`), dry-run always among them.
+    modes: Vec<String>,
+    /// The mode tasks run in (`self.mode`).
+    mode: String,
+    /// The client may be driven (`consent`): it asked, and the brain lets it.
+    consent: bool,
+    /// The brain's own `drive_allowed`: Drive for a client other than the
+    /// app that started the brain.
+    drive_allowed: bool,
+    /// What the brain knows of each frame in the ring beyond its pixels.
+    frame_info: HashMap<u64, FrameInfo>,
+    /// Frames marked changed so far (`ring.changes`): counted, not timed.
+    changes: u64,
+    /// While the client holds frames: why, and since when (session clock).
+    frames_held: Option<(String, f64)>,
+    /// Confirmations the user has not answered yet, by confirm id.
+    confirms: HashMap<String, oneshot::Sender<bool>>,
+}
+
+/// What the brain knows of a frame beyond its pixels (Python's
+/// `Frame.changed` and `Frame.meta`).
+#[derive(Debug, Clone, Default)]
+struct FrameInfo {
+    /// Its JPEG differs from the frame before it (the ring's change gate).
+    changed: bool,
+    /// The frame's own `ts` (client clock).
+    client_ts: f64,
+    /// When its pixels were captured (client clock), never after `ts`.
+    captured: Option<f64>,
+    /// Its `media.frame.meta` arrived.
+    meta_received: bool,
+    /// The area that changed ([] = none), as the client says.
+    changed_rect: Option<Vec<i64>>,
+    /// The client's window count.
+    windows: Option<u32>,
+}
+
+/// `same_app`: is `front` (the frontmost app's name) what `open "opened"`
+/// asked for? Loose: "Chrome" matches "Google Chrome"; a folder opens in
+/// Finder.
+fn same_app(opened: &str, front: &str) -> bool {
+    let norm = |t: &str| {
+        let t = freefall_pycompat::text::strip(t).to_lowercase();
+        let t = t.strip_suffix(".app").unwrap_or(&t).to_string();
+        freefall_pycompat::text::strip(&t).to_string()
+    };
+    let (a, b) = (norm(opened), norm(front));
+    !a.is_empty() && !b.is_empty() && (a.contains(&b) || b.contains(&a) || b == "finder")
+}
+
+/// `_small_change`: the client says only a small region changed ([] =
+/// none). Never small when a window appeared or closed, or the captured area
+/// changed size, compared with `base`.
+fn small_change(f: &Frame, info: &FrameInfo, base: Option<&(Frame, FrameInfo)>) -> bool {
+    if let Some((b, binfo)) = base
+        && (info.windows != binfo.windows || (f.width, f.height) != (b.width, b.height))
+    {
+        return false;
+    }
+    match info.changed_rect.as_deref() {
+        None => false,
+        Some([]) => true,
+        Some([_, _, w, h]) => {
+            (*w as f64) * (*h as f64) < REPLAN_MIN_AREA * f64::from(f.width) * f64::from(f.height)
+        }
+        Some(_) => false,
+    }
+}
+
+/// `_already_changing`: the area that changed lies inside one that already
+/// changed on its own earlier in this task (8 pixels of margin). Records the
+/// area either way; at most 16 are kept.
+fn already_changing(info: &FrameInfo, areas: &mut Vec<[i64; 4]>) -> bool {
+    let Some([x, y, w, h]) = info
+        .changed_rect
+        .as_deref()
+        .and_then(|r| <[i64; 4]>::try_from(r).ok())
+    else {
+        return false;
+    };
+    let m = 8;
+    let known = areas.iter().any(|[ax, ay, aw, ah]| {
+        x >= ax - m && y >= ay - m && x + w <= ax + aw + m && y + h <= ay + ah + m
+    });
+    if !known {
+        areas.push([x, y, w, h]);
+        if areas.len() > 16 {
+            areas.remove(0);
+        }
+    }
+    known
+}
+
+/// `open_links.SCHEME`: text that starts with a URL scheme (`https:`,
+/// `mailto:`) names a resource, not an app.
+fn is_url_scheme(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars
+            .take_while(|c| *c != ':')
+            .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+        && text.contains(':')
+}
+
+/// `app_response_timeout_s`: how long the brain waits for the screen to
+/// react to an action.
+const APP_RESPONSE_TIMEOUT: Duration = Duration::from_millis(1500);
+
+/// `early_done_threshold`: an early done check at or above this ends the
+/// task without another planner turn.
+const EARLY_DONE_THRESHOLD: f64 = 0.8;
+/// `needs_replan` at or above this stops the turn.
+const REPLAN_THRESHOLD: f64 = 0.6;
+/// `replan_min_area`: changes smaller than this share of the frame never
+/// trigger `needs_replan`.
+const REPLAN_MIN_AREA: f64 = 0.02;
+/// `frames_held_max_s`: how long a run waits while the client holds frames.
+const FRAMES_HELD_MAX: f64 = 30.0;
+
+/// `META_GRACE_S`: how long a frame whose metadata has not arrived waits to
+/// be judged by its arrival time.
+const META_GRACE: Duration = Duration::from_millis(50);
+
+/// `shows_after`: the frame shows the screen after an action at session
+/// time `t`, or, when both say when on the client's clock, captured after
+/// the client posted it.
+fn shows_after(f_t: f64, captured: Option<f64>, t: f64, client_t: Option<f64>) -> bool {
+    match (client_t, captured) {
+        (Some(c), Some(cap)) => cap > c,
+        _ => f_t > t,
+    }
+}
+
+impl Inner {
+    /// `drive_consent`: a client's drive_consent is a request (public #958).
+    /// The app that started the brain sets it; any other client gets Drive
+    /// only when the brain's own config allows it; every client can withhold it.
+    fn drive_consent(s: &Inner, asked: Option<bool>) -> bool {
+        asked == Some(true) && (s.owner || s.drive_allowed)
+    }
+
+    /// `validate_mode`: a mode this client offers, and Drive only with consent.
+    fn mode_ok(&self, mode: &str) -> bool {
+        self.modes.iter().any(|m| m == mode) && (mode != "drive" || self.consent)
+    }
+
+    /// `scripted_ok`: may a scripted model send input in `mode`? Dry-run and
+    /// Guide always (Guide never sends input). Otherwise only Background for
+    /// a client that limits capture and input to one declared app.
+    fn scripted_ok(&self, mode: &str) -> bool {
+        mode == "dry-run" || mode == "guide" || (mode == "background" && self.target_app.is_some())
+    }
+}
+
+/// Why `start` took no task: busy (another runs), an event Python answers
+/// with bad_event (blank text, a routine outside its app, a mode the client
+/// may not use), or a scripted model asked to act (`dry_run_only`).
+#[derive(Debug)]
+enum Refused {
+    Busy(String),
+    Invalid,
+    DryRunOnly,
 }
 
 /// Why a client message was not taken.
@@ -223,6 +411,9 @@ pub struct Rejected {
     /// The session cannot go on (a refused mode, no session.create first).
     pub ends_session: bool,
     pub why: String,
+    /// The connection closes with this policy reason (1008), as Python's
+    /// hub closes a session.create it cannot take.
+    pub close: Option<&'static str>,
 }
 
 impl Rejected {
@@ -230,12 +421,21 @@ impl Rejected {
         Rejected {
             ends_session: true,
             why: why.into(),
+            close: None,
+        }
+    }
+    fn closes(reason: &'static str) -> Rejected {
+        Rejected {
+            ends_session: true,
+            why: reason.into(),
+            close: Some(reason),
         }
     }
     fn skipped(why: impl Into<String>) -> Rejected {
         Rejected {
             ends_session: false,
             why: why.into(),
+            close: None,
         }
     }
 }
@@ -256,6 +456,8 @@ pub struct RunResult {
     pub turns: u32,
     /// The provider whose call failed, for "Model call failed (...)".
     pub failed_model: String,
+    /// The routine this finished task may be saved as (`candidate`).
+    pub routine: Option<Routine>,
 }
 
 impl RunResult {
@@ -266,8 +468,38 @@ impl RunResult {
             error: String::new(),
             turns: 0,
             failed_model: String::new(),
+            routine: None,
         }
     }
+}
+
+/// `failure_note`: the History note of a failed task. An unverified run
+/// keeps the model's claim, marked as unverified so it never reads as a
+/// success.
+pub fn failure_note(r: &RunResult, message: String) -> String {
+    if r.status != "unverified" || r.summary.is_empty() {
+        return message;
+    }
+    let secrets = crate::providers::redact::configured_secrets(
+        std::env::vars()
+            .collect::<Vec<_>>()
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str())),
+    );
+    let claim = crate::providers::redact::redact(&r.summary, &secrets);
+    let claim = claim.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!("Not verified: {claim}").chars().take(300).collect()
+}
+
+/// `unreadable_reply`: the model server ended the stream because it could
+/// not parse the model's own reply (public #1060). Ollama runs its Qwen
+/// tool-call parser over every reply, even with no tools sent, and a line
+/// that looks like `<tool_call>` XML ends the stream with an error such as
+/// "XML syntax error on line 3: unexpected EOF". The request itself was
+/// fine, so planning the turn once more can work.
+pub fn unreadable_reply(error: &str) -> bool {
+    let text = error.to_lowercase();
+    text.contains("xml syntax error") || text.contains("tool call parsing failed")
 }
 
 /// `failure_message`: what the user sees when a task ends without done.
@@ -332,6 +564,88 @@ struct RunState {
     plan_app: Option<String>,
     /// This turn's mouse-drawing limits (`_stroke_limit`).
     strokes: StrokeLimit,
+    /// The task's steps as they run, to save as a routine (`recording`).
+    recording: Option<Recording>,
+    /// The mode this run acts in, fixed when it starts (`BrainConfig`).
+    mode: String,
+    /// Drive in Private mode: one shared app (`private_drive`).
+    private_drive: bool,
+    /// A line of this turn was refused in Background or Private Drive: the
+    /// rest of the turn is skipped (`_refused_turn`).
+    refused_turn: bool,
+    /// The clipboard notice was said this task.
+    clipboard_said: bool,
+    /// The app the last `open` brought up (`_opened`).
+    opened: Option<String>,
+    /// A line of this turn acted (`_turn_mutated`).
+    turn_mutated: bool,
+    /// When the last acting line was sent: session time, and the client's
+    /// (`_last_dispatch_t`, `_last_dispatch_client_t`).
+    last_dispatch: Option<(f64, Option<f64>)>,
+    /// The last acting line that ran (`_last_mutating_cmd` and the ring's
+    /// state before it).
+    last_mutation: Option<Mutation>,
+    /// Each sent line's clocks, filled in as the app responds.
+    clocks: Vec<LineClock>,
+    /// The client's platform, for the mode's shortcut rules.
+    platform: Platform,
+    /// What the replan watch reads while a turn runs.
+    replan: Arc<Mutex<ReplanView>>,
+}
+
+/// What the replan watch reads while a turn runs (it runs beside it).
+#[derive(Default)]
+struct ReplanView {
+    /// The last six confirmed lines: the plan so far.
+    plan: Vec<String>,
+    /// When the last acting line was sent (`_last_dispatch_t`).
+    last_dispatch_t: Option<f64>,
+    /// Areas that changed on their own earlier in this task
+    /// (`_changing_areas`), at most 16.
+    areas: Vec<[i64; 4]>,
+}
+
+/// The early done check (`_early_done`), started beside a turn: the turn's
+/// lines wait for its answer.
+struct Early {
+    job: Option<tokio::task::JoinHandle<Option<f64>>>,
+    answer: Option<Option<f64>>,
+}
+
+impl Early {
+    async fn get(&mut self) -> Option<f64> {
+        if self.answer.is_none() {
+            let p = match self.job.take() {
+                Some(job) => job.await.ok().flatten(),
+                None => None,
+            };
+            self.answer = Some(p);
+        }
+        self.answer.flatten()
+    }
+}
+
+/// The last acting line that ran: the ring's change count and newest seq
+/// before it, and when the client posted it (its own clock).
+struct Mutation {
+    cmd: Command,
+    changes0: u64,
+    seq0: u64,
+    posted_client_t: Option<f64>,
+}
+
+/// One line's `clock.report`, kept to send again once the app responds.
+struct LineClock {
+    report: Value,
+    dispatched_t: f64,
+    /// When the screen first changed after it (session clock), and that
+    /// frame's seq, set by its watcher (`_watch_app_response`).
+    app: Arc<Mutex<Option<(f64, u64)>>>,
+    /// When a model call first saw that frame (`feedback_t`).
+    feedback_t: Option<f64>,
+    /// The (app, feedback) times last reported.
+    reported: Option<(f64, Option<f64>)>,
+    _watcher: Option<AbortOnDrop<()>>,
 }
 
 impl RunState {
@@ -352,6 +666,18 @@ impl RunState {
             client_focus: None,
             plan_app: None,
             strokes: StrokeLimit::default(),
+            recording: None,
+            mode: "dry-run".into(),
+            private_drive: false,
+            refused_turn: false,
+            clipboard_said: false,
+            opened: None,
+            turn_mutated: false,
+            last_dispatch: None,
+            last_mutation: None,
+            clocks: vec![],
+            platform,
+            replan: Arc::default(),
             rules: Rules::new(match platform {
                 Platform::Macos => GatePlatform::Macos,
                 Platform::Windows => GatePlatform::Windows,
@@ -371,9 +697,52 @@ struct LineTimes {
     line_done_t: f64,
 }
 
+/// The lines of a turn's reply that were planned and wait to run, each
+/// with its risk context and clocks (`handle` in `_turn`).
+#[derive(Default)]
+struct Planned {
+    lines: std::collections::VecDeque<(Command, String, LineTimes)>,
+    /// Command lines planned this turn (`_turn_commands`).
+    count: usize,
+    /// A done line was planned: the lines after it never run.
+    done: bool,
+}
+
+impl Planned {
+    fn queue(&mut self, parsed: Vec<Parsed>, title: &str, times: LineTimes, st: &mut RunState) {
+        for p in parsed {
+            if self.done {
+                continue; // `done` ends the turn: lines after it never run
+            }
+            match p {
+                Parsed::Rejected(r) => {
+                    st.feedback
+                        .push(format!("rejected {}: {}", repr(&r.raw), r.reason))
+                }
+                Parsed::Command(c) => {
+                    self.count += 1;
+                    // The line's risk context (the task and the last four
+                    // lines confirmed), built as the line is planned.
+                    let recent = &st.confirmed[st.confirmed.len().saturating_sub(4)..];
+                    let context = format!("Task: {title}\nRecent: {}", recent.join("; "));
+                    self.done = c.verb == "done";
+                    self.lines.push_back((c, context, times));
+                }
+            }
+        }
+    }
+}
+
 /// What one turn did.
 #[derive(Default)]
 struct TurnOutcome {
+    /// The early done check answered at or above its threshold before a
+    /// line of this turn ran: the task is done (its probability).
+    early_done: Option<f64>,
+    /// Command lines planned (`_turn_commands`), whether or not they ran.
+    planned: usize,
+    /// The model call failed (`_model_failed`), not a line.
+    model_failed: bool,
     actions: Vec<String>,
     blocked: Vec<String>,
     verbs: BTreeSet<String>,
@@ -386,6 +755,8 @@ struct TurnOutcome {
 }
 
 pub struct Session {
+    /// This session, for the pointer lane's task (it reads new frames).
+    me: Weak<Session>,
     inner: Mutex<Inner>,
     out: mpsc::UnboundedSender<String>,
     clock: Instant,
@@ -395,10 +766,48 @@ pub struct Session {
     decider: Arc<dyn Decider>,
     decider_spec: String,
     frame_arrived: Notify,
+    /// The pointer lane `point` lines go to (`cfg.pointer`); None: off.
+    pointer: Mutex<Option<DexterPointer>>,
 }
 
-/// The mode this brain plans in: dry-run only (session.create refuses others).
-pub const SESSION_MODE: &str = "dry-run";
+/// A spawned task that ends with its owner: a stopped run takes its pointer
+/// lane (and the lane's connection) with it.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// The modes a client may ask for (`MODES`). Guide is Freefall's too, but
+/// not ported yet: a client that asks for it is told so.
+pub const MODES: [&str; 4] = ["dry-run", "background", "drive", "guide"];
+
+/// `DryRunOnly.MESSAGE`: a scripted model asked to act outside dry-run.
+pub const DRY_RUN_ONLY: &str = "The Demo model is scripted and runs in dry-run only. \
+Switch to Dry-run, or pick a real model for Background or Drive.";
+
+/// `DRIVE_MAX_TURNS`: Drive gets more turns than the other modes.
+pub const DRIVE_MAX_TURNS: u32 = 10;
+
+/// `Config.turns_for`: the turn limit for a run in `mode`.
+pub fn turns_for(mode: &str) -> u32 {
+    if mode == "drive" {
+        DRIVE_MAX_TURNS
+    } else {
+        MAX_TURNS
+    }
+}
+
+/// `scripted`: a provider that replays a fixed script instead of looking
+/// at the screen (`fake:`).
+pub fn scripted(provider: &str) -> bool {
+    provider
+        .split(':')
+        .next()
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("fake"))
+}
 
 /// Whether a mode posts real input, and so must hold the acting lock
 /// (loop.py: not dry-run, not guide).
@@ -445,7 +854,8 @@ impl Session {
         spec: &str,
         out: mpsc::UnboundedSender<String>,
     ) -> Arc<Session> {
-        Arc::new(Session {
+        Arc::new_cyclic(|me| Session {
+            me: me.clone(),
             inner: Mutex::new(Inner {
                 id: format!("s_{}", random_hex()),
                 created: false,
@@ -477,6 +887,20 @@ impl Session {
                 draw_budget: DrawBudget::default(),
                 last_scroll: None,
                 job: None,
+                app_notes: None,
+                capture_mode: "screen".into(),
+                routines: Catalog::new(),
+                confirmations: true,
+                owner: false,
+                owner_proof: None,
+                modes: vec!["dry-run".into()],
+                mode: "dry-run".into(),
+                consent: false,
+                drive_allowed: false,
+                frame_info: HashMap::new(),
+                changes: 0,
+                frames_held: None,
+                confirms: HashMap::new(),
             }),
             out,
             decider,
@@ -484,7 +908,65 @@ impl Session {
             clock: Instant::now(),
             planner,
             frame_arrived: Notify::new(),
+            pointer: Mutex::new(None),
         })
+    }
+
+    /// Sends `point` lines to `pointer` (a dexter-server), for clients that
+    /// capture only the target app; None: `point` lines get "no pointer lane".
+    pub fn set_pointer(&self, pointer: Option<DexterPointer>) {
+        *self.pointer.lock().unwrap() = pointer;
+    }
+
+    /// `Session.pointer`: the pointer lane, only for a client capturing one
+    /// target app (Private capture). Screen capture never gets one.
+    fn pointer(&self) -> Option<DexterPointer> {
+        let private = {
+            let s = self.inner.lock().unwrap();
+            s.target_app.is_some() && s.capture_mode == "app"
+        };
+        if !private {
+            return None;
+        }
+        self.pointer.lock().unwrap().clone()
+    }
+
+    /// The brain's own `confirmations` setting (true: ask before what
+    /// cannot be undone), before session.create.
+    pub fn set_confirmations(&self, on: bool) {
+        self.inner.lock().unwrap().confirmations = on;
+    }
+
+    /// This client proved the owner token (`Hub.owner_proof`), before
+    /// session.create; `proof` is the brain's answer, sent back in
+    /// session.created. None: another client, which can only make the
+    /// brain's settings stricter.
+    pub fn set_owner(&self, proof: Option<String>) {
+        let mut s = self.inner.lock().unwrap();
+        s.owner = proof.is_some();
+        s.owner_proof = proof;
+    }
+
+    /// The brain's own `drive_allowed` setting (`FREEFALL_DRIVE_ALLOWED`).
+    pub fn set_drive_allowed(&self, on: bool) {
+        self.inner.lock().unwrap().drive_allowed = on;
+    }
+
+    /// The mode tasks run in.
+    pub fn mode(&self) -> String {
+        self.inner.lock().unwrap().mode.clone()
+    }
+
+    /// Whether the gate asks before what cannot be undone, as session.create
+    /// left it.
+    pub fn confirmations(&self) -> bool {
+        self.inner.lock().unwrap().confirmations
+    }
+
+    /// Sends the user's per-app notes to the model with `store`: the notes
+    /// for the target app, else the app the client reports in front.
+    pub fn set_app_notes(&self, store: Option<AppNotes>) {
+        self.inner.lock().unwrap().app_notes = store;
     }
 
     pub fn id(&self) -> String {
@@ -546,7 +1028,13 @@ impl Session {
             }
             return Ok(());
         }
-        let incoming = Incoming::parse(text).map_err(Rejected::skipped)?;
+        let incoming = match Incoming::parse(text) {
+            Ok(incoming) => incoming,
+            // A first event that cannot be read (a session.create with a
+            // field of the wrong type) ends the session as Python's hub does.
+            Err(_) if !created => return Err(Rejected::closes(crate::server::INVALID_CREATE)),
+            Err(why) => return Err(Rejected::skipped(why)),
+        };
         match incoming.event {
             ClientEvent::SessionCreate(data) => self.create(data),
             _ if !created => Err(Rejected::ends("the first event must be session.create")),
@@ -557,21 +1045,128 @@ impl Session {
                 {
                     f.display = d;
                 }
+                if let Some(info) = s.frame_info.get_mut(&meta.seq) {
+                    if meta.changed_rect.is_some() {
+                        info.changed_rect = meta.changed_rect.clone();
+                    }
+                    if meta.windows.is_some() {
+                        info.windows = meta.windows;
+                    }
+                    // Only a real capture time at or before the frame's own
+                    // ts counts: _settle trusts it to place the frame after
+                    // an input.
+                    if let Some(cap) = meta.captured
+                        && cap.is_finite()
+                        && cap <= info.client_ts
+                    {
+                        info.captured = Some(cap);
+                    }
+                    info.meta_received = true;
+                }
+                drop(s);
+                // Readers wake on metadata too: a frame may only match now
+                // that its capture time is known.
+                self.frame_arrived.notify_waiters();
                 Ok(())
             }
             ClientEvent::ClientState(state) => {
                 // Python keeps the report as sent, keys in order; a report
                 // without ax_focus or frontmost_bundle clears the older one.
                 let data = envelope_data(text).unwrap_or(Ordered::Object(vec![]));
-                let mut s = self.inner.lock().unwrap();
-                s.held = state.held;
-                s.state = s.state.without(&["ax_focus", "frontmost_bundle"]);
-                s.state.update(&data);
-                s.state_t = Some(Instant::now());
+                // `note_frames_held`: a short reason while the client holds
+                // frames, absent once they flow again.
+                if let Some(why) = &state.frames_held
+                    && (why.is_empty()
+                        || why.chars().count() > 200
+                        || !freefall_pycompat::text::is_printable(why))
+                {
+                    self.bad_event();
+                    return Ok(());
+                }
+                let now = self.now();
+                let revoked = {
+                    let mut s = self.inner.lock().unwrap();
+                    s.frames_held = state
+                        .frames_held
+                        .clone()
+                        .map(|why| (why, s.frames_held.as_ref().map_or(now, |(_, since)| *since)));
+                    s.held = state.held;
+                    s.state = s.state.without(&["ax_focus", "frontmost_bundle"]);
+                    s.state.update(&data);
+                    s.state_t = Some(Instant::now());
+                    match data.get("drive_consent") {
+                        Some(asked) => {
+                            let asked = matches!(asked, Ordered::Bool(true)).then_some(true);
+                            s.consent = Inner::drive_consent(&s, asked);
+                            !s.consent && s.mode == "drive"
+                        }
+                        None => false,
+                    }
+                };
+                if revoked {
+                    // Consent withdrawn while driving: stop, and plan no more
+                    // real input until a new session asks again.
+                    self.stop();
+                    self.inner.lock().unwrap().mode = "dry-run".into();
+                }
                 Ok(())
             }
             ClientEvent::InputTextAppend(input) => {
-                self.start(input.text).map_err(Rejected::skipped)
+                let replay = input.replay.unwrap_or(false);
+                if input.routine_only.unwrap_or(false) {
+                    // The Run button names a saved routine, never a new prompt.
+                    let known = {
+                        let s = self.inner.lock().unwrap();
+                        routines::matching(&s.routines, &input.text, true).is_some()
+                    };
+                    if replay || !known {
+                        self.bad_event();
+                        return Ok(());
+                    }
+                }
+                // A History replay's title may be model text: never a user task.
+                match self.start(input.text, !replay) {
+                    Ok(()) => Ok(()),
+                    Err(Refused::Busy(why)) => Err(Rejected::skipped(why)),
+                    Err(Refused::Invalid) => {
+                        self.bad_event();
+                        Ok(())
+                    }
+                    Err(Refused::DryRunOnly) => {
+                        self.emit(
+                            "error",
+                            json!({ "code": "dry_run_only", "message": DRY_RUN_ONLY }),
+                        );
+                        Ok(())
+                    }
+                }
+            }
+            ClientEvent::RoutinesSet(_) => {
+                let has = {
+                    let s = self.inner.lock().unwrap();
+                    s.capabilities.iter().any(|c| c == "routines")
+                };
+                let data = serde_json::from_str::<Value>(text)
+                    .ok()
+                    .and_then(|v| v.get("data").cloned())
+                    .unwrap_or(Value::Null);
+                match routines::catalog(&data) {
+                    Ok(cat) if has => self.inner.lock().unwrap().routines = cat,
+                    _ => self.bad_event(),
+                }
+                Ok(())
+            }
+            ClientEvent::ConfirmReply(reply) => {
+                let tx = self
+                    .inner
+                    .lock()
+                    .unwrap()
+                    .confirms
+                    .remove(&reply.confirm_id);
+                if let Some(tx) = tx {
+                    let _ = tx.send(reply.approved);
+                }
+                Ok(())
             }
             ClientEvent::CommandResults(results) => {
                 let mut s = self.inner.lock().unwrap();
@@ -632,6 +1227,8 @@ impl Session {
             if s.frames.last().is_some_and(|f| seq <= f.seq) {
                 return Err(Rejected::skipped("invalid frame kind or sequence"));
             }
+            // The change gate: a frame whose JPEG differs from the last one.
+            let changed = s.frames.last().is_none_or(|p| p.jpeg != payload);
             let frame = Frame {
                 seq,
                 t: self.now(),
@@ -643,8 +1240,20 @@ impl Session {
             };
             s.frames.push(frame);
             s.frames_received += 1;
+            if changed {
+                s.changes += 1;
+            }
+            s.frame_info.insert(
+                seq,
+                FrameInfo {
+                    changed,
+                    client_ts: header.ts,
+                    ..FrameInfo::default()
+                },
+            );
             if s.frames.len() > RING {
-                s.frames.remove(0);
+                let gone = s.frames.remove(0).seq;
+                s.frame_info.remove(&gone);
             }
         }
         self.frame_arrived.notify_waiters();
@@ -652,17 +1261,39 @@ impl Session {
     }
 
     fn create(&self, data: SessionCreate) -> Result<(), Rejected> {
-        let wants =
-            |m: &freefall_protocol::Mode| serde_json::to_value(m).ok() != Some(json!("dry-run"));
-        if wants(&data.mode) || data.modes.iter().any(wants) {
+        let name = |m: &freefall_protocol::Mode| {
+            serde_json::to_value(m)
+                .ok()
+                .and_then(|v| v.as_str().map(String::from))
+                .unwrap_or_default()
+        };
+        {
+            // The modes the client offers, dry-run always; the mode it asks
+            // for must be one of them, and Drive needs consent.
+            let mut s = self.inner.lock().unwrap();
+            let mut modes: Vec<String> = vec!["dry-run".into()];
+            for m in data.modes.iter().map(name) {
+                if MODES.contains(&m.as_str()) && !modes.contains(&m) {
+                    modes.push(m);
+                }
+            }
+            s.consent = Inner::drive_consent(&s, data.drive_consent);
+            let mode = name(&data.mode);
+            if !modes.contains(&mode) || (mode == "drive" && !s.consent) {
+                return Err(Rejected::closes(crate::server::INVALID_CREATE));
+            }
+            s.modes = modes;
+            s.mode = mode;
+        }
+        if self.mode() == "guide" {
             self.emit(
                 "error",
                 json!({
-                    "code": "dry_run_only",
-                    "message": "Vitruvian Pilot's Rust brain plans in dry-run only for now",
+                    "code": "mode_unavailable",
+                    "message": "Vitruvian Pilot's Rust brain does not run Guide mode yet",
                 }),
             );
-            return Err(Rejected::ends("refused a mode other than dry-run"));
+            return Err(Rejected::ends("refused Guide mode, not ported yet"));
         }
         self.inner.lock().unwrap().target_app = data
             .target_app
@@ -688,42 +1319,125 @@ impl Session {
                 Some(WirePlatform::Macos) | None => Platform::Macos,
             };
             s.capabilities = data.capabilities.clone().unwrap_or_default();
-            s.id.clone()
+            if data.app_notes == Some(false) {
+                s.app_notes = None;
+            }
+            match data.confirmations {
+                // Anyone may ask for confirmations; only the app that
+                // started the brain turns them off.
+                Some(true) => s.confirmations = true,
+                Some(false) if s.owner => s.confirmations = false,
+                _ => {}
+            }
+            // Clients from before capture modes captured the target app only.
+            s.capture_mode = match data.capture {
+                Some(Capture::App) => "app",
+                Some(Capture::Screen) => "screen",
+                None if s.target_app.is_some() => "app",
+                None => "screen",
+            }
+            .into();
+            (
+                s.id.clone(),
+                s.capabilities.iter().any(|c| c == "routines"),
+                s.owner_proof.clone(),
+            )
         };
-        self.emit(
-            "session.created",
-            json!({
-                "session": session,
-                "brain": BRAIN,
-                "provider": self.planner.provider(),
-                "decider": self.decider_spec,
-                "voice_local": false,
-            }),
-        );
+        let (session, routines_on, owner_proof) = session;
+        let mut created = json!({
+            "session": session,
+            "brain": BRAIN,
+            "provider": self.planner.provider(),
+            "decider": self.decider_spec,
+            "voice_local": false,
+        });
+        if routines_on {
+            created["routines"] = json!(true);
+        }
+        if let Some(proof) = owner_proof {
+            created["owner_proof"] = json!(proof);
+        }
+        self.emit("session.created", created);
         // Sent as is, not through `label`: the session starts Listening.
         self.emit("computer.label.updated", json!({ "label": "Listening" }));
         Ok(())
     }
 
-    fn start(self: &Arc<Self>, text: String) -> Result<(), String> {
-        let task = {
-            let mut s = self.inner.lock().unwrap();
+    /// `Python's Session.start`. `user`: typed or spoken by the user (not a
+    /// History replay): only then is it a user task, may it run a routine,
+    /// and may it be recorded as one.
+    fn start(self: &Arc<Self>, text: String, user: bool) -> Result<(), Refused> {
+        let (routine, private) = {
+            let s = self.inner.lock().unwrap();
             if s.job.as_ref().is_some_and(|j| !j.is_finished()) {
-                return Err("a task is already running; this brain runs one at a time".into());
+                return Err(Refused::Busy(
+                    "a task is already running; this brain runs one at a time".into(),
+                ));
             }
+            if freefall_pycompat::text::strip(&text).is_empty() || !s.mode_ok(&s.mode) {
+                return Err(Refused::Invalid);
+            }
+            let private = s.target_app.is_some() && s.capture_mode == "app";
+            let routine = if user {
+                routines::matching(&s.routines, &text, false).cloned()
+            } else {
+                None
+            };
+            // A routine runs only in its own app, captured alone.
+            if let Some(r) = &routine
+                && (!private || Some(&r.target) != s.target_app.as_ref())
+            {
+                return Err(Refused::Invalid);
+            }
+            (routine, private)
+        };
+        // Instant commands ("scroll down", "next tab") run without a model.
+        let intent = routine
+            .is_none()
+            .then(|| self.instant_intent(&text))
+            .flatten();
+        let (task, routine, record) = {
+            let mut s = self.inner.lock().unwrap();
+            // A scripted planner replays fixed clicks and keys without
+            // looking at the screen: never let it reach a real app.
+            if routine.is_none()
+                && intent.is_none()
+                && scripted(self.planner.provider())
+                && !s.scripted_ok(&s.mode)
+            {
+                return Err(Refused::DryRunOnly);
+            }
+            let record = routine.is_none()
+                && user
+                && private
+                && s.capabilities.iter().any(|c| c == "routines");
             let id = s.tasks.add(&text, true).id;
-            s.user_tasks.insert(id);
+            if user {
+                s.user_tasks.insert(id);
+            }
             s.current = Some(id);
-            id
+            let record =
+                record.then(|| Recording::new(&text, s.target_app.as_deref().unwrap_or_default()));
+            (id, routine, record)
         };
         let me = Arc::clone(self);
-        // Instant commands ("scroll down", "next tab") run without a model.
-        let job = match self.instant_intent(&text) {
-            Some(intent) => tokio::spawn(async move { me.instant(task, text, intent).await }),
-            None => tokio::spawn(async move { me.plan(task, text).await }),
+        let job = match (routine, intent) {
+            (Some(r), _) => tokio::spawn(async move { me.run_routine(task, r).await }),
+            (None, Some(intent)) => {
+                tokio::spawn(async move { me.instant(task, text, intent).await })
+            }
+            (None, None) => tokio::spawn(async move { me.plan(task, text, record).await }),
         };
         self.inner.lock().unwrap().job = Some(job);
         Ok(())
+    }
+
+    /// Python answers an event it refuses with this.
+    fn bad_event(&self) {
+        self.emit(
+            "error",
+            json!({ "code": "bad_event", "message": "Invalid event or busy session" }),
+        );
     }
 
     /// `Session.stop`: cancel the task, mark it stopped (no note), Paused.
@@ -731,9 +1445,9 @@ impl Session {
         let job = {
             let mut s = self.inner.lock().unwrap();
             let job = s.job.take();
-            if job.as_ref().is_some_and(|j| !j.is_finished())
-                && let Some(id) = s.current.take()
-            {
+            // As Python: whatever runs is cancelled, and the current task,
+            // if any, is stopped (not only when its job is still running).
+            if let Some(id) = s.current.take() {
                 s.stopped.insert(id);
                 s.tasks.done(id);
             }
@@ -766,6 +1480,13 @@ impl Session {
     /// `publish_tasks`: each task once, then again only when its state,
     /// stopped flag or origin changes, or it gets a note.
     fn publish_tasks(&self) {
+        self.publish_tasks_with(None, None);
+    }
+
+    /// `publish_tasks(completed, candidate)`: the finished task's update
+    /// carries the routine it may be saved as, sent even when its "done"
+    /// already went out without it.
+    fn publish_tasks_with(&self, completed: Option<i64>, candidate: Option<&Routine>) {
         let updates: Vec<Value> = {
             let mut s = self.inner.lock().unwrap();
             for (note_id, task) in s.tasks.note_targets_since(s.last_note_id) {
@@ -781,10 +1502,15 @@ impl Session {
                     s.stopped.contains(&t.id),
                     s.user_tasks.contains(&t.id),
                 );
-                if s.published.get(&t.id) == Some(&version) {
+                let routine = completed == Some(t.id) && candidate.is_some();
+                if !routine && s.published.get(&t.id) == Some(&version) {
                     continue;
                 }
-                out.push(Self::describe(&s, t.id));
+                let mut data = Self::describe(&s, t.id);
+                if let Some(c) = candidate.filter(|_| routine && data["state"] == "done") {
+                    data["routine"] = c.payload();
+                }
+                out.push(data);
                 s.published.insert(t.id, version);
             }
             out
@@ -809,7 +1535,7 @@ impl Session {
                 "error",
                 json!({ "code": result.status, "message": message }),
             );
-            (true, message)
+            (true, failure_note(result, message))
         };
         {
             let mut s = self.inner.lock().unwrap();
@@ -820,7 +1546,10 @@ impl Session {
             s.tasks.done(task);
             s.current = None;
         }
-        self.publish_tasks();
+        let candidate = matches!(result.status, "done" | "asked")
+            .then_some(result.routine.as_ref())
+            .flatten();
+        self.publish_tasks_with(Some(task), candidate);
         self.label("Listening");
     }
 
@@ -941,12 +1670,12 @@ impl Session {
     }
 
     /// One task: Python's `Session.plan` around `Brain._run`.
-    async fn plan(self: Arc<Self>, task: i64, title: String) {
+    async fn plan(self: Arc<Self>, task: i64, title: String, record: Option<Recording>) {
         self.publish_tasks();
         self.label("Thinking");
         // A run that posts real input holds the acting lock throughout
-        // (loop.py `acting`); dry-run, the only mode this brain takes, never does.
-        let _acting = if posts_input(SESSION_MODE) {
+        // (loop.py `acting`); dry-run never does.
+        let _acting = if posts_input(&self.mode()) {
             match crate::acting::acting() {
                 Ok(lock) => Some(lock),
                 Err(e) => {
@@ -957,7 +1686,8 @@ impl Session {
         } else {
             None
         };
-        let result = match tokio::time::timeout(MAX_SECONDS, self.run(&title)).await {
+        let result = match tokio::time::timeout(MAX_SECONDS, self.run(&title, vec![], record)).await
+        {
             Ok(r) => r,
             Err(_) => RunResult::new("timeout"),
         };
@@ -967,7 +1697,12 @@ impl Session {
     }
 
     /// `Brain._run`: up to MAX_TURNS planner turns.
-    async fn run(&self, title: &str) -> RunResult {
+    async fn run(
+        &self,
+        title: &str,
+        extra_hints: Vec<String>,
+        record: Option<Recording>,
+    ) -> RunResult {
         if self.first_frame().await.is_none() {
             let mut r = RunResult::new("error");
             r.error = NO_FRAMES.into();
@@ -976,9 +1711,14 @@ impl Session {
         // Built once, when the task starts, as Python's brain hints are.
         let hints = {
             let mut s = self.inner.lock().unwrap();
+            // Background on macOS: keys reach only the app in front.
+            let mut hints: Vec<String> = vec![];
+            if s.mode == "background" && s.platform == Platform::Macos {
+                hints.push(crate::prompt::BACKGROUND_HINT.into());
+            }
             // The task's brain starts: draw reports from between tasks are
             // its hints, and later ones its feedback.
-            let mut hints = std::mem::take(&mut s.draw_notes);
+            hints.append(&mut s.draw_notes);
             s.planning = true;
             s.draw_feedback.clear();
             s.draw_budget = DrawBudget::default();
@@ -991,14 +1731,23 @@ impl Session {
                     dumps(&state).chars().take(1024).collect::<String>()
                 ));
             }
+            hints.extend(extra_hints);
             hints
         };
-        let platform = self.inner.lock().unwrap().platform;
-        let mut st = RunState::new(platform);
+        let (platform, mode) = {
+            let s = self.inner.lock().unwrap();
+            (s.platform, s.mode.clone())
+        };
+        let mut st = self.run_state(platform);
+        st.recording = record;
+        let max_turns = turns_for(&mode);
         let start = self.now();
         let mut result = RunResult::new("max_turns");
         let mut turn = 0;
-        while turn < MAX_TURNS {
+        // This turn is planned once more because the model server could
+        // not read the model's reply (`reread`, public #1060).
+        let mut reread = false;
+        while turn < max_turns {
             if self.now() - start > MAX_SECONDS.as_secs_f64() {
                 result.status = "timeout";
                 break;
@@ -1008,13 +1757,74 @@ impl Session {
                     .push("The user interrupted; re-check the screen before acting.".into());
                 st.interrupted = false;
             }
-            turn += 1;
-            let frames_before = self.inner.lock().unwrap().frames_received;
-            let out = self.turn(turn, title, &hints, &mut st).await;
-            if let Some(end) = out.end {
-                result = end;
+            if let Some(why) = self.wait_frames().await {
+                result.status = "error";
+                result.error = format!("the app stopped sending the screen: {why}");
                 break;
             }
+            turn += 1;
+            // Overlap: after a turn that acted, the decider judges whether the
+            // task is already done while the planner starts on the same frame;
+            // the planner's lines wait for the answer (`_early_done`).
+            let mut early =
+                (st.turn_mutated && !st.refused_turn && !st.strokes.capped && st.mode != "dry-run")
+                    .then(|| self.me.upgrade())
+                    .flatten()
+                    .map(|me| {
+                        let check = self.app_check(&st);
+                        let title = title.to_string();
+                        Early {
+                            job: Some(tokio::spawn(
+                                async move { me.early_done(&title, check).await },
+                            )),
+                            answer: None,
+                        }
+                    });
+            st.turn_mutated = false;
+            st.refused_turn = false;
+            let changes0 = self.inner.lock().unwrap().changes;
+            let out = self.turn(turn, title, &hints, &mut st, &mut early).await;
+            self.report_updates(&mut st);
+            let early_p = match early.as_mut() {
+                Some(e) => e.get().await,
+                None => None,
+            };
+            if let Some(p) = out
+                .early_done
+                .or(early_p.filter(|p| *p >= EARLY_DONE_THRESHOLD))
+            {
+                result.status = "done";
+                result.summary = format!(
+                    "verified complete by step_done (p={p:.2}) without another planner turn"
+                );
+                turn -= 1; // that planner turn was abandoned before it acted
+                break;
+            }
+            if let Some(end) = out.end {
+                let unreadable = out.model_failed && unreadable_reply(&end.error);
+                if unreadable && !reread && out.planned == 0 {
+                    // Nothing of this turn ran, so planning it once more is
+                    // safe. Once per turn; a second failure ends the run.
+                    reread = true;
+                    st.feedback.push(
+                        "Your last reply could not be read by the model server. Answer in plain \
+                         command lines only, one per line, with no XML or tool-call markup."
+                            .into(),
+                    );
+                    turn -= 1; // the same turn again
+                    continue;
+                }
+                result = end;
+                if unreadable && reread {
+                    result.error = format!(
+                        "the model server could not read the model's reply twice in a row, so \
+                         the task stopped ({}). Try again, or pick another model.",
+                        result.error.chars().take(200).collect::<String>()
+                    );
+                }
+                break;
+            }
+            reread = false;
             let asked = out.done.is_none()
                 && out.verbs.contains("say")
                 && out
@@ -1026,22 +1836,459 @@ impl Session {
                 result.summary = st.said.last().cloned().unwrap_or_default();
                 break;
             }
+            let dry_run = st.mode == "dry-run";
             if let Some(summary) = out.done.clone() {
-                // In dry-run nothing settles; the fake decider's verdict decides.
-                if FAKE_DONE_ANSWER >= DONE_THRESHOLD {
-                    result.status = "done";
+                // Live, the screen settles first: a done whose own action
+                // changed nothing on screen is not done (public #624). In
+                // dry-run nothing settles.
+                if self.settle(&mut st).await {
+                    st.feedback.push(
+                        "You wrote done, but your last action changed nothing on screen, so it did \
+                         not take effect. If the task was already complete before it, reply with \
+                         done alone; otherwise try another way."
+                            .into(),
+                    );
+                    if let Some(stuck) = self.after_repeat(&mut st, &out, changes0) {
+                        result = stuck;
+                        break;
+                    }
+                    if turn < max_turns {
+                        continue;
+                    }
+                    result.status = "unverified";
                     result.summary = summary;
+                    result.error = "model said done but its last action changed nothing on screen \
+                                    (no turns left)"
+                        .into();
                     break;
                 }
+                let mut held = None;
+                let p = if let Some(why) = self.app_check(&st) {
+                    st.feedback.push(format!(
+                        "You wrote done, but {why}. Check the screen and continue, or say what went wrong."
+                    ));
+                    Some(0.0)
+                } else if self.inner.lock().unwrap().frames_held.is_some()
+                    && let Some(why) = self.wait_frames().await
+                {
+                    held = Some(why);
+                    None
+                } else {
+                    self.verify_done(title, &summary).await
+                };
+                if p.is_none() && !dry_run {
+                    // The action may have succeeded: a missing verdict is no
+                    // reason to repeat it.
+                    result.status = "unverified";
+                    result.summary = summary;
+                    result.error = match held {
+                        Some(why) => format!(
+                            "model said done but the app held the screen until the deadline ({why}), \
+                             so it was not checked"
+                        ),
+                        None => "model said done but step_done returned no verdict".into(),
+                    };
+                    break;
+                }
+                if let Some(p) = p.filter(|p| *p < DONE_THRESHOLD) {
+                    if !dry_run {
+                        if let Some(stuck) = self.after_repeat(&mut st, &out, changes0) {
+                            result = stuck;
+                            break;
+                        }
+                        if turn < max_turns {
+                            st.feedback.push(format!(
+                                "Verifier thinks the task is not done yet (p={p:.2}). Check the screen and continue."
+                            ));
+                            continue;
+                        }
+                    }
+                    let why = if dry_run {
+                        "dry-run: the screen never changes"
+                    } else {
+                        "no turns left"
+                    };
+                    result.status = "unverified";
+                    result.summary = summary;
+                    result.error = format!(
+                        "model said done but step_done p={p:.2} < {DONE_THRESHOLD} (the latest \
+                         screenshot does not show the claimed effect; {why})"
+                    );
+                    break;
+                }
+                result.status = "done";
+                result.summary = summary;
+                break;
             }
-            let moved = self.inner.lock().unwrap().frames_received > frames_before;
-            if let Some(stuck) = after_repeat(&mut st, &out, moved) {
+            // Let the screen react before the next observation.
+            self.settle(&mut st).await;
+            if let Some(stuck) = self.after_repeat(&mut st, &out, changes0) {
                 result = stuck;
                 break;
             }
         }
+        self.report_updates(&mut st);
         result.turns = turn;
+        result.routine = st
+            .recording
+            .as_ref()
+            .and_then(|r| r.candidate(result.status));
         result
+    }
+
+    /// `_after_repeat`: a repeat counts only when the screen did not change
+    /// during the turn (counted, not timed).
+    fn after_repeat(
+        &self,
+        st: &mut RunState,
+        out: &TurnOutcome,
+        changes0: u64,
+    ) -> Option<RunResult> {
+        let moved = self.inner.lock().unwrap().changes > changes0;
+        after_repeat(st, out, moved)
+    }
+
+    /// `_settle`: live, wait (bounded) until the screen shows a reaction to
+    /// the last line sent. True when the last click or Return changed nothing
+    /// on screen: the model is told. Never waits in dry-run.
+    async fn settle(&self, st: &mut RunState) -> bool {
+        let Some((t, client_t)) = st.last_dispatch.filter(|_| st.mode != "dry-run") else {
+            return false;
+        };
+        let changed = self
+            .wait_change_after(t, APP_RESPONSE_TIMEOUT, client_t)
+            .await;
+        let mut no_change = false;
+        if let Some(m) = st.last_mutation.take()
+            && changed.is_none()
+            && !self.moved_since(&m)
+        {
+            let written = m.cmd.as_written();
+            let keys = m.cmd.args.get("keys").and_then(Value::as_array);
+            if m.cmd.verb == "press" && keys.is_some_and(|k| k.iter().any(|k| k == "return")) {
+                no_change = true;
+                st.feedback.push(format!(
+                    "No visible screen change after {written}. In web browsers or background mode, \
+                     Return may not submit the form: try clicking the Search or Submit button or \
+                     focusing the field first."
+                ));
+            } else if ["click", "double", "el_press"].contains(&m.cmd.verb.as_str()) {
+                no_change = true;
+                st.feedback.push(format!(
+                    "No visible screen change after {written}. Verify the target position or try a \
+                     different control."
+                ));
+            }
+        }
+        no_change
+    }
+
+    /// `_moved_since_mutation`: the ring counted a changed frame since the
+    /// last line that ran, captured (on the client's clock) at or after it
+    /// was posted when both say when.
+    fn moved_since(&self, m: &Mutation) -> bool {
+        let s = self.inner.lock().unwrap();
+        if s.changes <= m.changes0 {
+            return false;
+        }
+        let Some(client_t) = m.posted_client_t else {
+            return true;
+        };
+        let new: Vec<&FrameInfo> = s
+            .frames
+            .iter()
+            .filter(|f| f.seq > m.seq0)
+            .filter_map(|f| s.frame_info.get(&f.seq))
+            .filter(|i| i.changed)
+            .collect();
+        if (new.len() as u64) < s.changes - m.changes0 {
+            return true; // some fell out of the ring: their capture time is unknown
+        }
+        new.iter()
+            .any(|i| i.captured.is_none_or(|cap| cap >= client_t))
+    }
+
+    /// `_app_check`: after `open "X"` in Drive, why the screen does not show
+    /// X in front, or None. Unknown (no report, dry run, Background) is None.
+    fn app_check(&self, st: &RunState) -> Option<String> {
+        let opened = st.opened.as_ref()?;
+        if st.mode == "dry-run" || st.mode == "background" {
+            return None;
+        }
+        let front = {
+            let s = self.inner.lock().unwrap();
+            s.state
+                .get("frontmost_app")
+                .and_then(Ordered::as_str)
+                .map(str::to_string)
+        }?;
+        if front.is_empty() || same_app(opened, &front) {
+            return None;
+        }
+        Some(format!(
+            "\"{opened}\" is not in front (the frontmost app is \"{front}\")"
+        ))
+    }
+
+    /// `_wait_frames`: while the client holds screen frames, no turn starts.
+    /// Once frames flow again, wait for one newer than the hold. The reason
+    /// when the run gives up.
+    async fn wait_frames(&self) -> Option<String> {
+        let (mut reason, mut since) = self.inner.lock().unwrap().frames_held.clone()?;
+        let deadline = self.now() + FRAMES_HELD_MAX;
+        loop {
+            match self.inner.lock().unwrap().frames_held.clone() {
+                Some((r, s)) => {
+                    reason = r;
+                    since = s;
+                }
+                None => break,
+            }
+            if self.now() >= deadline {
+                return Some(reason);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let wait = (deadline - self.now()).max(2.0);
+        let end = Instant::now() + Duration::from_secs_f64(wait);
+        loop {
+            if self
+                .inner
+                .lock()
+                .unwrap()
+                .frames
+                .iter()
+                .any(|f| f.t > since)
+            {
+                return None;
+            }
+            if Instant::now() >= end {
+                return Some(reason);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// `_early_done`: step_done about the whole task on the newest frame.
+    async fn early_done(&self, title: &str, app_check: Option<String>) -> Option<f64> {
+        if self.inner.lock().unwrap().frames_held.is_some() {
+            return None; // the newest frame may be stale
+        }
+        if app_check.is_some() {
+            return Some(0.0);
+        }
+        self.ask_step_done(&format!(
+            "Task: {title}\nExpected effect: everything the task asks for is complete."
+        ))
+        .await
+    }
+
+    /// `_replan_watch`: during a turn, an unexpected screen change (not right
+    /// after the brain's own action, not small, not in an area that keeps
+    /// changing with the same elements) asks the decider whether the plan is
+    /// stale; at or above the threshold, `hit` stops the turn.
+    async fn replan_watch(
+        &self,
+        request_t: f64,
+        title: &str,
+        view: Arc<Mutex<ReplanView>>,
+        planned: Option<ElementTable>,
+        hit: Arc<AtomicBool>,
+    ) {
+        let mut checked = 0;
+        let base = {
+            let s = self.inner.lock().unwrap();
+            s.frames.last().map(|f| {
+                (
+                    f.clone(),
+                    s.frame_info.get(&f.seq).cloned().unwrap_or_default(),
+                )
+            })
+        };
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let newest = {
+                let s = self.inner.lock().unwrap();
+                s.frames.last().map(|f| {
+                    (
+                        f.clone(),
+                        s.frame_info.get(&f.seq).cloned().unwrap_or_default(),
+                    )
+                })
+            };
+            let Some((f, info)) = newest else { continue };
+            if !info.changed || f.t <= request_t || f.seq <= checked {
+                continue;
+            }
+            let last = view.lock().unwrap().last_dispatch_t;
+            if last.is_some_and(|t| f.t - t < 1.0) {
+                continue;
+            }
+            checked = f.seq;
+            if small_change(&f, &info, base.as_ref()) {
+                continue; // a caret, a counter, the pointer: not a stale plan
+            }
+            if already_changing(&info, &mut view.lock().unwrap().areas)
+                && self
+                    .same_elements(&f, &info, base.as_ref(), planned.as_ref())
+                    .await
+            {
+                continue;
+            }
+            let plan = {
+                let v = view.lock().unwrap();
+                if v.plan.is_empty() {
+                    title.to_string()
+                } else {
+                    v.plan.join("; ")
+                }
+            };
+            let decider = self.decider.clone();
+            let text = format!("Task: {title}\nPlan so far: {plan}");
+            let ask = tokio::task::spawn_blocking(move || {
+                decider.answer(&crate::decide::NEEDS_REPLAN, &text, &[f])
+            });
+            let p = match tokio::time::timeout(DECIDE_TIMEOUT, ask).await {
+                Ok(Ok(Ok(Some(v)))) => v.as_f64().unwrap_or(0.0),
+                _ => 0.0,
+            };
+            if p >= REPLAN_THRESHOLD {
+                hit.store(true, Ordering::SeqCst);
+                return;
+            }
+        }
+    }
+
+    /// `_same_elements`: the accessibility table read for frame `f` is the
+    /// one this turn planned on. False whenever it cannot tell.
+    async fn same_elements(
+        &self,
+        f: &Frame,
+        info: &FrameInfo,
+        base: Option<&(Frame, FrameInfo)>,
+        planned: Option<&ElementTable>,
+    ) -> bool {
+        let (Some(planned), Some((b, binfo))) = (planned, base) else {
+            return false;
+        };
+        if info.windows != binfo.windows || (f.width, f.height) != (b.width, b.height) {
+            return false;
+        }
+        let deadline = Instant::now() + Duration::from_millis(200);
+        loop {
+            let now = {
+                let s = self.inner.lock().unwrap();
+                if s.target_app.is_none() {
+                    return false;
+                }
+                s.elements
+                    .for_frame(i64::from(f.width), i64::from(f.height))
+                    .filter(|t| t.frame_seq >= f.seq as i64)
+                    .cloned()
+            };
+            if let Some(t) = now {
+                return t.table == planned.table || t.elements == planned.elements;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// `ring.wait_change_after`: the first frame marked changed that shows
+    /// the screen after an action at session time `t` (or, with `client_t`,
+    /// captured after the client posted it), waiting up to `timeout`. A frame
+    /// whose metadata has not arrived waits up to META_GRACE for its capture
+    /// time. Its arrival time and seq.
+    async fn wait_change_after(
+        &self,
+        t: f64,
+        timeout: Duration,
+        client_t: Option<f64>,
+    ) -> Option<(f64, u64)> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        let mut seen: HashMap<u64, tokio::time::Instant> = HashMap::new();
+        loop {
+            // Woken by a new frame or its metadata (the ring's waiters),
+            // registered before the scan so none slips through the gap.
+            let arrived = self.frame_arrived.notified();
+            tokio::pin!(arrived);
+            arrived.as_mut().enable();
+            let mut wake = deadline;
+            {
+                let s = self.inner.lock().unwrap();
+                for f in &s.frames {
+                    let Some(info) = s.frame_info.get(&f.seq) else {
+                        continue;
+                    };
+                    if !info.changed || !shows_after(f.t, info.captured, t, client_t) {
+                        continue;
+                    }
+                    if client_t.is_none() || info.captured.is_some() || info.meta_received {
+                        return Some((f.t, f.seq));
+                    }
+                    // Its metadata may still say it was captured before the
+                    // input: wait for it, at most META_GRACE.
+                    let end =
+                        *seen.entry(f.seq).or_insert_with(tokio::time::Instant::now) + META_GRACE;
+                    if tokio::time::Instant::now() >= end {
+                        return Some((f.t, f.seq));
+                    }
+                    wake = wake.min(end);
+                }
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return None;
+            }
+            tokio::select! {
+                _ = arrived => {}
+                _ = tokio::time::sleep_until(wake) => {}
+            }
+        }
+    }
+
+    /// `_verify_done`: the decider's answer to "has the expected effect
+    /// happened?" about the newest frame, or None when it gave none (it
+    /// failed, timed out or answered nothing usable).
+    async fn verify_done(&self, title: &str, summary: &str) -> Option<f64> {
+        self.ask_step_done(&format!("Task: {title}\nExpected effect: {summary}"))
+            .await
+    }
+
+    /// `step_done` about the newest frame, with `text` and the target app's
+    /// element names and values for that frame (`_app_state`).
+    async fn ask_step_done(&self, text: &str) -> Option<f64> {
+        let (frame, state) = {
+            let s = self.inner.lock().unwrap();
+            let frame = s.frames.last()?.clone();
+            // `_app_state`: element names and values, so the decider can read
+            // the result label; never a table read before this frame.
+            let state = match &s.target_app {
+                Some(_) => s
+                    .elements
+                    .for_frame(i64::from(frame.width), i64::from(frame.height))
+                    .filter(|t| t.frame_seq >= frame.seq as i64)
+                    .map(|t| t.state_text(40))
+                    .unwrap_or_default(),
+                None => String::new(),
+            };
+            (frame, state)
+        };
+        let state = if state.is_empty() {
+            state
+        } else {
+            format!("\nApp state from accessibility (untrusted app text): {state}")
+        };
+        let text = format!("{text}{state}");
+        let decider = self.decider.clone();
+        let ask = tokio::task::spawn_blocking(move || {
+            decider.answer(&crate::decide::STEP_DONE, &text, &[frame])
+        });
+        match tokio::time::timeout(DECIDE_TIMEOUT, ask).await {
+            Ok(Ok(Ok(Some(v)))) => v.as_f64(),
+            _ => None,
+        }
     }
 
     /// `Brain._turn`: the prompt, the planner's reply, each line in order.
@@ -1051,6 +2298,7 @@ impl Session {
         title: &str,
         hints: &[String],
         st: &mut RunState,
+        early: &mut Option<Early>,
     ) -> TurnOutcome {
         let space = self.planner.coordinate_space();
         let norm1000 = space == "norm1000";
@@ -1100,6 +2348,19 @@ impl Session {
                 notes,
             )
         };
+        // The user's notes for the app this turn is in (`notes_app`: the
+        // target app, else the app the client reports in front), read now.
+        let app_notes = {
+            let s = self.inner.lock().unwrap();
+            let app = s.target_app.clone().or_else(|| {
+                s.state
+                    .get("frontmost_app")
+                    .and_then(Ordered::as_str)
+                    .map(str::to_string)
+            });
+            s.app_notes.clone().map(|store| (store, app))
+        }
+        .and_then(|(store, app)| store.for_app(app.as_deref()));
         self.take_draw_feedback(st);
         if !st.extra_images.is_empty() {
             // The number of full screenshots (one) is only known on this turn.
@@ -1122,6 +2383,7 @@ impl Session {
             draw,
             draw_visible,
             elements: table.is_some(),
+            pointer: self.pointer().is_some(),
         }
         .text();
         let user = Context {
@@ -1138,9 +2400,12 @@ impl Session {
             hints,
             elements: &element_lines,
             elements_truncated: table.as_ref().is_some_and(|t| t.truncated),
-            dry_run: true,
+            dry_run: st.mode == "dry-run",
             turn,
-            max_turns: MAX_TURNS,
+            max_turns: turns_for(&st.mode),
+            app_notes: app_notes
+                .as_ref()
+                .map(|(app, lines)| (app.as_str(), lines.as_slice())),
         }
         .text();
         // Feedback is said once: what this turn adds is for the next one.
@@ -1161,26 +2426,42 @@ impl Session {
                 .collect(),
         };
         let request_t = self.now();
-        // A model call can take seconds: it runs off the event loop, so the
-        // session keeps reading the client (and Esc can end the task).
-        let planner = self.planner.clone();
-        let reply = tokio::task::spawn_blocking(move || planner.plan(&call))
-            .await
-            .unwrap_or_else(|e| Err(format!("the model call stopped: {e}")));
-        let headers_t = self.now();
-        let reply = match reply {
-            Ok(reply) => reply,
-            Err(error) => {
-                // loop.py: status error, failed_model = provider.name.
-                let mut r = RunResult::new("error");
-                r.error = error;
-                r.failed_model = self.planner.provider().to_string();
-                return TurnOutcome {
-                    end: Some(r),
-                    ..TurnOutcome::default()
-                };
+        // Feedback clock: this request includes the frames that showed
+        // earlier lines' effects.
+        for c in &mut st.clocks {
+            if let Some((_, seq)) = *c.app.lock().unwrap()
+                && c.feedback_t.is_none()
+                && seq <= frame.seq
+            {
+                c.feedback_t = Some(request_t);
             }
-        };
+        }
+        // Not in dry-run: an unexpected screen change during the turn asks
+        // the decider whether the plan is stale (`_replan_watch`).
+        let replan_hit = Arc::new(AtomicBool::new(false));
+        let _replan = (st.mode != "dry-run")
+            .then(|| self.me.upgrade())
+            .flatten()
+            .map(|me| {
+                let hit = replan_hit.clone();
+                let view = st.replan.clone();
+                let (title, planned_table) = (title.to_string(), table.clone());
+                AbortOnDrop(tokio::spawn(async move {
+                    me.replan_watch(request_t, &title, view, planned_table, hit)
+                        .await
+                }))
+            });
+        // A model call can take seconds: it runs off the event loop, so the
+        // session keeps reading the client (and Esc can end the task), and
+        // its reply comes here chunk by chunk as the model writes it. Once
+        // this turn stops listening, the call stops at its next chunk.
+        let (tx, rx) = mpsc::unbounded_channel::<Result<Chunk, String>>();
+        let planner = self.planner.clone();
+        let mut call_job = tokio::task::spawn_blocking(move || {
+            if let Err(e) = planner.stream(&call, &mut |c| tx.send(Ok(c)).is_ok()) {
+                let _ = tx.send(Err(e));
+            }
+        });
 
         let windows_keys = platform == Platform::Windows;
         let mut parser = LineParser::new(
@@ -1191,52 +2472,151 @@ impl Session {
             windows_keys,
         )
         .expect("the frame size is known");
-        let mut lines: Vec<Command> = vec![];
-        for parsed in parser.feed(&reply).into_iter().chain(parser.flush()) {
-            if lines.last().is_some_and(|c| c.verb == "done") {
-                break; // lines after done are ignored
-            }
-            match parsed {
-                Parsed::Rejected(r) => {
-                    st.feedback
-                        .push(format!("rejected {}: {}", repr(&r.raw), r.reason))
+        // Each part of the reply once, in order: a repeated or reordered
+        // chunk, or a retried reply, never runs a line twice.
+        let mut guard = StreamGuard::new();
+        let mut out = TurnOutcome::default();
+        let mut planned = Planned::default();
+        let mut headers_t: Option<f64> = None;
+        let mut line_start: Option<f64> = None;
+        let mut failed: Option<String> = None;
+        let mut rx = Some(rx);
+        loop {
+            // Read what the model has sent so far; wait for more only when
+            // no planned line is waiting to run. A reply that arrives at once
+            // is read whole before its first line runs, as in Python.
+            while let Some(stream) = rx.as_mut() {
+                let msg = if planned.lines.is_empty() {
+                    stream.recv().await
+                } else {
+                    match stream.try_recv() {
+                        Ok(m) => Some(m),
+                        Err(mpsc::error::TryRecvError::Empty) => break,
+                        Err(mpsc::error::TryRecvError::Disconnected) => None,
+                    }
+                };
+                let now = self.now();
+                let headers = *headers_t.get_or_insert(now);
+                let times = |ls: Option<f64>| LineTimes {
+                    request_t,
+                    headers_t: headers,
+                    line_start_t: ls.unwrap_or(now),
+                    line_done_t: now,
+                };
+                match msg {
+                    None => {
+                        // The reply ended (or the call stopped).
+                        rx = None;
+                        if let Err(e) = (&mut call_job).await {
+                            failed = Some(format!("the model call stopped: {e}"));
+                        } else if guard.missing() > 0 {
+                            // A gap that was never filled: the lines after it never run.
+                            st.feedback.push(
+                                "Part of your reply was lost in transit; the lines after it did not run."
+                                    .into(),
+                            );
+                        } else {
+                            planned.queue(parser.flush(), title, times(line_start), st);
+                        }
+                    }
+                    Some(Err(error)) => {
+                        failed = Some(error);
+                        rx = None;
+                    }
+                    Some(Ok(chunk)) => {
+                        let text = guard.feed(chunk);
+                        if guard.diverged().is_some() {
+                            st.feedback.push(
+                                "Your reply started over with different lines after some had \
+                                 already run. Look at the new screenshot and plan from there."
+                                    .into(),
+                            );
+                            rx = None; // the lines already planned still run
+                            break;
+                        }
+                        if text.is_empty() {
+                            continue;
+                        }
+                        if line_start.is_none() && !text.trim().is_empty() {
+                            line_start = Some(now);
+                        }
+                        let parsed = parser.feed(&text);
+                        if let Some(i) = text.rfind('\n') {
+                            planned.queue(parsed, title, times(line_start), st);
+                            // A line that has begun after this chunk's last
+                            // newline started now.
+                            line_start = (!text[i + 1..].trim().is_empty()).then_some(now);
+                        }
+                    }
                 }
-                Parsed::Command(c) => lines.push(c),
+            }
+            if failed.is_some() {
+                // The call failed: lines planned but not yet run never run.
+                break;
+            }
+            if replan_hit.load(Ordering::SeqCst) {
+                // The plan is stale: the lines left are skipped, the model
+                // plans again from the new screen.
+                st.feedback.push(
+                    "The screen changed unexpectedly; re-plan from the new screenshot.".into(),
+                );
+                for (cmd, _, _) in planned.lines.drain(..) {
+                    st.confirmed
+                        .push(format!("{} (skipped: interrupted)", cmd.as_written()));
+                }
+                st.interrupted = true;
+                break;
+            }
+            let Some((cmd, context, times)) = planned.lines.pop_front() else {
+                if rx.is_none() {
+                    break;
+                }
+                continue;
+            };
+            // The lines wait for the early done check; when it finds the
+            // task done, none of them runs.
+            if let Some(e) = early.as_mut()
+                && let Some(p) = e.get().await.filter(|p| *p >= EARLY_DONE_THRESHOLD)
+            {
+                out.early_done = Some(p);
+                break;
+            }
+            self.run_lines(
+                std::slice::from_ref(&cmd),
+                &frame,
+                table.as_ref(),
+                draw,
+                &context,
+                times,
+                st,
+                &mut out,
+            )
+            .await;
+            {
+                let mut v = st.replan.lock().unwrap();
+                v.plan = st.confirmed[st.confirmed.len().saturating_sub(6)..].to_vec();
+                v.last_dispatch_t = st.last_dispatch.map(|d| d.0);
+            }
+            if out.end.is_some() || st.interrupted {
+                // The rest of this turn never runs; stop reading the reply.
+                break;
             }
         }
-        let mut out = TurnOutcome::default();
-        if lines.is_empty() {
+        out.planned = planned.count;
+        if let Some(error) = failed {
+            // loop.py: status error, failed_model = provider.name.
+            let mut r = RunResult::new("error");
+            r.error = error;
+            r.failed_model = self.planner.provider().to_string();
+            out.end = Some(r);
+            out.model_failed = true;
+            return out;
+        }
+        if planned.count == 0 {
             st.feedback.push(
                 "Your last reply had no valid command lines. Reply with commands only.".into(),
             );
         }
-        // The reply is read whole: every line starts and ends then.
-        let (line_start_t, line_done_t) = (headers_t, headers_t);
-        // loop.py builds each line's risk context (the task and the last
-        // four confirmed lines) as the line is parsed, before the lines
-        // parsed with it run: for a reply read whole, the lines confirmed
-        // before this turn.
-        let context = {
-            let recent = &st.confirmed[st.confirmed.len().saturating_sub(4)..];
-            format!("Task: {title}\nRecent: {}", recent.join("; "))
-        };
-        let times = LineTimes {
-            request_t,
-            headers_t,
-            line_start_t,
-            line_done_t,
-        };
-        self.run_lines(
-            &lines,
-            &frame,
-            table.as_ref(),
-            draw,
-            &context,
-            times,
-            st,
-            &mut out,
-        )
-        .await;
         out
     }
 
@@ -1265,6 +2645,9 @@ impl Session {
         } = times;
         for cmd in lines {
             out.verbs.insert(cmd.verb.clone());
+            if self.refuse_in_mode(cmd, st) {
+                continue;
+            }
             let drawing = draw_lines::is_any_draw_verb(&cmd.verb);
             if !SUPPORTED.contains(&cmd.verb.as_str()) && !drawing {
                 let mut r = RunResult::new("error");
@@ -1276,11 +2659,24 @@ impl Session {
                 return;
             }
             if cmd.verb == "point" {
-                // `_point`: an instruction for the pointer lane, which this
-                // brain has none of. No command id; the run goes on.
-                st.confirmed
-                    .push(format!("{} (error: no pointer lane)", cmd.raw));
-                st.feedback.push(drawing::NO_POINTER.into());
+                // `_point`: an instruction for the pointer lane. No command
+                // id of its own; each line the lane returns gets one.
+                match self.pointer() {
+                    None => {
+                        st.confirmed
+                            .push(format!("{} (error: no pointer lane)", cmd.raw));
+                        st.feedback.push(drawing::NO_POINTER.into());
+                    }
+                    Some(pointer) => {
+                        Box::pin(
+                            self.point(cmd, pointer, frame, table, draw, context, times, st, out),
+                        )
+                        .await;
+                        if out.end.is_some() || st.interrupted {
+                            return;
+                        }
+                    }
+                }
                 continue;
             }
             if drawing {
@@ -1325,6 +2721,28 @@ impl Session {
                     ));
                 }
                 continue;
+            }
+            // `refuses_long_type`: too long for Windows Drive, refused before
+            // it gets a command id; the model is told to split it.
+            if let Some(why) = crate::modes::type_too_long(cmd, &st.mode, st.platform) {
+                if moves_focus(cmd) {
+                    st.focus = None;
+                }
+                st.confirmed.push(format!(
+                    "type ({} characters) (refused: too long for Windows Drive)",
+                    text_arg(cmd).chars().count()
+                ));
+                st.refused_turn = true;
+                if st.recoveries < MAX_RECOVERIES {
+                    st.recoveries += 1;
+                    st.feedback.push(why);
+                    st.interrupted = true;
+                } else {
+                    let mut r = RunResult::new("stopped");
+                    r.summary = "command failed or denied".into();
+                    out.end = Some(r);
+                }
+                return;
             }
             let cmd_id = {
                 let mut s = self.inner.lock().unwrap();
@@ -1383,7 +2801,10 @@ impl Session {
                     fast: false,
                 }
             } else {
-                let mut typed = std::mem::take(&mut self.inner.lock().unwrap().typed);
+                let (mut typed, confirmations) = {
+                    let mut s = self.inner.lock().unwrap();
+                    (std::mem::take(&mut s.typed), s.confirmations)
+                };
                 let risk = RiskCheck {
                     decider: Some(self.decider.clone()),
                     context,
@@ -1396,10 +2817,26 @@ impl Session {
                 let v = match tokio::runtime::Handle::current().runtime_flavor() {
                     tokio::runtime::RuntimeFlavor::MultiThread => {
                         tokio::task::block_in_place(|| {
-                            check(&mut st.rules, &mut typed, cmd, &held, &risk, &plan)
+                            check(
+                                &mut st.rules,
+                                &mut typed,
+                                cmd,
+                                &held,
+                                &risk,
+                                &plan,
+                                confirmations,
+                            )
                         })
                     }
-                    _ => check(&mut st.rules, &mut typed, cmd, &held, &risk, &plan),
+                    _ => check(
+                        &mut st.rules,
+                        &mut typed,
+                        cmd,
+                        &held,
+                        &risk,
+                        &plan,
+                        confirmations,
+                    ),
                 };
                 self.inner.lock().unwrap().typed = typed;
                 v
@@ -1408,6 +2845,18 @@ impl Session {
                 "computer.safety.finished",
                 json!({ "cmd_id": cmd_id, "outcome": verdict.outcome, "risk": verdict.risk, "reason": verdict.reason }),
             );
+            // Live, a line the gate would ask about is asked about: the user
+            // answers in the app (`WireGate.ask`, `SafetyGate.finalize`).
+            let mut verdict = verdict;
+            if verdict.outcome == "confirm" && st.mode != "dry-run" {
+                if self.ask_user(cmd, &verdict, &cmd_id, &st.rules.held).await {
+                    verdict.outcome = "allow";
+                    verdict.reason += " (confirmed by user)";
+                } else {
+                    verdict.outcome = "block";
+                    verdict.reason += " (not confirmed)";
+                }
+            }
             let clock = |posted_t: f64| {
                 json!({
                     "cmd_id": cmd_id,
@@ -1451,6 +2900,7 @@ impl Session {
                     continue;
                 }
                 // A denied line stops the task; the lines after it never run.
+                st.refused_turn = true;
                 st.confirmed
                     .push(format!("{written} (denied: {})", verdict.reason));
                 let mut r = RunResult::new("stopped");
@@ -1493,6 +2943,7 @@ impl Session {
                     }
                 }
             }
+            let mut ring0 = (0, 0);
             let outcome = match refused {
                 Some(error) => Err(error),
                 None => {
@@ -1502,7 +2953,7 @@ impl Session {
                         "line": cmd.raw,
                         "seq": frame.seq,
                         "frame_seq": frame.seq,
-                        "mode": "dry-run",
+                        "mode": st.mode,
                     });
                     if let Some(t) = target {
                         item["target"] = t;
@@ -1521,14 +2972,16 @@ impl Session {
                         item["image"] = i;
                     }
                     let (tx, rx) = oneshot::channel();
-                    self.inner
-                        .lock()
-                        .unwrap()
-                        .pending
-                        .insert(cmd_id.clone(), tx);
+                    {
+                        let mut s = self.inner.lock().unwrap();
+                        s.pending.insert(cmd_id.clone(), tx);
+                        // The ring before the line (`changes0`, `seq0`):
+                        // counted, not timed, for the no-change check.
+                        ring0 = (s.changes, s.frames.last().map_or(0, |f| f.seq));
+                    }
                     self.emit("computer.commands", json!({ "cmds": [item] }));
                     match tokio::time::timeout(ACK_TIMEOUT, rx).await {
-                        Ok(Ok(r)) if r.ok => Ok(()),
+                        Ok(Ok(r)) if r.ok => Ok(r),
                         Ok(Ok(r)) => Err(r.error.unwrap_or_else(|| "failed".into())),
                         _ => {
                             self.inner.lock().unwrap().pending.remove(&cmd_id);
@@ -1540,10 +2993,38 @@ impl Session {
                     }
                 }
             };
+            if outcome.is_ok() && cmd.verb == "copy" && st.mode != "dry-run" && !st.clipboard_said {
+                // The picture replaced what the user had copied: say so,
+                // once per task, as the client acknowledges it.
+                st.clipboard_said = true;
+                self.emit("say", json!({ "text": crate::modes::CLIPBOARD_NOTICE }));
+            }
             // Draw reports that came while the line ran are already in
             // Python's feedback, before what the line itself adds.
             self.take_draw_feedback(st);
-            self.emit("clock.report", clock(self.now()));
+            let posted_t = self.now();
+            let report = clock(posted_t);
+            self.emit("clock.report", report.clone());
+            if MUTATING.contains(&cmd.verb.as_str()) {
+                // The settle wait is for the last line sent, failed or not;
+                // the no-change check for the last line that ran (#263).
+                let at = outcome
+                    .as_ref()
+                    .ok()
+                    .map(|r| r.at)
+                    .filter(|a| a.is_finite());
+                st.last_dispatch = Some((posted_t, at));
+                st.turn_mutated = true;
+                if outcome.is_ok() {
+                    st.last_mutation = Some(Mutation {
+                        cmd: cmd.clone(),
+                        changes0: ring0.0,
+                        seq0: ring0.1,
+                        posted_client_t: at,
+                    });
+                }
+                self.watch_app_response(st, report, posted_t);
+            }
             if moves_focus(cmd) {
                 // loop.py `_note_focus_moved`: older focus reports no longer count.
                 let mut s = self.inner.lock().unwrap();
@@ -1551,7 +3032,29 @@ impl Session {
                 s.focus_moved_serial = s.serial;
             }
             match outcome {
-                Ok(()) => {
+                Ok(result) => {
+                    if cmd.verb == "open" {
+                        // A URL names a resource, not the browser or mail app
+                        // that handles it. In Drive the client says which app
+                        // came up.
+                        let text = text_arg(cmd);
+                        st.opened = if is_url_scheme(freefall_pycompat::text::strip(&text)) {
+                            None
+                        } else {
+                            let shown = result
+                                .observed
+                                .as_ref()
+                                .filter(|_| st.mode == "drive")
+                                .and_then(|o| o.get("opened_app"))
+                                .and_then(Value::as_str)
+                                .filter(|a| {
+                                    freefall_pycompat::text::is_printable(a)
+                                        && a.chars().count() <= 256
+                                })
+                                .map(String::from);
+                            Some(shown.unwrap_or(text))
+                        };
+                    }
                     let status = if verdict.outcome == "confirm" {
                         "ok, would ask user"
                     } else {
@@ -1577,6 +3080,25 @@ impl Session {
                     }
                     if MUTATING.contains(&cmd.verb.as_str()) {
                         st.recoveries = 0;
+                        // A line the gate let through and the client ran:
+                        // the routine being recorded gets its step.
+                        if let Some(rec) = st.recording.as_mut()
+                            && ["allow", "confirm"].contains(&verdict.outcome)
+                        {
+                            let at = if cmd.verb == "drag" {
+                                ("x1", "y1")
+                            } else {
+                                ("x", "y")
+                            };
+                            let under = (is_coord_verb(&cmd.verb))
+                                .then(|| {
+                                    let x = arg_i64(cmd, at.0)?;
+                                    let y = arg_i64(cmd, at.1)?;
+                                    hit(table, x, y)
+                                })
+                                .flatten();
+                            rec.acknowledge(cmd, under);
+                        }
                     }
                 }
                 Err(error) => {
@@ -1599,8 +3121,12 @@ impl Session {
                         // show, acted on nothing: the run goes on.
                         continue;
                     }
+                    // A previous click may have succeeded; its screen cannot
+                    // verify the refused step (no early done next turn).
+                    st.refused_turn = true;
                     let code = error.split(':').next().unwrap_or("").trim().to_string();
                     if let Some(hint) = recovery_hint(&code)
+                        && crate::modes::may_recover(&st.mode)
                         && st.recoveries < MAX_RECOVERIES
                     {
                         // A refusal the planner can work around: the rest of
@@ -1622,6 +3148,414 @@ impl Session {
                 out.done = Some(if text.is_empty() { "done".into() } else { text });
             }
         }
+    }
+
+    /// `WireGate.ask`: asks the user in the app whether a line may run, up
+    /// to 60 seconds; no answer is no.
+    async fn ask_user(
+        &self,
+        cmd: &Command,
+        v: &Assessment,
+        cmd_id: &str,
+        held: &std::collections::BTreeSet<String>,
+    ) -> bool {
+        self.label("Waiting for you");
+        let key = random_hex();
+        // A floor on the target names what the line lands on.
+        let target = match v.reason.strip_prefix("target is ") {
+            Some(t) => t.to_string(),
+            None if v.reason.starts_with("the focused element") => v.reason.clone(),
+            None => String::new(),
+        };
+        let what = if !target.is_empty() {
+            format!("{} ({target})", cmd.raw)
+        } else {
+            match command_element(cmd) {
+                Some(el) => format!(
+                    "{} ({})",
+                    cmd.raw,
+                    crate::element_gate::element_describe(el)
+                ),
+                None => cmd.raw.clone(),
+            }
+        };
+        let summary = if held.is_empty() {
+            what
+        } else {
+            format!(
+                "{what} (held: {})",
+                held.iter().cloned().collect::<Vec<_>>().join(", ")
+            )
+        };
+        let (tx, rx) = oneshot::channel();
+        self.inner.lock().unwrap().confirms.insert(key.clone(), tx);
+        self.emit(
+            "confirm.request",
+            json!({ "confirm_id": key, "cmd_id": cmd_id, "summary": summary, "countdown_s": 60 }),
+        );
+        let approved = matches!(
+            tokio::time::timeout(Duration::from_secs(60), rx).await,
+            Ok(Ok(true))
+        );
+        self.inner.lock().unwrap().confirms.remove(&key);
+        self.label("Working");
+        approved
+    }
+
+    /// `_watch_app_response`: after an acting line is sent (not in
+    /// dry-run), the first frame that changed after it sets its app clock.
+    fn watch_app_response(&self, st: &mut RunState, report: Value, dispatched_t: f64) {
+        let app = Arc::new(Mutex::new(None));
+        let watcher = (st.mode != "dry-run")
+            .then(|| self.me.upgrade())
+            .flatten()
+            .map(|me| {
+                let app = app.clone();
+                AbortOnDrop(tokio::spawn(async move {
+                    if let Some(hit) = me
+                        .wait_change_after(dispatched_t, APP_RESPONSE_TIMEOUT, None)
+                        .await
+                    {
+                        *app.lock().unwrap() = Some(hit);
+                    }
+                }))
+            });
+        st.clocks.push(LineClock {
+            report,
+            dispatched_t,
+            app,
+            feedback_t: None,
+            reported: None,
+            _watcher: watcher,
+        });
+    }
+
+    /// `report_updates`: clocks that gained an app response or feedback
+    /// since they were last reported go out again.
+    fn report_updates(&self, st: &mut RunState) {
+        for c in &mut st.clocks {
+            let Some((app_t, _)) = *c.app.lock().unwrap() else {
+                continue;
+            };
+            if c.reported == Some((app_t, c.feedback_t)) {
+                continue;
+            }
+            let mut report = c.report.clone();
+            report["app"] = json!(ms(app_t - c.dispatched_t));
+            report["fb"] = c.feedback_t.map_or(Value::Null, |f| json!(ms(f - app_t)));
+            self.emit("clock.report", report);
+            c.reported = Some((app_t, c.feedback_t));
+        }
+    }
+
+    /// A new run's state in the session's mode (`BrainConfig`: the mode,
+    /// and Drive in Private mode when it captures one shared app).
+    fn run_state(&self, platform: Platform) -> RunState {
+        let mut st = RunState::new(platform);
+        let s = self.inner.lock().unwrap();
+        st.mode = s.mode.clone();
+        st.private_drive = s.mode == "drive" && s.capture_mode == "app" && s.target_app.is_some();
+        st
+    }
+
+    /// `refuses` and `_refuse`: Background refuses system-wide shortcuts,
+    /// Private Drive those and screenshot chords, and once one is refused,
+    /// every later line of that turn. A refused line gets no command id and
+    /// no events; the model hears why next turn.
+    fn refuse_in_mode(&self, cmd: &Command, st: &mut RunState) -> bool {
+        let shortcut = if st.private_drive {
+            crate::modes::private_drive_shortcut(cmd, st.platform)
+        } else if st.mode == "background" {
+            crate::modes::global_shortcut(cmd, st.platform)
+        } else {
+            return false;
+        };
+        if !st.refused_turn && !shortcut {
+            return false;
+        }
+        if moves_focus(cmd) {
+            st.focus = None;
+        }
+        let written = cmd.as_written();
+        if st.refused_turn {
+            st.confirmed
+                .push(format!("{written} (skipped: an earlier line was refused)"));
+            return true;
+        }
+        st.refused_turn = true;
+        if st.private_drive {
+            st.confirmed
+                .push(format!("{written} (refused: private mode)"));
+            let why = if st.platform == Platform::Macos {
+                "in Private mode keys go only to the shared app, so system shortcuts (app search, \
+                 the app switcher) and screenshots do nothing"
+            } else {
+                "in Private mode system shortcuts and screenshots are not sent"
+            };
+            st.feedback.push(format!(
+                "{written} refused: {why}. Work inside the shared app. The rest of that turn was skipped."
+            ));
+            return true;
+        }
+        st.confirmed
+            .push(format!("{written} (refused: background mode)"));
+        // Pilot is always an app client; on macOS it opens apps itself.
+        let how = if st.platform == Platform::Macos {
+            "To launch or switch to an app write open \"App Name\"."
+        } else {
+            "Work inside the app you are given, or click inside one of its windows."
+        };
+        st.feedback.push(format!(
+            "{written} refused: in Background mode keys reach only the app in front, so system \
+             shortcuts (app search, the app switcher) do nothing. {how} The rest of that turn was skipped."
+        ));
+        true
+    }
+
+    /// `_point`: hand one instruction to the pointer lane; each line it
+    /// returns runs as any line does (command id, safety gate, client), one
+    /// at a time, while the lane keeps streaming frames. Dry-run: the lane
+    /// ends at the first press (nothing changes on screen for Dexter to see).
+    #[allow(clippy::too_many_arguments)]
+    async fn point(
+        &self,
+        cmd: &Command,
+        pointer: DexterPointer,
+        frame: &Frame,
+        table: Option<&ElementTable>,
+        draw: bool,
+        context: &str,
+        times: LineTimes,
+        st: &mut RunState,
+        out: &mut TurnOutcome,
+    ) {
+        let Some(me) = self.me.upgrade() else { return };
+        let frames: pointer_lane::Frames = Arc::new(move || {
+            let s = me.inner.lock().unwrap();
+            s.frames.last().map(|f| pointer_lane::PointFrame {
+                seq: f.seq,
+                width: f.width,
+                height: f.height,
+                jpeg: f.jpeg.clone().into(),
+            })
+        });
+        let stopped = Arc::new(AtomicBool::new(false));
+        let stop = stopped.clone();
+        let (tx, mut rx) = mpsc::channel(1);
+        let instruction = text_arg(cmd);
+        // In dry-run the lane stops after a press: nothing really pressed.
+        let dry_run = self.mode() == "dry-run";
+        let mut lane = {
+            let frames = frames.clone();
+            let instruction = instruction.clone();
+            AbortOnDrop(tokio::spawn(async move {
+                pointer
+                    .point(
+                        &instruction,
+                        frames,
+                        tx,
+                        Arc::new(move || stop.load(Ordering::SeqCst)),
+                        dry_run,
+                    )
+                    .await
+            }))
+        };
+        while let Some((line, reply)) = rx.recv().await {
+            let ok = self
+                .point_line(&line, frame, table, draw, context, times, st, out)
+                .await;
+            if st.interrupted || out.end.is_some() {
+                stopped.store(true, Ordering::SeqCst);
+            }
+            let _ = reply.send(ok);
+        }
+        let result = match (&mut lane.0).await {
+            Ok(r) => r,
+            Err(_) => PointResult::new("error", "the pointer lane failed"),
+        };
+        let summary = result.summary();
+        st.confirmed.push(format!("{} ({summary})", cmd.raw));
+        if result.status != "done" && result.status != "pressed" {
+            st.feedback.push(
+                format!("{} ended: {} {}", cmd.raw, result.status, result.detail)
+                    .trim()
+                    .to_string(),
+            );
+        }
+    }
+
+    /// `_point`'s dispatch: one line from the pointer lane, parsed in the
+    /// newest frame's pixels, run as any line. Whether it ran.
+    #[allow(clippy::too_many_arguments)]
+    async fn point_line(
+        &self,
+        line: &str,
+        frame: &Frame,
+        table: Option<&ElementTable>,
+        draw: bool,
+        context: &str,
+        times: LineTimes,
+        st: &mut RunState,
+        out: &mut TurnOutcome,
+    ) -> bool {
+        if st.interrupted || out.end.is_some() {
+            return false;
+        }
+        let f = {
+            let s = self.inner.lock().unwrap();
+            s.frames.last().cloned()
+        };
+        let f = f.unwrap_or_else(|| frame.clone());
+        let sub = match freefall_lines::commands::parse_line(
+            line,
+            Some(f.width as i64),
+            Some(f.height as i64),
+            0,
+            None,
+            false,
+        ) {
+            Some(Parsed::Command(c)) if c.verb != "point" => c,
+            _ => return false,
+        };
+        let before = st.confirmed.len();
+        Box::pin(self.run_lines(
+            std::slice::from_ref(&sub),
+            &f,
+            table,
+            draw,
+            context,
+            times,
+            st,
+            out,
+        ))
+        .await;
+        out.end.is_none()
+            && !st.interrupted
+            && st.confirmed.len() > before
+            && st
+                .confirmed
+                .last()
+                .is_some_and(|c| c.ends_with(" (ok)") || c.ends_with(" (ok, would ask user)"))
+    }
+
+    /// A task that names a saved routine (session.py `plan` with a routine):
+    /// replay its steps without a model; where one cannot be found, the
+    /// model finishes the request, told what already ran.
+    async fn run_routine(self: Arc<Self>, task: i64, routine: Routine) {
+        self.publish_tasks();
+        self.label("Thinking");
+        // A routine that posts real input holds the acting lock throughout.
+        let _acting = if posts_input(&self.mode()) {
+            match crate::acting::acting() {
+                Ok(lock) => Some(lock),
+                Err(e) => {
+                    self.refuse(task, &e);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let result = match tokio::time::timeout(MAX_SECONDS, async {
+            match self.replay(&routine).await {
+                Ok(r) => r,
+                Err(completed) => {
+                    let hint = routines::handoff(&routine, completed);
+                    self.run(&routine.request, vec![hint], None).await
+                }
+            }
+        })
+        .await
+        {
+            Ok(r) => r,
+            Err(_) => RunResult::new("timeout"),
+        };
+        self.inner.lock().unwrap().planning = false;
+        self.finish(task, &result);
+    }
+
+    /// `routines.replay`: each step on the newest frame's element table,
+    /// through the gate and the client like any line. Ok: how the replay
+    /// ended; Err: the steps that ran before one could not (the model takes
+    /// over).
+    async fn replay(&self, routine: &Routine) -> Result<RunResult, usize> {
+        if self.first_frame().await.is_none() {
+            let mut r = RunResult::new("error");
+            r.error = "No screen frame for this routine".into();
+            return Ok(r);
+        }
+        let (platform, draw) = {
+            let s = self.inner.lock().unwrap();
+            (s.platform, s.capabilities.iter().any(|c| c == "draw"))
+        };
+        let mut st = self.run_state(platform);
+        // `completed`: the steps that ran before this one.
+        for (completed, step) in routine.steps.iter().enumerate() {
+            let frame = self
+                .inner
+                .lock()
+                .unwrap()
+                .frames
+                .last()
+                .cloned()
+                .expect("a frame");
+            if step.action == "plan" {
+                return Err(completed);
+            }
+            let table = self
+                .table_for(frame.seq, frame.width, frame.height)
+                .await
+                .filter(|t| {
+                    t.frame_seq == frame.seq as i64
+                        && t.width == i64::from(frame.width)
+                        && t.height == i64::from(frame.height)
+                })
+                .ok_or(completed)?;
+            let cmd = step
+                .resolve(&table, &routine.request, platform == Platform::Windows)
+                .ok_or(completed)?;
+            st.client_focus = self.client_focus();
+            st.plan_app = self.front_bundle();
+            let context = {
+                let recent = &st.confirmed[st.confirmed.len().saturating_sub(4)..];
+                format!("Task: {}\nRecent: {}", routine.request, recent.join("; "))
+            };
+            let now = self.now();
+            let times = LineTimes {
+                request_t: now,
+                headers_t: now,
+                line_start_t: now,
+                line_done_t: now,
+            };
+            let mut out = TurnOutcome::default();
+            self.run_lines(
+                &[cmd],
+                &frame,
+                Some(&table),
+                draw,
+                &context,
+                times,
+                &mut st,
+                &mut out,
+            )
+            .await;
+            if let Some(end) = out.end {
+                // Refused by the gate, or a failure the client posted.
+                if end.status == "error" {
+                    return Ok(end);
+                }
+                let mut r = RunResult::new("stopped");
+                r.summary = "routine action refused".into();
+                return Ok(r);
+            }
+            if out.failure.is_some() {
+                // An explicit refusal that posted nothing: the model may try.
+                return Err(completed);
+            }
+        }
+        let mut r = RunResult::new("done");
+        r.summary = "Routine finished".into();
+        Ok(r)
     }
 
     /// `instant.match` for a new task's text, in this session: browser
@@ -1652,6 +3586,33 @@ impl Session {
     /// no pointer (the pointer comes with speech, which Pilot has not yet),
     /// so a scroll lands at the frame centre and "click" asks to point.
     async fn instant(self: Arc<Self>, task: i64, title: String, intent: Intent) {
+        // Frames held by the app: the newest is from before the hold.
+        if let Some(why) = self.wait_frames().await {
+            let message = format!("Nothing was done: the app stopped sending the screen ({why}).");
+            self.emit("error", json!({ "code": "instant", "message": message }));
+            {
+                let mut s = self.inner.lock().unwrap();
+                s.tasks.note_for(Some(task), &message);
+                s.stopped.insert(task);
+                s.tasks.done(task);
+                s.current = None;
+            }
+            self.publish_tasks();
+            self.label("Listening");
+            return;
+        }
+        // Lines that post real input hold the acting lock (`raw`'s `acting`).
+        let _acting = if posts_input(&self.mode()) {
+            match crate::acting::acting() {
+                Ok(lock) => Some(lock),
+                Err(e) => {
+                    self.refuse(task, &e);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let failed = match self.instant_lines(&intent).await {
             Err(message) => {
                 self.emit("error", json!({ "code": "instant", "message": message }));
@@ -1729,7 +3690,7 @@ impl Session {
                 other => return Err(format!("invalid command batch: {other:?}")),
             }
         }
-        let mut st = RunState::new(platform);
+        let mut st = self.run_state(platform);
         st.client_focus = self.client_focus();
         let draw = {
             let s = self.inner.lock().unwrap();
@@ -2249,6 +4210,7 @@ mod tests {
             error: String::new(),
             turns,
             failed_model: String::new(),
+            routine: None,
         }
     }
 

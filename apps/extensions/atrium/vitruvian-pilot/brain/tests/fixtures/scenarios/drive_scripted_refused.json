@@ -1,0 +1,120 @@
+{
+  "scenario": {
+    "name": "drive_scripted_refused",
+    "provider": "fake:script",
+    "create": {
+      "mode": "drive",
+      "modes": ["dry-run", "drive"],
+      "drive_consent": true
+    },
+    "owner_proof": "103c3e2295b7b6c60e324a9c3a2288ff5d63619851644cd922059a415a300c08",
+    "text": "click the button",
+    "replies": ["click 20 20"],
+    "refused": true
+  },
+  "app_notes_file": null,
+  "client": [
+    {
+      "type": "session.create",
+      "data": {
+        "client": "Freefall.app/0.2",
+        "displays": [
+          {
+            "id": 1,
+            "width_pt": 1512,
+            "height_pt": 982,
+            "scale": 2,
+            "origin": [0, 0]
+          }
+        ],
+        "modes": ["dry-run", "drive"],
+        "mode": "drive",
+        "input_backend": "dry-run",
+        "capabilities": ["ax.query", "ax.elements", "live", "voice.out"],
+        "drive_consent": true
+      }
+    },
+    {
+      "binary": {
+        "kind": 1,
+        "ts": 0.5,
+        "seq": 17,
+        "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
+      }
+    },
+    {
+      "type": "media.frame.meta",
+      "id": "evt_c2",
+      "session": "s_473877776c734425b05de2e3d1792d99",
+      "ts": 0.1,
+      "data": {
+        "seq": 17,
+        "width": 128,
+        "height": 96,
+        "display": 1,
+        "scale": 2.0,
+        "changed_rect": []
+      }
+    },
+    {
+      "type": "client.state",
+      "id": "evt_c3",
+      "session": "s_473877776c734425b05de2e3d1792d99",
+      "ts": 0.1,
+      "data": {
+        "held": [],
+        "frontmost_app": null,
+        "pointer": {
+          "x": 10,
+          "y": 10
+        }
+      }
+    },
+    {
+      "type": "input.text.append",
+      "id": "evt_c4",
+      "session": "s_473877776c734425b05de2e3d1792d99",
+      "ts": 0.1,
+      "data": {
+        "text": "click the button"
+      }
+    }
+  ],
+  "brain": [
+    {
+      "type": "session.created",
+      "id": "evt_4a75944b79cb4ff689b299cf11d19cc1",
+      "session": "s_473877776c734425b05de2e3d1792d99",
+      "ts": 0.0003922909963876009,
+      "data": {
+        "session": "s_473877776c734425b05de2e3d1792d99",
+        "brain": "freefall/0.2",
+        "provider": "fake:script",
+        "decider": "fake",
+        "voice_local": false,
+        "owner_proof": "103c3e2295b7b6c60e324a9c3a2288ff5d63619851644cd922059a415a300c08"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_5d9f3a162249479795eda7f478c1150f",
+      "session": "s_473877776c734425b05de2e3d1792d99",
+      "ts": 0.0004670000053010881,
+      "data": {
+        "label": "Listening"
+      }
+    },
+    {
+      "type": "error",
+      "id": "evt_c8f13b0a5fe34be681d26121553dfe5c",
+      "session": "s_473877776c734425b05de2e3d1792d99",
+      "ts": 0.0009528330119792372,
+      "data": {
+        "code": "dry_run_only",
+        "message": "The Demo model is scripted and runs in dry-run only. Switch to Dry-run, or pick a real model for Background or Drive."
+      }
+    }
+  ],
+  "model_calls": [],
+  "decisions": []
+}

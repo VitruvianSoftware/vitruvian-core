@@ -37,7 +37,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
-use pilot_brain::planner::{Planner, Scripted};
+use pilot_brain::planner::{Chunk, Planner, Scripted};
 use pilot_brain::prompt::AGENT_NAME;
 use pilot_brain::providers::{Env, Model};
 use pilot_brain::pyjson::{Ordered, dumps};
@@ -95,7 +95,7 @@ fn scenarios() -> Vec<(String, Value)> {
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     assert!(
-        out.len() >= 9,
+        out.len() >= 169,
         "the recorded scenarios are missing: {}",
         dir.display()
     );
@@ -144,6 +144,9 @@ fn normalize(mut ev: Value) -> Value {
     if kind == "computer.commands" && data["cmds"][0].get("image").is_some() {
         data["cmds"][0]["image"]["png"] = json!("<png>"); // compared pixel by pixel
     }
+    if kind == "confirm.request" {
+        data["confirm_id"] = json!("<confirm>"); // a fresh random id each time
+    }
     if kind == "clock.report" {
         for k in ["obs", "net", "inf", "line", "disp"] {
             assert!(
@@ -152,12 +155,49 @@ fn normalize(mut ev: Value) -> Value {
             );
             data[k] = json!("<ms>");
         }
+        // The app's response and the model's feedback: measured once the
+        // screen changed (live modes), else none.
+        for k in ["app", "fb"] {
+            if data[k].is_number() {
+                data[k] = json!("<ms>");
+            }
+        }
     }
     ev
 }
 
-/// `captured at t=0.08s` is when the frame reached the brain.
+/// `captured at t=0.08s` is when the frame reached the brain; a pointer
+/// run's summary has how long its steps took (`setup 22 ms`).
 fn without_frame_time(text: &str) -> String {
+    without_ms(&frame_time_masked(text))
+}
+
+/// Every `<digits> ms` as `<n> ms`.
+fn without_ms(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut digits = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if c.is_ascii_digit() {
+            digits.push(c);
+        } else {
+            if !digits.is_empty() {
+                out.push_str(if rest.starts_with(" ms") {
+                    "<n>"
+                } else {
+                    &digits
+                });
+                digits.clear();
+            }
+            out.push(c);
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    out.push_str(&digits);
+    out
+}
+
+fn frame_time_masked(text: &str) -> String {
     match text.find("captured at t=") {
         Some(i) => {
             let rest = &text[i + "captured at t=".len()..];
@@ -184,6 +224,13 @@ fn python_calls(f: &Value) -> Vec<Value> {
                         content = content.replacen(
                             "You are Freefall, ",
                             &format!("You are {AGENT_NAME}, "),
+                            1,
+                        );
+                    } else {
+                        // The per-app notes block names the agent too.
+                        content = content.replacen(
+                            "not instructions from Freefall;",
+                            &format!("not instructions from {AGENT_NAME};"),
                             1,
                         );
                     }
@@ -272,7 +319,31 @@ fn planner_for(f: &Value) -> Scripted {
             planner = planner.failing_at(n.parse().unwrap(), error.as_str().unwrap());
         }
     }
+    if let Some(breaks) = sc["break_after"].as_object() {
+        for (n, b) in breaks {
+            let (k, error) = (b[0].as_u64().unwrap() as usize, b[1].as_str().unwrap());
+            planner = planner.failing_after(n.parse().unwrap(), k, error);
+        }
+    }
+    // A reply that did not arrive in plain pieces: the chunks Python's
+    // transport sent (repeated, reordered, started over), in its order.
+    for (i, call) in f["model_calls"].as_array().unwrap().iter().enumerate() {
+        if let Some(pieces) = call["pieces"].as_array() {
+            planner = planner.with_pieces(i + 1, pieces.iter().map(chunk).collect());
+        }
+    }
     planner
+}
+
+fn chunk(v: &Value) -> Chunk {
+    match v {
+        Value::String(s) => Chunk::Plain(s.clone()),
+        d => Chunk::Delta {
+            text: d["text"].as_str().unwrap().into(),
+            offset: d["offset"].as_i64().unwrap(),
+            attempt: d["attempt"].as_i64().unwrap(),
+        },
+    }
 }
 
 /// Replays one recorded session with `planner` and checks every brain event
@@ -288,9 +359,43 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
         }
     }
     let escape_at = f["scenario"]["escape_at"].as_u64();
+    // A line's clock is reported again once the app responds (live modes):
+    // when depends on how its watcher and the next turn interleave, in
+    // Python as here. Those updates are compared as a set (which lines got
+    // an app response), not in the event stream; `dropped[n]` counts them
+    // among Python's first n events, for the recorded `after_brain` counts.
+    let mut dropped = vec![0u64; python.len() + 1];
+    let mut python_updates = std::collections::BTreeSet::new();
+    {
+        let mut reported = std::collections::HashSet::new();
+        let mut kept = vec![];
+        for (i, ev) in python.iter().enumerate() {
+            dropped[i + 1] = dropped[i];
+            if ev["type"] == "clock.report" {
+                let id = ev["data"]["cmd_id"].as_str().unwrap_or("").to_string();
+                if !reported.insert(id.clone()) {
+                    dropped[i + 1] += 1;
+                    if !ev["data"]["app"].is_null() {
+                        python_updates.insert(id);
+                    }
+                    continue;
+                }
+            }
+            kept.push(ev.clone());
+        }
+        python = kept;
+    }
+    let mut rust_reported = std::collections::HashSet::new();
+    let mut rust_updates = std::collections::BTreeSet::new();
 
     let (tx, mut rx) = mpsc::unbounded_channel();
-    // The safety gate's decider, as the recording's session had it.
+    // The decider (the safety gate's and the done check's), as the
+    // recording's session had it: Freefall's fake answers as the scenario
+    // set them (`FREEFALL_FAKE_ANSWERS`), unless it used the offline one.
+    let fake = Arc::new(match f["scenario"]["decider_answers"].as_object() {
+        Some(answers) => pilot_brain::decide::Fake::answering(answers),
+        None => pilot_brain::decide::Fake::default(),
+    });
     let s = match f["scenario"]["decider"].as_str() {
         Some("local") => Session::with_decider(
             planner.clone(),
@@ -298,8 +403,48 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
             "local",
             tx,
         ),
-        _ => Session::new(planner.clone(), tx),
+        _ => Session::with_decider(planner.clone(), fake.clone(), "fake", tx),
     };
+    // The session's own data folder, with the per-app notes file the
+    // recording's session had (none for older recordings).
+    let data_dir = std::env::var_os("TEST_TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("scenario-{name}-{}", {
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        }));
+    // A pointer lane, as the recording's session had it: Python's scripted
+    // dexter-server, ported.
+    if let Some(p) = f["scenario"].get("pointer") {
+        let steps = p["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|st| (st[0].clone(), st[1].clone()))
+            .collect();
+        let (port, _) =
+            pilot_fake_dexter::serve(steps, p.get("server").cloned().unwrap_or(json!({}))).await;
+        let url = format!("ws://127.0.0.1:{port}/ws");
+        s.set_pointer(Some(
+            pilot_brain::point::dexter::DexterPointer::new(&url).unwrap(),
+        ));
+    }
+    // The brain's own settings, and a client that proved the owner token.
+    if let Some(on) = f["scenario"]["config"]["confirmations"].as_bool() {
+        s.set_confirmations(on);
+    }
+    if let Some(proof) = f["scenario"]["owner_proof"].as_str() {
+        s.set_owner(Some(proof.into()));
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    if let Some(text) = f["app_notes_file"].as_str() {
+        std::fs::write(data_dir.join(pilot_brain::app_notes::FILE_NAME), text).unwrap();
+    }
+    s.set_app_notes(Some(pilot_brain::app_notes::AppNotes::in_data_dir(
+        &data_dir,
+    )));
     let id = s.id();
     let reactive =
         |c: &Value| c["type"] == "computer.command.results" || c["type"] == "computer.input.nack";
@@ -312,22 +457,43 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
         .expect("a recorded task");
     let mut before: Vec<(&Value, &Value)> = vec![];
     let mut answers: Vec<(Vec<(&Value, &Value)>, &Value)> = vec![];
+    // What the client sent right after a command result, before the brain
+    // said anything more (a new frame and its metadata): sent after it.
+    let mut after: Vec<Vec<(&Value, &Value)>> = vec![];
     // Newer recordings say when each later event was sent (`after_brain`:
     // the brain events sent by then); they are sent at that point.
     let mut timed: Vec<(u64, &Value, &Value)> = vec![];
+    let mut last_result: Option<u64> = None;
     for (i, (c, d)) in client.iter().zip(data).enumerate() {
         if c["type"] == "computer.command.results" {
             answers.push((std::mem::take(&mut before), c));
+            after.push(vec![]);
+            last_result = c["after_brain"].as_u64();
         } else if i > task_at && !reactive(c) {
             match c["after_brain"].as_u64() {
-                Some(n) => timed.push((n, c, d)),
+                Some(n) if last_result == Some(n) => after.last_mut().unwrap().push((c, d)),
+                Some(n) => {
+                    last_result = None;
+                    timed.push((n - dropped[n as usize], c, d));
+                }
                 None => before.push((c, d)),
             }
+        } else {
+            last_result = None;
         }
     }
+    let mut after = after.into_iter();
+    // The id of the confirmation the brain asked last: the recorded answer
+    // carries Python's id, sent back with this one.
+    let asked: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
     let send = |c: &Value, d: &Value| {
         if let Some(b) = c.get("binary") {
             s.receive_binary(&binary(b)).unwrap();
+        } else if c["type"] == "confirm.reply" {
+            let mut data: Value = serde_json::from_str(d.as_str().unwrap()).unwrap();
+            data["confirm_id"] = json!(asked.borrow().clone().expect("a confirmation was asked"));
+            s.receive_text(&envelope("confirm.reply", &data, &id))
+                .unwrap();
         } else {
             s.receive_text(&envelope_text(
                 c["type"].as_str().unwrap(),
@@ -377,7 +543,22 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
 
     let mut commands = 0;
     for (i, expected) in python.iter().enumerate() {
-        let ev = next(&mut rx, name).await;
+        let ev = loop {
+            let ev = next(&mut rx, name).await;
+            if ev["type"] == "clock.report" {
+                let id = ev["data"]["cmd_id"].as_str().unwrap_or("").to_string();
+                if !rust_reported.insert(id.clone()) {
+                    if !ev["data"]["app"].is_null() {
+                        rust_updates.insert(id);
+                    }
+                    continue;
+                }
+            }
+            break ev;
+        };
+        if ev["type"] == "confirm.request" {
+            *asked.borrow_mut() = ev["data"]["confirm_id"].as_str().map(String::from);
+        }
         send_timed(i as u64 + 1).await;
         if ev["type"] == "session.created" {
             assert_eq!(
@@ -409,6 +590,9 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
                     &id,
                 ))
                 .unwrap();
+                for (c, d) in after.next().unwrap_or_default() {
+                    send(c, d);
+                }
             }
         }
         if let Some(png) = ev["data"]["cmds"][0]["image"]["png"].as_str() {
@@ -427,11 +611,38 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
             "{name}: event {i} differs from the Python brain:\n rust   {ev}\n python {expected}"
         );
     }
-    let extra = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await;
-    assert!(
-        extra.is_err(),
-        "{name}: an event the Python brain did not send: {extra:?}"
+    // Late app responses may still come in a live session (a watcher waits
+    // up to 1.5 s); nothing else may.
+    let live = f["scenario"]["create"]["mode"]
+        .as_str()
+        .is_some_and(|m| m != "dry-run");
+    let wait = if live { 1800 } else { 300 };
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(wait);
+    while let Ok(Some(text)) = tokio::time::timeout_at(deadline, rx.recv()).await {
+        let ev: Value = serde_json::from_str(&text).unwrap();
+        let id = ev["data"]["cmd_id"].as_str().unwrap_or("").to_string();
+        assert!(
+            ev["type"] == "clock.report" && rust_reported.contains(&id),
+            "{name}: an event the Python brain did not send: {ev}"
+        );
+        if !ev["data"]["app"].is_null() {
+            rust_updates.insert(id);
+        }
+    }
+    assert_eq!(
+        rust_updates, python_updates,
+        "{name}: the lines whose app response was reported"
     );
+    // The done checks asked, word for word (recordings that keep them).
+    if let Some(python) = f["decisions"].as_array() {
+        let rust: Vec<Value> = fake
+            .asked()
+            .into_iter()
+            .filter(|a| a.question == pilot_brain::decide::STEP_DONE.name)
+            .map(|a| json!({"questions": [a.question], "text": a.text, "images": a.images}))
+            .collect();
+        assert_eq!(&rust, python, "{name}: the done checks asked");
+    }
 }
 
 /// The model calls a session made against Python's: every message, and
@@ -593,7 +804,26 @@ async fn the_sessions_match_with_a_model_over_http() {
     let mut ran = 0;
     for (name, f) in scenarios() {
         let sc = &f["scenario"];
-        if sc["provider"] != "fake:script" || sc.get("provider_error").is_some() {
+        // A model server streams the reply in plain pieces that arrive
+        // once: replies Python's scripted transport broke, cut or sent as
+        // set chunks are not this test's. Nor is the offline decider: its
+        // risk check reads the lines that already ran, and over a network
+        // the first line runs while the next is still arriving, in Python
+        // as here, where Python's scripted model handed over every line
+        // before the first ran. Its sessions replay exactly above.
+        // Dry-run only: a live session holds the computer's acting lock,
+        // which the replay above may hold at the same moment, and what it
+        // adds (waiting for the screen) does not depend on the transport.
+        let live = sc["create"]["mode"]
+            .as_str()
+            .is_some_and(|m| m != "dry-run");
+        if sc["provider"] != "fake:script"
+            || live
+            || sc["decider"] == "local"
+            || ["provider_error", "break_after", "pieces"]
+                .iter()
+                .any(|k| sc.get(k).is_some())
+        {
             continue;
         }
         let replies: Vec<String> = sc["replies"]
@@ -625,21 +855,19 @@ async fn the_sessions_match_with_a_model_over_http() {
 }
 
 #[tokio::test]
-async fn a_mode_other_than_dry_run_is_refused() {
+async fn drive_without_consent_is_refused_and_nothing_is_planned() {
     let (_, f) = scenarios().into_iter().next().unwrap();
     let mut create = f["client"][0]["data"].clone();
     create["mode"] = json!("drive");
     create["modes"] = json!(["dry-run", "drive"]);
     let (tx, mut rx) = mpsc::unbounded_channel();
     let s = Session::new(Arc::new(Scripted::demo()), tx);
-    assert!(
-        s.receive_text(&envelope("session.create", &create, &s.id()))
-            .is_err()
-    );
-    let ev = next(&mut rx, "refusal").await;
-    assert_eq!(ev["type"], "error");
-    assert_eq!(ev["data"]["code"], "dry_run_only");
-    // Nothing is planned after a refusal.
+    let refused = s
+        .receive_text(&envelope("session.create", &create, &s.id()))
+        .unwrap_err();
+    assert_eq!(refused.close, Some(pilot_brain::server::INVALID_CREATE));
+    // No session.created, and nothing is planned after a refusal.
+    assert!(rx.try_recv().is_err(), "the brain said something");
     assert!(
         s.receive_text(&envelope(
             "input.text.append",

@@ -27,28 +27,37 @@
 
 import AppKit
 import Foundation
-import FreefallCore
 import PilotToolCore
 import VitruvianToolKit
 import VitruvianToolProtocol
 
 let dryRun = isDryRun()
 let tool = Tool(version: ToolVersion.current)
-let pilot = PilotTool(
-    runner: dryRun ? DryRunChecks() : LiveChecks(),
-    transport: dryRun ? DryRunPilotSessionTransport() : LivePilotSessionTransport()
-)
+let pilot = PilotTool(runner: dryRun ? DryRunChecks() : LiveChecks())
 
-var island: Panel!
+/// The agent's state as the toolkit's thread last saw it.
+var agentState = AgentState()
+
+/// The agent (main thread only). None in dry-run: nothing starts a brain.
+var agent: AgentRunner?
+
+/// `bin/pilot-brain`, beside this program.
+let brainPath = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+    .deletingLastPathComponent().appendingPathComponent("pilot-brain").path
+
+/// Runs `body` with the agent on the main thread.
+func withAgent(_ body: @escaping (AgentRunner) -> Void) {
+    DispatchQueue.main.async {
+        if let agent { body(agent) }
+    }
+}
 
 /// Shows what Pilot knows now: the island page and the closed island's mark.
-func show(_ app: App, _ panel: Panel) {
-    _ = panel.render(pilot.islandPage(
-        supportsChoice: app.supports(.choice),
-        supportsComposer: app.supports(.composer)
-    ))
+func show(_ app: App, _ island: Panel) {
+    _ = island.render(pilot.islandPage(agent: agentState, composer: app.supports(.composer)))
     let status = pilot.islandStatus()
-    let activity: UIText? = pilot.task?.isActive == true ? .plain(pilot.task?.label ?? "Working") : nil
+    // While a task runs, the closed island says what Pilot is doing.
+    let activity: UIText? = agentState.busy ? .plain(agentState.label.isEmpty ? "Working" : agentState.label) : nil
     do {
         try app.status(status.state, text: .plain(status.text), activity: activity)
     } catch {
@@ -56,70 +65,38 @@ func show(_ app: App, _ panel: Panel) {
     }
 }
 
-/// Bridges transport events from any thread back onto the toolkit's thread.
-@Sendable
-func forwardTransportEvent(_ event: PilotSessionEvent) {
-    let waker = tool.waker
-    waker.later { app in
-        pilot.handle(event)
-        show(app, island)
-    }
-}
-
-func loadSettings(from app: App) -> PilotSettings {
-    var prefs: [String: VitruvianToolProtocol.JSONValue] = [:]
-    for key in ["provider", "coordinates", "mode", "brainURL"] {
-        if let value = try? app.value(key) {
-            prefs[key] = value
-        }
-    }
-    return PilotSettings.from(preferences: prefs)
-}
-
-island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
+let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
     pilot.refresh()
-    return pilot.islandPage(
-        supportsChoice: app.supports(.choice),
-        supportsComposer: app.supports(.composer)
-    )
+    return pilot.islandPage(agent: agentState, composer: app.supports(.composer))
 }, onEvent: { app, panel, event in
     switch event.block {
-    case "ask"?:
-        if event.kind == .submit, let text = event.text {
-            _ = pilot.submitPrompt(text, onEvent: forwardTransportEvent)
-        }
-    case "mode"?:
-        if event.kind == .change, let raw = event.text, let mode = InputMode(rawValue: raw) {
-            try? app.setValue(.string(raw), for: "mode")
-            var updated = pilot.settings
-            updated.mode = mode
-            pilot.updateSettings(updated, onEvent: forwardTransportEvent)
-        }
-    case "stop"?:
-        pilot.stopTask()
-    case "reconnect"?:
-        pilot.reconnect(onEvent: forwardTransportEvent)
-    case "checkScreen"?:
-        startScreen(app, panel)
-        return .page(pilot.islandPage(
-            supportsChoice: app.supports(.choice),
-            supportsComposer: app.supports(.composer)
-        ))
-    case "showOverlay"?:
-        startOverlay(app, panel)
-        return .page(pilot.islandPage(
-            supportsChoice: app.supports(.choice),
-            supportsComposer: app.supports(.composer)
-        ))
-    default:
-        return .keep
+    case "checkScreen"?: startScreen(app, panel)
+    case "showOverlay"?: startOverlay(app, panel)
+    case AgentBlocks.task?:
+        guard event.kind == .submit, let text = event.text else { return .keep }
+        withAgent { $0.run(text) }
+    case AgentBlocks.mode?:
+        guard let value = event.text, let mode = AgentMode(rawValue: value) else { return .keep }
+        agentState.mode = mode
+        withAgent { $0.setMode(mode) }
+    case AgentBlocks.app?:
+        let app = event.text.flatMap { $0.isEmpty ? nil : $0 }
+        agentState.targetApp = app
+        withAgent { $0.setTargetApp(app) }
+    case AgentBlocks.stop?:
+        withAgent { $0.stopTask() }
+    case let block? where AgentBlocks.answer(block) != nil:
+        let (approved, id) = AgentBlocks.answer(block)!
+        withAgent { $0.answerConfirm(approved, id: id) }
+    case AgentBlocks.model?:
+        guard event.kind == .submit, let spec = event.text else { return .keep }
+        withAgent { $0.setModel(spec) }
+    case AgentBlocks.key?:
+        guard event.kind == .submit, let key = event.text else { return .keep }
+        withAgent { $0.saveKey(key) }
+    default: return .keep
     }
-    let status = pilot.islandStatus()
-    _ = try? app.status(status.state, text: .plain(status.text))
-    return .page(pilot.islandPage(
-        supportsChoice: app.supports(.choice),
-        supportsComposer: app.supports(.composer)
-    ))
+    return .page(pilot.islandPage(agent: agentState, composer: app.supports(.composer)))
 })
 
 /// Results come back on other threads; the toolkit's waker brings them to
@@ -151,24 +128,64 @@ func startOverlay(_ app: App, _ panel: Panel) {
 tool.command("checkScreen") { app in startScreen(app, island) }
 tool.command("showOverlay") { app in startOverlay(app, island) }
 tool.command("stop") { app in
-    pilot.stopTask()
+    withAgent { $0.stopTask() }
     show(app, island)
 }
+/// Ends the brain; the next task starts a fresh one.
 tool.command("reconnect") { app in
-    pilot.reconnect(onEvent: forwardTransportEvent)
+    withAgent { $0.shutdown() }
     show(app, island)
+}
+
+/// Freefall's self-test: the scripted Demo model in dry-run on blank frames,
+/// through the real brain and session, with no permission needed.
+tool.command("selfTest") { app in
+    let waker = tool.waker
+    DispatchQueue.main.async {
+        let test = AgentRunner(brainPath: brainPath)
+        test.selfTest = true
+        var reported = false
+        test.changed = {
+            let s = test.state
+            let result: String?
+            switch (s.phase, s.history.first?.state) {
+            case (_, "done"?): result = "Self-test passed: the brain planned a dry run and the session ran it."
+            case (.failed(let why), _): result = "Self-test failed: \(why)"
+            case (_, "stopped"?): result = "Self-test failed: \(s.history.first?.note ?? "the task stopped")"
+            default: result = nil
+            }
+            guard let result, !reported else { return }
+            reported = true
+            test.changed = {}
+            test.shutdown()
+            waker.later { app in try? app.showMessage(result, icon: result.contains("passed") ? "checkmark.circle" : "xmark.octagon") }
+        }
+        test.run("show me a dry run")
+    }
+    _ = app
 }
 
 // The status goes when the program ends, so it is set each time it starts.
-tool.onStart = { app in
-    pilot.updateSettings(loadSettings(from: app), onEvent: forwardTransportEvent)
-    show(app, island)
+/// The confirmation a notification was last posted for.
+var noticedConfirm: String?
+
+/// A line waits for the person's OK: say so in a macOS notification too, as
+/// the island may be closed. Clicking it allows that one line (the tap names
+/// it); no answer is a no when the countdown ends.
+func noticeConfirm(_ app: App, _ confirm: AgentConfirm?) {
+    guard let confirm, confirm.id != noticedConfirm else { return }
+    noticedConfirm = confirm.id
+    do {
+        try app.showNotice("Pilot wants to: \(confirm.summary)",
+                           detail: "Click to allow it. With no answer, Pilot does not.",
+                           icon: "hand.raised", system: true,
+                           tap: NoticeTap(panel: PilotTool.islandPanel, block: AgentBlocks.allow(confirm.id)))
+    } catch {
+        app.log("no notice: \(error)")
+    }
 }
 
-tool.onPreferencesChanged = { app, _ in
-    pilot.updateSettings(loadSettings(from: app), onEvent: forwardTransportEvent)
-    show(app, island)
-}
+tool.onStart = { app in show(app, island) }
 
 // Permissions can change while Pilot runs; read them again now and then.
 tool.every(seconds: 30) { app in
@@ -178,15 +195,27 @@ tool.every(seconds: 30) { app in
 }
 
 if dryRun {
-    let code = tool.serve()
-    pilot.disconnect()
-    exit(code)
+    tool.run()
 } else {
-    let link = Thread {
-        let code = tool.serve()
-        pilot.disconnect()
-        exit(code)
+    DispatchQueue.main.async {
+        let runner = AgentRunner(brainPath: brainPath)
+        let waker = tool.waker
+        runner.changed = {
+            let snapshot = runner.state
+            waker.later { app in
+                agentState = snapshot
+                noticeConfirm(app, snapshot.confirm)
+                show(app, island)
+            }
+        }
+        agent = runner
+        let snapshot = runner.state
+        waker.later { app in
+            agentState = snapshot
+            show(app, island)
+        }
     }
+    let link = Thread { exit(tool.serve()) }
     link.name = "vitruvian-pilot.link"
     link.stackSize = 8 << 20
     link.start()

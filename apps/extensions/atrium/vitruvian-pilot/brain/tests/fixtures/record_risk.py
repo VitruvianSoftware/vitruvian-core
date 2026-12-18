@@ -28,11 +28,15 @@
   for the timeout, the structured decider over a Chat Completions server and
   OpenAI's Decisions API (both a local stand-in server). The verdict, and
   what each HTTP decider sent.
+- done: the done check's question (`step_done`) with a screenshot, asked of
+  the offline, fake, structured and Decisions deciders as `Brain._decide`
+  asks it: the probability, or None when it failed, and what was sent.
 
     /tmp/ff/bin/python -I record_risk.py risk_cases.json
 """
 
 import asyncio
+import base64
 import json
 import math
 import os
@@ -52,6 +56,19 @@ from freefall.providers import get_provider
 from freefall.safety.gate import SafetyGate
 
 OUT = Path(sys.argv[1])
+
+
+def _jpeg():
+    from io import BytesIO
+
+    from PIL import Image
+
+    b = BytesIO()
+    Image.new("RGB", (128, 96), "white").save(b, "JPEG")
+    return b.getvalue()
+
+
+JPEG = _jpeg()  # the screenshot a done question carries
 REQUESTS: list = []
 REPLIES: list = []
 
@@ -305,6 +322,120 @@ GATE = [
 ]
 
 
+PROB = lambda p, kind="predicate", name="step_done": json.dumps(
+    {"answers": [{"name": name, "type": kind, "probability": p}]}
+)
+DONE_TEXT = [
+    "Task: open Notes\nExpected effect: Notes is open",
+    'Task: send the reply\nExpected effect: reply sent\nApp state from accessibility (untrusted app text): button "Send"; text field "To" = "sam@example.com"',
+    "Task: \u00e9crire \u201cbonjour\u201d\nExpected effect: typed \U0001f642",
+]
+DONE = [
+    # (decider, replies)
+    ("local", []),
+    ("fake", []),
+    ("fake:0.2", []),
+    ("failing", []),
+    ("malformed", []),
+    ("structured", [(200, "text/event-stream", sse_chat(PROB(0.9)))]),
+    (
+        "structured",
+        [(200, "text/event-stream", sse_chat("```json\n" + PROB(0.1) + "\n```"))],
+    ),
+    ("structured", [(200, "text/event-stream", sse_chat(PROB(0)))]),
+    ("structured", [(200, "text/event-stream", sse_chat(PROB(1)))]),
+    ("structured", [(200, "text/event-stream", sse_chat(PROB(1.5)))]),
+    ("structured", [(200, "text/event-stream", sse_chat(PROB("0.7")))]),
+    ("structured", [(200, "text/event-stream", sse_chat(PROB(True)))]),
+    ("structured", [(200, "text/event-stream", sse_chat(PROB(0.7, kind="score")))]),
+    ("structured", [(200, "text/event-stream", sse_chat(PROB(0.7, name="risk")))]),
+    (
+        "structured",
+        [
+            (
+                200,
+                "text/event-stream",
+                sse_chat(
+                    json.dumps(
+                        {"answers": [{"name": "step_done", "type": "predicate"}]}
+                    )
+                ),
+            )
+        ],
+    ),
+    (
+        "structured",
+        [
+            (
+                200,
+                "text/event-stream",
+                sse_chat(
+                    json.dumps({"answers": [{"name": "step_done", "probability": 0.6}]})
+                ),
+            )
+        ],
+    ),
+    (
+        "structured",
+        [
+            (
+                200,
+                "text/event-stream",
+                sse_chat(
+                    json.dumps(
+                        {
+                            "answers": [
+                                {
+                                    "name": "step_done",
+                                    "type": "predicate",
+                                    "probability": 0.6,
+                                    "confidence": 2,
+                                }
+                            ]
+                        }
+                    )
+                ),
+            )
+        ],
+    ),
+    ("structured", [(200, "text/event-stream", sse_chat("yes, it is done"))]),
+    ("structured", [(500, "application/json", "{}")]),
+    ("openai", [(200, "application/json", PROB(0.8))]),
+    ("openai", [(200, "application/json", PROB(0.3))]),
+    ("openai", [(200, "application/json", PROB(-0.1))]),
+    ("openai", [(200, "application/json", json.dumps({"answers": []}))]),
+    ("openai", [(401, "application/json", "{}")]),
+]
+
+
+def done_decider(kind, port):
+    from freefall.decide.local import LocalDecider
+
+    if kind == "local":
+        return LocalDecider()
+    if kind == "fake":
+        return FakeDecider()
+    if kind.startswith("fake:"):
+        return FakeDecider({"step_done": float(kind[5:])})
+    return decider_for(kind, port)
+
+
+async def asked_done(d, text, frame):
+    """`Brain._decide([dq.step_done()], ...)`: the answers' probability, None
+    when the decider failed."""
+    from freefall.decide import base as dq
+
+    try:
+        answers = await asyncio.wait_for(
+            d.decide([dq.step_done()], text=text, images=[frame]), 8.0
+        )
+    except Exception as exc:
+        return None, f"{type(exc).__name__}: {exc}"
+    if not answers or answers[0].probability is None:
+        return None, None
+    return answers[0].probability, None
+
+
 async def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -339,10 +470,52 @@ async def main():
                         "requests": list(REQUESTS),
                     }
                 )
+    from freefall.types import Frame
+
+    frame = Frame(jpeg=JPEG, width=128, height=96, t=1.0, seq=7)
+    done = []
+    for kind, replies in DONE:
+        for text in DONE_TEXT:
+            REQUESTS.clear()
+            REPLIES[:] = list(replies)
+            p, error = await asked_done(done_decider(kind, port), text, frame)
+            done.append(
+                {
+                    "decider": kind,
+                    "replies": [
+                        {"status": s, "content_type": c, "body": b}
+                        for s, c, b in replies
+                    ],
+                    "text": text,
+                    "probability": p,
+                    "error": error,
+                    "requests": list(REQUESTS),
+                }
+            )
     server.shutdown()
     OUT.write_text(
-        json.dumps({"local": local, "gate": gate}, indent=1, ensure_ascii=False) + "\n"
+        json.dumps(
+            {
+                "local": local,
+                "gate": gate,
+                "done": done,
+                "jpeg_base64": base64.b64encode(JPEG).decode(),
+            },
+            indent=1,
+            ensure_ascii=False,
+        )
+        + "\n"
     )
+    for d in done:
+        print(
+            "done",
+            d["decider"],
+            d["text"][:20].replace("\n", " "),
+            "=>",
+            d["probability"],
+            d["error"],
+            len(d["requests"]),
+        )
     for g in gate:
         print(
             g["decider"],

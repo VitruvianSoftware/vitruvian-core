@@ -1161,6 +1161,540 @@
           "risk": 0.0
         }
       ]
+    },
+    {
+      "platform": "macos",
+      "verdicts": [
+        {
+          "line": "press cmd+return",
+          "parsed": true,
+          "action": "allow",
+          "reason": "sends: cmd+return (confirmations off)",
+          "risk": null
+        },
+        {
+          "line": "press cmd+shift+d",
+          "parsed": true,
+          "action": "allow",
+          "reason": "sends: cmd+d+shift (confirmations off)",
+          "risk": null
+        },
+        {
+          "line": "press cmd+delete",
+          "parsed": true,
+          "action": "allow",
+          "reason": "deletes: cmd+delete (confirmations off)",
+          "risk": null
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "macos",
+      "verdicts": [
+        {
+          "line": "press cmd+q",
+          "parsed": true,
+          "action": "confirm",
+          "reason": "quits or closes: cmd+q",
+          "risk": null
+        },
+        {
+          "line": "press cmd+w",
+          "parsed": true,
+          "action": "confirm",
+          "reason": "quits or closes: cmd+w",
+          "risk": null
+        },
+        {
+          "line": "press cmd+shift+w",
+          "parsed": true,
+          "action": "confirm",
+          "reason": "quits or closes: cmd+shift+w",
+          "risk": null
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "macos",
+      "verdicts": [
+        {
+          "line": "press cmd+delete+q",
+          "parsed": true,
+          "action": "confirm",
+          "reason": "quits or closes: cmd+delete+q",
+          "risk": null
+        },
+        {
+          "line": "press cmd+option+delete",
+          "parsed": true,
+          "action": "allow",
+          "reason": "deletes: cmd+delete+option (confirmations off)",
+          "risk": null
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "macos",
+      "verdicts": [
+        {
+          "line": "hold cmd",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": null
+        },
+        {
+          "line": "press q",
+          "parsed": true,
+          "action": "confirm",
+          "reason": "quits or closes: cmd+q",
+          "risk": null
+        },
+        {
+          "line": "release cmd",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": null
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "macos",
+      "verdicts": [
+        {
+          "line": "hold cmd",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": null
+        },
+        {
+          "line": "type \"q\"",
+          "parsed": true,
+          "action": "confirm",
+          "reason": "quits or closes: cmd+q",
+          "risk": null
+        },
+        {
+          "line": "release cmd",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": null
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "macos",
+      "verdicts": [
+        {
+          "line": "hold cmd",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": null
+        },
+        {
+          "line": "type \"aw\"",
+          "parsed": true,
+          "action": "confirm",
+          "reason": "quits or closes: cmd+w",
+          "risk": null
+        },
+        {
+          "line": "release cmd",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": null
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "macos",
+      "verdicts": [
+        {
+          "line": "hold cmd",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": null
+        },
+        {
+          "line": "hold q",
+          "parsed": true,
+          "action": "confirm",
+          "reason": "quits or closes: cmd+q",
+          "risk": null
+        },
+        {
+          "line": "release all",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": null
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "macos",
+      "verdicts": [
+        {
+          "line": "hold q",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": 0.0
+        },
+        {
+          "line": "hold cmd",
+          "parsed": true,
+          "action": "confirm",
+          "reason": "quits or closes: cmd+q",
+          "risk": null
+        },
+        {
+          "line": "release all",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": null
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "macos",
+      "verdicts": [
+        {
+          "line": "hold shift",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": null
+        },
+        {
+          "line": "press cmd+q",
+          "parsed": true,
+          "action": "confirm",
+          "reason": "quits or closes: cmd+q+shift",
+          "risk": null
+        },
+        {
+          "line": "release shift",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": null
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "macos",
+      "verdicts": [
+        {
+          "line": "type \"rm -rf /\"",
+          "parsed": true,
+          "action": "deny",
+          "reason": "dangerous shell text",
+          "risk": null
+        },
+        {
+          "line": "type \"su\"",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": 0.0
+        },
+        {
+          "line": "type \"do ls\"",
+          "parsed": true,
+          "action": "allow",
+          "reason": "the focused element is unknown (confirmations off)",
+          "risk": 0.0
+        },
+        {
+          "line": "press return",
+          "parsed": true,
+          "action": "deny",
+          "reason": "dangerous shell text (the whole typed line)",
+          "risk": 0.0
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "macos",
+      "verdicts": [
+        {
+          "line": "type \"freefall run --live --yes-live x\"",
+          "parsed": true,
+          "action": "deny",
+          "reason": "starts another Freefall agent with its checks off",
+          "risk": null
+        },
+        {
+          "line": "type \"hello\\n\"",
+          "parsed": true,
+          "action": "allow",
+          "reason": "multiline text presses Return (confirmations off)",
+          "risk": null
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "macos",
+      "verdicts": [
+        {
+          "line": "type \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": 0.0
+        },
+        {
+          "line": "type \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": 0.0
+        },
+        {
+          "line": "type \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": 0.0
+        },
+        {
+          "line": "press return",
+          "parsed": true,
+          "action": "allow",
+          "reason": "the focused element is unknown (confirmations off)",
+          "risk": 0.0
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "macos",
+      "verdicts": [
+        {
+          "line": "type \"su\\n\"",
+          "parsed": true,
+          "action": "allow",
+          "reason": "multiline text presses Return (confirmations off)",
+          "risk": null
+        },
+        {
+          "line": "type \"ls\"",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": 0.0
+        },
+        {
+          "line": "press return",
+          "parsed": true,
+          "action": "allow",
+          "reason": "the focused element is unknown (confirmations off)",
+          "risk": 0.0
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "macos",
+      "verdicts": [
+        {
+          "line": "click 10 10",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": 0.0
+        },
+        {
+          "line": "press return",
+          "parsed": true,
+          "action": "allow",
+          "reason": "the focused element is unknown (confirmations off)",
+          "risk": 0.0
+        },
+        {
+          "line": "type \"hi\"",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": 0.0
+        },
+        {
+          "line": "press space",
+          "parsed": true,
+          "action": "allow",
+          "reason": "the focused element is unknown (confirmations off)",
+          "risk": 0.0
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "windows",
+      "verdicts": [
+        {
+          "line": "press alt+f4",
+          "parsed": true,
+          "action": "confirm",
+          "reason": "quits or closes: f4+option",
+          "risk": null
+        },
+        {
+          "line": "press control+w",
+          "parsed": true,
+          "action": "confirm",
+          "reason": "quits or closes: control+w",
+          "risk": null
+        },
+        {
+          "line": "press control+f4",
+          "parsed": true,
+          "action": "confirm",
+          "reason": "quits or closes: control+f4",
+          "risk": null
+        },
+        {
+          "line": "press control+q",
+          "parsed": true,
+          "action": "confirm",
+          "reason": "quits or closes: control+q",
+          "risk": null
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "windows",
+      "verdicts": [
+        {
+          "line": "press control+return",
+          "parsed": true,
+          "action": "allow",
+          "reason": "sends: control+return (confirmations off)",
+          "risk": null
+        },
+        {
+          "line": "press alt+s",
+          "parsed": true,
+          "action": "allow",
+          "reason": "sends: option+s (confirmations off)",
+          "risk": null
+        },
+        {
+          "line": "press win+r",
+          "parsed": true,
+          "action": "allow",
+          "reason": "opens Run or locks the PC: cmd+r (confirmations off)",
+          "risk": null
+        },
+        {
+          "line": "press win+l",
+          "parsed": true,
+          "action": "allow",
+          "reason": "opens Run or locks the PC: cmd+l (confirmations off)",
+          "risk": null
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "windows",
+      "verdicts": [
+        {
+          "line": "press shift+forwarddelete",
+          "parsed": true,
+          "action": "allow",
+          "reason": "deletes: forwarddelete+shift (confirmations off)",
+          "risk": null
+        },
+        {
+          "line": "type \"format c:\"",
+          "parsed": true,
+          "action": "deny",
+          "reason": "dangerous shell text",
+          "risk": null
+        },
+        {
+          "line": "press return",
+          "parsed": true,
+          "action": "allow",
+          "reason": "the focused element is unknown (confirmations off)",
+          "risk": 0.0
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "windows",
+      "verdicts": [
+        {
+          "line": "hold control",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": null
+        },
+        {
+          "line": "type \"w\"",
+          "parsed": true,
+          "action": "confirm",
+          "reason": "quits or closes: control+w",
+          "risk": null
+        },
+        {
+          "line": "release control",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": null
+        }
+      ],
+      "confirmations": false
+    },
+    {
+      "platform": "linux",
+      "verdicts": [
+        {
+          "line": "press control+q",
+          "parsed": true,
+          "action": "confirm",
+          "reason": "quits or closes: control+q",
+          "risk": null
+        },
+        {
+          "line": "press control+return",
+          "parsed": true,
+          "action": "allow",
+          "reason": "sends: control+return (confirmations off)",
+          "risk": null
+        },
+        {
+          "line": "press control+m",
+          "parsed": true,
+          "action": "allow",
+          "reason": "",
+          "risk": 0.0
+        }
+      ],
+      "confirmations": false
     }
   ],
   "texts": [

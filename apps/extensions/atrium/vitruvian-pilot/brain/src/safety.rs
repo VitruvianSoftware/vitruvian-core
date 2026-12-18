@@ -478,7 +478,9 @@ pub fn track_line(rules: &Rules, line: &mut TypedLine, cmd: &GateCommand, held: 
 
 /// One line through the gate in command order (`SafetyGate.check`: assess,
 /// `ordered_verdict`, `finalize`): the verdict, with the keys it holds and
-/// the typed line kept up to date when it is not a deny.
+/// the typed line kept up to date when it is not a deny. `confirmations`
+/// false (the user turned them off): a line that would ask runs, except a
+/// quit or close shortcut; deny rules still hold.
 pub fn check(
     rules: &mut Rules,
     line: &mut TypedLine,
@@ -486,6 +488,7 @@ pub fn check(
     held: &[String],
     risk: &RiskCheck,
     plan: &Plan,
+    confirmations: bool,
 ) -> Assessment {
     let mut v = assess(rules, cmd, held, risk, plan);
     let g = gate_command(cmd);
@@ -507,6 +510,24 @@ pub fn check(
             risk: None,
             reason: "a key or mouse button is held (fast path withdrawn)".into(),
             fast: false,
+        };
+    }
+    if v.outcome == "confirm" && !confirmations {
+        // Quit and close shortcuts ask even with confirmations off: the
+        // switch is not meant to lose unsaved work.
+        v = match rules.closes(&g, held) {
+            Some(reason) => Assessment {
+                outcome: "confirm",
+                reason,
+                fast: false,
+                ..v
+            },
+            None => Assessment {
+                outcome: "allow",
+                reason: format!("{} (confirmations off)", v.reason),
+                fast: false,
+                ..v
+            },
         };
     }
     if !v.denies() {

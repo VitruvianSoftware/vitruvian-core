@@ -51,7 +51,9 @@ fn outcome(action: &str) -> &str {
 fn line_sequences_get_pythons_verdicts() {
     let f = fixture();
     let seqs = f["sequences"].as_array().unwrap();
-    assert!(seqs.len() >= 30, "the fixture lost sequences");
+    assert!(seqs.len() >= 60, "the fixture lost sequences");
+    let off = seqs.iter().filter(|q| q["confirmations"] == false).count();
+    assert!(off >= 19, "only {off} sequences with confirmations off");
     let mut checked = 0;
     for (n, seq) in seqs.iter().enumerate() {
         let mut rules = Rules::new(platform(seq["platform"].as_str().unwrap()));
@@ -75,6 +77,7 @@ fn line_sequences_get_pythons_verdicts() {
                 &[],
                 &RiskCheck::fake(),
                 &Plan::default(),
+                seq["confirmations"].as_bool().unwrap_or(true),
             );
             let want = json!([
                 outcome(v["action"].as_str().unwrap()),
@@ -91,7 +94,7 @@ fn line_sequences_get_pythons_verdicts() {
             checked += 1;
         }
     }
-    assert!(checked >= 120, "only {checked} lines checked");
+    assert!(checked >= 175, "only {checked} lines checked");
 }
 
 #[test]
