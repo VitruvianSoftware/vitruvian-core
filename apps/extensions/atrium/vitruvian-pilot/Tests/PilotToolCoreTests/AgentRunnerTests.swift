@@ -42,9 +42,15 @@ final class AgentRunnerTests: XCTestCase {
         runner.selfTest = true
         let done = expectation(description: "the task is done")
         var seen: [String] = []
+        var fulfilled = false
         runner.changed = {
             for t in runner.state.history where !seen.contains(t.state) { seen.append(t.state) }
-            if runner.state.history.first?.state == "done" { done.fulfill() }
+            // More updates follow "done" (Listening, the session's tail);
+            // on a slower machine they come before wait() returns.
+            if runner.state.history.first?.state == "done", !fulfilled {
+                fulfilled = true
+                done.fulfill()
+            }
         }
         runner.run("show me a dry run")
         wait(for: [done], timeout: 30)
