@@ -20,13 +20,20 @@
 
 //! The planner: the model that writes one command per line.
 //!
-//! Only Freefall's scripted models are ported so far: `fake:demo` (the first
-//! run's dry run) and `fake:script` (one scripted reply per turn). Real model
-//! adapters come next; until then this brain plans nothing else.
+//! The reply streams: each chunk reaches the session as the model writes it,
+//! so a line runs as soon as it is complete, as in Python. Here are
+//! Freefall's scripted models, `fake:demo` (the first run's dry run) and
+//! `fake:script` (one scripted reply per turn); the real models are in
+//! [`crate::providers`].
 
 use std::sync::Mutex;
 
 use crate::frame::Frame;
+pub use crate::stream_guard::Chunk;
+use crate::stream_guard::StreamGuard;
+
+/// Freefall's fake provider hands its reply over in pieces this long.
+pub const FAKE_CHUNK: usize = 7;
 
 /// One chat message. Images travel beside the messages, as in Python.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,9 +59,25 @@ pub trait Planner: Send + Sync {
     fn coordinate_space(&self) -> &str {
         "pixels"
     }
-    /// The planner's whole reply for one turn, or why the model call failed:
-    /// one line, safe to show (no key in it), as Python's `error_text`.
-    fn plan(&self, call: &ModelCall) -> Result<String, String>;
+    /// The planner's reply for one turn as it arrives: each chunk goes to
+    /// `sink`, which answers false when the brain wants no more (the model
+    /// call may stop there). An error says why the model call failed, after
+    /// any chunks already sent: one line, safe to show (no key in it), as
+    /// Python's `error_text`.
+    fn stream(&self, call: &ModelCall, sink: &mut dyn FnMut(Chunk) -> bool) -> Result<(), String>;
+
+    /// The whole reply, each part of it once (through a [`StreamGuard`]).
+    fn plan(&self, call: &ModelCall) -> Result<String, String> {
+        let mut guard = StreamGuard::new();
+        self.stream(call, &mut |c| {
+            guard.feed(c);
+            guard.diverged().is_none()
+        })?;
+        match guard.diverged() {
+            Some(why) => Err(format!("the reply cannot be trusted: {why}")),
+            None => Ok(guard.text()),
+        }
+    }
 }
 
 /// Freefall's scripted provider (`freefall/providers/fake.py`): turn N gets
@@ -64,14 +87,23 @@ pub struct Scripted {
     provider: String,
     replies: Vec<String>,
     calls: Mutex<Vec<ModelCall>>,
-    /// Model call number (from 1) -> the error that call fails with.
-    failures: Vec<(usize, String)>,
+    /// Calls that reached the script: a call that fails before it sends
+    /// anything never does, as Python's fails before the fake provider.
+    served: Mutex<usize>,
+    /// Model call number (from 1) -> the chunks it sends before it fails
+    /// (all of them: None), and the error it fails with.
+    failures: Vec<(usize, Option<usize>, String)>,
+    /// Model call number (from 1) -> the exact chunks its reply arrives in
+    /// (a recording of Python's unreliable transport), instead of pieces of
+    /// [`FAKE_CHUNK`] characters.
+    pieces: Vec<(usize, Vec<Chunk>)>,
     space: &'static str,
 }
 
 impl Scripted {
     /// `fake:script` with these replies, each as Python reads them from a
-    /// script file: surrounding newlines trimmed, one newline added.
+    /// script file: surrounding newlines trimmed, one newline added. The
+    /// Nth call that reaches the script gets reply N; the last repeats.
     pub fn new(replies: &[&str]) -> Scripted {
         let replies = replies
             .iter()
@@ -81,7 +113,9 @@ impl Scripted {
             provider: "fake:script".into(),
             replies,
             calls: Mutex::new(vec![]),
+            served: Mutex::new(0),
             failures: vec![],
+            pieces: vec![],
             space: "pixels",
         }
     }
@@ -92,7 +126,9 @@ impl Scripted {
             provider: "fake:demo".into(),
             replies: vec![demo_script(None)],
             calls: Mutex::new(vec![]),
+            served: Mutex::new(0),
             failures: vec![],
+            pieces: vec![],
             space: "pixels",
         }
     }
@@ -100,7 +136,20 @@ impl Scripted {
     /// Call `n` (from 1) fails with `error`, as a provider raising
     /// `ProviderError` would; the call is still kept.
     pub fn failing_at(mut self, n: usize, error: &str) -> Scripted {
-        self.failures.push((n, error.into()));
+        self.failures.push((n, None, error.into()));
+        self
+    }
+
+    /// Call `n` (from 1) sends its first `chunks` chunks, then fails with
+    /// `error`: a stream that breaks off part way.
+    pub fn failing_after(mut self, n: usize, chunks: usize, error: &str) -> Scripted {
+        self.failures.push((n, Some(chunks), error.into()));
+        self
+    }
+
+    /// Call `n` (from 1) arrives as exactly these chunks.
+    pub fn with_pieces(mut self, n: usize, chunks: Vec<Chunk>) -> Scripted {
+        self.pieces.push((n, chunks));
         self
     }
 
@@ -124,24 +173,52 @@ impl Planner for Scripted {
         self.space
     }
 
-    fn plan(&self, call: &ModelCall) -> Result<String, String> {
+    fn stream(&self, call: &ModelCall, sink: &mut dyn FnMut(Chunk) -> bool) -> Result<(), String> {
         let n = {
             let mut calls = self.calls.lock().unwrap();
             calls.push(call.clone());
             calls.len()
         };
-        if let Some((_, error)) = self.failures.iter().find(|(at, _)| *at == n) {
+        let failure = self.failures.iter().find(|(at, _, _)| *at == n);
+        if let Some((_, None, error)) = failure {
             return Err(error.clone());
         }
-        let reply = &self.replies[(n - 1).min(self.replies.len() - 1)];
+        let served = {
+            let mut served = self.served.lock().unwrap();
+            *served += 1;
+            *served
+        };
+        let mut reply = self.replies[(served - 1).min(self.replies.len() - 1)].clone();
         // The demo aims at the last image sent when its own point does not fit.
         if self.provider == "fake:demo"
-            && *reply == demo_script(None)
+            && reply == demo_script(None)
             && let Some(f) = call.images.last()
         {
-            return Ok(demo_script(Some(f)));
+            reply = demo_script(Some(f));
         }
-        Ok(reply.clone())
+        let chunks = match self.pieces.iter().find(|(at, _)| *at == n) {
+            Some((_, chunks)) => chunks.clone(),
+            None => {
+                let chars: Vec<char> = reply.chars().collect();
+                chars
+                    .chunks(FAKE_CHUNK)
+                    .map(|c| Chunk::Plain(c.iter().collect()))
+                    .collect()
+            }
+        };
+        let keep = match failure {
+            Some((_, Some(k), _)) => *k,
+            _ => chunks.len(),
+        };
+        for c in chunks.into_iter().take(keep) {
+            if !sink(c) {
+                return Ok(());
+            }
+        }
+        match failure {
+            Some((_, _, error)) => Err(error.clone()),
+            None => Ok(()),
+        }
     }
 }
 
@@ -222,5 +299,55 @@ mod tests {
             .collect();
         assert_eq!(replies, ["move 1 1\n", "move 2 2\n", "move 2 2\n"]);
         assert_eq!(s.calls().len(), 3);
+    }
+
+    fn chunks(s: &Scripted) -> (Vec<Chunk>, Result<(), String>) {
+        let mut got = vec![];
+        let r = s.stream(&call(frame(10, 10)), &mut |c| {
+            got.push(c);
+            true
+        });
+        (got, r)
+    }
+
+    #[test]
+    fn a_reply_arrives_in_pieces_of_seven_characters() {
+        let s = Scripted::new(&["click 10 20\ndone \"é\""]);
+        let (got, r) = chunks(&s);
+        let plain = |t: &str| Chunk::Plain(t.into());
+        assert_eq!(
+            got,
+            [plain("click 1"), plain("0 20\ndo"), plain("ne \"é\"\n")]
+        );
+        assert_eq!(r, Ok(()));
+    }
+
+    #[test]
+    fn a_stream_that_breaks_off_sends_its_first_chunks_then_the_error() {
+        let s = Scripted::new(&["click 10 20\ndone"]).failing_after(1, 2, "gone");
+        let (got, r) = chunks(&s);
+        assert_eq!(got.len(), 2);
+        assert_eq!(r, Err("gone".into()));
+        assert_eq!(
+            s.plan(&call(frame(10, 10))),
+            Ok("click 10 20\ndone\n".into())
+        );
+    }
+
+    #[test]
+    fn the_whole_reply_reads_each_part_once() {
+        let d = |t: &str, offset, attempt| Chunk::Delta {
+            text: t.into(),
+            offset,
+            attempt,
+        };
+        let s = Scripted::new(&["x"])
+            .with_pieces(1, vec![d("click", 0, 0), d("click", 0, 0), d(" 1\n", 5, 0)])
+            .with_pieces(2, vec![d("click 1\n", 0, 0), d("click 2\n", 0, 1)]);
+        assert_eq!(s.plan(&call(frame(10, 10))), Ok("click 1\n".into()));
+        assert_eq!(
+            s.plan(&call(frame(10, 10))),
+            Err("the reply cannot be trusted: the model started its reply over with different lines".into())
+        );
     }
 }

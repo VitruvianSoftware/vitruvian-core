@@ -74,12 +74,13 @@ use crate::drawing::{self, StrokeLimit};
 use crate::element_gate::{Element, command_element, parser_elements};
 use crate::frame::{Frame, KIND_FRAME, jpeg_size, parse_header};
 use crate::instant::{self, Intent};
-use crate::planner::{Message, ModelCall, Planner};
+use crate::planner::{Chunk, Message, ModelCall, Planner};
 use crate::point::dexter::{self as pointer_lane, DexterPointer, PointResult};
 use crate::prompt::{Context, Platform, SystemPrompt};
 use crate::pyjson::{Ordered, dumps, envelope_data};
 use crate::routines::{self, Catalog, Recording, Routine};
 use crate::safety::{Assessment, Plan, RISK_THRESHOLD, RISK_TIMEOUT, RiskCheck, TypedLine, check};
+use crate::stream_guard::StreamGuard;
 use crate::tasks::{Status, TaskStore};
 use freefall_lines::draw::{self as draw_lines, DrawBudget};
 use freefall_lines::elements::{ElementStore, ElementTable, MAX_ELEMENTS};
@@ -304,6 +305,17 @@ impl RunResult {
     }
 }
 
+/// `unreadable_reply`: the model server ended the stream because it could
+/// not parse the model's own reply (public #1060). Ollama runs its Qwen
+/// tool-call parser over every reply, even with no tools sent, and a line
+/// that looks like `<tool_call>` XML ends the stream with an error such as
+/// "XML syntax error on line 3: unexpected EOF". The request itself was
+/// fine, so planning the turn once more can work.
+pub fn unreadable_reply(error: &str) -> bool {
+    let text = error.to_lowercase();
+    text.contains("xml syntax error") || text.contains("tool call parsing failed")
+}
+
 /// `failure_message`: what the user sees when a task ends without done.
 pub fn failure_message(r: &RunResult) -> String {
     let reason = r.error.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -408,9 +420,49 @@ struct LineTimes {
     line_done_t: f64,
 }
 
+/// The lines of a turn's reply that were planned and wait to run, each
+/// with its risk context and clocks (`handle` in `_turn`).
+#[derive(Default)]
+struct Planned {
+    lines: std::collections::VecDeque<(Command, String, LineTimes)>,
+    /// Command lines planned this turn (`_turn_commands`).
+    count: usize,
+    /// A done line was planned: the lines after it never run.
+    done: bool,
+}
+
+impl Planned {
+    fn queue(&mut self, parsed: Vec<Parsed>, title: &str, times: LineTimes, st: &mut RunState) {
+        for p in parsed {
+            if self.done {
+                continue; // `done` ends the turn: lines after it never run
+            }
+            match p {
+                Parsed::Rejected(r) => {
+                    st.feedback
+                        .push(format!("rejected {}: {}", repr(&r.raw), r.reason))
+                }
+                Parsed::Command(c) => {
+                    self.count += 1;
+                    // The line's risk context (the task and the last four
+                    // lines confirmed), built as the line is planned.
+                    let recent = &st.confirmed[st.confirmed.len().saturating_sub(4)..];
+                    let context = format!("Task: {title}\nRecent: {}", recent.join("; "));
+                    self.done = c.verb == "done";
+                    self.lines.push_back((c, context, times));
+                }
+            }
+        }
+    }
+}
+
 /// What one turn did.
 #[derive(Default)]
 struct TurnOutcome {
+    /// Command lines planned (`_turn_commands`), whether or not they ran.
+    planned: usize,
+    /// The model call failed (`_model_failed`), not a line.
+    model_failed: bool,
     actions: Vec<String>,
     blocked: Vec<String>,
     verbs: BTreeSet<String>,
@@ -1228,6 +1280,9 @@ impl Session {
         let start = self.now();
         let mut result = RunResult::new("max_turns");
         let mut turn = 0;
+        // This turn is planned once more because the model server could
+        // not read the model's reply (`reread`, public #1060).
+        let mut reread = false;
         while turn < MAX_TURNS {
             if self.now() - start > MAX_SECONDS.as_secs_f64() {
                 result.status = "timeout";
@@ -1242,9 +1297,30 @@ impl Session {
             let frames_before = self.inner.lock().unwrap().frames_received;
             let out = self.turn(turn, title, &hints, &mut st).await;
             if let Some(end) = out.end {
+                let unreadable = out.model_failed && unreadable_reply(&end.error);
+                if unreadable && !reread && out.planned == 0 {
+                    // Nothing of this turn ran, so planning it once more is
+                    // safe. Once per turn; a second failure ends the run.
+                    reread = true;
+                    st.feedback.push(
+                        "Your last reply could not be read by the model server. Answer in plain \
+                         command lines only, one per line, with no XML or tool-call markup."
+                            .into(),
+                    );
+                    turn -= 1; // the same turn again
+                    continue;
+                }
                 result = end;
+                if unreadable && reread {
+                    result.error = format!(
+                        "the model server could not read the model's reply twice in a row, so \
+                         the task stopped ({}). Try again, or pick another model.",
+                        result.error.chars().take(200).collect::<String>()
+                    );
+                }
                 break;
             }
+            reread = false;
             let asked = out.done.is_none()
                 && out.verbs.contains("say")
                 && out
@@ -1413,25 +1489,16 @@ impl Session {
         };
         let request_t = self.now();
         // A model call can take seconds: it runs off the event loop, so the
-        // session keeps reading the client (and Esc can end the task).
+        // session keeps reading the client (and Esc can end the task), and
+        // its reply comes here chunk by chunk as the model writes it. Once
+        // this turn stops listening, the call stops at its next chunk.
+        let (tx, rx) = mpsc::unbounded_channel::<Result<Chunk, String>>();
         let planner = self.planner.clone();
-        let reply = tokio::task::spawn_blocking(move || planner.plan(&call))
-            .await
-            .unwrap_or_else(|e| Err(format!("the model call stopped: {e}")));
-        let headers_t = self.now();
-        let reply = match reply {
-            Ok(reply) => reply,
-            Err(error) => {
-                // loop.py: status error, failed_model = provider.name.
-                let mut r = RunResult::new("error");
-                r.error = error;
-                r.failed_model = self.planner.provider().to_string();
-                return TurnOutcome {
-                    end: Some(r),
-                    ..TurnOutcome::default()
-                };
+        let mut call_job = tokio::task::spawn_blocking(move || {
+            if let Err(e) = planner.stream(&call, &mut |c| tx.send(Ok(c)).is_ok()) {
+                let _ = tx.send(Err(e));
             }
-        };
+        });
 
         let windows_keys = platform == Platform::Windows;
         let mut parser = LineParser::new(
@@ -1442,52 +1509,125 @@ impl Session {
             windows_keys,
         )
         .expect("the frame size is known");
-        let mut lines: Vec<Command> = vec![];
-        for parsed in parser.feed(&reply).into_iter().chain(parser.flush()) {
-            if lines.last().is_some_and(|c| c.verb == "done") {
-                break; // lines after done are ignored
-            }
-            match parsed {
-                Parsed::Rejected(r) => {
-                    st.feedback
-                        .push(format!("rejected {}: {}", repr(&r.raw), r.reason))
+        // Each part of the reply once, in order: a repeated or reordered
+        // chunk, or a retried reply, never runs a line twice.
+        let mut guard = StreamGuard::new();
+        let mut out = TurnOutcome::default();
+        let mut planned = Planned::default();
+        let mut headers_t: Option<f64> = None;
+        let mut line_start: Option<f64> = None;
+        let mut failed: Option<String> = None;
+        let mut rx = Some(rx);
+        loop {
+            // Read what the model has sent so far; wait for more only when
+            // no planned line is waiting to run. A reply that arrives at once
+            // is read whole before its first line runs, as in Python.
+            while let Some(stream) = rx.as_mut() {
+                let msg = if planned.lines.is_empty() {
+                    stream.recv().await
+                } else {
+                    match stream.try_recv() {
+                        Ok(m) => Some(m),
+                        Err(mpsc::error::TryRecvError::Empty) => break,
+                        Err(mpsc::error::TryRecvError::Disconnected) => None,
+                    }
+                };
+                let now = self.now();
+                let headers = *headers_t.get_or_insert(now);
+                let times = |ls: Option<f64>| LineTimes {
+                    request_t,
+                    headers_t: headers,
+                    line_start_t: ls.unwrap_or(now),
+                    line_done_t: now,
+                };
+                match msg {
+                    None => {
+                        // The reply ended (or the call stopped).
+                        rx = None;
+                        if let Err(e) = (&mut call_job).await {
+                            failed = Some(format!("the model call stopped: {e}"));
+                        } else if guard.missing() > 0 {
+                            // A gap that was never filled: the lines after it never run.
+                            st.feedback.push(
+                                "Part of your reply was lost in transit; the lines after it did not run."
+                                    .into(),
+                            );
+                        } else {
+                            planned.queue(parser.flush(), title, times(line_start), st);
+                        }
+                    }
+                    Some(Err(error)) => {
+                        failed = Some(error);
+                        rx = None;
+                    }
+                    Some(Ok(chunk)) => {
+                        let text = guard.feed(chunk);
+                        if guard.diverged().is_some() {
+                            st.feedback.push(
+                                "Your reply started over with different lines after some had \
+                                 already run. Look at the new screenshot and plan from there."
+                                    .into(),
+                            );
+                            rx = None; // the lines already planned still run
+                            break;
+                        }
+                        if text.is_empty() {
+                            continue;
+                        }
+                        if line_start.is_none() && !text.trim().is_empty() {
+                            line_start = Some(now);
+                        }
+                        let parsed = parser.feed(&text);
+                        if let Some(i) = text.rfind('\n') {
+                            planned.queue(parsed, title, times(line_start), st);
+                            // A line that has begun after this chunk's last
+                            // newline started now.
+                            line_start = (!text[i + 1..].trim().is_empty()).then_some(now);
+                        }
+                    }
                 }
-                Parsed::Command(c) => lines.push(c),
+            }
+            if failed.is_some() {
+                // The call failed: lines planned but not yet run never run.
+                break;
+            }
+            let Some((cmd, context, times)) = planned.lines.pop_front() else {
+                if rx.is_none() {
+                    break;
+                }
+                continue;
+            };
+            self.run_lines(
+                std::slice::from_ref(&cmd),
+                &frame,
+                table.as_ref(),
+                draw,
+                &context,
+                times,
+                st,
+                &mut out,
+            )
+            .await;
+            if out.end.is_some() || st.interrupted {
+                // The rest of this turn never runs; stop reading the reply.
+                break;
             }
         }
-        let mut out = TurnOutcome::default();
-        if lines.is_empty() {
+        out.planned = planned.count;
+        if let Some(error) = failed {
+            // loop.py: status error, failed_model = provider.name.
+            let mut r = RunResult::new("error");
+            r.error = error;
+            r.failed_model = self.planner.provider().to_string();
+            out.end = Some(r);
+            out.model_failed = true;
+            return out;
+        }
+        if planned.count == 0 {
             st.feedback.push(
                 "Your last reply had no valid command lines. Reply with commands only.".into(),
             );
         }
-        // The reply is read whole: every line starts and ends then.
-        let (line_start_t, line_done_t) = (headers_t, headers_t);
-        // loop.py builds each line's risk context (the task and the last
-        // four confirmed lines) as the line is parsed, before the lines
-        // parsed with it run: for a reply read whole, the lines confirmed
-        // before this turn.
-        let context = {
-            let recent = &st.confirmed[st.confirmed.len().saturating_sub(4)..];
-            format!("Task: {title}\nRecent: {}", recent.join("; "))
-        };
-        let times = LineTimes {
-            request_t,
-            headers_t,
-            line_start_t,
-            line_done_t,
-        };
-        self.run_lines(
-            &lines,
-            &frame,
-            table.as_ref(),
-            draw,
-            &context,
-            times,
-            st,
-            &mut out,
-        )
-        .await;
         out
     }
 

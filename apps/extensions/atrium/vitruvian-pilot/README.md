@@ -102,8 +102,10 @@ Freefall's scripted ones (`fake:demo`, the default, and `fake:script`): the hand
 frames, client state, and a typed task planned over up to six turns. Each
 turn builds Freefall's prompt (the system prompt and the turn's context:
 task, task list, notes, screenshot, confirmed commands, feedback, client
-state), parses the reply, feeds rejected lines back, checks each line (the
-safety verdict and the repeat guard), sends it and waits for its result. The
+state), reads the reply as the model writes it, feeds rejected lines back,
+and runs each line as soon as it is complete: it checks the line (the
+safety verdict and the repeat guard), sends it and waits for its result,
+while the rest of the reply is still arriving. The
 model can keep notes on the active task and manage a task list (`task add`,
 `task activate`, `task done`), zoom into part of the screen (`inspect`: the
 crop comes back as an extra image next turn) and copy part of it as a
@@ -114,6 +116,21 @@ asked (the model asked the user something), after six turns, stuck
 (repeating itself), stopped (a denied line, or Esc twice), on its time limit
 or on an error, with Python's messages ("Model call failed (...)" when the
 model's server refuses or breaks off).
+
+**Each line once, even over a bad connection:** a reply can reach the brain
+with a piece sent twice, pieces out of order, or the whole reply started
+over after a reconnect. Freefall's stream guard (`brain/src/stream_guard.rs`)
+puts it back together so every line runs once, in order. A piece that
+arrives early waits for the gap before it. A reply that starts over passes
+on only what is new, and only if it agrees with the lines that already ran;
+if it does not, it is a different plan, so the turn stops and the model is
+told to look at the screen again. If a gap never fills, the lines after it
+do not run and the model is told. A reply that breaks off with an error ends
+the task; lines planned but not yet run when it broke off do not run. When
+the model's server could not read the model's own reply (Ollama's tool-call
+parser choking on XML-like text, Freefall's public #1060) and nothing of the
+turn was planned, the turn is planned once more with a note to answer in
+plain lines; a second time ends the task.
 
 **Models:** `--provider VENDOR:MODEL` plans with a real model, through
 Freefall's adapters ported to Rust (`brain/src/providers/`):
@@ -328,7 +345,7 @@ rules still hold. Only the app that started the brain can turn them off,
 in its `session.create`; any client can turn them back on.
 `FREEFALL_CONFIRMATIONS=false` turns them off for every session.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays 129
+**How it is held to Python:** `:pilot_brain_parity_test` replays 141
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
@@ -363,10 +380,15 @@ Dexter sees them (cut out, arrow drawn, at every edge) pixel for pixel, the lit 
 timeouts, refusals, limits, keepalives, a button exactly at the threshold, a guard tripping mid-run,
 a resized window), each recorded five times in
 Python and only what every run agreed on kept. The replayed sessions include 9 with the lane on,
-and 7 that turn confirmations off or on, as the app that started the brain or as another client.
+7 that turn confirmations off or on, as the app that started the brain or as another client,
+and 12 whose replies arrive through Freefall's unreliable transport (repeats, reordering, a restart
+that agrees and one that does not, a gap, a break part way) or that its model server cannot read.
+`:pilot_brain_stream_guard_parity_test` holds the stream guard to Python's on 251 chunk sequences
+(3,805 chunks), the guard's whole state compared after every chunk.
 `:pilot_brain_server_test` holds the owner check to Python's: its signatures match Python's,
 strangers (no proof, a wrong token, a replayed or relabelled proof, a bad code) are closed, a
-proof is good once, and the confirmations setting reaches the gate only from the app.
+proof is good once, and the confirmations setting reaches the gate only from the app. It also
+checks that a line reaches the client while the model is still writing the rest of its reply.
 `:pilot_brain_egress_parity_test` holds the allow-list to
 Python's on 258 checks and the acting lock to Python's file, permissions
 and refusals, with another process holding it. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
@@ -385,9 +407,7 @@ answers.
   modes that post real input are not ported.
 - Some of Freefall's models: realtime and live voice (`openai-realtime`,
   `gemini-live`), Gemini computer use, the Vercel gateway and ChatGPT
-  sign-in (`codex`); asked for, they are refused by name. A reply is read
-  whole before its lines run, where Python runs each line as it arrives; a
-  reply that breaks off part way runs none of its lines. No proxy is used.
+  sign-in (`codex`); asked for, they are refused by name. No proxy is used.
   The TypeSafe Jev and Nemotron deciders (refused by name).
 - Not yet: voice, Live mode, a real done check (a decider looking at the
   screen), and the owner-only control channel MCP clients reach the app's

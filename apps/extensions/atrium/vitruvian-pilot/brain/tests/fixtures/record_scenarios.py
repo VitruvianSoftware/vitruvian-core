@@ -38,7 +38,16 @@ scenarios.json: [{"name": ..., "provider": "fake:demo" | "fake:script", "replies
                   "pointer": {"steps": [[rows, status], ...], "server": {...}} (optional: `point` lines
                       go to record_pointer_lane.py's scripted dexter-server, set up so),
                   "config": {...} (optional: the brain's own settings, such as confirmations),
-                  "owner_proof": hex (optional: the client proved the owner token; the brain's answer)}]
+                  "owner_proof": hex (optional: the client proved the owner token; the brain's answer),
+                  "unreliable": {"seed": N, "restart_after": M} (optional: each reply arrives through
+                      Freefall's `unreliable()`: repeated, reordered and late chunks, started over),
+                  "pieces": {"N": [chunk, ...]} (optional: the N-th model call's reply arrives as exactly
+                      these chunks: a string, or {"text", "offset", "attempt"} for a Delta),
+                  "break_after": {"N": [K, "error"]} (optional: the N-th model call sends its first K
+                      chunks, then fails with this error)}]
+
+A model call whose reply did not arrive in Freefall's plain pieces records
+the chunks it sent (`pieces`), so a replay can send the same ones.
 
 A fourth argument, names joined by commas, records only those scenarios.
 
@@ -79,6 +88,49 @@ _stream = fake.FakeProvider.stream
 
 
 FAIL_AT: dict = {}  # model call number -> ProviderError text (scenario "provider_error")
+STREAM: dict = {}  # the scenario's "unreliable", "pieces" and "break_after"
+
+
+def as_chunk(c):
+    from freefall.providers.base import Delta
+
+    if isinstance(c, str):
+        return c
+    return Delta(c["text"], c["offset"], c.get("attempt", 0))
+
+
+def chunk_json(c):
+    from freefall.providers.base import Delta
+
+    if isinstance(c, Delta):
+        return {"text": str(c), "offset": c.offset, "attempt": c.attempt}
+    return c
+
+
+async def streamed(chunks, call, brk):
+    """Yields `chunks` (or the first K, then fails), noting each in `call`."""
+    from freefall.providers.base import ProviderError
+
+    call["pieces"] = []
+    async for c in chunks:
+        if brk is not None and len(call["pieces"]) == brk[0]:
+            break
+        call["pieces"].append(chunk_json(c))
+        yield c
+    if brk is not None:
+        raise ProviderError(brk[1])
+
+
+async def listed(provider, chunks):
+    """Set chunks, with the clocks the fake provider keeps for its own."""
+    from freefall.providers.base import StreamTiming
+
+    provider.timing = StreamTiming()
+    provider.timing.mark_headers()
+    for c in chunks:
+        provider.timing.mark_token()
+        yield c
+    provider.timing.mark_done()
 
 
 async def failing_stream(text):
@@ -105,6 +157,18 @@ def recording_stream(self, messages, *, images=(), **kw):
     )
     if (text := FAIL_AT.get(len(CALLS))) is not None:
         return failing_stream(text)
+    n = str(len(CALLS))
+    brk = STREAM.get("break_after", {}).get(n)
+    if n in STREAM.get("pieces", {}):
+        self.calls.append({"messages": messages, "images": len(images)})
+        chunks = listed(self, [as_chunk(c) for c in STREAM["pieces"][n]])
+        return streamed(chunks, CALLS[-1], brk)
+    if "unreliable" in STREAM:
+        self.unreliable_seed = STREAM["unreliable"]["seed"]
+        self.restart_after = STREAM["unreliable"].get("restart_after")
+        return streamed(_stream(self, messages, images=images, **kw), CALLS[-1], brk)
+    if brk is not None:
+        return streamed(_stream(self, messages, images=images, **kw), CALLS[-1], brk)
     return _stream(self, messages, images=images, **kw)
 
 
@@ -153,6 +217,10 @@ async def record(sc):
     started = False
     FAIL_AT.clear()
     FAIL_AT.update({int(k): v for k, v in sc.get("provider_error", {}).items()})
+    STREAM.clear()
+    STREAM.update(
+        {k: sc[k] for k in ("unreliable", "pieces", "break_after") if k in sc}
+    )
     space = sc.get("space", "auto")
     decider = sc.get("decider", "fake")
     # Each session's own data folder: the per-app notes file the scenario

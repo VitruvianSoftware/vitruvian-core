@@ -322,3 +322,151 @@ async fn only_the_app_turns_confirmations_off() {
     let on = json!({"confirmations": true});
     assert_eq!(first_verdict(brain_off(), on).await, asks);
 }
+
+/// A model that writes one line, then waits for the test before it writes
+/// the rest of its reply.
+struct Halting {
+    go_on: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl pilot_brain::planner::Planner for Halting {
+    fn provider(&self) -> &str {
+        "fake:halting"
+    }
+
+    fn stream(
+        &self,
+        _call: &pilot_brain::planner::ModelCall,
+        sink: &mut dyn FnMut(pilot_brain::planner::Chunk) -> bool,
+    ) -> Result<(), String> {
+        use pilot_brain::planner::Chunk::Plain;
+        sink(Plain("click 20 20\ndo".into()));
+        let waited = self
+            .go_on
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10));
+        sink(Plain("ne \"clicked\"\n".into()));
+        waited.map_err(|_| "the test never let the reply go on".into())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_runs_while_the_model_is_still_writing() {
+    let (go_on, wait) = std::sync::mpsc::channel();
+    let listener = pilot_brain::server::bind(0).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(pilot_brain::server::serve_configured(
+        listener,
+        Arc::new(Halting {
+            go_on: std::sync::Mutex::new(wait),
+        }),
+        Arc::new(pilot_brain::decide::Fake::default()),
+        "fake",
+        Options::default(),
+    ));
+    let url = format!("ws://{addr}{}", freefall_protocol::SESSION_PATH);
+    let (mut ws, _) = connect_async(&url).await.unwrap();
+    ws.send(Message::Text(create_with(json!({}))))
+        .await
+        .unwrap();
+    let created = next_text(&mut ws).await.unwrap();
+    let session = created["data"]["session"].as_str().unwrap().to_string();
+    ws.send(frame_message(17)).await.unwrap();
+    let task = json!({"type": "input.text.append", "id": "evt_c1", "session": session, "ts": 0.2,
+                      "data": {"text": "click the button"}});
+    ws.send(Message::Text(task.to_string())).await.unwrap();
+    // The click reaches the client while the model is still writing its
+    // reply: a brain that read the reply whole would send nothing here.
+    let click = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let ev = next_text(&mut ws).await.expect("the session ended");
+            if ev["type"] == "computer.commands" {
+                return ev["data"]["cmds"][0]["line"].clone();
+            }
+        }
+    })
+    .await
+    .expect("no line ran before the reply ended");
+    assert_eq!(click, "click 20 20");
+    go_on.send(()).unwrap();
+}
+
+/// A model whose reply starts over with other lines, then keeps writing:
+/// it notes whether the brain still wanted the rest.
+struct StartsOver {
+    still_read: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl pilot_brain::planner::Planner for StartsOver {
+    fn provider(&self) -> &str {
+        "fake:starts-over"
+    }
+
+    fn stream(
+        &self,
+        _call: &pilot_brain::planner::ModelCall,
+        sink: &mut dyn FnMut(pilot_brain::planner::Chunk) -> bool,
+    ) -> Result<(), String> {
+        let d = |text: &str, offset, attempt| pilot_brain::planner::Chunk::Delta {
+            text: text.into(),
+            offset,
+            attempt,
+        };
+        sink(d("click 20 20\n", 0, 0));
+        sink(d("click 30 30\n", 0, 1));
+        // The brain stops listening once the reply cannot be trusted: the
+        // call may stop here instead of streaming a plan that never runs.
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let mut read = true;
+        while read && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            read = sink(d("done \"x\"\n", 12, 1));
+        }
+        self.still_read
+            .store(read, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_that_starts_over_with_other_lines_stops_being_read() {
+    let still_read = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let listener = pilot_brain::server::bind(0).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(pilot_brain::server::serve_configured(
+        listener,
+        Arc::new(StartsOver {
+            still_read: still_read.clone(),
+        }),
+        Arc::new(pilot_brain::decide::Fake::default()),
+        "fake",
+        Options::default(),
+    ));
+    let url = format!("ws://{addr}{}", freefall_protocol::SESSION_PATH);
+    let (mut ws, _) = connect_async(&url).await.unwrap();
+    ws.send(Message::Text(create_with(json!({}))))
+        .await
+        .unwrap();
+    let created = next_text(&mut ws).await.unwrap();
+    let session = created["data"]["session"].as_str().unwrap().to_string();
+    ws.send(frame_message(17)).await.unwrap();
+    let task = json!({"type": "input.text.append", "id": "evt_c1", "session": session, "ts": 0.2,
+                      "data": {"text": "click the button"}});
+    ws.send(Message::Text(task.to_string())).await.unwrap();
+    // The first line runs; answer it so the session goes on.
+    let cmd_id = loop {
+        let ev = next_text(&mut ws).await.expect("the session ended");
+        if ev["type"] == "computer.commands" {
+            break ev["data"]["cmds"][0]["cmd_id"].clone();
+        }
+    };
+    let result = json!({"type": "computer.command.results", "id": "evt_c2", "session": session, "ts": 0.3,
+                        "data": {"results": [{"cmd_id": cmd_id, "ok": true}]}});
+    ws.send(Message::Text(result.to_string())).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    assert!(
+        !still_read.load(std::sync::atomic::Ordering::SeqCst),
+        "the brain kept reading a reply it no longer trusts"
+    );
+}

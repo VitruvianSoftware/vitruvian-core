@@ -37,7 +37,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
-use pilot_brain::planner::{Planner, Scripted};
+use pilot_brain::planner::{Chunk, Planner, Scripted};
 use pilot_brain::prompt::AGENT_NAME;
 use pilot_brain::providers::{Env, Model};
 use pilot_brain::pyjson::{Ordered, dumps};
@@ -95,7 +95,7 @@ fn scenarios() -> Vec<(String, Value)> {
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     assert!(
-        out.len() >= 129,
+        out.len() >= 141,
         "the recorded scenarios are missing: {}",
         dir.display()
     );
@@ -309,7 +309,31 @@ fn planner_for(f: &Value) -> Scripted {
             planner = planner.failing_at(n.parse().unwrap(), error.as_str().unwrap());
         }
     }
+    if let Some(breaks) = sc["break_after"].as_object() {
+        for (n, b) in breaks {
+            let (k, error) = (b[0].as_u64().unwrap() as usize, b[1].as_str().unwrap());
+            planner = planner.failing_after(n.parse().unwrap(), k, error);
+        }
+    }
+    // A reply that did not arrive in plain pieces: the chunks Python's
+    // transport sent (repeated, reordered, started over), in its order.
+    for (i, call) in f["model_calls"].as_array().unwrap().iter().enumerate() {
+        if let Some(pieces) = call["pieces"].as_array() {
+            planner = planner.with_pieces(i + 1, pieces.iter().map(chunk).collect());
+        }
+    }
     planner
+}
+
+fn chunk(v: &Value) -> Chunk {
+    match v {
+        Value::String(s) => Chunk::Plain(s.clone()),
+        d => Chunk::Delta {
+            text: d["text"].as_str().unwrap().into(),
+            offset: d["offset"].as_i64().unwrap(),
+            attempt: d["attempt"].as_i64().unwrap(),
+        },
+    }
 }
 
 /// Replays one recorded session with `planner` and checks every brain event
@@ -670,7 +694,14 @@ async fn the_sessions_match_with_a_model_over_http() {
     let mut ran = 0;
     for (name, f) in scenarios() {
         let sc = &f["scenario"];
-        if sc["provider"] != "fake:script" || sc.get("provider_error").is_some() {
+        // A model server streams the reply in plain pieces that arrive
+        // once: replies Python's scripted transport broke, cut or sent as
+        // set chunks are not this test's.
+        if sc["provider"] != "fake:script"
+            || ["provider_error", "break_after", "pieces"]
+                .iter()
+                .any(|k| sc.get(k).is_some())
+        {
             continue;
         }
         let replies: Vec<String> = sc["replies"]

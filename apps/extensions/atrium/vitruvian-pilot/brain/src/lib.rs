@@ -46,5 +46,6 @@ pub mod routines;
 pub mod safety;
 pub mod server;
 pub mod session;
+pub mod stream_guard;
 pub mod tasks;
 pub mod textrules;

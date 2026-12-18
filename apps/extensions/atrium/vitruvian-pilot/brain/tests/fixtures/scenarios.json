@@ -5160,5 +5160,121 @@
     "owner_proof": "103c3e2295b7b6c60e324a9c3a2288ff5d63619851644cd922059a415a300c08",
     "replies": ["press cmd+return\ndone \"sent\""],
     "text": "send the reply"
+  },
+  {
+    "name": "stream_unreliable",
+    "provider": "fake:script",
+    "text": "write hello",
+    "replies": [
+      "click 20 20\ntype \"héllo wörld\"\nscroll 20 20 0 3\nscroll 20 20 0 3",
+      "done \"typed it\""
+    ],
+    "unreliable": { "seed": 3 }
+  },
+  {
+    "name": "stream_unreliable_restart",
+    "provider": "fake:script",
+    "text": "write hello",
+    "replies": ["click 20 20\ntype \"héllo\"\nwait 100\ndone \"typed it\""],
+    "unreliable": { "seed": 7, "restart_after": 4 }
+  },
+  {
+    "name": "stream_restart_diverges",
+    "provider": "fake:script",
+    "text": "click the button",
+    "replies": ["unused", "done \"clicked\""],
+    "pieces": {
+      "1": [
+        { "text": "click 20 20\n", "offset": 0, "attempt": 0 },
+        { "text": "type \"a\"\n", "offset": 12, "attempt": 0 },
+        { "text": "click 20 20\n", "offset": 0, "attempt": 1 },
+        { "text": "click 30 30\n", "offset": 12, "attempt": 1 },
+        { "text": "done \"x\"\n", "offset": 24, "attempt": 1 }
+      ]
+    }
+  },
+  {
+    "name": "stream_gap_never_filled",
+    "provider": "fake:script",
+    "text": "click the button",
+    "replies": ["unused", "done \"clicked\""],
+    "pieces": {
+      "1": [
+        { "text": "click 20 20\n", "offset": 0, "attempt": 0 },
+        { "text": "click 40 40\n", "offset": 24, "attempt": 0 },
+        { "text": "done \"x\"\n", "offset": 36, "attempt": 0 }
+      ]
+    }
+  },
+  {
+    "name": "stream_plain_repeats_run_twice",
+    "provider": "fake:script",
+    "text": "scroll",
+    "replies": ["unused", "done \"scrolled\""],
+    "pieces": {
+      "1": [
+        "scroll 20 2",
+        "0 0 3\n",
+        "scroll 20 20 0 3\n",
+        "rejected line\nclick 5 5"
+      ]
+    }
+  },
+  {
+    "name": "stream_breaks_after_a_line",
+    "provider": "fake:script",
+    "text": "click the button",
+    "replies": ["click 20 20\ntype \"abc\"\ndone \"typed\""],
+    "break_after": { "1": [3, "Anthropic stream ended before message_stop"] }
+  },
+  {
+    "name": "stream_breaks_mid_line",
+    "provider": "fake:script",
+    "text": "click the button",
+    "replies": ["click 20 20\ndone \"ok\""],
+    "break_after": { "1": [1, "HTTP 502 from api.example.com: bad gateway"] }
+  },
+  {
+    "name": "stream_done_then_more",
+    "provider": "fake:script",
+    "text": "click the button",
+    "replies": ["unused"],
+    "pieces": {
+      "1": ["click 20 20\ndo", "ne \"clicked\"\nclick 30 30\n", "frobnicate\n"]
+    }
+  },
+  {
+    "name": "unreadable_reply_planned_again",
+    "provider": "fake:script",
+    "text": "click the button",
+    "replies": ["click 20 20", "done \"clicked\""],
+    "provider_error": { "1": "XML syntax error on line 3: unexpected EOF" }
+  },
+  {
+    "name": "unreadable_reply_twice",
+    "provider": "fake:script",
+    "text": "click the button",
+    "replies": ["click 20 20"],
+    "provider_error": {
+      "1": "XML syntax error on line 3: unexpected EOF",
+      "2": "ollama error: qwen tool call parsing failed"
+    }
+  },
+  {
+    "name": "unreadable_reply_after_a_line",
+    "provider": "fake:script",
+    "text": "click the button",
+    "replies": ["click 20 20\nwait 100\ndone \"ok\""],
+    "break_after": { "1": [2, "XML syntax error on line 3: unexpected EOF"] }
+  },
+  {
+    "name": "unreadable_reply_each_turn",
+    "provider": "fake:script",
+    "text": "click the button",
+    "replies": ["click 20 20", "click 30 30", "done \"clicked\""],
+    "provider_error": {
+      "1": "XML syntax error on line 3: unexpected EOF",
+      "3": "XML syntax error on line 3: unexpected EOF"
+    }
   }
 ]

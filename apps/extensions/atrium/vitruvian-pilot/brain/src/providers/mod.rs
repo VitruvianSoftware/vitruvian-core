@@ -50,7 +50,7 @@ use base64::Engine as _;
 use serde_json::{Map, Value, json};
 
 use crate::frame::Frame;
-use crate::planner::{ModelCall, Planner};
+use crate::planner::{Chunk, ModelCall, Planner};
 use http::{Failure, Http, Stream, failure_text, host, safe_error_text, sse_json};
 use redact::{configured_secrets, error_line, redact_provider_text};
 
@@ -489,11 +489,29 @@ impl Model {
     /// `complete`, with a reply of at most `max_tokens` (the structured
     /// decider asks for 800).
     pub fn complete_with(&self, call: &ModelCall, max_tokens: u32) -> Result<String, String> {
+        let mut text = String::new();
+        self.stream_with(call, max_tokens, &mut |t| {
+            text.push_str(t);
+            true
+        })?;
+        Ok(text)
+    }
+
+    /// One planner turn as it arrives: each piece of the reply's text goes
+    /// to `emit` as the server sends it, until `emit` answers false (the
+    /// call stops reading there) or the reply ends. The error is the one the
+    /// call failed with, as `error_text` shows it, after any text emitted.
+    pub fn stream_with(
+        &self,
+        call: &ModelCall,
+        max_tokens: u32,
+        emit: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<(), String> {
         let result = match &self.api {
-            Api::Responses => self.responses(call, max_tokens),
-            Api::Anthropic => self.anthropic(call, max_tokens),
-            Api::Gemini(thinking) => self.gemini(call, thinking, max_tokens),
-            Api::Chat(extra) => self.chat(call, extra, max_tokens),
+            Api::Responses => self.responses(call, max_tokens, emit),
+            Api::Anthropic => self.anthropic(call, max_tokens, emit),
+            Api::Gemini(thinking) => self.gemini(call, thinking, max_tokens, emit),
+            Api::Chat(extra) => self.chat(call, extra, max_tokens, emit),
         };
         result.map_err(|e| error_line(&e, &self.secrets, 300))
     }
@@ -508,7 +526,12 @@ impl Model {
 
     // ── OpenAI Responses (`openai_responses.py`) ──────────────────────────
 
-    fn responses(&self, call: &ModelCall, max_tokens: u32) -> Result<String, String> {
+    fn responses(
+        &self,
+        call: &ModelCall,
+        max_tokens: u32,
+        emit: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<(), String> {
         let mut items: Vec<Value> = call
             .messages
             .iter()
@@ -549,7 +572,6 @@ impl Model {
             Ok(s) => s,
             Err(f) => return Err(failure_text(f, &url, &self.secrets, 200, false)),
         };
-        let mut text = String::new();
         let mut saw_event = false;
         while let Some(line) = stream.line() {
             let line = line?;
@@ -558,7 +580,7 @@ impl Model {
             };
             let data = data.trim();
             if data == "[DONE]" {
-                return Ok(text);
+                return Ok(());
             }
             let event: Value = serde_json::from_str(data)
                 .map_err(|_| format!("{host} sent a reply that is not valid JSON"))?;
@@ -566,9 +588,12 @@ impl Model {
             let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
             match kind {
                 "response.output_text.delta" => {
-                    text.push_str(event.get("delta").and_then(Value::as_str).unwrap_or(""));
+                    let delta = event.get("delta").and_then(Value::as_str).unwrap_or("");
+                    if !delta.is_empty() && !emit(delta) {
+                        return Ok(());
+                    }
                 }
-                "response.completed" => return Ok(text),
+                "response.completed" => return Ok(()),
                 "error" | "response.failed" | "response.incomplete" | "response.refusal.done" => {
                     return Err(format!(
                         "OpenAI Responses: {kind}{}",
@@ -615,7 +640,12 @@ impl Model {
 
     // ── Anthropic Messages (`anthropic.py`) ───────────────────────────────
 
-    fn anthropic(&self, call: &ModelCall, max_tokens: u32) -> Result<String, String> {
+    fn anthropic(
+        &self,
+        call: &ModelCall,
+        max_tokens: u32,
+        emit: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<(), String> {
         let key = self
             .key
             .clone()
@@ -655,7 +685,6 @@ impl Model {
         let mut stream = self
             .post(&url, &headers, &body)
             .map_err(|f| self.failed(f, &url))?;
-        let mut text = String::new();
         let mut stopped = false;
         sse_json(&mut stream, |ev| {
             match ev.get("type").and_then(Value::as_str) {
@@ -667,7 +696,13 @@ impl Model {
                         return Ok(true);
                     }
                     match delta.get("text") {
-                        Some(Value::String(t)) => text.push_str(t),
+                        Some(Value::String(t)) => {
+                            if !t.is_empty() && !emit(t) {
+                                // The brain wants no more: stop reading here.
+                                stopped = true;
+                                return Ok(false);
+                            }
+                        }
                         _ => return Err("Anthropic sent an invalid content block delta".into()),
                     }
                 }
@@ -690,7 +725,7 @@ impl Model {
             Ok(true)
         })?;
         if stopped {
-            Ok(text)
+            Ok(())
         } else {
             Err("Anthropic stream ended before message_stop".into())
         }
@@ -703,7 +738,8 @@ impl Model {
         call: &ModelCall,
         thinking: &Mutex<Option<Value>>,
         max_tokens: u32,
-    ) -> Result<String, String> {
+        emit: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<(), String> {
         let key = self
             .key
             .clone()
@@ -754,7 +790,6 @@ impl Model {
         ];
         let mut retried = false;
         loop {
-            let mut text = String::new();
             let mut yielded = false;
             let attempt = self
                 .post(&url, &headers, &body)
@@ -807,7 +842,9 @@ impl Model {
                                 if !yielded {
                                     yielded = !retried || !t.chars().all(char::is_whitespace);
                                 }
-                                text.push_str(t);
+                                if !emit(t) {
+                                    return Ok(false);
+                                }
                             }
                         }
                         Ok(true)
@@ -818,9 +855,10 @@ impl Model {
                     if retried && yielded {
                         *thinking.lock().unwrap() = None;
                     }
-                    return Ok(text);
+                    return Ok(());
                 }
-                // A bad request with a thinking setting: once more without it.
+                // A bad request with a thinking setting, before any text
+                // went on: once more without it.
                 Err(e)
                     if !yielded
                         && e.starts_with("HTTP 400 from ")
@@ -843,7 +881,8 @@ impl Model {
         call: &ModelCall,
         extra: &Map<String, Value>,
         max_tokens: u32,
-    ) -> Result<String, String> {
+        emit: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<(), String> {
         if self.base_url.is_empty() {
             return Err(format!("no base URL for {}", self.vendor));
         }
@@ -892,7 +931,6 @@ impl Model {
         let mut stream = self
             .post(&url, &headers, &body)
             .map_err(|f| self.failed(f, &url))?;
-        let mut text = String::new();
         sse_json(&mut stream, |ev| {
             if let Some(err) = ev.get("error") {
                 let msg = match err {
@@ -920,13 +958,14 @@ impl Model {
                     .get("delta")
                     .and_then(|d| d.get("content"))
                     .and_then(Value::as_str)
+                    && !t.is_empty()
+                    && !emit(t)
                 {
-                    text.push_str(t);
+                    return Ok(false);
                 }
             }
             Ok(true)
-        })?;
-        Ok(text)
+        })
     }
 }
 
@@ -939,8 +978,8 @@ impl Planner for Model {
         self.space
     }
 
-    fn plan(&self, call: &ModelCall) -> Result<String, String> {
-        self.complete(call)
+    fn stream(&self, call: &ModelCall, sink: &mut dyn FnMut(Chunk) -> bool) -> Result<(), String> {
+        self.stream_with(call, MAX_TOKENS, &mut |t| sink(Chunk::Plain(t.into())))
     }
 }
 

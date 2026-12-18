@@ -435,6 +435,20 @@ rust_test(
 )
 
 rust_test(
+    name = "pilot_brain_stream_guard_parity_test",
+    size = "small",
+    srcs = ["brain/tests/stream_guard_parity.rs"],
+    crate_root = "brain/tests/stream_guard_parity.rs",
+    data = ["brain/tests/fixtures/stream_guard.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"STREAM_GUARD": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/stream_guard.json"},
+    deps = [
+        ":pilot_brain",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_test(
     name = "pilot_brain_risk_parity_test",
     size = "small",
     srcs = [
