@@ -219,18 +219,32 @@ fn parse_exports(text: &str, in_env: &dyn Fn(&str) -> bool) -> Vec<Assignment> {
 }
 
 fn last_squash_on_main(pr: &str) -> String {
-    capture(
+    let log = capture(
         "git",
         &[
             "log",
-            "-1",
+            "--fixed-strings",
             "--grep",
             &format!("(#{pr})"),
-            "--format=%H",
+            "--format=%H%x09%s",
             "origin/main",
         ],
     )
-    .out
+    .out;
+    squash_commit_in_log(&log, pr)
+}
+
+/// Picks PR #`pr`'s squash commit out of `git log --format=%H%x09%s` lines,
+/// newest first. GitHub ends a squash commit's subject with " (#N)", so only a
+/// subject ending that way counts: `--grep` also matches the body, and a later
+/// commit that merely mentions "(#N)" there is not #N's merge.
+fn squash_commit_in_log(log: &str, pr: &str) -> String {
+    let suffix = format!(" (#{pr})");
+    log.lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find(|(_, subject)| subject.trim_end().ends_with(&suffix))
+        .map(|(sha, _)| sha.to_string())
+        .unwrap_or_default()
 }
 
 fn fetch_main() {
@@ -970,5 +984,36 @@ EOF
             ["a", "b c", "d e", "f g"]
         );
         assert!(shell_words("echo $(id)").is_none());
+    }
+
+    /// A commit that only mentions "(#N)" in its body is not #N's squash
+    /// commit. On 2026-12-18 #6946's body said "(#6945)", and watching #6945
+    /// reported it merged while it still sat in the merge queue.
+    #[test]
+    fn squash_commit_matches_the_subject_suffix_only() {
+        // `git log --grep` hits, newest first: #6946 mentions #6945 in its
+        // body, so it comes back too, with a subject that ends in its own number.
+        let log = "2ca06be6aaaa\tchore(vitruvian-scribe): share dictation (#6946)\n\
+                   d3724c5fbbbb\tfeat(vitruvian-pilot): push-to-talk (#6945)\n";
+        assert_eq!(squash_commit_in_log(log, "6945"), "d3724c5fbbbb");
+        assert_eq!(squash_commit_in_log(log, "6946"), "2ca06be6aaaa");
+
+        // Only the body mentions it: not merged.
+        let body_only = "2ca06be6aaaa\tchore(vitruvian-scribe): share dictation (#6946)\n";
+        assert_eq!(squash_commit_in_log(body_only, "6945"), "");
+
+        // A longer number that ends in the same digits is a different PR, and
+        // a revert that quotes the title is not the merge either.
+        let lookalikes = "aaaa\tfix: thing (#16945)\n\
+                          bbbb\tRevert \"feat: x (#6945)\"\n\
+                          cccc\tfix: (#6945) mentioned mid-subject\n";
+        assert_eq!(squash_commit_in_log(lookalikes, "6945"), "");
+
+        // Trailing whitespace on the subject is tolerated; no output is no match.
+        assert_eq!(
+            squash_commit_in_log("dddd\tfeat: y (#6945)  \n", "6945"),
+            "dddd"
+        );
+        assert_eq!(squash_commit_in_log("", "6945"), "");
     }
 }
