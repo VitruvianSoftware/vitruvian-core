@@ -50,6 +50,8 @@ const GLOBAL_FILES: &[&str] = &[
     "BUILD",
     "BUILD.bazel",
     "gazelle_python.yaml",
+    "REPO.bazel",
+    ".bazelignore",
 ];
 
 pub const INERT_TOOLS: &[&str] = &[
@@ -119,7 +121,21 @@ pub const INERT_TOOLS: &[&str] = &[
     "worktree/",
 ];
 
+/// Whether a file is a pip lock: `requirements*.txt`, or a `.txt` file in a
+/// `requirements/` directory (`requirements/all.txt`, which MODULE.bazel's
+/// pip.parse reads). It ends in `.txt` but is a lockfile, never docs.
+pub fn is_pip_lock(f: &str) -> bool {
+    let f = clean_path(f);
+    let mut parts = f.rsplit('/');
+    let name = parts.next().unwrap_or(f);
+    name.ends_with(".txt")
+        && (name.starts_with("requirements") || parts.next() == Some("requirements"))
+}
+
 fn is_docs_file(f: &str) -> bool {
+    if is_pip_lock(f) {
+        return false;
+    }
     DOCS_PREFIXES.iter().any(|p| f.starts_with(p))
         || DOCS_SUFFIXES.iter().any(|s| f.ends_with(s))
         || DOCS_NAMES
@@ -131,6 +147,17 @@ fn is_docs_file(f: &str) -> bool {
 /// assets/metadata. An empty changeset is not.
 pub fn is_docs_only(files: &[String]) -> bool {
     !files.is_empty() && files.iter().all(|f| is_docs_file(f))
+}
+
+/// The docs files check_global_impact skips under `tools/`: Markdown and the
+/// DOCS_NAMES metadata files only. Not the other docs suffixes (`.txt`,
+/// `.png`, `.svg`, ...): one of those in a global directory may be a data
+/// file a toolchain reads, and an unknown file there stays global.
+fn is_global_exempt_doc(f: &str) -> bool {
+    f.ends_with(".md")
+        || DOCS_NAMES
+            .iter()
+            .any(|n| f == *n || f.ends_with(&format!("/{n}")))
 }
 
 /// Single files directly under `tools/` that are inert.
@@ -278,7 +305,7 @@ pub fn check_global_impact_in(repo_root: &str, files: &[String]) -> (bool, Strin
 /// everything.
 ///
 /// The `tools/` classes, in order: an inert tool, a runtime wrapper or a docs
-/// file reaches nothing global; a graph-scoped entry reaches what the rdeps
+/// file (Markdown or a DOCS_NAMES file) reaches nothing global; a graph-scoped entry reaches what the rdeps
 /// query finds, unless it is a `.bzl` file or a BUILD file that declares a
 /// toolchain or platform; anything else under `tools/` reaches everything.
 pub fn check_global_impact_with(
@@ -297,7 +324,7 @@ pub fn check_global_impact_with(
         let Some(rest) = f.strip_prefix("tools/") else {
             continue;
         };
-        if is_inert_tool(f) || is_runtime_wrapper(f) || is_docs_file(f) {
+        if is_inert_tool(f) || is_runtime_wrapper(f) || is_global_exempt_doc(f) {
             continue;
         }
         if is_graph_scoped_tool(rest) {
@@ -450,8 +477,9 @@ pub fn classify_persona_and_operation(
         }
         if matches!(
             clean,
-            "pnpm-lock.yaml" | "go.mod" | "go.sum" | "requirements.txt" | "MODULE.bazel.lock"
-        ) {
+            "pnpm-lock.yaml" | "go.mod" | "go.sum" | "MODULE.bazel.lock"
+        ) || is_pip_lock(clean)
+        {
             dep_update = true;
         }
         if INFRA_PREFIXES.iter().any(|p| clean.starts_with(p))

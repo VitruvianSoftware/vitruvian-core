@@ -4249,3 +4249,100 @@ fn qa_6852_an_unchanged_macro_that_declares_a_platform_keeps_its_build_file_glob
         (false, String::new())
     );
 }
+
+#[test]
+fn only_markdown_and_metadata_skip_the_global_check_in_tools() {
+    // An unknown data file in a global directory stays global: only Markdown
+    // and the DOCS_NAMES files are skipped (QA #13).
+    let core = |f: &str| (true, format!("core toolchain directory changed: {f}"));
+    for f in [
+        "tools/toolchains/x.txt",
+        "tools/platforms/x.png",
+        "tools/apple/x.svg",
+        "tools/go_deps/x.jpg",
+        "tools/testinfra/x.jpeg",
+        "tools/newdir/notes.txt",
+    ] {
+        assert_eq!(check_global_impact(&v(&[f])), core(f), "{f}");
+    }
+    for f in [
+        "tools/toolchains/README.md",
+        "tools/apple/notes.md",
+        "tools/OWNERS.yaml",
+        "tools/platforms/OWNERS",
+        "tools/catalog-info.yaml",
+        "tools/testinfra/CODEOWNERS",
+        // Graph-scoped: a data file there reaches what rdeps finds.
+        "tools/dupcheck/allow.txt",
+    ] {
+        assert_eq!(check_global_impact(&v(&[f])), (false, String::new()), "{f}");
+    }
+}
+
+#[test]
+fn repo_bazel_and_bazelignore_are_global() {
+    for f in ["REPO.bazel", ".bazelignore", "./REPO.bazel"] {
+        let clean = f.trim_start_matches("./");
+        assert_eq!(
+            check_global_impact(&v(&[f])),
+            (
+                true,
+                format!("root build/toolchain config changed: {clean}")
+            ),
+            "{f}"
+        );
+    }
+    // Only at the root: a nested one is an ordinary file.
+    assert!(!check_global_impact(&v(&["apps/x/REPO.bazel"])).0);
+}
+
+#[test]
+fn a_pip_lock_is_never_docs() {
+    for f in [
+        "requirements/all.txt",
+        "requirements/runtime.txt",
+        "requirements.txt",
+        "apps/py/requirements_lock.txt",
+        "apps/py/requirements-dev.txt",
+        "docs/requirements.txt",
+    ] {
+        assert!(is_pip_lock(f), "{f}");
+        assert!(!is_docs_only(&v(&[f])), "{f}");
+        assert!(!is_docs_only(&v(&[f, "docs/guide.md"])), "{f}");
+    }
+    for f in [
+        "notes.txt",
+        "docs/x.txt",
+        "requirements/all.in",
+        "tools/dupcheck/allow.txt",
+    ] {
+        assert!(!is_pip_lock(f), "{f}");
+    }
+    // Like the other lockfiles: a dependency update.
+    assert_eq!(
+        classify_persona_and_operation(&v(&["requirements/all.txt"]), false, false).1,
+        Operation::DepUpdate
+    );
+    // The plan goes on to the graph instead of stopping as docs-only.
+    let d = tmp("pip-lock");
+    write(&d, "BUILD", "");
+    write(
+        &d,
+        "requirements/BUILD",
+        "pip_compile(name = \"requirements.all\")\n",
+    );
+    write(&d, "requirements/all.txt", "x==1\n");
+    write(
+        &d,
+        "apps/py/BUILD",
+        r#"pipeline_unit(name = "py", tier = "L1", persona = "backend", runner = "ubuntu-26.04", test_targets = [":py_test"])"#,
+    );
+    let runner = Mock::new(&[("//requirements:all", &["//apps/py:py_test"])]);
+    let p = Engine::new(d.to_str().unwrap(), &runner)
+        .compute_plan(v(&["requirements/all.txt"]), "main", "HEAD")
+        .unwrap();
+    assert!(!p.is_docs_only);
+    assert_eq!(p.affected_packages, Some(v(&["//requirements:all"])));
+    let names: Vec<&str> = p.matrix.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, vec!["py"], "{p:?}");
+}

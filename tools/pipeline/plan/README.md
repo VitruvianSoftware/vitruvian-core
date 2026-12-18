@@ -13,8 +13,11 @@ Presubmit unit ("global") or only what the dependency graph reaches. Anything no
 listed below is global: an unknown path runs everything.
 
 - **Not global, reaches nothing:** inert tools (`INERT_TOOLS`, `tools/repin`) and docs
-  files (`README.md`, `*.md`, `catalog-info.yaml`, `OWNERS`, `OWNERS.yaml`, ...), so docs
-  mixed with code no longer force a sweep.
+  files, so docs mixed with code no longer force a sweep. Here "docs" is only Markdown
+  (`*.md`) and the `DOCS_NAMES` files (`catalog-info.yaml`, `OWNERS`, `OWNERS.yaml`,
+  `CODEOWNERS`): a `.txt`, `.png`, `.svg` or `.jpg` file in a global directory may be data
+  a toolchain reads, so it stays global. A pip lock (`requirements*.txt`,
+  `requirements/*.txt`) is a lockfile, never docs, anywhere (`is_docs_only` included).
 - **Runtime wrappers (`RUNTIME_WRAPPERS`: `tools/bazel`):** not global. Every CI bazel
   call on Linux runs the wrapper, and ci.yaml's `macos-build` job runs on macOS for any
   `tools/**` change. The file still maps to `//tools`, so the units are whatever rdeps
@@ -31,6 +34,9 @@ listed below is global: an unknown path runs everything.
   `workspace-status.sh`, `tools.lock.json`, `platforms/`, `toolchains/` (except scoped
   toolchains such as `toolchains/kotlin/`), `go_deps/`, `rules_rs/`, `android_ndk/`,
   `android_sdk/`, `crates/hub/`, `testinfra/`, `apple/` and every macro-only package.
+
+At the root, `MODULE.bazel`, `MODULE.bazel.lock`, `.bazelrc`, `.bazelversion`, `BUILD`,
+`BUILD.bazel`, `gazelle_python.yaml`, `REPO.bazel` and `.bazelignore` are global.
 
 `check_global_impact` is path-only: it counts a graph-scoped BUILD file as global because
 it cannot see the file's content. The plan itself, `plan_against_older_map` and

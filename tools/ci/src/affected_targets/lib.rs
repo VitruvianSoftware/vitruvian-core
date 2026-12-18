@@ -426,8 +426,16 @@ md|png|jpg|jpeg|svg|txt)$|(^|/)(catalog-info\\.yaml|OWNERS|CODEOWNERS)$",
             .ok()
             .and_then(|s| s.trim().parse().ok())
     };
+    // A pip lock (requirements/all.txt) ends in .txt but is a lockfile: the
+    // planner's own rule (plan::is_pip_lock) keeps it out of the docs set.
+    let pip_lock = file_list(&changed_files)
+        .into_iter()
+        .find(|f| plan::is_pip_lock(f));
+    if let Some(f) = &pip_lock {
+        out(format!("affected-targets: {f} is a pip lock, not docs\n").as_bytes());
+    }
     match non_doc_count {
-        Some(0) => {
+        Some(0) if pip_lock.is_none() => {
             out(b"::notice::affected-targets: all changed files are docs/gitops/markdown/metadata-only \xe2\x86\x92 nothing to build or test.\n");
             return 0;
         }

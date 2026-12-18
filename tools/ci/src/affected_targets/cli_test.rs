@@ -802,6 +802,29 @@ fn an_allowlisted_tools_directory_is_not_global_impact() {
 }
 
 #[test]
+fn a_pip_lock_is_not_docs() {
+    // requirements/all.txt ends in .txt, but it is the lock pip.parse reads.
+    for path in ["requirements/all.txt", "apps/py/requirements.txt"] {
+        let c = Case::new();
+        let before = c.head();
+        c.commit(path, "x==1");
+        let r = c.run(LIVE_PLAN, &[("BEFORE_REV", &before)], &[]);
+        assert!(
+            !r.out.contains("nothing to build or test"),
+            "{path}: {}",
+            r.out
+        );
+        assert!(
+            r.out
+                .contains(&format!("affected-targets: {path} is a pip lock, not docs")),
+            "{path}: {}",
+            r.out
+        );
+        assert!(r.called("pipeline:plan"), "{path}: {}", r.calls);
+    }
+}
+
+#[test]
 fn a_graph_scoped_tools_build_file_is_judged_on_its_content() {
     // As the planner judges it (#6840): a graph-scoped tools/ BUILD file goes
     // to the planner unless the checkout's copy declares a toolchain or

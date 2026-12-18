@@ -33,7 +33,7 @@ pub mod query;
 
 pub use gates::{
     check_global_impact, check_global_impact_in, check_global_impact_with,
-    classify_persona_and_operation, inert_tool_paths, is_docs_only, resolve_packages,
+    classify_persona_and_operation, inert_tool_paths, is_docs_only, is_pip_lock, resolve_packages,
     scoped_toolchain_dirs, scoped_toolchain_packages, GRAPH_SCOPED_TOOLS, INERT_TOOLS,
     RUNTIME_WRAPPERS,
 };
