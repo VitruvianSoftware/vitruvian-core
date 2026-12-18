@@ -57,6 +57,9 @@ pub fn format_primary_branch_guard(branch: &str) -> String {
     )
 }
 
+pub const LINKED_WORKTREE_NO_BAZELRC_WARN: &str =
+    "  ⚠ Linked worktree has no user.bazelrc (sharing the default Bazel server/cache).\n    Run ./tools/worktree/init-worktree.sh (or bazel run //tools/worktree -- --init) to isolate it.\n";
+
 pub fn xcode_version_matches(have: &str, want: &str) -> bool {
     if have == want {
         return true;
@@ -129,6 +132,11 @@ pub fn check_repo_config_and_head(dir: &Path) -> Result<String, i32> {
                 eprint!("{}", format_primary_branch_guard(branch));
                 return Err(1);
             }
+        } else if !git_dir.is_empty()
+            && git_dir != git_common_dir
+            && !dir.join("user.bazelrc").is_file()
+        {
+            eprint!("{LINKED_WORKTREE_NO_BAZELRC_WARN}");
         }
     }
 
@@ -283,5 +291,52 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn linked_worktree_without_user_bazelrc_still_succeeds() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = env::temp_dir().join(format!("workspace-status-wt-test-{nanos}"));
+        let repo = root.join("repo");
+        let wt = root.join("wt");
+        fs::create_dir_all(&repo).unwrap();
+
+        let run_git = |cwd: &Path, args: &[&str]| {
+            let status = Command::new("git")
+                .current_dir(cwd)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} failed");
+        };
+
+        run_git(&repo, &["init", "-q", "-b", "main"]);
+        run_git(&repo, &["config", "user.name", "test"]);
+        run_git(&repo, &["config", "user.email", "test@example.invalid"]);
+        run_git(&repo, &["config", "core.hooksPath", "tools/githooks"]);
+        run_git(&repo, &["commit", "-q", "--allow-empty", "-m", "initial"]);
+        run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "feat/wt-check",
+                wt.to_str().unwrap(),
+            ],
+        );
+
+        // Warn-only: linked worktree missing user.bazelrc still resolves HEAD commit.
+        let sha = check_repo_config_and_head(&wt)
+            .expect("linked worktree without user.bazelrc should warn, not fail");
+        assert!(!sha.is_empty());
+        assert!(LINKED_WORKTREE_NO_BAZELRC_WARN.contains("init-worktree.sh"));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

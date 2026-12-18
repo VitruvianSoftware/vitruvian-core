@@ -15,6 +15,7 @@ cannot lose work.
 
 ```sh
 bazel run //tools/worktree -- <branch> [base-ref]   # create; base defaults to origin/main
+bazel run //tools/worktree -- --init [--force] [--quiet] [--if-linked]  # isolate an existing linked worktree
 bazel run //tools/worktree -- --detach <ref> <name> # a scratch tree at <ref>, no branch
 bazel run //tools/worktree -- --list                # list worktrees
 bazel run //tools/worktree -- --remove <branch|name> # remove that worktree or scratch tree (branch kept)
@@ -135,4 +136,32 @@ just before deleting it.
 
 ## Subdirectories & Boundaries
 - [src](./src/README.md): Component package providing implementation for tools/worktree/src.
+
+## Integrating with agent harnesses
+
+Agent harnesses (Claude Desktop, Antigravity, OpenCode, Thinkrail) often spawn
+sessions directly inside their own linked git worktrees (for example
+`.claude/worktrees/<name>`). To avoid creating duplicate worktrees under
+`<repo>-worktrees/` while keeping Bazel isolation and cleanup:
+
+1. **Stay in the linked worktree** you started in, and initialize it in place:
+   - Fast zero-Bazel helper (for hooks and scripts):
+     `./tools/worktree/init-worktree.sh [--force] [--quiet]`
+   - Bazel target equivalent:
+     `bazel run //tools/worktree -- --init [--force] [--quiet] [--if-linked]`
+   Both write a gitignored `user.bazelrc` pinning an isolated `--output_user_root`
+   and `--max_idle_secs=1800`, copy the primary checkout's build cache block, and
+   record `.vitruvian-worktree` so `//tools/bazel-cache:gc` and `--prune` manage it.
+2. **Zero-Bazel cleanup on harness teardown:**
+   `./tools/worktree/cleanup-worktree.sh [worktree_path]` (or JSON on stdin with
+   `worktree_path`/`path`) stops any live Bazel server for that worktree and
+   removes its isolated cache directory under `~/.cache/bazel/worktrees/`.
+3. **Hook wiring snippets** (repo hook files require maintainer approval):
+   - `.claude/session-start.sh` (right before `exit 0`):
+     `"${root}/tools/worktree/init-worktree.sh" --quiet || true`
+   - `.claude/settings.json` (`hooks.WorktreeRemove`):
+     `[{"hooks":[{"type":"command","command":"\"$CLAUDE_PROJECT_DIR/tools/worktree/cleanup-worktree.sh\"","timeout":30}]}]`
+   - `.agents/hooks.json` (`SessionStart` inside a hook spec):
+     `[{"type":"command","command":"../tools/worktree/init-worktree.sh --quiet","timeout":30}]`
+   - Git `post-checkout` (`tools/githooks/post-checkout`, enabled when `core.hooksPath` is `tools/githooks`): automatically runs `init-worktree.sh --quiet` on branch checkouts in linked worktrees.
 
