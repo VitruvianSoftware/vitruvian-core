@@ -30,6 +30,12 @@
 
 use shell_compat::{capture, cat, out, read_fields, subst};
 use std::process::Command;
+use std::time::{Duration, Instant};
+
+const PENDING_QUERY: &[u8] = b"query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(labels:[\"autorelease: pending\"],states:MERGED,first:20,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number headRefName isCrossRepository}}}}";
+const PENDING_JQ: &str = r#".data.repository.pullRequests.nodes | map(select(.isCrossRepository | not)) | .[] | "\(.number)\t\(.headRefName)""#;
+const DEFAULT_PENDING_WAIT_INTERVAL_MS: u64 = 5_000;
+const DEFAULT_PENDING_WAIT_TIMEOUT_MS: u64 = 180_000;
 
 fn skip(msg: &[u8]) -> i32 {
     out(&cat(&[
@@ -43,6 +49,140 @@ fn skip(msg: &[u8]) -> i32 {
 fn warn_titled(title: &[u8], msg: &[u8]) -> i32 {
     out(&cat(&[b"::warning title=", title, b"::", msg, b"\n"]));
     0
+}
+
+fn env_u64(name: &str, default: u64) -> u64 {
+    shell_compat::env(name)
+        .and_then(|v| {
+            std::str::from_utf8(&v)
+                .ok()
+                .and_then(|s| s.trim().parse::<u64>().ok())
+        })
+        .unwrap_or(default)
+}
+
+fn split_repo(repo: &[u8]) -> (&[u8], &[u8]) {
+    let owner_end = repo.iter().position(|&c| c == b'/').unwrap_or(repo.len());
+    let owner = &repo[..owner_end];
+    let name = if owner_end < repo.len() {
+        &repo[owner_end + 1..]
+    } else {
+        b""
+    };
+    (owner, name)
+}
+
+fn fetch_pending_releases(owner: &[u8], name: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>, Vec<u8>> {
+    let r = capture(
+        72,
+        Command::new("gh")
+            .arg("api")
+            .arg("graphql")
+            .arg("-f")
+            .arg(shell_compat::os(&cat(&[b"owner=", owner])))
+            .arg("-f")
+            .arg(shell_compat::os(&cat(&[b"name=", name])))
+            .arg("-f")
+            .arg(shell_compat::os(&cat(&[b"query=", PENDING_QUERY])))
+            .arg("--jq")
+            .arg(PENDING_JQ),
+    );
+    if !r.ok() {
+        return Err(subst(cat(&[&r.stdout, &r.stderr])));
+    }
+    let mut rows = Vec::new();
+    for line in r.stdout.split(|&b| b == b'\n') {
+        let line = subst(line.to_vec());
+        if line.is_empty() {
+            continue;
+        }
+        let fields = read_fields(&line, b"\t", 2);
+        if !fields[0].is_empty() && !fields[1].is_empty() {
+            rows.push((fields[0].clone(), fields[1].clone()));
+        }
+    }
+    Ok(rows)
+}
+
+fn format_pending_summary(pending: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
+    let mut summary = Vec::new();
+    for (idx, (num, branch)) in pending.iter().enumerate() {
+        if idx > 0 {
+            summary.extend_from_slice(b", ");
+        }
+        summary.push(b'#');
+        summary.extend_from_slice(num);
+        summary.extend_from_slice(b" (");
+        summary.extend_from_slice(branch);
+        summary.push(b')');
+    }
+    summary
+}
+
+/// Wait briefly if another component still has a merged `autorelease: pending`
+/// release PR waiting to be tagged: `release-please-action` aborts silently if
+/// ANY repo PR carries that label. Proceed immediately if our own component's
+/// branch is in the list so self-tagging cannot deadlock.
+fn wait_for_other_pending_releases(owner: &[u8], name: &[u8], own_branch: &[u8]) {
+    let interval = Duration::from_millis(env_u64(
+        "PENDING_WAIT_INTERVAL_MS",
+        DEFAULT_PENDING_WAIT_INTERVAL_MS,
+    ))
+    .max(Duration::from_millis(1));
+    let timeout = Duration::from_millis(env_u64(
+        "PENDING_WAIT_TIMEOUT_MS",
+        DEFAULT_PENDING_WAIT_TIMEOUT_MS,
+    ));
+    let start = Instant::now();
+    let mut announced = false;
+
+    loop {
+        let pending = match fetch_pending_releases(owner, name) {
+            Ok(rows) => rows,
+            Err(e) => {
+                warn_titled(b"could not check merged pending release PRs", &e);
+                return;
+            }
+        };
+        if pending.is_empty() {
+            if announced {
+                out(b"Other component's merged release PR(s) tagged; proceeding with release-please.\n");
+            }
+            return;
+        }
+        if let Some((num, _)) = pending.iter().find(|(_, b)| b.as_slice() == own_branch) {
+            out(&cat(&[
+                b"Own merged release PR #",
+                num,
+                b" is pending tag; proceeding immediately.\n",
+            ]));
+            return;
+        }
+
+        let summary = format_pending_summary(&pending);
+        if !announced {
+            out(&cat(&[
+                b"Waiting for other component's merged release PR(s) (",
+                &summary,
+                b") to be tagged before running release-please...\n",
+            ]));
+            announced = true;
+        }
+
+        let elapsed = start.elapsed();
+        if elapsed >= timeout {
+            warn_titled(
+                b"untagged merged release PRs still pending",
+                &cat(&[
+                    b"timed out waiting for ",
+                    &summary,
+                    b" to clear autorelease: pending; running release-please anyway",
+                ]),
+            );
+            return;
+        }
+        std::thread::sleep(interval.min(timeout - elapsed));
+    }
 }
 
 fn require(name: &str) -> Result<Vec<u8>, i32> {
@@ -114,13 +254,7 @@ fn rearm() -> i32 {
         Err(_) => return 1,
     };
     let branch = cat(&[b"release-please--branches--main--components--", &component]);
-    let owner_end = repo.iter().position(|&c| c == b'/').unwrap_or(repo.len());
-    let owner = &repo[..owner_end];
-    let name = if owner_end < repo.len() {
-        &repo[owner_end + 1..]
-    } else {
-        b""
-    };
+    let (owner, name) = split_repo(&repo);
 
     let query = b"query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){pullRequests(headRefName:$branch,states:OPEN,first:10){nodes{number isCrossRepository isDraft isInMergeQueue autoMergeRequest{enabledAt} labels(first:50){nodes{name}}}}}}";
     let jq_expr = r#".data.repository.pullRequests.nodes | map(select(.isCrossRepository | not)) | .[0] // empty | "\(.number)\t\(.isDraft)\t\(.isInMergeQueue)\t\(.autoMergeRequest != null)\t\([.labels.nodes[].name] | index("do-not-automerge") != null)""#;
@@ -236,16 +370,21 @@ fn dequeue() -> i32 {
     };
 
     let branch = cat(&[b"release-please--branches--main--components--", &component]);
+    let (owner, name) = split_repo(&repo);
 
-    // Split REPO into owner/name.
-    let owner_end = repo.iter().position(|&c| c == b'/').unwrap_or(repo.len());
-    let owner = &repo[..owner_end];
-    let name = if owner_end < repo.len() {
-        &repo[owner_end + 1..]
-    } else {
-        b""
-    };
+    let _ = dequeue_open_pr(&repo, owner, name, &branch, &code_path, &main_sha);
+    wait_for_other_pending_releases(owner, name, &branch);
+    0
+}
 
+fn dequeue_open_pr(
+    repo: &[u8],
+    owner: &[u8],
+    name: &[u8],
+    branch: &[u8],
+    code_path: &[u8],
+    main_sha: &[u8],
+) -> i32 {
     let query = b"query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){pullRequests(headRefName:$branch,states:OPEN,first:10){nodes{number id headRefOid isCrossRepository isInMergeQueue}}}}";
     let jq_expr = r#".data.repository.pullRequests.nodes | map(select(.isCrossRepository | not)) | .[0] // empty | "\(.number)\t\(.id)\t\(.headRefOid)\t\(.isInMergeQueue)""#;
 
@@ -259,7 +398,7 @@ fn dequeue() -> i32 {
             .arg("-f")
             .arg(shell_compat::os(&cat(&[b"name=", name])))
             .arg("-f")
-            .arg(shell_compat::os(&cat(&[b"branch=", &branch])))
+            .arg(shell_compat::os(&cat(&[b"branch=", branch])))
             .arg("-f")
             .arg(shell_compat::os(&cat(&[b"query=", query])))
             .arg("--jq")
@@ -274,7 +413,7 @@ fn dequeue() -> i32 {
     if !r.ok() {
         return skip(&cat(&[
             b"could not list open release PRs on ",
-            &branch,
+            branch,
             b": ",
             &pr_row,
         ]));
@@ -282,7 +421,7 @@ fn dequeue() -> i32 {
     if pr_row.is_empty() {
         out(&cat(&[
             b"No open release PR on ",
-            &branch,
+            branch,
             b" \xe2\x80\x94 nothing to dequeue.\n",
         ]));
         return 0;
@@ -310,7 +449,7 @@ fn dequeue() -> i32 {
             .arg("api")
             .arg(shell_compat::os(&cat(&[
                 b"repos/",
-                &repo,
+                repo,
                 b"/commits/",
                 head_sha,
             ])))
@@ -343,12 +482,12 @@ fn dequeue() -> i32 {
         ]));
     }
 
-    let listed = match code_at(&repo, &parent, &code_path) {
+    let listed = match code_at(repo, &parent, code_path) {
         Ok(v) => v,
         Err(e) => {
             return skip(&cat(&[
                 b"could not find the last ",
-                &code_path,
+                code_path,
                 b" commit at ",
                 &parent,
                 b": ",
@@ -356,14 +495,14 @@ fn dequeue() -> i32 {
             ]));
         }
     };
-    let latest = match code_at(&repo, &main_sha, &code_path) {
+    let latest = match code_at(repo, main_sha, code_path) {
         Ok(v) => v,
         Err(e) => {
             return skip(&cat(&[
                 b"could not find the last ",
-                &code_path,
+                code_path,
                 b" commit at ",
-                &main_sha,
+                main_sha,
                 b": ",
                 &e,
             ]));
@@ -373,11 +512,11 @@ fn dequeue() -> i32 {
     if listed.is_empty() || latest.is_empty() {
         return skip(&cat(&[
             b"no ",
-            &code_path,
+            code_path,
             b" commit found at ",
             &parent,
             b" or ",
-            &main_sha,
+            main_sha,
         ]));
     }
 

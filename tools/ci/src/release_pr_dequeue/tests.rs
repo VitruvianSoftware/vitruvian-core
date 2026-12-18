@@ -43,6 +43,17 @@ answer() { # <fixture name>
 case "$1 $2" in
   "api graphql")
     case "$*" in
+      *states:MERGED*)
+        c=1
+        if [ -f "${FX}/pending.count" ]; then c=$(( $(cat "${FX}/pending.count") + 1 )); fi
+        echo "$c" > "${FX}/pending.count"
+        if [ -f "${FX}/pending.${c}" ] || [ -f "${FX}/pending.${c}.rc" ]; then
+          answer "pending.${c}"
+        elif [ -f "${FX}/pending" ] || [ -f "${FX}/pending.rc" ]; then
+          answer pending
+        fi
+        exit 0
+        ;;
       *dequeuePullRequest*) answer dequeue ;;
       *pullRequests*) answer prs ;;
       *) echo "unexpected fake gh graphql call: $*" >&2; exit 99 ;;
@@ -267,7 +278,11 @@ fn graphql_arguments_are_exact() {
         "PR listing argv\n{}",
         r.show()
     );
-    assert_eq!(r.calls.last(), Some(&dequeue), "dequeue argv\n{}", r.show());
+    assert!(
+        r.calls.contains(&dequeue),
+        "dequeue argv missing\n{}",
+        r.show()
+    );
 }
 
 // --- when it leaves the PR alone --------------------------------------------
@@ -311,7 +326,13 @@ fn no_open_release_pr_is_a_clean_no_op() {
     r.code0();
     r.yes(!r.dequeued(), "not dequeued");
     assert_has(&r.o.stdout, "nothing to dequeue", "says so");
-    assert_eq!(r.calls.len(), 1, "one lookup\n{}", r.show());
+    assert_eq!(
+        r.calls.len(),
+        2,
+        "one open-PR lookup and one pending-release lookup\n{}",
+        r.show()
+    );
+    r.yes(!r.starts("api repos/"), "no commit lookups");
 }
 
 #[test]
@@ -533,4 +554,113 @@ fn vitruvian_release_dequeues_before_release_please() {
         !text.contains("release-pr-dequeue.sh"),
         "the retired script is still referenced"
     );
+}
+
+// --- wait for other components' untagged merged release PRs -----------------
+
+#[test]
+fn waits_for_other_component_pending_release_pr_to_clear() {
+    let d = Dq::fresh();
+    d.fx("prs", "");
+    d.fx(
+        "pending.1",
+        "6909\trelease-please--branches--main--components--vitruvian-pilot",
+    )
+    .fx("pending.2", "");
+    let o = d
+        .base()
+        .env("PENDING_WAIT_INTERVAL_MS", "10")
+        .env("PENDING_WAIT_TIMEOUT_MS", "5000")
+        .go();
+    let r = d.finish(o);
+    r.code0();
+    r.yes(!r.warned(), "no dequeue warning");
+    assert_lacks(&r.o.stdout, "::warning", "no timeout/error warning");
+    assert_has(
+        &r.o.stdout,
+        "Waiting for other component's merged release PR(s) (#6909",
+        "logs wait",
+    );
+    assert_has(
+        &r.o.stdout,
+        "Other component's merged release PR(s) tagged; proceeding with release-please.",
+        "logs cleared",
+    );
+    let pending_calls = r
+        .calls
+        .iter()
+        .filter(|c| c.iter().any(|a| a.contains("states:MERGED")))
+        .count();
+    assert_eq!(pending_calls, 2, "polled twice\n{}", r.show());
+}
+
+#[test]
+fn own_merged_pending_release_pr_does_not_wait() {
+    let d = Dq::fresh();
+    d.fx("prs", "");
+    d.fx(
+        "pending.1",
+        "6909\trelease-please--branches--main--components--vitruvian-pilot\n\
+         6910\trelease-please--branches--main--components--vitruvian",
+    );
+    let o = d
+        .base()
+        .env("PENDING_WAIT_INTERVAL_MS", "10")
+        .env("PENDING_WAIT_TIMEOUT_MS", "5000")
+        .go();
+    let r = d.finish(o);
+    r.code0();
+    assert_has(
+        &r.o.stdout,
+        "Own merged release PR #6910 is pending tag; proceeding immediately.",
+        "proceeds without waiting",
+    );
+    let pending_calls = r
+        .calls
+        .iter()
+        .filter(|c| c.iter().any(|a| a.contains("states:MERGED")))
+        .count();
+    assert_eq!(pending_calls, 1, "zero-deadlock single poll\n{}", r.show());
+}
+
+#[test]
+fn timeout_waiting_for_other_pending_release_pr_warns_and_exits_0() {
+    let d = Dq::fresh();
+    d.fx("prs", "");
+    d.fx(
+        "pending",
+        "6909\trelease-please--branches--main--components--vitruvian-pilot",
+    );
+    let o = d
+        .base()
+        .env("PENDING_WAIT_INTERVAL_MS", "10")
+        .env("PENDING_WAIT_TIMEOUT_MS", "30")
+        .go();
+    let r = d.finish(o);
+    r.code0();
+    assert_has(
+        &r.o.stdout,
+        "::warning title=untagged merged release PRs still pending::",
+        "emits timeout warning",
+    );
+}
+
+#[test]
+fn pending_check_error_warns_and_exits_0() {
+    let d = Dq::fresh();
+    d.fx("prs", "");
+    d.fail("pending");
+    let o = d
+        .base()
+        .env("PENDING_WAIT_INTERVAL_MS", "10")
+        .env("PENDING_WAIT_TIMEOUT_MS", "5000")
+        .go();
+    let r = d.finish(o);
+    r.code0();
+    assert_has(
+        &r.o.stdout,
+        "::warning title=could not check merged pending release PRs::",
+        "emits lookup error warning",
+    );
+    assert_has(&r.o.stdout, "gh: HTTP 502", "shows gh error");
 }
