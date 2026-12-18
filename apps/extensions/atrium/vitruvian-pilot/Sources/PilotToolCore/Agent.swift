@@ -134,6 +134,35 @@ public struct AgentState: Equatable, Sendable {
     }
 }
 
+/// What Pilot remembers between launches, in Atrium's storage for the tool
+/// (manifest preferences with no title: never shown, gone with the tool's
+/// data): the mode, the app and the model.
+public struct AgentSettings: Equatable, Sendable {
+    public static let modeKey = "mode"
+    public static let appKey = "targetApp"
+    public static let modelKey = "model"
+
+    public var mode: AgentMode = .dryRun
+    public var targetApp: String?
+    public var model: String = AgentModels.defaultSpec
+
+    public init(mode: AgentMode = .dryRun, targetApp: String? = nil, model: String = AgentModels.defaultSpec) {
+        self.mode = mode
+        self.targetApp = targetApp
+        self.model = model
+    }
+
+    /// Reads them back; a value missing, empty or not one Pilot knows keeps
+    /// its default.
+    public static func load(_ read: (String) -> String?) -> AgentSettings {
+        var s = AgentSettings()
+        if let m = read(modeKey).flatMap(AgentMode.init(rawValue:)) { s.mode = m }
+        if let a = read(appKey), !a.isEmpty { s.targetApp = a }
+        if let m = read(modelKey), AgentModels.valid(m) { s.model = m }
+        return s
+    }
+}
+
 /// The apps Pilot can be pointed at: the person's running apps, by name.
 public enum AgentApps {
     /// Running apps with a Dock icon, by name, sorted, at most `limit`;

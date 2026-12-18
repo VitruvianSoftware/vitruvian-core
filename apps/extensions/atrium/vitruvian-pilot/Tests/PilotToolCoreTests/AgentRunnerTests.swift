@@ -175,6 +175,19 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertFalse(AgentRunner.bringForward("An App That Is Not Running 4b1c"))
     }
 
+    func testSettingsComeBackAndBadOnesKeepTheirDefaults() {
+        let saved = ["mode": "background", "targetApp": "TextEdit", "model": "anthropic:claude-sonnet-5-5"]
+        XCTAssertEqual(AgentSettings.load { saved[$0] },
+                       AgentSettings(mode: .background, targetApp: "TextEdit", model: "anthropic:claude-sonnet-5-5"))
+        XCTAssertEqual(AgentSettings.load { _ in nil }, AgentSettings())
+        let bad = ["mode": "guide", "targetApp": "", "model": "no colon"]
+        XCTAssertEqual(AgentSettings.load { bad[$0] }, AgentSettings())
+        // The manifest declares each key, untitled (never shown).
+        XCTAssertEqual(AgentSettings.modeKey, "mode")
+        XCTAssertEqual(AgentSettings.appKey, "targetApp")
+        XCTAssertEqual(AgentSettings.modelKey, "model")
+    }
+
     func testModelsAndTheirKeys() {
         XCTAssertNil(AgentModels.keyName(for: "ollama:gemma4:26b"))
         XCTAssertEqual(AgentModels.keyName(for: "Anthropic:claude-sonnet-5-5"), "ANTHROPIC_API_KEY")

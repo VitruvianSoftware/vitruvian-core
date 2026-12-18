@@ -78,11 +78,13 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
     case AgentBlocks.mode?:
         guard let value = event.text, let mode = AgentMode(rawValue: value) else { return .keep }
         agentState.mode = mode
+        remember(app, AgentSettings.modeKey, mode.rawValue)
         withAgent { $0.setMode(mode) }
     case AgentBlocks.app?:
-        let app = event.text.flatMap { $0.isEmpty ? nil : $0 }
-        agentState.targetApp = app
-        withAgent { $0.setTargetApp(app) }
+        let picked = event.text.flatMap { $0.isEmpty ? nil : $0 }
+        agentState.targetApp = picked
+        remember(app, AgentSettings.appKey, picked ?? "")
+        withAgent { $0.setTargetApp(picked) }
     case AgentBlocks.stop?:
         withAgent { $0.stopTask() }
     case let block? where AgentBlocks.answer(block) != nil:
@@ -90,6 +92,8 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
         withAgent { $0.answerConfirm(approved, id: id) }
     case AgentBlocks.model?:
         guard event.kind == .submit, let spec = event.text else { return .keep }
+        let trimmed = spec.trimmingCharacters(in: .whitespaces)
+        if AgentModels.valid(trimmed) { remember(app, AgentSettings.modelKey, trimmed) }
         withAgent { $0.setModel(spec) }
     case AgentBlocks.key?:
         guard event.kind == .submit, let key = event.text else { return .keep }
@@ -185,7 +189,24 @@ func noticeConfirm(_ app: App, _ confirm: AgentConfirm?) {
     }
 }
 
-tool.onStart = { app in show(app, island) }
+/// Saves one of Pilot's settings in Atrium's storage for the tool.
+func remember(_ app: App, _ key: String, _ value: String) {
+    do { try app.setValue(.string(value), for: key) } catch { app.log("not saved: \(key): \(error)") }
+}
+
+tool.onStart = { app in
+    // What was picked last time: the mode, the app and the model.
+    let saved = AgentSettings.load { key in try? app.value(key).stringValue }
+    agentState.mode = saved.mode
+    agentState.targetApp = saved.targetApp
+    agentState.model = saved.model
+    withAgent { runner in
+        runner.setMode(saved.mode)
+        runner.setTargetApp(saved.targetApp)
+        runner.setModel(saved.model)
+    }
+    show(app, island)
+}
 
 // Permissions can change while Pilot runs; read them again now and then.
 tool.every(seconds: 30) { app in

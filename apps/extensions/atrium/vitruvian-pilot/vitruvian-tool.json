@@ -13,7 +13,8 @@
   "icon": "scope",
   "uses": [
     "notify",
-    "open"
+    "open",
+    "storage"
   ],
   "contributes": {
     "commands": [
@@ -90,5 +91,22 @@
   "runtime": {
     "kind": "external",
     "exec": "bin/tool"
-  }
+  },
+  "preferences": [
+    {
+      "id": "mode",
+      "type": "string",
+      "default": "dry-run"
+    },
+    {
+      "id": "targetApp",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "id": "model",
+      "type": "string",
+      "default": "ollama:gemma4:26b"
+    }
+  ]
 }
