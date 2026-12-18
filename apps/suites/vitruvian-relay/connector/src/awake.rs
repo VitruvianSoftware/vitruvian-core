@@ -158,8 +158,10 @@ pub(crate) mod tests {
         panic!("the fake caffeinate stayed busy");
     }
 
+    /// Only a failing test waits this long; at 10 s, a busy Mac timed out
+    /// waiting for the fake caffeinate to start.
     pub(crate) fn wait_for(what: &str, f: impl Fn() -> bool) {
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(60);
         while !f() {
             assert!(Instant::now() < end, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(10));

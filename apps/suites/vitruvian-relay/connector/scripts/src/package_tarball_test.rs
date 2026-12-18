@@ -103,29 +103,51 @@ fn tar_list(tarball: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The folder for this run's files, under `name`.
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::var_os("TEST_TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+/// The real `package` target run once, unsigned and with no setup app, for
+/// both tests to look at (neither changes it). Each run copies, seals and
+/// packs desktop-commander's ~93,000 files (756 MB); the time goes on the
+/// disk, so sharing this run saves a third of the work.
+fn plain_package() -> &'static Path {
+    static OUT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    OUT.get_or_init(|| {
+        let rf = runfiles();
+        let package = rf.join("_main/apps/suites/vitruvian-relay/connector/scripts/package");
+        assert!(package.is_file(), "{}", package.display());
+        let out = scratch("vrelay-package-target");
+        let ran = Command::new(&package)
+            .arg("--out")
+            .arg(&out)
+            .arg("--allow-any-platform")
+            .env("RUNFILES_DIR", &rf)
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        out
+    })
+}
+
 #[test]
 fn the_package_target_makes_the_release_tarball() {
     let rf = runfiles();
-    let package = rf.join("_main/apps/suites/vitruvian-relay/connector/scripts/package");
-    assert!(package.is_file(), "{}", package.display());
-    let out = std::env::var_os("TEST_TMPDIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join(format!("vrelay-package-target-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&out);
-    let ran = Command::new(&package)
-        .arg("--out")
-        .arg(&out)
-        .arg("--allow-any-platform")
-        .env("RUNFILES_DIR", &rf)
-        .output()
-        .unwrap();
-    assert!(
-        ran.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&ran.stdout),
-        String::from_utf8_lossy(&ran.stderr)
-    );
+    let out = plain_package();
+    // What this test unpacks and runs goes here, not beside the package.
+    let work = scratch("vrelay-package-target-work");
+    std::fs::create_dir_all(&work).unwrap();
 
     // The version is src/version.rs's: read it the way release-please does.
     let version_rs = std::fs::read_to_string(
@@ -143,7 +165,7 @@ fn the_package_target_makes_the_release_tarball() {
     let sum = out.join(format!("{name}.sha256"));
     assert!(tarball.is_file() && sum.is_file());
     // The only things in the output folder: no stage left behind.
-    let mut files: Vec<_> = std::fs::read_dir(&out)
+    let mut files: Vec<_> = std::fs::read_dir(out)
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
@@ -274,7 +296,7 @@ fn the_package_target_makes_the_release_tarball() {
 
     // Unpacked by the updater's own reader (the one `vrelay update` uses; no
     // `tar` involved): the copy stands alone and holds an rg that runs.
-    let unpacked = out.join("unpacked");
+    let unpacked = work.join("unpacked");
     std::fs::create_dir_all(&unpacked).unwrap();
     let said = unpack_file(&tarball, &unpacked, &LIMITS, &folder).unwrap();
     assert_eq!(
@@ -316,7 +338,7 @@ fn the_package_target_makes_the_release_tarball() {
     );
     // desktop-commander answers MCP `initialize` (and lists its tools) over
     // stdio, from this unpacked tree, under the bundled Node.
-    desktop_commander_answers(&unpacked.join(&folder).join("node_modules"), &out);
+    desktop_commander_answers(&unpacked.join(&folder).join("node_modules"), &work);
     let nm = unpacked.join(&folder).join("node_modules");
     let platform = layout::rg_platform().expect("a platform @vscode/ripgrep ships");
     assert!(nm.join(layout::DC_PACKAGE).join(layout::DC_ENTRY).is_file());
@@ -399,7 +421,7 @@ fn the_package_target_makes_the_release_tarball() {
             && plist.contains(&format!("<string>{version}</string>")),
         "{plist}"
     );
-    let _ = std::fs::remove_dir_all(&out);
+    let _ = std::fs::remove_dir_all(&work);
 }
 
 /// Runs desktop-commander as the bridge does (the bundled Node, telemetry off,
@@ -611,12 +633,11 @@ fn the_package_target_puts_the_setup_app_inside_the_app_when_given_one() {
             .find(|p| p.to_string_lossy().ends_with(".tar.gz"))
             .expect("a tarball")
     };
-    let without = base.join("without");
-    run(&without, None);
+    let without = plain_package();
     let with = base.join("with");
     let said = run(&with, Some(&app));
     assert!(said.contains("Vitruvian Desktop Relay Setup.app"), "{said}");
-    let before = tar_list(&tarball_of(&without));
+    let before = tar_list(&tarball_of(without));
     let after = tar_list(&tarball_of(&with));
     let nested = "Contents/Helpers/Vitruvian Desktop Relay Setup.app";
     let exe = format!("{nested}/Contents/MacOS/VitruvianDesktopRelaySetup");

@@ -30,14 +30,293 @@
 //! (spec §4): jobs then run on GitHub-hosted runners. A canary that runs flips
 //! it back to "off". The variable only changes when the answer does.
 //!
+//! Mode 1 (default, no args): runs in the `watch` job alongside `canary`.
+//! Mode 2 (`dedup` arg): runs in the `dedup` preflight job before `canary` and
+//! `watch` so burst triggers (multiple `merge_group` or `push` commits within
+//! DEDUP_WINDOW_SECONDS) skip redundant canaries while preserving full outage
+//! detection (skipped/failed/cancelled runs never suppress a new canary).
+//!
 //! Spec: docs/superpowers/specs/2026-10-19-queue-runners-on-homelab-design.md
 //!
 //! Env: REPO, RUN_ID (this workflow run), CANARY_JOB (job name, default
-//! "canary"), WAIT_SECONDS (default 600), POLL_SECONDS (default 15), GH_TOKEN
-//! (can write variables and cancel runs), GH_BIN (tests).
+//! "canary"), WAIT_SECONDS (default 600), POLL_SECONDS (default 15),
+//! EVENT_NAME, DEDUP_WINDOW_SECONDS (default 360), IN_PROGRESS_WINDOW_SECONDS
+//! (default 720), NOW_EPOCH (tests), GH_TOKEN, GH_BIN (tests).
 
 use shell_compat::{capture, cat, env, env_or, err, out, status, subst};
 use std::process::Command;
+
+const DEFAULT_DEDUP_WINDOW_SECS: u64 = 360;
+const DEFAULT_IN_PROGRESS_WINDOW_SECS: u64 = 720;
+
+fn parse_u64_ascii(b: &[u8]) -> Option<u64> {
+    std::str::from_utf8(b).ok()?.parse::<u64>().ok()
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = y - if m <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// Parses a GitHub UTC ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SSZ`, optional
+/// fractional seconds, or `+00:00`) into Unix epoch seconds.
+fn parse_iso8601_utc(ts: &[u8]) -> Option<u64> {
+    if ts.len() < 20 {
+        return None;
+    }
+    if ts[4] != b'-' || ts[7] != b'-' || ts[10] != b'T' || ts[13] != b':' || ts[16] != b':' {
+        return None;
+    }
+    let y = parse_u64_ascii(&ts[0..4])? as i64;
+    let m = parse_u64_ascii(&ts[5..7])? as i64;
+    let d = parse_u64_ascii(&ts[8..10])? as i64;
+    let hh = parse_u64_ascii(&ts[11..13])? as i64;
+    let mm = parse_u64_ascii(&ts[14..16])? as i64;
+    let ss = parse_u64_ascii(&ts[17..19])? as i64;
+    if !(1970..=9999).contains(&y)
+        || !(1..=12).contains(&m)
+        || !(1..=31).contains(&d)
+        || !(0..=23).contains(&hh)
+        || !(0..=59).contains(&mm)
+        || !(0..=60).contains(&ss)
+    {
+        return None;
+    }
+    let mut rest = &ts[19..];
+    if let Some(after_dot) = rest.strip_prefix(b".") {
+        let digits = after_dot.iter().take_while(|c| c.is_ascii_digit()).count();
+        if digits == 0 {
+            return None;
+        }
+        rest = &after_dot[digits..];
+    }
+    if rest != b"Z" && rest != b"+00:00" {
+        return None;
+    }
+    let days = days_from_civil(y, m, d);
+    let secs = days * 86400 + hh * 3600 + mm * 60 + ss;
+    u64::try_from(secs).ok()
+}
+
+fn now_epoch_secs() -> u64 {
+    if let Some(v) = env("NOW_EPOCH").filter(|v| !v.is_empty()) {
+        if let Some(n) = parse_u64_ascii(&v) {
+            return n;
+        }
+    }
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn emit_dedup_decision(run_canary: bool, reason: &[u8]) -> i32 {
+    let val = if run_canary {
+        b"true".as_slice()
+    } else {
+        b"false".as_slice()
+    };
+    out(&cat(&[
+        b"queue-runner-watch: dedup run=",
+        val,
+        b" (",
+        reason,
+        b")\n",
+    ]));
+    if let Some(gh_output) = env("GITHUB_OUTPUT") {
+        if !gh_output.is_empty() {
+            let _ = std::fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(shell_compat::path(&gh_output))
+                .and_then(|mut f| {
+                    use std::io::Write;
+                    f.write_all(&cat(&[b"run=", val, b"\n"]))
+                });
+        }
+    }
+    0
+}
+
+/// Queries the status and conclusion of `job` in workflow run `run_id`.
+/// Returns `None` if the API call failed, `Some((b"", b""))` if the run has
+/// no job named `job` yet, or `Some((status, conclusion))`.
+fn query_canary_job_state(
+    gh: &[u8],
+    repo: &[u8],
+    run_id: &[u8],
+    job: &[u8],
+) -> Option<(Vec<u8>, Vec<u8>)> {
+    let jq_expr = cat(&[
+        b".jobs[] | select(.name == \"",
+        job,
+        br#"") | "\(.status)\t\(.conclusion // "")""#,
+    ]);
+    let r = capture(
+        104,
+        Command::new(shell_compat::os(gh))
+            .arg("api")
+            .arg(shell_compat::os(&cat(&[
+                b"repos/",
+                repo,
+                b"/actions/runs/",
+                run_id,
+                b"/jobs",
+            ])))
+            .arg("--jq")
+            .arg(shell_compat::os(&jq_expr)),
+    );
+    if !r.ok() {
+        return None;
+    }
+    let text = subst(r.stdout);
+    let first = text.split(|&c| c == b'\n').next().unwrap_or(&[]);
+    if first.is_empty() {
+        return Some((Vec::new(), Vec::new()));
+    }
+    let mut parts = first.splitn(2, |&c| c == b'\t');
+    let st = parts.next().unwrap_or(&[]).to_vec();
+    let conc = parts.next().unwrap_or(&[]).to_vec();
+    Some((st, conc))
+}
+
+fn run_dedup() -> i32 {
+    let gh = env_or("GH_BIN", b"gh");
+    let repo = match env("REPO") {
+        Some(v) if !v.is_empty() => v,
+        _ => {
+            err(b"REPO is required\n");
+            return 2;
+        }
+    };
+    let run_id = match env("RUN_ID") {
+        Some(v) if !v.is_empty() => v,
+        _ => {
+            err(b"RUN_ID is required\n");
+            return 2;
+        }
+    };
+    if env("EVENT_NAME").as_deref() == Some(b"workflow_dispatch".as_slice()) {
+        return emit_dedup_decision(true, b"workflow_dispatch always runs");
+    }
+
+    let job = env_or("CANARY_JOB", b"canary");
+    let dedup_window_secs = env("DEDUP_WINDOW_SECONDS")
+        .as_deref()
+        .and_then(parse_u64_ascii)
+        .unwrap_or(DEFAULT_DEDUP_WINDOW_SECS);
+    let in_progress_window_secs = env("IN_PROGRESS_WINDOW_SECONDS")
+        .as_deref()
+        .and_then(parse_u64_ascii)
+        .unwrap_or(DEFAULT_IN_PROGRESS_WINDOW_SECS);
+    let now = now_epoch_secs();
+    let own_id_num = parse_u64_ascii(&run_id);
+
+    let r = capture(
+        149,
+        Command::new(shell_compat::os(&gh))
+            .arg("api")
+            .arg(shell_compat::os(&cat(&[
+                b"repos/",
+                &repo,
+                b"/actions/workflows/queue-runner-watch.yaml/runs?per_page=30",
+            ])))
+            .arg("--jq")
+            .arg(
+                r#".workflow_runs[] | "\(.id)\t\(.status)\t\(.conclusion // "")\t\(.created_at)\t\(.updated_at)""#,
+            ),
+    );
+    if !r.ok() {
+        return emit_dedup_decision(true, b"failed to list workflow runs; running canary");
+    }
+
+    let text = subst(r.stdout);
+    for line in text.split(|&c| c == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let fields: Vec<&[u8]> = line.splitn(5, |&c| c == b'\t').collect();
+        if fields.len() < 5 {
+            continue;
+        }
+        let cand_id = fields[0];
+        let st = fields[1];
+        let conc = fields[2];
+        let created_at = fields[3];
+        let updated_at = fields[4];
+
+        if cand_id == run_id.as_slice() {
+            continue;
+        }
+        let Some(created_ts) = parse_iso8601_utc(created_at) else {
+            continue;
+        };
+        let updated_ts = parse_iso8601_utc(updated_at).unwrap_or(created_ts);
+        let age_created = now.saturating_sub(created_ts);
+        let age_updated = now.saturating_sub(updated_ts);
+
+        if st == b"completed" {
+            // Failed or cancelled runs never prove health, so they never suppress a canary.
+            if conc != b"success" || age_updated > dedup_window_secs {
+                continue;
+            }
+            // A run that was itself skipped by dedup finishes `completed/success` with
+            // `canary` skipped; ignore it so skipped runs cannot chain indefinitely.
+            if let Some((j_st, j_conc)) = query_canary_job_state(&gh, &repo, cand_id, &job) {
+                if j_st == b"completed" && j_conc == b"success" {
+                    let age_str = age_updated.to_string();
+                    return emit_dedup_decision(
+                        false,
+                        &cat(&[
+                            b"recent canary run ",
+                            cand_id,
+                            b" succeeded ",
+                            age_str.as_bytes(),
+                            b"s ago",
+                        ]),
+                    );
+                }
+            }
+        } else if matches!(st, b"in_progress" | b"queued" | b"waiting" | b"pending") {
+            if age_created > in_progress_window_secs {
+                continue;
+            }
+            let Some((j_st, j_conc)) = query_canary_job_state(&gh, &repo, cand_id, &job) else {
+                continue;
+            };
+            if j_st == b"queued"
+                || j_st == b"in_progress"
+                || j_st == b"waiting"
+                || (j_st == b"completed" && j_conc == b"success")
+            {
+                return emit_dedup_decision(
+                    false,
+                    &cat(&[b"active canary run ", cand_id, b" has canary ", &j_st]),
+                );
+            }
+            if j_st == b"completed" {
+                continue;
+            }
+            // No canary job yet: the candidate is still in `dedup` or queued before it.
+            // Tie-break by numeric run id so simultaneous burst runs yield to the oldest
+            // run instead of both skipping or both running.
+            let cand_id_num = parse_u64_ascii(cand_id);
+            if age_created <= dedup_window_secs
+                && matches!((cand_id_num, own_id_num), (Some(c), Some(o)) if c < o)
+            {
+                return emit_dedup_decision(
+                    false,
+                    &cat(&[b"earlier run ", cand_id, b" is already in flight"]),
+                );
+            }
+        }
+    }
+
+    emit_dedup_decision(true, b"no recent or active canary within window")
+}
 
 /// Cancel any `in_progress` or `queued` `merge_group` workflow runs whose
 /// `gh-readonly-queue/main/...` branch ref has already been deleted on GitHub
@@ -229,7 +508,10 @@ fn has_live_in_progress_merge_group_run(gh: &[u8], repo: &[u8], own_run_id: &[u8
     any_live
 }
 
-pub fn run(_args: &[Vec<u8>]) -> i32 {
+pub fn run(args: &[Vec<u8>]) -> i32 {
+    if args.first().map(|a| a.as_slice()) == Some(b"dedup") {
+        return run_dedup();
+    }
     let gh = env_or("GH_BIN", b"gh");
     let repo = match env("REPO") {
         Some(v) if !v.is_empty() => v,

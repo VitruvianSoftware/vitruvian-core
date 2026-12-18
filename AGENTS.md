@@ -195,7 +195,7 @@ instead of running linters; `bazel run //tools/agent-app -- pr-create` instead o
 **Reads of live systems go through targets too.** Anything that queries GitHub, the
 cluster, Helm releases or Pulumi state runs through a Bazel target, not the raw CLI:
 `bazel run //tools/agent-app -- read pr view <n>` (any `gh` read: PR, checks, runs,
-workflows, `api` GETs and GraphQL queries), `bazel run //tools/gitops:{get,describe,logs,events,status,helm}`,
+workflows, `api` GETs and GraphQL queries), `bazel run //tools/gitops:{get,describe,logs,events,status,helm,prom-query}`,
 `bazel run //infrastructure/pulumi/<project>:stack`. Building or running a repo image with
 `docker` has no target yet. The same applies to **commands you hand to James**: give him
 the Bazel target, never a raw `gh`/`kubectl`/`gcloud`/`pulumi` line. Where this guide still

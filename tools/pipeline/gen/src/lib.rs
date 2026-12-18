@@ -289,7 +289,21 @@ mod tests {
     fn queued_fast_pass_fails_safe() {
         let got = render(&[unit("alpha")]);
         assert!(crate::render::PLAN_GATE_FOR_TEST.contains("steps.queued.outputs.verdict != 'hit'"));
+        assert!(
+            crate::render::PLAN_GATE_FOR_TEST.contains("steps.fastpass.outputs.verdict != 'hit'")
+        );
         assert!(got.contains("          if [ \"$QUEUED\" = \"hit\" ]; then\n"));
+        assert!(got.contains("          if [ \"$FASTPASS\" = \"hit\" ]; then\n"));
+        let fastpass_start = got.find("        id: fastpass\n").unwrap();
+        let fastpass_block = &got[fastpass_start..got.find("Free up runner disk space").unwrap()];
+        assert!(
+            fastpass_block.contains("if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'\n"),
+            "fastpass lookup step must not gate on its own output:\n{fastpass_block}"
+        );
+        assert!(
+            !fastpass_block.contains("steps.fastpass.outputs.verdict"),
+            "fastpass lookup step must not reference its own verdict:\n{fastpass_block}"
+        );
         assert!(!got.contains("fastlane"), "unexpected fastlane:\n{got}");
         assert!(
             !got.contains("agent-fast-lane"),

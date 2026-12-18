@@ -1037,12 +1037,31 @@ fn path_only_workflows_use_no_bazel_fast_path_and_fall_through() {
             && orch_oauth.contains("affected_zitadel_apps: ${{ steps.manifest.outputs.affected_zitadel_apps || steps.fast_zitadel_apps.outputs.affected }}\n")
     );
 
-    // Removing extra_paths from one unit drops back to full Bazel mode (no blob:none).
+    // Removing extra_paths from one unit drops back to full Bazel mode (no
+    // blob:none, no fast path). The resolvers still build with rustc there:
+    // they only read the GitHub API, so `bazel run` would only add an
+    // analysis + link before the manifest's own Bazel build.
     let mut no_paths = stripe;
     no_paths[0].extra_paths.clear();
     let fallback = must_render(&no_paths, 2);
     assert!(!fallback.contains("filter: blob:none"));
-    assert!(!fallback.contains("build-ci-tool"));
+    assert!(!fallback.contains("tool: deploy_affected"));
+    assert!(!fallback.contains("Fast path check"));
+    for want in [
+        "        tool: resolve_deploy_base\n",
+        "        tool: resolve_unit_bases\n",
+        "        run: \"$RESOLVE_DEPLOY_BASE_BIN\"\n",
+        "        run: \"$RESOLVE_UNIT_BASES_BIN\"\n",
+    ] {
+        assert!(
+            fallback.contains(want),
+            "full-Bazel orchestrate lacks {want:?}:\n{fallback}"
+        );
+    }
+    assert!(
+        !fallback.contains("bazel run //tools/ci:resolve_"),
+        "full-Bazel orchestrate still runs a resolver through Bazel:\n{fallback}"
+    );
 }
 
 #[test]

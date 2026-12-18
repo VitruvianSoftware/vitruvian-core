@@ -213,6 +213,15 @@ pub struct CallResult {
     pub content: Value,
     pub is_error: bool,
     pub truncated: bool,
+    /// The tool's `structuredContent` object, when it sent one. Tool panels
+    /// (MCP Apps) read their data from here. Absent from the frame when
+    /// `None`, so older relays and connectors still understand each other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structured_content: Option<Value>,
+    /// The tool's `_meta` object, when it sent one. Same rules as
+    /// `structured_content`. May hold a one-time approval code: never log it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<Value>,
 }
 
 /// Connector to relay.
@@ -370,6 +379,8 @@ mod tests {
                 content: json!([{"type": "text", "text": "hi"}]),
                 is_error: false,
                 truncated: true,
+                structured_content: None,
+                meta: None,
             }),
             ToRelay::ToolsChanged {
                 tools: vec![tool()],
@@ -487,6 +498,8 @@ mod tests {
             content: json!(text),
             is_error: false,
             truncated: false,
+            structured_content: None,
+            meta: None,
         });
         assert!(matches!(encode(&frame), Err(FrameError::TooLarge(_))));
     }
@@ -723,6 +736,51 @@ mod tests {
     }
 
     #[test]
+    fn call_result_without_panel_parts_encodes_as_before() {
+        // A relay or connector from before these fields existed must see the
+        // exact same bytes, so the keys are left out when there is nothing.
+        let frame = ToRelay::Result(CallResult {
+            call_id: "c1".into(),
+            content: json!([{"type": "text", "text": "hi"}]),
+            is_error: false,
+            truncated: true,
+            structured_content: None,
+            meta: None,
+        });
+        assert_eq!(
+            encode(&frame).unwrap(),
+            r#"{"type":"result","call_id":"c1","content":[{"text":"hi","type":"text"}],"is_error":false,"truncated":true}"#
+        );
+    }
+
+    #[test]
+    fn call_result_from_an_older_peer_decodes_with_none() {
+        let old =
+            r#"{"type":"result","call_id":"c1","content":[],"is_error":false,"truncated":false}"#;
+        let ToRelay::Result(r) = decode_to_relay(old).unwrap() else {
+            panic!("expected a result frame");
+        };
+        assert_eq!(r.structured_content, None);
+        assert_eq!(r.meta, None);
+    }
+
+    #[test]
+    fn call_result_panel_parts_round_trip() {
+        let frame = ToRelay::Result(CallResult {
+            call_id: "c1".into(),
+            content: json!([]),
+            is_error: false,
+            truncated: false,
+            structured_content: Some(json!({"review": {"id": "r1"}})),
+            meta: Some(json!({"desktop-commander/approval": "x"})),
+        });
+        let wire = encode(&frame).unwrap();
+        assert!(wire.contains(r#""structured_content":{"review":{"id":"r1"}}"#));
+        assert!(wire.contains(r#""meta":{"desktop-commander/approval":"x"}"#));
+        assert_eq!(decode_to_relay(&wire).unwrap(), frame);
+    }
+
+    #[test]
     fn encode_accepts_exactly_max_and_refuses_one_over() {
         // Encoded size is the empty-text frame plus the text length.
         let frame = |len: usize| {
@@ -731,6 +789,8 @@ mod tests {
                 content: json!("x".repeat(len)),
                 is_error: false,
                 truncated: false,
+                structured_content: None,
+                meta: None,
             })
         };
         let overhead = encode(&frame(0)).unwrap().len();

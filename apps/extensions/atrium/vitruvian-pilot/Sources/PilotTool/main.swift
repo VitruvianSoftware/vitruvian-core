@@ -27,35 +27,99 @@
 
 import AppKit
 import Foundation
+import FreefallCore
 import PilotToolCore
 import VitruvianToolKit
 import VitruvianToolProtocol
 
 let dryRun = isDryRun()
 let tool = Tool(version: ToolVersion.current)
-let pilot = PilotTool(runner: dryRun ? DryRunChecks() : LiveChecks())
+let pilot = PilotTool(
+    runner: dryRun ? DryRunChecks() : LiveChecks(),
+    transport: dryRun ? DryRunPilotSessionTransport() : LivePilotSessionTransport()
+)
+
+var island: Panel!
 
 /// Shows what Pilot knows now: the island page and the closed island's mark.
-func show(_ app: App, _ island: Panel) {
-    _ = island.render(pilot.islandPage())
+func show(_ app: App, _ panel: Panel) {
+    _ = panel.render(pilot.islandPage(
+        supportsChoice: app.supports(.choice),
+        supportsComposer: app.supports(.composer)
+    ))
     let status = pilot.islandStatus()
+    let activity: UIText? = pilot.task?.isActive == true ? .plain(pilot.task?.label ?? "Working") : nil
     do {
-        try app.status(status.state, text: .plain(status.text))
+        try app.status(status.state, text: .plain(status.text), activity: activity)
     } catch {
         app.log("no status: \(error)")
     }
 }
 
-let island = tool.panel(PilotTool.islandPanel, onOpen: { _, _ in
+/// Bridges transport events from any thread back onto the toolkit's thread.
+@Sendable
+func forwardTransportEvent(_ event: PilotSessionEvent) {
+    let waker = tool.waker
+    waker.later { app in
+        pilot.handle(event)
+        show(app, island)
+    }
+}
+
+func loadSettings(from app: App) -> PilotSettings {
+    var prefs: [String: VitruvianToolProtocol.JSONValue] = [:]
+    for key in ["provider", "coordinates", "mode", "brainURL"] {
+        if let value = try? app.value(key) {
+            prefs[key] = value
+        }
+    }
+    return PilotSettings.from(preferences: prefs)
+}
+
+island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
     pilot.refresh()
-    return pilot.islandPage()
+    return pilot.islandPage(
+        supportsChoice: app.supports(.choice),
+        supportsComposer: app.supports(.composer)
+    )
 }, onEvent: { app, panel, event in
     switch event.block {
-    case "checkScreen"?: startScreen(app, panel)
-    case "showOverlay"?: startOverlay(app, panel)
-    default: return .keep
+    case "ask"?:
+        if event.kind == .submit, let text = event.text {
+            _ = pilot.submitPrompt(text, onEvent: forwardTransportEvent)
+        }
+    case "mode"?:
+        if event.kind == .change, let raw = event.text, let mode = InputMode(rawValue: raw) {
+            try? app.setValue(.string(raw), for: "mode")
+            var updated = pilot.settings
+            updated.mode = mode
+            pilot.updateSettings(updated, onEvent: forwardTransportEvent)
+        }
+    case "stop"?:
+        pilot.stopTask()
+    case "reconnect"?:
+        pilot.reconnect(onEvent: forwardTransportEvent)
+    case "checkScreen"?:
+        startScreen(app, panel)
+        return .page(pilot.islandPage(
+            supportsChoice: app.supports(.choice),
+            supportsComposer: app.supports(.composer)
+        ))
+    case "showOverlay"?:
+        startOverlay(app, panel)
+        return .page(pilot.islandPage(
+            supportsChoice: app.supports(.choice),
+            supportsComposer: app.supports(.composer)
+        ))
+    default:
+        return .keep
     }
-    return .page(pilot.islandPage())
+    let status = pilot.islandStatus()
+    _ = try? app.status(status.state, text: .plain(status.text))
+    return .page(pilot.islandPage(
+        supportsChoice: app.supports(.choice),
+        supportsComposer: app.supports(.composer)
+    ))
 })
 
 /// Results come back on other threads; the toolkit's waker brings them to
@@ -86,9 +150,25 @@ func startOverlay(_ app: App, _ panel: Panel) {
 
 tool.command("checkScreen") { app in startScreen(app, island) }
 tool.command("showOverlay") { app in startOverlay(app, island) }
+tool.command("stop") { app in
+    pilot.stopTask()
+    show(app, island)
+}
+tool.command("reconnect") { app in
+    pilot.reconnect(onEvent: forwardTransportEvent)
+    show(app, island)
+}
 
 // The status goes when the program ends, so it is set each time it starts.
-tool.onStart = { app in show(app, island) }
+tool.onStart = { app in
+    pilot.updateSettings(loadSettings(from: app), onEvent: forwardTransportEvent)
+    show(app, island)
+}
+
+tool.onPreferencesChanged = { app, _ in
+    pilot.updateSettings(loadSettings(from: app), onEvent: forwardTransportEvent)
+    show(app, island)
+}
 
 // Permissions can change while Pilot runs; read them again now and then.
 tool.every(seconds: 30) { app in
@@ -98,9 +178,15 @@ tool.every(seconds: 30) { app in
 }
 
 if dryRun {
-    tool.run()
+    let code = tool.serve()
+    pilot.disconnect()
+    exit(code)
 } else {
-    let link = Thread { exit(tool.serve()) }
+    let link = Thread {
+        let code = tool.serve()
+        pilot.disconnect()
+        exit(code)
+    }
     link.name = "vitruvian-pilot.link"
     link.stackSize = 8 << 20
     link.start()

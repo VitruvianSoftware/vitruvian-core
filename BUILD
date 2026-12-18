@@ -456,6 +456,7 @@ exports_files(
 # gazelle:exclude apps/extensions/atrium/vitruvian-hub
 # gazelle:exclude apps/extensions/atrium/vitruvian-pilot
 # gazelle:exclude apps/extensions/atrium/vitruvian-scribe
+# gazelle:exclude apps/extensions/atrium/vitruvian-telemetry
 # gazelle:exclude apps/extensions/atrium/vitruvian-tv
 # gazelle:exclude apps/embedded
 # gazelle:exclude apps/mcp

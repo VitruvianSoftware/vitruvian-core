@@ -1015,6 +1015,8 @@ impl FakeDevice {
             content: json!([{"type": "text", "text": text}]),
             is_error: false,
             truncated: false,
+            structured_content: None,
+            meta: None,
         }));
     }
 
@@ -6479,6 +6481,8 @@ async fn a_panels_follow_up_calls_go_to_the_computer_it_came_from() {
                                 content: json!([{"type": "text", "text": *name}]),
                                 is_error: false,
                                 truncated: false,
+                                structured_content: None,
+                                meta: None,
                             }))
                             .unwrap();
                         return *name;

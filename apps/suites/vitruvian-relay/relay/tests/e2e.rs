@@ -551,10 +551,15 @@ impl Tools for E2eTools {
             if path == Some("/gated") {
                 self.gate.notified().await;
             }
+            // `/panel` answers as Desktop Commander's review tools do: the
+            // data a panel reads rides in `structuredContent` and `_meta`.
+            let panel = path == Some("/panel");
             Some(BridgeOutput {
                 content: json!([{"type": "text", "text": text}]),
                 is_error: false,
                 truncated: false,
+                structured_content: panel.then(|| json!({"review": {"id": "r1", "name": "x"}})),
+                meta: panel.then(|| json!({"desktop-commander/approval": "one-time-code"})),
             })
         }
     }
@@ -1405,6 +1410,38 @@ async fn a_panels_own_call_goes_through_the_relay_and_the_rules_unchanged() {
         c.tools.ran.lock().unwrap().last().unwrap().1,
         json!({"token": "t2"})
     );
+}
+
+/// What a panel reads from a tool's result (`structuredContent` and `_meta`)
+/// crosses the connector and the relay and reaches the AI app, with the text.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_results_panel_parts_reach_the_ai_app() {
+    let relay = start_relay().await;
+    let c = start_connector(&relay, "e-panel-parts", &relay.url(), 0).await;
+    let mcp = relay.mcp(&c.device_id).await;
+    until_online(&mcp).await;
+    let v = mcp
+        .rpc(
+            "tools/call",
+            json!({"name": "read_file", "arguments": {"path": "/panel"}}),
+        )
+        .await;
+    let r = &v["result"];
+    assert_eq!(r["content"][0]["text"], "read /panel", "{v}");
+    assert_eq!(r["structuredContent"]["review"]["id"], "r1", "{v}");
+    assert_eq!(
+        r["_meta"]["desktop-commander/approval"], "one-time-code",
+        "{v}"
+    );
+    // A result without them has neither key.
+    let v = mcp
+        .rpc(
+            "tools/call",
+            json!({"name": "read_file", "arguments": {"path": "/plain"}}),
+        )
+        .await;
+    assert!(v["result"].get("structuredContent").is_none(), "{v}");
+    assert!(v["result"].get("_meta").is_none(), "{v}");
 }
 
 /// One person, two computers, both linked to the real relay at once: each

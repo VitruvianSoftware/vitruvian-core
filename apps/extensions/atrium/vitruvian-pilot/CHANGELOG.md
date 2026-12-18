@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.1...vitruvian-pilot-v0.1.2) (2026-12-17)
+
+
+### Features
+
+* **vitruvian-pilot:** check the whole typed line on Return, and refuse starting another agent, as Freefall's gate does ([#6749](https://github.com/VitruvianSoftware/vitruvian-core/issues/6749)) ([377f062](https://github.com/VitruvianSoftware/vitruvian-core/commit/377f0624236bb2f8b6aea4ea7d56c738ff9a8016))
+* **vitruvian-pilot:** plan over multiple turns, prompt for prompt with Freefall's Python brain ([#6723](https://github.com/VitruvianSoftware/vitruvian-core/issues/6723)) ([60935f4](https://github.com/VitruvianSoftware/vitruvian-core/commit/60935f4b3e73c32dd21ab30c21e9f88d995d5bf5))
+* **vitruvian-pilot:** plan with real models through Freefall's adapters, in Rust ([#6739](https://github.com/VitruvianSoftware/vitruvian-core/issues/6739)) ([18a839a](https://github.com/VitruvianSoftware/vitruvian-core/commit/18a839a067f78696c9d6617a51573bde506fc0ab))
+
 ## [0.1.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.0...vitruvian-pilot-v0.1.1) (2026-12-17)
 
 

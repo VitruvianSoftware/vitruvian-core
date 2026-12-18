@@ -401,6 +401,26 @@ fn an_installation_that_is_not_a_dict_crashes_as_python_does() {
     assert_eq!(err.msg, "'str' object has no attribute 'get'");
 }
 
+#[test]
+fn null_installation_entries_from_github_are_skipped() {
+    let mut installs = live(None, None, vec![]);
+    installs.push(Value::Null);
+    let mut fake = Fake::new(installs);
+    let (code, report) = run(&mut fake, None);
+    assert_eq!(code, 0, "{}", report);
+    assert!(report.contains("2 Apps: 2 ok."), "{}", report);
+
+    let without_wren: Vec<Value> = live(None, None, vec![])
+        .into_iter()
+        .filter(|inst| inst.get("app_slug") != Some(&Value::Str("vitruvian-wren-agent".into())))
+        .chain(std::iter::once(Value::Null))
+        .collect();
+    let mut fake = Fake::new(without_wren);
+    let (code, report) = run(&mut fake, None);
+    assert_eq!(code, 1, "{}", report);
+    assert!(line_for(&report, "wren").contains("MISSING"), "{}", report);
+}
+
 // --- the committed files -------------------------------------------------
 
 fn write(text: &[u8]) -> (std::path::PathBuf, String) {

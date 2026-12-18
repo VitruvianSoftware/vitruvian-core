@@ -1661,15 +1661,19 @@ pub fn check_preview_governance(ctx: &Context) {
         );
     }
 
-    // 4. The workflow runs the reaper (the //tools/ci:preview_reaper binary) and
-    // its source is there to build.
-    if Path::new(&reaper).is_file() && active.contains("//tools/ci:preview_reaper") {
+    // 4. The workflow runs the reaper and its source is there to build: either
+    // the //tools/ci:preview_reaper Bazel target, or the same tool built with
+    // ./.github/actions/build-ci-tool (`tool: preview_reaper`) whose output
+    // path a later step runs.
+    let reaper_wired = active.contains("//tools/ci:preview_reaper")
+        || super::delivery::wires_build_ci_tool(&active, "preview_reaper");
+    if Path::new(&reaper).is_file() && reaper_wired {
         ctx.emit_ok(
             "preview",
             reaper_rel,
             "wired",
             "wired",
-            "preview teardown runs the //tools/ci:preview_reaper binary",
+            "preview teardown runs the preview_reaper binary",
         );
     } else {
         ctx.emit_fail(
@@ -1677,8 +1681,8 @@ pub fn check_preview_governance(ctx: &Context) {
             reaper_rel,
             "missing/unwired",
             "wired",
-            "preview teardown must run the //tools/ci:preview_reaper binary, whose source must exist",
-            "keep tools/ci/src/preview_reaper and run `bazel run //tools/ci:preview_reaper` from preview-teardown.yaml",
+            "preview teardown must run the preview_reaper binary, whose source must exist",
+            "keep tools/ci/src/preview_reaper and build it in preview-teardown.yaml with ./.github/actions/build-ci-tool (tool: preview_reaper), running the step's outputs.path",
         );
     }
 }
@@ -1947,5 +1951,101 @@ mod tests {
         assert_eq!(ctx.fail_count.get(), 1);
         assert!(ctx.rows.get("PKGINDEX").contains("not checked"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A root with the reaper's source and a preview-teardown.yaml holding
+    /// `steps` (under one job), paused, with cancel-in-progress: false.
+    fn preview_root(label: &str, steps: &str) -> std::path::PathBuf {
+        let dir = temp_dir(&format!("preview-{label}"));
+        fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+        fs::create_dir_all(dir.join("tools/ci/src/preview_reaper")).unwrap();
+        fs::write(
+            dir.join("tools/ci/src/preview_reaper/main.rs"),
+            "fn main() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join(".github/workflows/preview-teardown.yaml"),
+            format!(
+                "\
+on:
+  workflow_dispatch:
+concurrency:
+  group: preview-teardown
+  cancel-in-progress: false
+jobs:
+  teardown:
+    steps:
+{steps}"
+            ),
+        )
+        .unwrap();
+        dir
+    }
+
+    /// (ok, fail) counts from check_preview_governance on `steps`.
+    fn preview_counts(label: &str, steps: &str) -> (u64, u64) {
+        let dir = preview_root(label, steps);
+        let ctx = Context::for_root(dir.to_str().unwrap());
+        check_preview_governance(&ctx);
+        let counts = (ctx.ok_count.get() as u64, ctx.fail_count.get() as u64);
+        let _ = fs::remove_dir_all(&dir);
+        counts
+    }
+
+    #[test]
+    fn preview_reaper_accepts_the_bazel_target() {
+        let steps = "      - run: bazel run //tools/ci:preview_reaper\n";
+        assert_eq!(preview_counts("bazel", steps), (3, 0));
+    }
+
+    #[test]
+    fn preview_reaper_accepts_build_ci_tool_whose_path_is_run() {
+        let steps = "\
+      - name: Build the reaper
+        id: reaper-bin
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: preview_reaper
+      - name: Run it
+        env:
+          PREVIEW_REAPER: ${{ steps.reaper-bin.outputs.path }}
+        run: \"$PREVIEW_REAPER\"
+";
+        assert_eq!(preview_counts("tool", steps), (3, 0));
+    }
+
+    #[test]
+    fn preview_reaper_rejects_build_ci_tool_whose_path_is_never_run() {
+        let steps = "\
+      - name: Build the reaper
+        id: reaper-bin
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: preview_reaper
+      - run: echo nothing runs it
+";
+        assert_eq!(preview_counts("unrun", steps), (2, 1));
+    }
+
+    #[test]
+    fn preview_reaper_rejects_build_ci_tool_of_another_tool() {
+        let steps = "\
+      - name: Build something else
+        id: other-bin
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: release_hold
+      - env:
+          BIN: ${{ steps.other-bin.outputs.path }}
+        run: \"$BIN\"
+";
+        assert_eq!(preview_counts("other", steps), (2, 1));
+    }
+
+    #[test]
+    fn preview_reaper_rejects_a_commented_out_bazel_target() {
+        let steps = "      - run: echo hi # bazel run //tools/ci:preview_reaper\n";
+        assert_eq!(preview_counts("comment", steps), (2, 1));
     }
 }

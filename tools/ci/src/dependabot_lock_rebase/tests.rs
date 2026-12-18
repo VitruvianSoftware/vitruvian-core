@@ -409,3 +409,117 @@ fn repo_is_required() {
     );
     assert!(read(f.work.join("bazel.log")).is_empty());
 }
+
+// --check-pending: only asks gh, writes has_pending to $GITHUB_OUTPUT, and
+// never touches git or Bazel, so the workflow can skip its heavy steps.
+
+/// HEAD of the working checkout plus the fake bazel log, to prove a run did
+/// neither git work nor Bazel work.
+fn untouched(f: &Fixture, before: &str) {
+    assert_eq!(git(&f.ws, &["rev-parse", "HEAD"]), before, "HEAD moved");
+    assert_eq!(
+        git(&f.ws, &["config", "--local", "user.name"]),
+        "placeholder",
+        "git config was rewritten"
+    );
+    assert!(
+        read(f.work.join("bazel.log")).is_empty(),
+        "bazel ran in --check-pending mode"
+    );
+}
+
+fn check_pending(f: &Fixture, prs: &str) -> (Output, String) {
+    let gh_out = f.work.join("github_output");
+    write(&gh_out, "");
+    let out = Run::new(&bin("BIN"))
+        .cwd(&f.ws)
+        .path_first(&f.work.join("bin"))
+        .arg("--check-pending")
+        .env("FAKE_PR_LIST_OUT", prs)
+        .env("FAKE_BAZEL_LOG", f.work.join("bazel.log"))
+        .env("REPO", "owner/repo")
+        .env("GH_TOKEN", "x")
+        .env("WORK_DIR", f.work.join("scratch-out"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GITHUB_OUTPUT", &gh_out)
+        .go();
+    (out, read(&gh_out))
+}
+
+#[test]
+fn check_pending_with_open_prs_says_true_and_does_nothing_else() {
+    let f = fixture();
+    let before = git(&f.ws, &["rev-parse", "HEAD"]);
+    let (out, gh_out) = check_pending(&f, PRS_TSV);
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert_eq!(gh_out, "has_pending=true\n");
+    assert!(!out.stdout.contains('\u{2014}'), "{}", out.stdout);
+    assert!(!out.stdout.contains("::group::"), "{}", out.stdout);
+    untouched(&f, &before);
+    assert!(
+        !main_is_ancestor_of(&f.bare, "pr1-branch"),
+        "nothing may be pushed"
+    );
+}
+
+#[test]
+fn check_pending_with_no_open_prs_says_false() {
+    let f = fixture();
+    let before = git(&f.ws, &["rev-parse", "HEAD"]);
+    let (out, gh_out) = check_pending(&f, "");
+    assert_eq!(out.code, 0, "{}", out.all());
+    assert_eq!(gh_out, "has_pending=false\n");
+    assert!(!out.stdout.contains('\u{2014}'), "{}", out.stdout);
+    untouched(&f, &before);
+}
+
+#[test]
+fn check_pending_fails_when_gh_fails_and_writes_no_output() {
+    let f = fixture();
+    let before = git(&f.ws, &["rev-parse", "HEAD"]);
+    write_exe(
+        f.work.join("bin/gh"),
+        "#!/usr/bin/env bash\necho 'HTTP 502' >&2\nexit 1\n",
+    );
+    let (out, gh_out) = check_pending(&f, PRS_TSV);
+    assert_ne!(out.code, 0, "{}", out.all());
+    assert_eq!(gh_out, "", "a failed listing must not claim an answer");
+    assert!(
+        out.stderr.contains("could not list open pull requests"),
+        "{}",
+        out.stderr
+    );
+    untouched(&f, &before);
+}
+
+#[test]
+fn a_failed_gh_listing_fails_the_full_run_too() {
+    let f = fixture();
+    let before = git(&f.ws, &["rev-parse", "HEAD"]);
+    write_exe(f.work.join("bin/gh"), "#!/usr/bin/env bash\nexit 1\n");
+    let out = run(&f, &f.ws.clone(), PRS_TSV, &[]);
+    assert_ne!(out.code, 0, "{}", out.all());
+    assert!(!out.stdout.contains("nothing to rebase"), "{}", out.stdout);
+    untouched(&f, &before);
+}
+
+#[test]
+fn an_unknown_argument_is_a_usage_error() {
+    let f = fixture();
+    let before = git(&f.ws, &["rev-parse", "HEAD"]);
+    let out = Run::new(&bin("BIN"))
+        .cwd(&f.ws)
+        .path_first(&f.work.join("bin"))
+        .arg("--check-pendin")
+        .env("FAKE_PR_LIST_OUT", PRS_TSV)
+        .env("FAKE_BAZEL_LOG", f.work.join("bazel.log"))
+        .env("REPO", "owner/repo")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .go();
+    assert_ne!(out.code, 0, "{}", out.all());
+    assert!(out.stderr.contains("usage:"), "{}", out.stderr);
+    assert!(out.stderr.contains("--check-pendin"), "{}", out.stderr);
+    untouched(&f, &before);
+}

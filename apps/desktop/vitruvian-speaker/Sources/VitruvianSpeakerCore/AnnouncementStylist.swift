@@ -319,6 +319,12 @@ public struct AnnouncementStylist: AnnouncementStyling {
         symbols such as | # * ~ → ≈.
         - Say a table row by row, one sentence per row, naming what each value is. If a table is only numbers, \
         say each row as a short list.
+        - A bulleted or numbered list is not a table. Say a list of short items, such as names, as one sentence \
+        after the message's own lead-in, joined with commas and "and": "Six Mac jobs are still waiting to start: \
+        the Mac build, Atrium, the Courier app, mac-tools, Wand and Code." Never repeat the lead-in or one \
+        sentence pattern for each item, and never add a count of the items that the message does not give. \
+        When items are long or each holds several facts, give each its own short sentence, worded to fit what \
+        that item says.
         - Say a PR or issue number as "PR 6277" or "issue 412", with all of its digits.
         - Name a file by the meaningful part of its file name, never its whole path or its folders. Leave out \
         web addresses.

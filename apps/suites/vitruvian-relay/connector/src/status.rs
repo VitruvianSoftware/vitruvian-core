@@ -861,7 +861,9 @@ mod reload_tests {
             std::thread::sleep(std::time::Duration::from_millis(300));
             status(&d, 2, &fixed, None);
         });
-        let got = wait_for_reload(&dir, before, std::time::Duration::from_secs(10));
+        // Only a failing run waits this long; at 10 s, a busy Mac once ran
+        // past it before the stand-in agent got to write.
+        let got = wait_for_reload(&dir, before, std::time::Duration::from_secs(60));
         agent.join().unwrap();
         assert_eq!(got, Ok(true));
         // A reload that fails says so, with its own error.

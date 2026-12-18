@@ -70,7 +70,9 @@ jobs:
   # pushes to main. Main stays hosted because only GitHub-hosted jobs on main
   # save the shared Actions caches (setup-bazel). Still hosted everywhere: the
   # setup-go jobs (their cache saves would upload from the homelab, too slow),
-  # validate-butane (Docker), and the PR-only and main-only jobs.
+  # Bazel-free small checks (license-check, lint-naming, gitops-validate,
+  # migration-safety, actionlint, osv-scan), validate-butane (Docker), and the
+  # PR-only and main-only jobs.
   # //tools/ci:queue_runner_routing_test holds each rule's text exact.
   #
   # Push to main only (#3418): did the merge queue already pass this workflow
@@ -256,6 +258,18 @@ jobs:
       # The Actions cache below evicts maps within the hour while the repo is
       # over its 10 GiB budget (#2841); a ref is never evicted. The cache step
       # stays as the fallback, so nothing is lost if the ref is not there.
+      # The runner's rustc builds the fetcher (std + shell_compat only), so
+      # this costs no Bazel invocation and cannot dirty MODULE.bazel.lock. A
+      # failed build leaves the fetch with no binary: a miss, and the cache
+      # step below takes over.
+      - name: Build rdeps_map_ref (rustc, no Bazel)
+        id: rdeps-map-ref-bin
+        if: steps.base.outputs.sha != ''
+        continue-on-error: true
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: rdeps_map_ref
+
       - name: Fetch the dependency map kept under a git ref
         id: mapref
         if: steps.base.outputs.sha != ''
@@ -263,16 +277,13 @@ jobs:
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
+          RDEPS_MAP_REF_BIN: ${{ steps.rdeps-map-ref-bin.outputs.path }}
         run: |
-          cache_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
-            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          if [ -z "$RDEPS_MAP_REF_BIN" ]; then
+            echo "::warning::rdeps_map_ref did not build; falling back to the Actions cache."
+            exit 1
           fi
-          bazel build "${cache_flags[@]}" //tools/ci:rdeps_map_ref
-          cp -f bazel-bin/tools/ci/rdeps_map_ref "$RUNNER_TEMP/rdeps-map-ref"
-          chmod +x "$RUNNER_TEMP/rdeps-map-ref"
-          git checkout -- MODULE.bazel.lock 2>/dev/null || true
-          "$RUNNER_TEMP/rdeps-map-ref" fetch "$RUNNER_TEMP/pipeline-rdeps-map.json" "$BASE_SHA"
+          "$RDEPS_MAP_REF_BIN" fetch "$RUNNER_TEMP/pipeline-rdeps-map.json" "$BASE_SHA"
 
       # continue-on-error: the map is only ever a speed-up, so a cache problem
       # here must not fail a required check; the script copes with no map.
@@ -724,9 +735,12 @@ jobs:
     # On a PR this job does not start at all when the `changes` job finds that
     # every changed file is one neither tool reads (`license-check` there says
     # which). The merge queue and main still run it as before.
+    # Hosted Linux, not vitruvian-queue: no Bazel (addlicense + std-only rustc
+    # in a few seconds), so it does not use the vitruvian-queue-cache PVC and
+    # should not contend for the 8 Bazel merge-queue runner slots.
     needs: [queued, changes]
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.license-check != 'false') }}
-    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -818,54 +832,36 @@ jobs:
     # by a CI lane".
     #
     # The first does NOT scan the repo: the test's only data is
-    # tools/lint-naming/testdata (size "small", sandboxed), so its result can
-    # only change when tools/lint-naming or the Bazel setup changes. Before the
-    # `changes` gate, every PR paid ~2.5 min to read back
-    # "(cached) PASSED ... Executed 0 out of 1 test".
+    # tools/lint-naming/testdata, so its result can only change when
+    # tools/lint-naming or the pycompat crate it links changes. It is built with
+    # the runner's rustc (packages/pycompat/vitruvian-pycompat/rustc-build.sh
+    # --test, the build //packages/pycompat/vitruvian-pycompat:rustc_build_test
+    # runs on every PR), so the job sets up no Bazel and no LLVM toolchain.
     #
     # On a PR each step runs only when `changes` saw a file it reads, and the
     # job does not start when neither does. The merge queue and main still run
     # both, as before.
+    # Hosted Linux, not vitruvian-queue: no Bazel (plain rustc unit test +
+    # go_test_lanes), so it does not use the vitruvian-queue-cache PVC and
+    # should not contend for the 8 Bazel merge-queue runner slots.
     needs: [queued, changes]
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.lint-naming-unit != 'false' || needs.changes.outputs.go-test-lanes != 'false') }}
-    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-          # History for the path gates only; see build-test's checkout.
-          filter: blob:none
 
-      # Only the naming linter's tests need Bazel. The lanes check below is
-      # built with the runner's rustc, so a PR that only trips go-test-lanes
-      # skips the Bazel setup (and its cache restores) entirely.
-      - name: Set up Bazel
-        if: needs.changes.result != 'success' || needs.changes.outputs.lint-naming-unit != 'false'
-        uses: ./.github/actions/setup-bazel
-
-      # Restore the extracted LLVM toolchain (#1039) and pair it with the
-      # tripwire at the end of this job. RESTORE-ONLY: build-test owns the
-      # save. Same gate as Set up Bazel, so a go-test-lanes-only PR still
-      # skips every cache restore.
-      - name: Restore the extracted LLVM toolchain
-        id: llvm-contents
-        if: needs.changes.result != 'success' || needs.changes.outputs.lint-naming-unit != 'false'
-        uses: ./.github/actions/llvm-cache-restore
-        with:
-          restore-only: "true"
-
-      - name: Bazel test naming linter harness
+      # The naming linter's unit tests, built with the runner's rustc and run
+      # from the repo root: testdata_fixtures reads
+      # tools/lint-naming/testdata/... relative to it, as Bazel's runfiles do.
+      - name: Test naming linter harness (no Bazel)
         if: needs.changes.result != 'success' || needs.changes.outputs.lint-naming-unit != 'false'
         run: |
-          cache=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${cache[@]}" //tools/lint-naming:lint-naming_test
+          set -euo pipefail
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh --test "$RUNNER_TEMP" lint_naming tools/lint-naming/src/lib.rs
+          "$RUNNER_TEMP/lint_naming-test"
 
       # Fails when a Go test exists that no lane runs -- not in a go_test, and
       # not under a go_test_with_retry root (go-test-infra, example-build).
@@ -891,16 +887,6 @@ jobs:
         run: |
           set -euo pipefail
           "$GO_TEST_LANES" "$GITHUB_WORKSPACE"
-
-      # Tripwire: see the llvm-cache-tripwire composite for the rationale.
-      - name: LLVM cache tripwire
-        if: always() && (needs.changes.result != 'success' || needs.changes.outputs.lint-naming-unit != 'false')
-        uses: ./.github/actions/llvm-cache-tripwire
-        with:
-          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
-          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
-          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
-          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
 
   dupcheck:
     # Flags code added in a PR or merge-queue commit that duplicates 12+
@@ -1289,16 +1275,10 @@ jobs:
               - 'apps/cli/vitruvian-devx/dev-machine.template.bu'
               - '.github/workflows/ci.yaml'
             # lint-naming's unit tests: their sources, their testdata, and the
-            # Bazel setup they build with.
+            # pycompat crate and rustc-build.sh they build with.
             lintnaming:
               - 'tools/lint-naming/**'
-              - 'MODULE.bazel'
-              - 'MODULE.bazel.lock'
-              - '.bazelrc'
-              # The rc files .bazelrc imports (preset, java17, remote).
-              - 'tools/*.bazelrc'
-              - '.bazelversion'
-              - '.github/actions/setup-bazel/**'
+              - 'packages/pycompat/vitruvian-pycompat/**'
               - '.github/workflows/ci.yaml'
             # What //tools/ci:go_test_lanes reads: every _test.go and go.mod,
             # the go_test rules in BUILD files, the lanes in this workflow,

@@ -2,7 +2,6 @@ import asyncio
 import html
 import re
 import secrets
-import ssl
 import time
 from urllib.parse import unquote, urlencode
 
@@ -16,6 +15,7 @@ from aiohttp import web
 
 from dashhub import i18n
 from dashhub.api import Plugin, action, button, control, field, player, slider
+from dashhub.net import ssl_context
 
 AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 PCM = "https://nestservices.google.com/partnerconnections/{project}/auth"
@@ -181,8 +181,7 @@ def page_text(page):
 
 
 async def grpc(host, path, message, token, timeout=25):
-    context = ssl.create_default_context(cafile=certifi.where())
-    context.set_alpn_protocols(["h2"])
+    context = ssl_context(cafile=certifi.where(), alpn=("h2",))
     reader, writer = await asyncio.wait_for(asyncio.open_connection(host, 443, ssl=context, server_hostname=host), 10)
     conn = h2.connection.H2Connection(h2.config.H2Configuration(client_side=True, header_encoding="utf-8"))
     conn.initiate_connection()

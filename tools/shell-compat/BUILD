@@ -16,7 +16,10 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 # run those lines).
 exports_files(
     ["src/lib.rs"],
-    visibility = ["//tools/ci:__pkg__"],
+    visibility = [
+        "//tools/ci:__pkg__",
+        "//tools/preview:__pkg__",
+    ],
 )
 
 rust_library(

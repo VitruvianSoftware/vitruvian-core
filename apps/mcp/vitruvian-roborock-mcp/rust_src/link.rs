@@ -1181,8 +1181,13 @@ mod tests {
             Ok(json!(["ok"])),
             "the command must succeed over MQTT"
         );
+        // A command that waited on the dead link instead takes at least
+        // RPC_TIMEOUT, since recv_timeout never wakes early, so this bound
+        // catches it on any machine; a working fallback takes milliseconds,
+        // far inside it even on a busy one. (It was 3 s, which only a quiet
+        // machine reliably meets.)
         assert!(
-            took < Duration::from_secs(3),
+            took < RPC_TIMEOUT - Duration::from_secs(1),
             "the command waited {took:?} on the dead local link"
         );
         assert_eq!(*seen.lock().unwrap(), 1, "MQTT carried the command");

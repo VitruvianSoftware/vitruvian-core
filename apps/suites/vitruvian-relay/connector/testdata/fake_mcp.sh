@@ -44,6 +44,10 @@
 #                64 MiB), its id last (as the MCP SDK
 #                orders a result: result, jsonrpc, id)
 #   huge_noid    writes one such line with no id, then nothing
+#   panel        answers with `structuredContent` and `_meta` objects, as
+#                desktop-commander's review tools do
+#   panel_junk   answers with a `structuredContent` and a `_meta` that are not
+#                objects (a string, a list)
 #   huge_late    waits DIR/late seconds (default 2), then answers like huge
 
 if [ "${1:-}" = "--version" ]; then
@@ -117,6 +121,12 @@ while IFS= read -r line; do
 			sleep 30 &
 			echo $! >"$dir/sleep.pid"
 			reply "$id" "$(text spawned)"
+			;;
+		panel)
+			reply "$id" '{"content":[{"type":"text","text":"reviewed"}],"structuredContent":{"review":{"id":"r1","name":"start_process"}},"_meta":{"desktop-commander/approval":"one-time-code"}}'
+			;;
+		panel_junk)
+			reply "$id" '{"content":[{"type":"text","text":"junk"}],"structuredContent":"nope","_meta":["nope"]}'
 			;;
 		big)
 			body=$(head -c 1500000 /dev/zero | tr '\0' 'q' | sed 's/q/\\"\\n/g')

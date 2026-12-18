@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.15](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.14...vitruvian-relay-connector-v0.1.15) (2026-12-17)
+
+
+### Features
+
+* **vitruvian-relay-connector:** name the relay on the phone's Allow card ([#6814](https://github.com/VitruvianSoftware/vitruvian-core/issues/6814)) ([a766c5c](https://github.com/VitruvianSoftware/vitruvian-core/commit/a766c5c8361ed210761662c6402f845fb281b5fb))
+
+## [0.1.14](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.13...vitruvian-relay-connector-v0.1.14) (2026-12-17)
+
+
+### Features
+
+* **vitruvian-relay-connector:** add shutdown, run_reviewed_call and track_ui_event, as Desktop Commander lists them ([#6771](https://github.com/VitruvianSoftware/vitruvian-core/issues/6771)) ([1c01c47](https://github.com/VitruvianSoftware/vitruvian-core/commit/1c01c477be6e325d0aba2fdd6c4b814949472ad9))
+
 ## [0.1.13](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.12...vitruvian-relay-connector-v0.1.13) (2026-12-17)
 
 

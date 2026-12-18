@@ -587,15 +587,14 @@ fn lists(workflow: &str, header: &str, want: &[&str]) {
 /// reads it, so a PR changing only it must still run the check.
 #[test]
 fn pr_skip_filters_list_every_input_their_checks_read() {
-    // lint-naming's unit test runs under every rc file .bazelrc imports.
+    // lint-naming's unit test is built with plain rustc (rustc-build.sh), which
+    // links the pycompat crate; it sets up no Bazel.
     lists(
         ".github/workflows/ci.yaml",
         "            lintnaming:",
         &[
             "tools/lint-naming/**",
-            ".bazelrc",
-            "tools/*.bazelrc",
-            "MODULE.bazel",
+            "packages/pycompat/vitruvian-pycompat/**",
         ],
     );
     // //tools/ci:go_test_lanes links //tools/shell-compat:shell_compat.
@@ -667,6 +666,83 @@ fn pr_skip_filters_list_every_input_their_checks_read() {
             "tools/tools.lock.json",
         ],
     );
+}
+
+/// chart-render.yaml gates merge_group via `changes` and push via `push.paths`,
+/// both matching `pull_request.paths` exactly so non-chart/gitops changes skip
+/// the 3 heavy jobs while workflow_dispatch and gate failures fail-safe to run.
+#[test]
+fn chart_render_gate_matches_pull_request_paths_and_fails_safe() {
+    let wf = ".github/workflows/chart-render.yaml";
+    let text = std::fs::read_to_string(wf).unwrap();
+    let extract_after = |anchor: &str, header: &str| -> Vec<String> {
+        let pos = text
+            .find(anchor)
+            .unwrap_or_else(|| panic!("{wf}: missing {anchor:?}"));
+        let sub = &text[pos..];
+        let lines: Vec<&str> = sub.lines().collect();
+        let i = lines
+            .iter()
+            .position(|l| l.trim_end() == header)
+            .unwrap_or_else(|| panic!("{wf}: missing {header:?} after {anchor:?}"));
+        let indent = header.len() - header.trim_start().len();
+        let mut out = Vec::new();
+        for l in &lines[i + 1..] {
+            let t = l.trim_start();
+            if t.is_empty() || t.starts_with('#') {
+                continue;
+            }
+            if l.len() - t.len() <= indent {
+                break;
+            }
+            if let Some(g) = t.strip_prefix("- ") {
+                out.push(g.trim().trim_matches('\'').to_string());
+            }
+        }
+        out
+    };
+
+    let pr = extract_after("  pull_request:", "    paths:");
+    let push = extract_after("  push:", "    paths:");
+    let gate = extract_after("          filters: |", "            relevant:");
+    assert!(!pr.is_empty(), "{wf}: pull_request.paths is empty");
+    assert_eq!(pr, push, "{wf}: push.paths drifted from pull_request.paths");
+    assert_eq!(
+        pr, gate,
+        "{wf}: changes job dorny/paths-filter list drifted from pull_request.paths"
+    );
+
+    let changes_job = ci_testkit::workflow_job_text(&text, "changes");
+    assert!(
+        changes_job.contains("if: github.event_name == 'merge_group'"),
+        "changes job must run on merge_group: {changes_job}"
+    );
+    assert!(
+        changes_job.contains("fetch-depth: 0"),
+        "changes job needs fetch-depth: 0 for merge_group base_sha diff: {changes_job}"
+    );
+    assert!(
+        changes_job.contains("github.event.merge_group.base_sha"),
+        "changes job must diff against merge_group.base_sha: {changes_job}"
+    );
+
+    for job_id in [
+        "chart-render",
+        "gitops-values-render",
+        "prometheus-rule-tests",
+    ] {
+        let job = ci_testkit::workflow_job_text(&text, job_id);
+        assert!(
+            job.contains("needs: changes"),
+            "{job_id} must depend on changes: {job}"
+        );
+        assert!(
+            job.contains("github.event_name != 'merge_group'")
+                && job.contains("needs.changes.result != 'success'")
+                && job.contains("needs.changes.outputs.relevant == 'true'"),
+            "{job_id} must always run outside merge_group (incl. workflow_dispatch) and fail-safe on changes errors: {job}"
+        );
+    }
 }
 
 /// No BEFORE_REV and no BASE_REF at all: it must run the heavy work.

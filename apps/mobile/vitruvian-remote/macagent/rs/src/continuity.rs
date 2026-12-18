@@ -702,6 +702,10 @@ impl ContinuityState {
         hash
     }
 
+    pub fn set_mac_clipboard(&self, text: &str) -> Result<(), String> {
+        self.mac_ops.clipboard_set(text)
+    }
+
     pub fn record_mac_clipboard_hash(&self, hash: String) {
         if let Ok(mut g) = self.echo.lock() {
             g.last_from_mac_hash = Some(hash);
