@@ -42,9 +42,15 @@ final class AgentRunnerTests: XCTestCase {
         runner.selfTest = true
         let done = expectation(description: "the task is done")
         var seen: [String] = []
+        var fulfilled = false
         runner.changed = {
             for t in runner.state.history where !seen.contains(t.state) { seen.append(t.state) }
-            if runner.state.history.first?.state == "done" { done.fulfill() }
+            // More updates follow "done" (Listening, the session's tail);
+            // on a slower machine they come before wait() returns.
+            if runner.state.history.first?.state == "done", !fulfilled {
+                fulfilled = true
+                done.fulfill()
+            }
         }
         runner.run("show me a dry run")
         wait(for: [done], timeout: 30)
@@ -63,6 +69,20 @@ final class AgentRunnerTests: XCTestCase {
         }
         runner.changed = {}
         runner.shutdown()
+    }
+
+    func testBackgroundWithTheWholeScreenIsRefused() {
+        // No brain starts and nothing is sent: the task never leaves the panel.
+        let runner = AgentRunner(brainPath: "/nonexistent/pilot-brain")
+        runner.setMode(.background)
+        runner.run("type hello")
+        XCTAssertEqual(runner.state.error, AgentRunner.backgroundNeedsApp)
+        XCTAssertNil(runner.state.pending)
+        XCTAssertTrue(runner.state.history.isEmpty)
+        XCTAssertEqual(runner.state.phase, .idle)
+        runner.setTargetApp("TextEdit")
+        runner.run("type hello")
+        XCTAssertNotEqual(runner.state.error, AgentRunner.backgroundNeedsApp, "with an app picked it starts")
     }
 
     func testABrainThatCannotStartIsReported() {
@@ -151,11 +171,15 @@ final class AgentRunnerTests: XCTestCase {
         }
     }
 
+    func testBringingForwardAnAppThatIsNotRunningSaysSo() {
+        XCTAssertFalse(AgentRunner.bringForward("An App That Is Not Running 4b1c"))
+    }
+
     func testModelsAndTheirKeys() {
         XCTAssertNil(AgentModels.keyName(for: "ollama:gemma4:26b"))
         XCTAssertEqual(AgentModels.keyName(for: "Anthropic:claude-sonnet-5-5"), "ANTHROPIC_API_KEY")
         XCTAssertEqual(AgentModels.keyName(for: "google:gemini-3.1-flash"), "GEMINI_API_KEY")
-        XCTAssertEqual(AgentModels.decider(for: "ollama:gemma4:26b"), "local")
+        XCTAssertEqual(AgentModels.decider(for: "ollama:gemma4:26b"), "structured:ollama:gemma4:26b")
         XCTAssertNil(AgentModels.decider(for: "openai:gpt-6"))
         XCTAssertEqual(AgentModels.decider(for: "anthropic:claude-sonnet-5-5"), "structured:anthropic:claude-sonnet-5-5")
         XCTAssertTrue(AgentModels.valid("ollama:gemma4:26b"))

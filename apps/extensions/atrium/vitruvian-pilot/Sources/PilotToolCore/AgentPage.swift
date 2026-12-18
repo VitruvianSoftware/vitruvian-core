@@ -60,6 +60,9 @@ public extension AgentState {
                options: [UIChoiceOption(value: "", title: "Whole screen")]
                    + AgentApps.running(keeping: targetApp).map { UIChoiceOption(value: $0, title: .plain($0)) },
                enabled: !busy)
+        if mode == .background, targetApp == nil {
+            text("Background needs an app: pick the one Pilot works in.", style: .secondary)
+        }
         field(AgentBlocks.task, placeholder: "What should Pilot do?", submitTitle: composer ? "Run" : nil,
               submitIcon: composer ? "play.fill" : nil, clearOnSubmit: composer ? true : nil)
         if !ready {

@@ -24,7 +24,20 @@ panel and Pilot plans it with a model and acts:
   token and the model's key in the child's environment only; the brain exits
   when `bin/tool` goes away), connects Freefall's client session to it, and
   sends the task. Labels (Thinking, Working, Waiting for you), what Pilot
-  says, and the last five tasks show in the panel; Stop ends a task.
+  says, each step it planned ("Would: …" when a dry run only showed it), and
+  the last five tasks show in the panel; Stop ends a task. A dry run keeps
+  going while you type: it sends nothing, so your input is no takeover.
+- **App.** Pick the app Pilot works in (or the whole screen). Only that
+  app's windows are captured, also when other windows cover them, and clicks
+  stay in it (Freefall's target app). Background needs it to see what it did
+  in an app behind your windows; it also lets the model name the app's fields
+  from its accessibility list, which the safety gate needs no OK for.
+- **Allow or Deny.** A line the safety gate holds back (typing or a key into
+  a field it cannot name, a risky-sounding target) waits for you: the panel
+  shows "Pilot wants to: …" with Allow and Deny, and a macOS notification
+  says the same (clicking it allows that one line). No answer is a no. The
+  companion overlay that asks in Freefall is never shown (see Branding in
+  `UPSTREAM.md`); Pilot keeps it hidden only to receive the question.
 - **Modes.** Dry run (the default: Pilot shows what it would do and sends
   nothing), Background (it clicks and types inside app windows while your
   pointer and keyboard stay yours) and Drive (it moves your pointer and types;
@@ -36,6 +49,9 @@ panel and Pilot plans it with a model and acts:
 - **Self-test.** `Pilot: Self-Test` runs the scripted Demo model in dry-run
   on blank frames through the real brain and session, as Freefall's app
   `--self-test` does, so it needs no permission.
+- **Session log.** `~/Library/Logs/Vitruvian Pilot/session.log` has each
+  run line by line (labels, tasks, steps and how each ran, confirmations,
+  errors); `brain.log` has what the brain printed.
 
 The earlier checks stay: `Check screen capture` captures one frame with
 Freefall's `ScreenCapturer` through Atrium's Screen Recording grant, and `Show
@@ -45,13 +61,15 @@ Not yet: push-to-talk (typing only), Guide mode.
 
 ## Interface
 
-- **Island panel `pilot`:** the task box, the mode, what Pilot is doing, the
-  last tasks, Stop, the model and its key; then both permissions (Screen
+- **Island panel `pilot`:** the task box, the mode, the app, what Pilot is
+  doing, Allow and Deny, its steps, the last tasks, Stop, the model and its key; then both permissions (Screen
   Recording, Accessibility) with links to their System Settings panes, the
   last result of each check, and a button for each.
 - **Commands:** `checkScreen` ("Pilot: Check Screen Capture"), `selfTest`
-  ("Pilot: Self-Test"), `showOverlay` ("Pilot: Show the Overlay"), in the
-  command bar.
+  ("Pilot: Self-Test"), `showOverlay` ("Pilot: Show the Overlay"), `stop`
+  ("Pilot: Stop", also a shortcut) and `reconnect` ("Pilot: Reconnect
+  Brain": ends the brain; the next task starts a fresh one), in the command
+  bar.
 - **Closed-island status:** busy while a check runs, attention when Atrium
   lacks a permission, failure when a check failed, otherwise ok.
 - **Activation:** `onLaunch`. The tool stays running so its status is current,
