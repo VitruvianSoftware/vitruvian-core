@@ -795,9 +795,12 @@ fn bazel_run_acts_in_the_callers_directory() {
 // output fills the pipe (64 KiB): a ~3,000-commit range hung for minutes
 // where the shell script answered in 0.28 s. Each test below pushes one of
 // the four grep call sites past 256 KiB and times ONLY the gate's own run
-// (the fixture is built first, untimed) against a 2 s budget.
+// (the fixture is built first, untimed) against a 2 s budget of CPU time.
+// The gate takes about 0.06 s; on a busy machine its wall time once read
+// 2.5 s while it waited for a CPU, so the budget is CPU, and a deadlock (which
+// uses none) is caught by the HANG kill instead.
 
-/// The gate's time budget on 3,000 commits.
+/// The gate's CPU-time budget on 3,000 commits.
 const BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 /// A hang is killed here, so a deadlock fails the test instead of wedging it.
 const HANG: std::time::Duration = std::time::Duration::from_secs(10);
@@ -868,14 +871,14 @@ fn timed_gate(fx: &Fx, base: &str, env: &[(&str, &str)]) -> (Output, std::time::
         r = r.env(k, v);
     }
     let start = std::time::Instant::now();
-    let o = r.go_within(HANG).unwrap_or_else(|| {
+    let (o, cpu) = r.go_within_cpu(HANG).unwrap_or_else(|| {
         panic!("deploy-affected did not finish within {HANG:?} on a 3,000-commit range (grep pipe deadlock)")
     });
     let took = start.elapsed();
-    eprintln!("deploy-affected on 3,000 commits: {took:?}");
+    eprintln!("deploy-affected on 3,000 commits: {took:?} wall, {cpu:?} CPU");
     assert!(
-        took < BUDGET,
-        "deploy-affected took {took:?} on 3,000 commits; the budget is {BUDGET:?}\n{}",
+        cpu < BUDGET,
+        "deploy-affected used {cpu:?} of CPU on 3,000 commits; the budget is {BUDGET:?}\n{}",
         o.all()
     );
     (o, took, read(&out))

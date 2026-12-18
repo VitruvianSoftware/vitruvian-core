@@ -660,10 +660,9 @@ fn an_unreachable_site_verification_api_ends_the_run_with_curls_status() {
     let work = TempDir::new();
     let app = app_fixture(&work);
     let m = Mock::start();
-    let closed = {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap().port()
-    };
+    // Port 1: nothing listens there and the system never hands it out. A
+    // port freed a moment ago can be given to another test's server first.
+    let closed = 1;
     let o = full(&m, &app, "development")
         .env(
             "SITEVERIFY_API_BASE",

@@ -76,6 +76,19 @@ pub(crate) async fn within<T>(f: impl std::future::Future<Output = T>) -> T {
         .expect("timed out")
 }
 
+/// Opens a connection to the relay (for a request or a fake device's link)
+/// that leaves no port behind. Every request here opens its own
+/// connection, a few thousand a run. A
+/// normal close holds the client's port for 30 s on macOS (2 x MSL), so a
+/// few runs side by side used up every local port and binds failed with
+/// "Can't assign requested address". Closing with a zero linger resets the
+/// connection instead, and the port is free at once.
+pub(crate) async fn connect_no_linger(addr: std::net::SocketAddr) -> tokio::net::TcpStream {
+    let stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stream.set_zero_linger().unwrap();
+    stream
+}
+
 /// Waits until `f` holds.
 pub(crate) async fn until(f: impl Fn() -> bool) {
     within(async {
@@ -571,7 +584,7 @@ impl Harness {
         headers: &[(&str, String)],
         body: &str,
     ) -> Reply {
-        let stream = tokio::net::TcpStream::connect(self.addr).await.unwrap();
+        let stream = connect_no_linger(self.addr).await;
         let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .unwrap();
@@ -602,7 +615,7 @@ impl Harness {
     /// response head (or EOF). For requests hyper's client won't send.
     async fn raw(&self, bytes: &[u8]) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let mut stream = tokio::net::TcpStream::connect(self.addr).await.unwrap();
+        let mut stream = connect_no_linger(self.addr).await;
         stream.write_all(bytes).await.unwrap();
         let mut got = Vec::new();
         within(async {
@@ -735,7 +748,7 @@ impl Harness {
         tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
         tokio_tungstenite::tungstenite::Error,
     > {
-        let stream = tokio::net::TcpStream::connect(self.addr).await.unwrap();
+        let stream = connect_no_linger(self.addr).await;
         self.ws_on(stream, token).await
     }
 
@@ -768,7 +781,7 @@ impl Harness {
         key: &Ed25519KeyPair,
         tools: Vec<ToolDef>,
     ) -> FakeDevice {
-        let stream = tokio::net::TcpStream::connect(self.addr).await.unwrap();
+        let stream = connect_no_linger(self.addr).await;
         self.connect_on(stream, sub, device, key, tools).await
     }
 
@@ -783,7 +796,7 @@ impl Harness {
         platform: Option<String>,
         features: Vec<String>,
     ) -> FakeDevice {
-        let stream = tokio::net::TcpStream::connect(self.addr).await.unwrap();
+        let stream = connect_no_linger(self.addr).await;
         let token = self.connector_token(sub);
         let mut ws = self.ws_on(stream, &token).await.unwrap();
         let text = hello_as(device, key, &token, now_secs(), tools, platform, features);

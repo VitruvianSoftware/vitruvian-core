@@ -2525,7 +2525,10 @@ async fn token_is_rate_limited_per_ip_before_the_body_is_read() {
 
 #[tokio::test]
 async fn responses_are_no_store() {
-    let h = app_harness().await;
+    // The rate-limited reply needs 131 calls inside one refill (10 a second
+    // after a burst of 120), so the limits' clock is stopped: on a busy
+    // machine the 130 calls took over a second and the 131st got through.
+    let h = app_harness_stopped_clock().await;
     let issued = issue_code(&h, ALICE).await;
     let big = format!("grant_type=x&pad={}", "x".repeat(17 * 1024));
     let doc = post_token(&h, &redeem(&h, &issued.code)).await;
