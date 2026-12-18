@@ -594,6 +594,34 @@ jobs:
         uses: ./.github/actions/select-xcode
       - name: Set up Bazel
         uses: ./.github/actions/setup-bazel
+      # SwiftPM's build tree for `vitruvian-speaker:publish -- --dry-run`
+      # below. Cold, that `swift build -c release` (universal) compiles about
+      # 473 targets, vitruvian-sdk and the local packages included: ~423s per
+      # run. Restoring .build (gitignored by the app's .gitignore) lets SwiftPM
+      # rebuild only what changed: it tracks compiler, flags and inputs itself
+      # inside .build, so a stale entry costs time, never correctness. The
+      # Xcode version sits in the restore prefix so a toolchain bump starts
+      # from a clean tree rather than one built by another compiler.
+      # Saved from main only, like the pnpm store in storybook-image.yaml: a
+      # PR or merge-queue cache is readable only from its own short-lived ref,
+      # so saving there would just crowd other lanes out of the shared cache
+      # budget. Release workflows stay uncached.
+      - name: Restore vitruvian-speaker SwiftPM build (read-only)
+        if: github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: apps/desktop/vitruvian-speaker/.build
+          key: speaker-swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.xcode-version') }}-${{ hashFiles('apps/desktop/vitruvian-speaker/Package.swift', 'apps/desktop/vitruvian-speaker/Sources/**', 'packages/colab-gpu/Package.swift', 'packages/colab-gpu/Sources/**', 'packages/macos-permissions/Package.swift', 'packages/macos-permissions/Sources/**', 'packages/macos-test-support/Package.swift', 'packages/macos-test-support/Sources/**') }}
+          restore-keys: |
+            speaker-swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.xcode-version') }}-
+      - name: Cache vitruvian-speaker SwiftPM build
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: apps/desktop/vitruvian-speaker/.build
+          key: speaker-swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.xcode-version') }}-${{ hashFiles('apps/desktop/vitruvian-speaker/Package.swift', 'apps/desktop/vitruvian-speaker/Sources/**', 'packages/colab-gpu/Package.swift', 'packages/colab-gpu/Sources/**', 'packages/macos-permissions/Package.swift', 'packages/macos-permissions/Sources/**', 'packages/macos-test-support/Package.swift', 'packages/macos-test-support/Sources/**') }}
+          restore-keys: |
+            speaker-swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.xcode-version') }}-
       # --config=macos-app activates Apple's CC toolchain (needed for the
       # objc-executable link). VitruvianCode (macos_application) carries
       # tags=["manual"], so the wildcard skips it -- build it explicitly by
