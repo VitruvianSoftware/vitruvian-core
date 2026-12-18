@@ -65,6 +65,8 @@ public final class AgentRunner {
         let task = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !task.isEmpty else { return }
         state.error = nil
+        state.said = nil
+        state.steps = []
         switch state.phase {
         case .ready:
             session?.sendText(task)
@@ -248,6 +250,10 @@ public final class AgentRunner {
         }
         s.events.task = { [weak self] t in
             self?.state.update(AgentTask(id: t.task_id, title: t.title, state: t.state, note: t.notes?.last))
+            self?.changed()
+        }
+        s.events.commandDone = { [weak self] cmd, out in
+            self?.state.record(line: cmd.line, via: out.via, ok: out.ok, error: out.error)
             self?.changed()
         }
         s.events.say = { [weak self] text in

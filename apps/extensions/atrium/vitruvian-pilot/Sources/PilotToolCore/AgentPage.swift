@@ -58,6 +58,11 @@ public extension AgentState {
         if let error {
             text(.plain(error), style: .secondary)
         }
+        if !steps.isEmpty {
+            list("steps", steps.enumerated().map { i, s in
+                UIListRow(id: "step\(i)", title: .plain(s), icon: s.hasPrefix("Would: ") ? "eye" : "checkmark")
+            })
+        }
         if !history.isEmpty {
             list("history", history.map { t in
                 UIListRow(id: t.id, title: .plain(t.title), subtitle: (t.note ?? t.state).isEmpty ? nil : .plain(t.note ?? t.state),

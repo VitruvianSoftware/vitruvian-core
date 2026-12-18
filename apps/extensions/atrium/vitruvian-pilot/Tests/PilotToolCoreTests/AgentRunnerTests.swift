@@ -50,6 +50,10 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertEqual(runner.state.history.first?.title, "show me a dry run")
         XCTAssertTrue(seen.contains("active"), "\(seen)")
         XCTAssertEqual(runner.state.said, "This is a dry run. I plan every click and key, and post nothing.")
+        // The Demo model's three planned lines, shown and not sent.
+        XCTAssertEqual(runner.state.steps.count, 3, "\(runner.state.steps)")
+        XCTAssertTrue(runner.state.steps.allSatisfy { $0.hasPrefix("Would: ") }, "\(runner.state.steps)")
+        XCTAssertTrue(runner.state.steps.last?.contains("hello from Freefall") == true, "\(runner.state.steps)")
         runner.changed = {}
         runner.shutdown()
     }
@@ -74,6 +78,19 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertTrue(config(.drive).interruptsOnInput, "Drive must stop when the user takes over")
         XCTAssertTrue(config(.drive).driveConsent)
         XCTAssertFalse(config(.dryRun).driveConsent)
+    }
+
+    func testStepsSayWhatRanAndKeepTheLastTwenty() {
+        var s = AgentState()
+        s.record(line: "say \"hi\"", via: "noop", ok: true, error: nil)
+        s.record(line: "click 1 2", via: "dry-run", ok: true, error: nil)
+        s.record(line: "done \"ok\"", via: "noop", ok: true, error: nil)
+        s.record(line: "press cmd+n", via: "pid-events", ok: true, error: nil)
+        s.record(line: "open \"Notez\"", via: "noop", ok: false, error: "open_not_found")
+        XCTAssertEqual(s.steps, ["Would: click 1 2", "press cmd+n", "open \"Notez\": open_not_found"])
+        for i in 0..<30 { s.record(line: "move \(i) 0", via: "dry-run", ok: true, error: nil) }
+        XCTAssertEqual(s.steps.count, AgentState.maxSteps)
+        XCTAssertEqual(s.steps.last, "Would: move 29 0")
     }
 
     func testModelsAndTheirKeys() {

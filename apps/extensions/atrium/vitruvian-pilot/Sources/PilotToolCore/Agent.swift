@@ -82,6 +82,10 @@ public struct AgentState: Equatable, Sendable {
     /// A task typed before the brain was ready.
     public var pending: String?
     public var history: [AgentTask] = []
+    /// The last task's steps, oldest first, at most `maxSteps`: each line
+    /// the brain planned and what came of it.
+    public var steps: [String] = []
+    public static let maxSteps = 20
     public var model: String = AgentModels.defaultSpec
     /// An API key is saved in the Keychain for the model's vendor.
     public var hasKey = false
@@ -97,6 +101,24 @@ public struct AgentState: Equatable, Sendable {
             history.insert(task, at: 0)
             history = Array(history.prefix(5))
         }
+    }
+
+    /// A planned line ran (`via` "dry-run" when it was only shown) or
+    /// failed. `say` and `done` are not steps: the panel shows what Pilot
+    /// said, and the task's own row says how it ended.
+    public mutating func record(line: String, via: String, ok: Bool, error: String?) {
+        let verb = line.split(separator: " ", maxSplits: 1).first.map(String.init) ?? ""
+        if ok, verb == "say" || verb == "done" { return }
+        let step: String
+        if !ok {
+            step = "\(line): \(error ?? "failed")"
+        } else if via == "dry-run" {
+            step = "Would: \(line)"
+        } else {
+            step = line
+        }
+        steps.append(String(step.prefix(200)))
+        if steps.count > Self.maxSteps { steps.removeFirst(steps.count - Self.maxSteps) }
     }
 
     /// Something runs now: Pilot is thinking or acting for a task.
