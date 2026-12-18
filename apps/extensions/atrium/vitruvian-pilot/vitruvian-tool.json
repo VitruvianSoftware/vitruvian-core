@@ -13,7 +13,8 @@
   "icon": "scope",
   "uses": [
     "notify",
-    "open"
+    "open",
+    "storage"
   ],
   "contributes": {
     "commands": [
@@ -36,6 +37,27 @@
         "surfaces": [
           "commandBar"
         ]
+      },
+      {
+        "id": "stop",
+        "title": {
+          "en": "Pilot: Stop"
+        },
+        "icon": "stop.circle",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "reconnect",
+        "title": {
+          "en": "Pilot: Reconnect Brain"
+        },
+        "icon": "arrow.clockwise",
+        "surfaces": [
+          "commandBar"
+        ]
       }
     ],
     "panels": [
@@ -49,9 +71,90 @@
       }
     ],
     "status": {
-      "placement": "island"
+      "placement": "island",
+      "activity": true
     }
   },
+  "preferences": [
+    {
+      "id": "provider",
+      "title": {
+        "en": "Model (VENDOR:MODEL, blank for Demo)"
+      },
+      "type": "string",
+      "default": ""
+    },
+    {
+      "id": "coordinates",
+      "title": {
+        "en": "Coordinate space"
+      },
+      "type": "string",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "title": {
+            "en": "Automatic"
+          }
+        },
+        {
+          "value": "pixels",
+          "title": {
+            "en": "Pixels"
+          }
+        },
+        {
+          "value": "norm1000",
+          "title": {
+            "en": "0-1000 Grid"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mode",
+      "title": {
+        "en": "Action mode"
+      },
+      "type": "string",
+      "default": "dry-run",
+      "options": [
+        {
+          "value": "dry-run",
+          "title": {
+            "en": "Dry-run (plan only)"
+          }
+        },
+        {
+          "value": "background",
+          "title": {
+            "en": "Background (no cursor move)"
+          }
+        },
+        {
+          "value": "drive",
+          "title": {
+            "en": "Drive (real mouse & keyboard)"
+          }
+        },
+        {
+          "value": "guide",
+          "title": {
+            "en": "Guide (show only)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "brainURL",
+      "title": {
+        "en": "External brain WebSocket URL (blank for bundled)"
+      },
+      "type": "string",
+      "default": ""
+    }
+  ],
   "activation": [
     "onLaunch"
   ],

@@ -64,6 +64,8 @@ fn setup_folder(name: &str) -> (PathBuf, u64, u64) {
     let (bytes, count) = copy_dir_deref(&built, &folder);
     let tool = folder.join("bin/tool");
     fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).expect("chmod bin/tool");
+    let brain = folder.join("bin/pilot-brain");
+    fs::set_permissions(&brain, fs::Permissions::from_mode(0o755)).expect("chmod bin/pilot-brain");
     (folder, bytes, count)
 }
 
@@ -75,6 +77,12 @@ fn test_folder_structure_and_limits() {
     assert!(
         meta.permissions().mode() & 0o111 != 0,
         "bin/tool must be executable"
+    );
+    let brain = folder.join("bin/pilot-brain");
+    let brain_meta = fs::metadata(&brain).expect("bin/pilot-brain exists");
+    assert!(
+        brain_meta.permissions().mode() & 0o111 != 0,
+        "bin/pilot-brain must be executable"
     );
     assert!(folder.join("vitruvian-tool.json").is_file());
     assert!(folder.join("LICENSE").is_file());
