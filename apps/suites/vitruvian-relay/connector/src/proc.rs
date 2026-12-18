@@ -246,8 +246,10 @@ mod tests {
         p
     }
 
+    /// A killed process stays a zombie until it is reaped, which a busy
+    /// machine can take seconds to get to: so 30 s, returned early.
     fn gone_soon(pid: i32) -> bool {
-        let until = Instant::now() + Duration::from_secs(3);
+        let until = Instant::now() + Duration::from_secs(30);
         while Instant::now() < until {
             // SAFETY: signal 0 only checks the pid exists.
             if unsafe { libc::kill(pid, 0) } != 0 {
@@ -303,16 +305,18 @@ mod tests {
     #[test]
     fn a_child_left_holding_the_pipe_does_not_hang_it() {
         let dir = test_dir("proc-linger");
-        // Exits at once, but its child keeps stdout open for 30 s.
+        // Exits at once, but its child keeps stdout open for 200 s: a
+        // hang lasts that long. The limits leave a loaded machine room to
+        // start the script (it once took 10 s), still far below that.
         let s = script(
             &dir,
-            "sleep 30 &\necho $! > \"$(dirname \"$0\")/child\"\necho done",
+            "sleep 200 &\necho $! > \"$(dirname \"$0\")/child\"\necho done",
         );
         let t = Instant::now();
-        let o = output_within(&mut Command::new(&s), Duration::from_secs(20), 1024)
+        let o = output_within(&mut Command::new(&s), Duration::from_secs(120), 1024)
             .unwrap()
             .unwrap();
-        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        assert!(t.elapsed() < Duration::from_secs(120), "{:?}", t.elapsed());
         assert!(o.status.success());
         assert_eq!(o.stdout, b"done\n");
         let child: i32 = std::fs::read_to_string(dir.join("child"))

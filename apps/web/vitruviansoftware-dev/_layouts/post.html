@@ -29,6 +29,17 @@ layout: default
       {{ content }}
     </div>
 
+    <section class="article-feedback" data-article-feedback data-article-path="{{ page.url | relative_url }}" aria-label="Article feedback">
+      <div class="article-feedback-bar">
+        <p class="article-feedback-prompt">Was this article helpful?</p>
+        <div class="article-feedback-actions" role="group" aria-label="Was this article helpful?">
+          <button type="button" class="btn article-feedback-btn" data-feedback-choice="yes" aria-pressed="false">Yes</button>
+          <button type="button" class="btn article-feedback-btn" data-feedback-choice="no" aria-pressed="false">No</button>
+        </div>
+      </div>
+      <p class="article-feedback-status" data-feedback-status role="status" aria-live="polite"></p>
+    </section>
+
     <footer class="article-foot">
       {%- if page.previous -%}
         <a class="text-link" href="{{ page.previous.url | relative_url }}">Previous: {{ page.previous.title }}</a>

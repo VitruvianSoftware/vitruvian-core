@@ -226,7 +226,7 @@ jobs:
             if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
               cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
             fi
-            if ! (bazel build "${cache_flags[@]}" //tools/pipeline/plan && cp -f bazel-bin/tools/pipeline/plan/plan "$planner" && chmod +x "$planner") 2>/tmp/plan-build.err; then
+            if ! (bazel build ${cache_flags[@]+"${cache_flags[@]}"} //tools/pipeline/plan && cp -f bazel-bin/tools/pipeline/plan/plan "$planner" && chmod +x "$planner") 2>/tmp/plan-build.err; then
               echo "::warning::Could not build the planner; running every unit."
               tail -n 30 /tmp/plan-build.err || true
             fi
@@ -302,7 +302,7 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
             test_flags=(--flaky_test_attempts=2)
           fi
-          bazel test "${test_flags[@]}" "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/backstage/packages/backend:pkg || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/backstage/packages/backend:pkg; else exit $rc; fi; }
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/web/backstage/packages/backend:pkg || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/web/backstage/packages/backend:pkg; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -348,7 +348,7 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
             test_flags=(--flaky_test_attempts=2)
           fi
-          bazel test "${test_flags[@]}" "${extra_flags[@]}" "${cache_flags[@]}" //packages/design-system:lib || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //packages/design-system:lib; else exit $rc; fi; }
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //packages/design-system:lib || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //packages/design-system:lib; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -394,7 +394,7 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
             test_flags=(--flaky_test_attempts=2)
           fi
-          bazel test "${test_flags[@]}" "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/backstage/packages/app:pkg || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/backstage/packages/app:pkg; else exit $rc; fi; }
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/web/backstage/packages/app:pkg || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/web/backstage/packages/app:pkg; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -440,7 +440,7 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
             test_flags=(--flaky_test_attempts=2)
           fi
-          bazel test "${test_flags[@]}" "${extra_flags[@]}" "${cache_flags[@]}" //devx/... || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //devx/...; else exit $rc; fi; }
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //devx/... || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //devx/...; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -486,7 +486,7 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
             test_flags=(--flaky_test_attempts=2)
           fi
-          bazel test "${test_flags[@]}" "${extra_flags[@]}" "${cache_flags[@]}" //homelab/... || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //homelab/...; else exit $rc; fi; }
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //homelab/... || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //homelab/...; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -532,7 +532,7 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
             test_flags=(--flaky_test_attempts=2)
           fi
-          bazel test "${test_flags[@]}" "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/oauth-user-inspector:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/oauth-user-inspector:unit_tests; else exit $rc; fi; }
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/web/oauth-user-inspector:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/web/oauth-user-inspector:unit_tests; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -578,7 +578,7 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
             test_flags=(--flaky_test_attempts=2)
           fi
-          bazel test "${test_flags[@]}" "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/repo-config:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/repo-config:test; else exit $rc; fi; }
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/repo-config:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/repo-config:test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -624,7 +624,7 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
             test_flags=(--flaky_test_attempts=2)
           fi
-          bazel test "${test_flags[@]}" "${extra_flags[@]}" "${cache_flags[@]}" //apps/desktop/vitruvian-code/src:formatter_test //apps/desktop/vitruvian-code/src:sessions_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/desktop/vitruvian-code/src:formatter_test //apps/desktop/vitruvian-code/src:sessions_test; else exit $rc; fi; }
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/desktop/vitruvian-code/src:formatter_test //apps/desktop/vitruvian-code/src:sessions_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/desktop/vitruvian-code/src:formatter_test //apps/desktop/vitruvian-code/src:sessions_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -667,7 +667,7 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
             test_flags=(--flaky_test_attempts=2)
           fi
-          bazel test "${test_flags[@]}" "${extra_flags[@]}" "${cache_flags[@]}" //apps/desktop/vitruvian-code/macos:VitruvianCodeTests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/desktop/vitruvian-code/macos:VitruvianCodeTests; else exit $rc; fi; }
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/desktop/vitruvian-code/macos:VitruvianCodeTests || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/desktop/vitruvian-code/macos:VitruvianCodeTests; else exit $rc; fi; }
 
   unit-vitruvian-slack-mcp-service:
     name: vitruvian-slack-mcp-service
@@ -704,7 +704,7 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
             test_flags=(--flaky_test_attempts=2)
           fi
-          bazel test "${test_flags[@]}" "${extra_flags[@]}" "${cache_flags[@]}" //vitruvian-slack-mcp:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //vitruvian-slack-mcp:unit_tests; else exit $rc; fi; }
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //vitruvian-slack-mcp:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //vitruvian-slack-mcp:unit_tests; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -750,7 +750,7 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
             test_flags=(--flaky_test_attempts=2)
           fi
-          bazel test "${test_flags[@]}" "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/shared:lib || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/shared:lib; else exit $rc; fi; }
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/shared:lib || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/shared:lib; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -796,7 +796,7 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
             test_flags=(--flaky_test_attempts=2)
           fi
-          bazel test "${test_flags[@]}" "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/api:integration_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/api:integration_tests; else exit $rc; fi; }
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/api:integration_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/api:integration_tests; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -842,7 +842,7 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
             test_flags=(--flaky_test_attempts=2)
           fi
-          bazel test "${test_flags[@]}" "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/cli:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/cli:unit_tests; else exit $rc; fi; }
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/cli:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/cli:unit_tests; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -888,7 +888,7 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
             test_flags=(--flaky_test_attempts=2)
           fi
-          bazel test "${test_flags[@]}" "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/extension:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/extension:unit_tests; else exit $rc; fi; }
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/extension:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/extension:unit_tests; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -934,7 +934,7 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
             test_flags=(--flaky_test_attempts=2)
           fi
-          bazel test "${test_flags[@]}" "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/web:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/web:unit_tests; else exit $rc; fi; }
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/web:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/web:unit_tests; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -984,7 +984,7 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
             cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel build "${cache_flags[@]}" //tools/pipeline/plan
+          bazel build ${cache_flags[@]+"${cache_flags[@]}"} //tools/pipeline/plan
           cp -f bazel-bin/tools/pipeline/plan/plan "$RUNNER_TEMP/pipeline-plan"
           chmod +x "$RUNNER_TEMP/pipeline-plan"
           "$RUNNER_TEMP/pipeline-plan" --emit-rdeps-map="$RUNNER_TEMP/pipeline-rdeps-map.json" --repo-root="$PWD" --timeout-sec=2100
@@ -1012,7 +1012,7 @@ jobs:
     name: gate/all-required-passed
     needs: [plan, unit-backstage-backend, unit-design-system, unit-backstage-app, unit-devx-cli, unit-homelab, unit-oauth-user-inspector, unit-pulumi-repo-config, unit-vitruvian-code-src, unit-vitruvian-code-macos, unit-vitruvian-slack-mcp-service, unit-vitruvian-tabs-shared, unit-vitruvian-tabs-api, unit-vitruvian-tabs-cli, unit-vitruvian-tabs-extension, unit-vitruvian-tabs-web]
     if: always()
-    runs-on: ubuntu-26.04
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 5
     steps:
       - name: Evaluate Monorepo Gate Verdict

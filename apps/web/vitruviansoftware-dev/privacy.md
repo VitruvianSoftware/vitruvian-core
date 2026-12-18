@@ -57,7 +57,8 @@ address and browser details, under
 Umami, which we run ourselves at stats.vitruviansoftware.dev. They record which
 pages are read, which site sent you, your browser and device type, your
 approximate location, and how fast pages load. Umami also counts clicks on
-download, project and donate buttons. Neither uses cookies, and Umami doesn't
+download, project, donate, and article-feedback buttons, plus basic article
+reading-time and scroll-depth milestones. Neither uses cookies, and Umami doesn't
 store your IP address. Cloudflare keeps its raw data for 7 days, then only
 totals.
 
@@ -75,8 +76,9 @@ until we delete them ourselves.
 own error tracker (Sentry, which we run ourselves): the page, your browser and
 what went wrong. The reporting script itself loads from Sentry's network.
 
-**Your settings.** Your choice of light or dark theme is saved in your own
-browser. It isn't sent to us.
+**Your settings.** Your choice of light or dark theme, and any article
+helpfulness toggle choice you click, are saved in your own browser so they stay
+selected on revisit. Theme choices are never sent to us.
 
 **Donations.** Donations are handled by Stripe. Stripe collects your payment
 details; we never see your card number. Stripe shares with us the amount, the

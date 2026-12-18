@@ -367,12 +367,15 @@ mod tests {
         for l in &tests {
             assert!(
                 l.trim_start()
-                    .starts_with("bazel test \"${test_flags[@]}\" \"${extra_flags[@]}\" "),
+                    .starts_with("bazel test ${test_flags[@]+\"${test_flags[@]}\"} ${extra_flags[@]+\"${extra_flags[@]}\"} ${cache_flags[@]+\"${cache_flags[@]}\"} "),
                 "{l}"
             );
             let fallback = &l[l.find("bazel build").expect("build fallback")..];
             assert!(!fallback.contains("test_flags"), "{l}");
         }
+        assert!(!got.contains(" \"${test_flags[@]}\""), "{got}");
+        assert!(!got.contains(" \"${extra_flags[@]}\""), "{got}");
+        assert!(!got.contains(" \"${cache_flags[@]}\""), "{got}");
         assert_eq!(got.matches("flaky_test_attempts").count(), 3, "{got}");
     }
 
@@ -394,7 +397,7 @@ mod tests {
         assert!(got.contains("      ANDROID_NDK_HOME: \"${{ env.ANDROID_NDK_ROOT }}\"\n"));
         assert!(!got.contains("bazel info"));
         assert!(got.contains(
-            "bazel cquery \"${extra_flags[@]}\" \"${cache_flags[@]}\" --output=files '//:app.apk'"
+            "bazel cquery ${extra_flags[@]+\"${extra_flags[@]}\"} ${cache_flags[@]+\"${cache_flags[@]}\"} --output=files '//:app.apk'"
         ));
         assert!(got.contains("grep -E '/app\\.apk$'"));
         assert!(got.contains("cp -L \"$f\" '.pipeline-artifacts/alpha/'"));
@@ -510,7 +513,7 @@ mod tests {
         let got = render(&[u]);
         assert!(!got.contains("bazel info"));
         assert!(got.contains(
-            "cquery_out=$(bazel cquery \"${extra_flags[@]}\" \"${cache_flags[@]}\" --output=files '//apps/mobile/vitruvian-remote:app.apk')"
+            "cquery_out=$(bazel cquery ${extra_flags[@]+\"${extra_flags[@]}\"} ${cache_flags[@]+\"${cache_flags[@]}\"} --output=files '//apps/mobile/vitruvian-remote:app.apk')"
         ));
         assert!(got.contains("grep -E '/apps/mobile/vitruvian-remote/app\\.apk$'"));
         assert!(got
@@ -697,14 +700,17 @@ mod tests {
                 .to_string()
                 + "\n"
         };
+        const ROUTED_LIGHT: &str = "runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}\n";
         assert_eq!(after("  plan:\n"), format!("    {ROUTED}"));
-        // Fan-in verdict check (1s jq over $NEEDS_JSON) stays hosted so it is
-        // never head-of-line blocked behind later queue entries' unit-* jobs.
-        assert_eq!(after("  gate:\n"), "    runs-on: ubuntu-26.04\n");
+        // Fan-in verdict check (1s jq over $NEEDS_JSON) routes to the
+        // dedicated light pool so it is neither head-of-line blocked behind
+        // vitruvian-queue unit-* jobs nor starved on GitHub-hosted runners.
+        assert_eq!(after("  gate:\n"), format!("    {ROUTED_LIGHT}"));
         // Main-only and slow: stays hosted (spec phase 2).
         assert_eq!(after("  rdeps-map:\n"), "    runs-on: ubuntu-26.04\n");
-        // Never the push-to-main rule, and never a bare label.
-        assert!(!got.contains("refs/heads/main')) && vars.QUEUE_RUNNER"));
+        // Never the push-to-main rule on the heavy vitruvian-queue pool, and
+        // never a bare label.
+        assert!(!got.contains("refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue'"));
         assert!(!got.contains("runs-on: vitruvian-queue"));
     }
 

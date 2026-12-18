@@ -38,10 +38,16 @@
 //! issue and each comment carry a marker naming the run, so a second pass
 //! over the same run posts nothing twice.
 //!
-//! A job whose log cannot be read is reported and skipped; the run still
-//! records what the other jobs show. The tool exits 1 only when it could not
-//! list the run's jobs or could not post what it found, so a recording that
-//! failed shows as a red run.
+//! A job log is fetched with `--allow-escape-sequences`: Bazel colours its
+//! output, and without the flag `gh api` refuses any response holding a
+//! terminal escape ("the response contains terminal escape sequences"). Until
+//! that was known, every log with Bazel output in it went unread while the
+//! runs stayed green (the first 13 queue runs, 2026-12-18).
+//!
+//! So a log that cannot be read turns the run red: the tool still records
+//! what the other jobs show, then exits 1. It also exits 1 when it could not
+//! list the run's jobs or could not post what it found. A recording that
+//! missed something always shows as a red run.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -337,14 +343,20 @@ pub fn run() -> i32 {
 
     let mut by_label: BTreeMap<String, Vec<Seen>> = BTreeMap::new();
     let mut read = 0;
+    let mut unread = 0;
     for line in jobs.lines() {
         let mut parts = line.splitn(3, '\t');
         let (Some(id), Some(url), Some(name)) = (parts.next(), parts.next(), parts.next()) else {
             continue;
         };
-        let log = match gh(&["api", &format!("repos/{repo}/actions/jobs/{id}/logs")]) {
+        let log = match gh(&[
+            "api",
+            "--allow-escape-sequences",
+            &format!("repos/{repo}/actions/jobs/{id}/logs"),
+        ]) {
             Ok(l) => l,
             Err(e) => {
+                unread += 1;
                 warn(&format!("cannot read the log of job \"{name}\" ({id}); its flakes, if any, are not recorded: {e}"));
                 continue;
             }
@@ -359,9 +371,12 @@ pub fn run() -> i32 {
         }
     }
 
+    if unread > 0 {
+        eprintln!("flaky-record: {unread} job log(s) of run {run_id} could not be read, so a flake in them is not recorded");
+    }
     if by_label.is_empty() {
-        println!("flaky-record: no test flaked in run {run_id} ({read} job log(s) read)");
-        return 0;
+        println!("flaky-record: no test flaked in run {run_id} ({read} job log(s) read, {unread} unread)");
+        return i32::from(unread > 0);
     }
 
     let deadline = date_after(now, 14);
@@ -416,7 +431,7 @@ pub fn run() -> i32 {
         }
     }
     summary(&report);
-    i32::from(failed)
+    i32::from(failed || unread > 0)
 }
 
 #[cfg(test)]
