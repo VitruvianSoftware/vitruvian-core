@@ -28,16 +28,17 @@ public enum AgentBlocks {
     public static let stop = "stop"
     public static let model = "model"
     public static let key = "apiKey"
-    /// `allow:<id>` / `deny:<id>`: answers that name the confirmation they
+    /// `allow.<id>` / `deny.<id>`: answers that name the confirmation they
     /// answer, so a late click (a notification, an old page) never answers
-    /// a newer one.
-    public static func allow(_ id: String) -> String { "allow:\(id)" }
-    public static func deny(_ id: String) -> String { "deny:\(id)" }
+    /// a newer one. A block id is letters, digits, dots, hyphens and
+    /// underscores only (the app refuses the whole page otherwise).
+    public static func allow(_ id: String) -> String { "allow.\(id)" }
+    public static func deny(_ id: String) -> String { "deny.\(id)" }
 
     /// The answer a block id carries: (approved, confirmation id), or nil.
     public static func answer(_ block: String) -> (Bool, String)? {
-        if block.hasPrefix("allow:") { return (true, String(block.dropFirst("allow:".count))) }
-        if block.hasPrefix("deny:") { return (false, String(block.dropFirst("deny:".count))) }
+        if block.hasPrefix("allow.") { return (true, String(block.dropFirst("allow.".count))) }
+        if block.hasPrefix("deny.") { return (false, String(block.dropFirst("deny.".count))) }
         return nil
     }
 }

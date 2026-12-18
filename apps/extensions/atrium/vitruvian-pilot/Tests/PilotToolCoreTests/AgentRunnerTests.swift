@@ -21,6 +21,7 @@
 import FreefallClient
 import Foundation
 import PilotToolCore
+import VitruvianToolProtocol
 import XCTest
 
 /// Pilot's agent against the real Rust brain (`PILOT_BRAIN` points at it):
@@ -118,12 +119,29 @@ final class AgentRunnerTests: XCTestCase {
     }
 
     func testAnswersNameTheConfirmationTheyAnswer() {
-        XCTAssertEqual(AgentBlocks.allow("cf_9"), "allow:cf_9")
-        XCTAssertEqual(AgentBlocks.answer("allow:cf_9")?.0, true)
-        XCTAssertEqual(AgentBlocks.answer("deny:cf_9")?.0, false)
-        XCTAssertEqual(AgentBlocks.answer("deny:cf_9")?.1, "cf_9")
+        XCTAssertEqual(AgentBlocks.allow("cf_9"), "allow.cf_9")
+        XCTAssertEqual(AgentBlocks.answer("allow.cf_9")?.0, true)
+        XCTAssertEqual(AgentBlocks.answer("deny.cf_9")?.0, false)
+        XCTAssertEqual(AgentBlocks.answer("deny.cf_9")?.1, "cf_9")
         XCTAssertNil(AgentBlocks.answer("stop"))
         XCTAssertNil(AgentBlocks.answer("allow"), "an answer with no id answers nothing")
+    }
+
+    func testEveryPagePilotDrawsIsOneTheAppAccepts() throws {
+        // A page the app refuses is not drawn at all: one bad block id hid
+        // the Allow button in Atrium. Round-trip each page through the
+        // protocol's own decoder, which applies the app's rules.
+        var s = AgentState()
+        s.mode = .background
+        s.history = [AgentTask(id: "1", title: "type hello", state: "active", note: nil)]
+        s.steps = ["open \"TextEdit\"", "Would: press cmd+n"]
+        s.said = "On it."
+        s.confirm = AgentConfirm(id: "6ad290c3d9dadacf54ae6027eeb1ba43", summary: "type \"hello\" (the focused element is unknown)")
+        for (state, composer) in [(AgentState(), true), (s, true), (s, false)] {
+            let tree = PilotTool(runner: DryRunChecks()).islandPage(agent: state, composer: composer)
+            let data = try JSONEncoder().encode(tree)
+            XCTAssertNoThrow(try JSONDecoder().decode(UITree.self, from: data), String(decoding: data, as: UTF8.self))
+        }
     }
 
     func testModelsAndTheirKeys() {
