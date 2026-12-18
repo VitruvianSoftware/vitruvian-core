@@ -4216,23 +4216,28 @@ async fn a_command_running_when_the_link_drops_keeps_running_and_its_result_foll
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_result_past_its_calls_deadline_is_not_resent() {
+    // The deadline passes on the injected wall clock, not the real one. A
+    // 300 ms deadline on the real clock ran out on a busy Mac before the
+    // call started: it was refused unsent, and the wait for its result
+    // failed.
     let mut relay = FakeRelay::start().await;
     let dir = registered("l-resend-late");
-    let p = parts();
+    let clock = Arc::new(TestClock::default());
+    let mut p = parts();
+    p.clock = clock.clock();
     let _run = start(&dir, &relay.url(), p);
     let (mut c, _) = relay.welcome().await;
-    c.send(ToConnector::Call(Call {
-        call_id: "c1".into(),
-        tool: "read_file".into(),
-        arguments: json!({"path": "/a"}),
-        deadline_ms: 300,
-    }));
+    c.call("c1", "read_file", json!({"path": "/a"}));
     assert_eq!(c.result().await.call_id, "c1");
     drop(c);
-    // The relay has given up on the call by now: nobody wants the result.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Past the call's 30 s deadline: the relay has given up on it, and
+    // nobody wants the result.
+    clock.advance(60);
     let (mut c, _) = relay.welcome().await;
-    c.quiet_for(Duration::from_millis(300)).await;
+    // A resend goes out as the welcome is handled, before the connector
+    // reads this call: c2's result coming first means c1's never went.
+    c.call("c2", "read_file", json!({"path": "/b"}));
+    assert_eq!(c.result().await.call_id, "c2");
 }
 
 #[tokio::test(flavor = "multi_thread")]
