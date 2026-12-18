@@ -255,7 +255,7 @@ fn every_workflow_in_the_repo_passes() {
 }
 
 #[test]
-fn non_bazel_gate_and_lint_workflows_stay_on_hosted_runners() {
+fn non_bazel_gate_and_lint_workflows_route_to_light_pool() {
     let all = std::env::var("WORKFLOW_FILES").expect("set by Bazel");
     let first = std::env::current_dir()
         .unwrap()
@@ -270,9 +270,8 @@ fn non_bazel_gate_and_lint_workflows_stay_on_hosted_runners() {
             .collect::<Vec<_>>()
             .join("\n");
         assert!(
-            (active.contains("runs-on: ubuntu-26.04") || active.contains("'vitruvian-queue-light'"))
-                && !active.contains("'vitruvian-queue'"),
-            "{wf} has no Bazel and must stay off 'vitruvian-queue' so it does not consume the Bazel queue runner slots"
+            active.contains("'vitruvian-queue-light'") && !active.contains("'vitruvian-queue'"),
+            "{wf} has no Bazel and must route to 'vitruvian-queue-light' rather than 'vitruvian-queue'"
         );
     }
 
@@ -281,7 +280,6 @@ fn non_bazel_gate_and_lint_workflows_stay_on_hosted_runners() {
         "detect-macos:",
         "build-macos:",
         "changes:",
-        // Bazel-free checks that must stay on hosted runners.
         "license-check:",
         "lint-naming:",
         // The lint checks that moved here from their own workflows.
@@ -299,9 +297,8 @@ fn non_bazel_gate_and_lint_workflows_stay_on_hosted_runners() {
             .collect::<Vec<_>>()
             .join("\n");
         assert!(
-            (active.contains("runs-on: ubuntu-26.04") || active.contains("'vitruvian-queue-light'"))
-                && !active.contains("'vitruvian-queue'"),
-            "ci.yaml job {job} has no Bazel and must stay off 'vitruvian-queue' to avoid merge-queue priority inversion"
+            active.contains("'vitruvian-queue-light'") && !active.contains("'vitruvian-queue'"),
+            "ci.yaml job {job} has no Bazel and must route to 'vitruvian-queue-light' rather than 'vitruvian-queue'"
         );
     }
 }

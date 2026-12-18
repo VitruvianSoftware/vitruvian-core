@@ -85,6 +85,12 @@ const HOSTED_LINUX: &str = "ubuntu-26.04";
 /// the exact text //tools/ci:queue_runner_routing allows.
 const QUEUE_ROUTED_LINUX: &str = "${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}";
 
+/// Lightweight non-Bazel jobs (e.g. the fan-in `gate`) route to the dedicated
+/// `vitruvian-queue-light` pool on `merge_group` and `push` to `main` so they
+/// neither sit behind heavy Bazel jobs nor starve on GitHub-hosted runners.
+/// Must be the exact text //tools/ci:queue_runner_routing allows.
+const QUEUE_ROUTED_LIGHT: &str = "${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}";
+
 /// The ImageOS a GitHub-hosted runner label sets ("ubuntu-26.04" ->
 /// "ubuntu26"), for a job that may be routed to a self-hosted runner that
 /// sets none: setup-go puts ImageOS in its cache key.
@@ -865,13 +871,12 @@ pub fn render_presubmit_workflow(
     gate_needs.extend(job_names.iter().cloned());
     b.push_str(&format!("    needs: [{}]\n", gate_needs.join(", ")));
     b.push_str("    if: always()\n");
-    // Hosted Linux, not vitruvian-queue: the gate is a 1-second jq check on
-    // $NEEDS_JSON with no checkout or Bazel, and unlocks only after every unit
-    // in this workflow run finishes. Routing it to the bounded vitruvian-queue
-    // pool queues it at the back of the FIFO line behind later merge-queue
-    // entries' heavy unit-* jobs, head-of-line blocking the head entry from
-    // merging after all of its own units have already passed.
-    b.push_str(&format!("    runs-on: {}\n", HOSTED_LINUX));
+    // Routed to vitruvian-queue-light on merge_group/main: the gate is a 1-second
+    // jq check on $NEEDS_JSON with no checkout or Bazel, and unlocks only after
+    // every unit in this workflow run finishes. Using the dedicated light pool
+    // avoids both head-of-line blocking behind vitruvian-queue Bazel jobs and
+    // concurrency starvation on GitHub-hosted ubuntu-26.04 runners.
+    b.push_str(&format!("    runs-on: {}\n", QUEUE_ROUTED_LIGHT));
     b.push_str("    timeout-minutes: 5\n");
     b.push_str("    steps:\n");
     b.push_str("      - name: Evaluate Monorepo Gate Verdict\n");

@@ -2560,7 +2560,7 @@ jobs:
     name: gate/all-required-passed
     needs: [plan, unit-antigravity-plugins, unit-backstage-backend, unit-claude-code-vitruvian-orchestrator, unit-design-system, unit-backstage-app, unit-design-system-android, unit-gods-eye-view, unit-mac-packages, unit-mac-tools, unit-mini-party, unit-oauth-user-inspector, unit-opencode-vitruvian-orchestrator, unit-pulumi-gcp-bootstrap, unit-pulumi-pagerduty, unit-pulumi-repo-config, unit-pulumi-sentry, unit-pulumi-sentry-pagerduty, unit-pulumi-stripe, unit-pulumi-zitadel-apps-mcp-slack, unit-pulumi-zitadel-apps-relay, unit-pulumi-zitadel-mcp-viewer, unit-remote, unit-remote-boot, unit-remote-mac-agent, unit-vitruvian-atrium-macos, unit-vitruvian-code-src, unit-vitruvian-code-macos, unit-vitruvian-courier-app-macos, unit-vitruvian-courier-engine-macos, unit-vitruvian-devx, unit-vitruvian-homelab, unit-vitruvian-mcp-auth, unit-vitruvian-relay, unit-vitruvian-relay-protocol, unit-vitruvian-slack-mcp-service, unit-vitruvian-tabs-shared, unit-vitruvian-tabs-api, unit-vitruvian-tabs-cli, unit-vitruvian-tabs-extension, unit-vitruvian-tabs-web, unit-vitruvian-wand-android, unit-vitruvian-wand-android-launch, unit-vitruvian-wand-linux, unit-vitruvian-wand-macos, unit-vitruvian-watch-launch, unit-vrelay, unit-vrelay-dc, unit-vrelay-install]
     if: always()
-    runs-on: ubuntu-26.04
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 5
     steps:
       - name: Evaluate Monorepo Gate Verdict
