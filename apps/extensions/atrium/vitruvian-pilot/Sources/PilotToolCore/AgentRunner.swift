@@ -80,6 +80,13 @@ public final class AgentRunner {
     public func run(_ text: String) {
         let task = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !task.isEmpty else { return }
+        // Drive types into whatever is in front, and the client refuses keys
+        // while the picked app is not (target_not_front). A task starts from
+        // the island, so bring the picked app forward first; Background
+        // never takes focus.
+        if state.mode == .drive, let app = state.targetApp, !Self.bringForward(app) {
+            note("could not bring \(app) forward")
+        }
         state.error = nil
         state.said = nil
         state.steps = []
@@ -93,6 +100,16 @@ public final class AgentRunner {
             start()
         }
         changed()
+    }
+
+    /// Brings the running app named `name` (or with that bundle id) to the
+    /// front. False when no such app runs.
+    @discardableResult
+    public static func bringForward(_ name: String) -> Bool {
+        guard let app = NSWorkspace.shared.runningApplications.first(where: {
+            $0.localizedName == name || $0.bundleIdentifier == name
+        }) else { return false }
+        return app.activate(options: [.activateAllWindows])
     }
 
     /// The user's answer to confirmation `id`, if it is the one waiting.

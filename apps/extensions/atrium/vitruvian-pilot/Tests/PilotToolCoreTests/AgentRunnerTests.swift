@@ -151,6 +151,10 @@ final class AgentRunnerTests: XCTestCase {
         }
     }
 
+    func testBringingForwardAnAppThatIsNotRunningSaysSo() {
+        XCTAssertFalse(AgentRunner.bringForward("An App That Is Not Running 4b1c"))
+    }
+
     func testModelsAndTheirKeys() {
         XCTAssertNil(AgentModels.keyName(for: "ollama:gemma4:26b"))
         XCTAssertEqual(AgentModels.keyName(for: "Anthropic:claude-sonnet-5-5"), "ANTHROPIC_API_KEY")
