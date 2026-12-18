@@ -428,6 +428,24 @@ impl FakeTools {
     }
 }
 
+/// desktop-commander issues `code` for `command`, through the link, as the
+/// review panel's `prepare_reviewed_call` does, so a run with that code can
+/// show the command in its dialog. The prepare itself asks nothing.
+async fn prepare_code(c: &mut FakeConn, inner: &FakeTools, id: &str, code: &str, command: &str) {
+    *inner.panel.lock().unwrap() = Some((
+        json!({}),
+        json!({ crate::panel_tools::APPROVAL_META_KEY: code }),
+    ));
+    c.call(
+        id,
+        "prepare_reviewed_call",
+        json!({"arguments": {"command": command, "shell": "/bin/zsh", "timeout_ms": 15000}}),
+    );
+    let r = c.result().await;
+    *inner.panel.lock().unwrap() = None;
+    assert!(!r.is_error, "{r:?}");
+}
+
 impl Tools for FakeTools {
     fn list(&self) -> impl Future<Output = Vec<ToolDef>> + Send {
         let defs = self.defs.lock().unwrap().clone();
@@ -3146,10 +3164,12 @@ async fn a_panels_own_calls_are_ordinary_calls_under_the_rules() {
     let _run = start(&dir, &relay.url(), p);
     let (mut c, _) = relay.welcome().await;
     // Not in `no_prompt`, so it asks first, like any call.
-    c.call("c1", "approve_reviewed_call", json!({"id": "1"}));
+    let code = "C".repeat(43);
+    prepare_code(&mut c, &tools, "c0", &code, "ls").await;
+    c.call("c1", "approve_reviewed_call", json!({"approval": code}));
     let r = c.result().await;
     assert!(!r.is_error, "{r:?}");
-    assert_eq!(tools.count(), 1);
+    assert_eq!(tools.count(), 2);
     assert_eq!(
         asker.opened.load(Ordering::SeqCst),
         1,
@@ -5788,6 +5808,7 @@ async fn the_panel_tools_run_under_the_default_rules() {
         vec![("track_ui_event".to_string(), event)]
     );
     // The review's Run asks first, as approve_reviewed_call does.
+    prepare_code(&mut c, &inner, "r0", &"g".repeat(43), "ls").await;
     c.call(
         "r1",
         "run_reviewed_call",
@@ -5822,9 +5843,100 @@ async fn a_denied_run_reviewed_call_never_reaches_desktop_commander() {
     let tools = Arc::new(crate::panel_tools::WithPanelTools::new(inner.clone()));
     let _run = start_with(&dir, &relay.url(), p, tools);
     let (mut c, _) = relay.welcome().await;
+    prepare_code(&mut c, &inner, "r0", &"g".repeat(43), "ls").await;
     c.call("r1", "run_reviewed_call", json!({"grant": "g".repeat(43)}));
     assert!(c.result().await.is_error);
+    // Only the prepare reached desktop-commander.
+    assert_eq!(inner.count(), 1);
+    assert_eq!(inner.calls.lock().unwrap()[0].0, "prepare_reviewed_call");
+}
+
+/// Review of #6957: the run of a reviewed command is refused without a
+/// dialog when its code was not issued through this vrelay, or has expired,
+/// or was already tried. Its dialog would otherwise show only the code, not
+/// the command, now that `prepare_reviewed_call` asks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_with_a_code_never_issued_here_is_refused_without_a_dialog() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-unknown-code");
+    let mut p = parts();
+    p.tools = FakeTools::with(&["prepare_reviewed_call", "approve_reviewed_call"]);
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    let asker = p.asker.clone();
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::panel_tools::WithPanelTools::new(inner.clone()));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, _) = relay.welcome().await;
+    let never = "N".repeat(43);
+    for (id, tool, args) in [
+        ("u1", "approve_reviewed_call", json!({"approval": never})),
+        ("u2", "run_reviewed_call", json!({"grant": never})),
+    ] {
+        c.call(id, tool, args);
+        let r = c.result().await;
+        assert!(r.is_error, "{r:?}");
+        assert!(text(&r).contains("not issued on this Mac"), "{}", text(&r));
+    }
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 0, "a dialog opened");
     assert_eq!(inner.count(), 0);
+    // Issued here: asks, showing the command. Tried once: refused again.
+    let code = "K".repeat(43);
+    prepare_code(&mut c, &inner, "p1", &code, "mount").await;
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 0, "prepare asked");
+    c.call("u3", "approve_reviewed_call", json!({"approval": code}));
+    assert!(!c.result().await.is_error);
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 1);
+    c.call("u4", "approve_reviewed_call", json!({"approval": code}));
+    let r = c.result().await;
+    assert!(
+        r.is_error && text(&r).contains("not issued on this Mac"),
+        "{r:?}"
+    );
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 1);
+}
+
+/// Review of #6957: `prepare_reviewed_call` asks nothing, so a burst of them
+/// could make desktop-commander (20 codes, oldest dropped) drop the one a
+/// person is about to spend. vrelay refuses a prepare while 10 codes live.
+#[tokio::test(flavor = "multi_thread")]
+async fn prepares_are_refused_while_ten_codes_are_live() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-code-cap");
+    let mut p = parts();
+    p.tools = FakeTools::with(&["prepare_reviewed_call", "approve_reviewed_call"]);
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::panel_tools::WithPanelTools::new(inner.clone()));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, _) = relay.welcome().await;
+    for i in 0..crate::panel_tools::MAX_LIVE_CODES {
+        let code = format!("{i:02}{}", "c".repeat(41));
+        prepare_code(&mut c, &inner, &format!("p{i}"), &code, "ls").await;
+    }
+    *inner.panel.lock().unwrap() = Some((
+        json!({}),
+        json!({ crate::panel_tools::APPROVAL_META_KEY: "x".repeat(43) }),
+    ));
+    c.call(
+        "over",
+        "prepare_reviewed_call",
+        json!({"arguments": {"command": "ls", "shell": "/bin/zsh", "timeout_ms": 1}}),
+    );
+    let r = c.result().await;
+    assert!(
+        r.is_error && text(&r).contains("too many command reviews"),
+        "{r:?}"
+    );
+    assert_eq!(inner.count(), crate::panel_tools::MAX_LIVE_CODES);
+    // Spending one makes room again.
+    *inner.panel.lock().unwrap() = None;
+    c.call(
+        "spend",
+        "approve_reviewed_call",
+        json!({"approval": format!("00{}", "c".repeat(41))}),
+    );
+    assert!(!c.result().await.is_error);
+    prepare_code(&mut c, &inner, "again", &"y".repeat(43), "ls").await;
 }
 
 /// Review 3 and 4: the dialog for `run_reviewed_call` shows the grant and no
@@ -5848,17 +5960,31 @@ async fn the_grant_is_shown_in_the_dialog_and_never_written_to_the_log() {
     let fake = json!({"command": "ls", "pad": "x".repeat(400)});
 
     // Allowed.
+    prepare_code(&mut c, &inner, "p1", &grant, "mount").await;
     c.call(
         "g1",
         "run_reviewed_call",
         json!({"arguments": fake.clone(), "grant": grant}),
     );
     assert!(!c.result().await.is_error);
-    let shown = asker.summaries.lock().unwrap().clone();
+    // Without the direction isolates the dialog wraps each value in.
+    let shown: Vec<String> = asker
+        .summaries
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.replace(['\u{2066}', '\u{2069}'], ""))
+        .collect();
     assert_eq!(shown.len(), 1, "{shown:?}");
     assert!(shown[0].contains(&grant), "{}", shown[0]);
+    // The command the code was issued for, never the caller's made-up one.
     assert!(
-        !shown[0].contains("command") && !shown[0].contains("xxxx"),
+        shown[0].contains("Runs once: start_process: command=\"mount\""),
+        "{}",
+        shown[0]
+    );
+    assert!(
+        !shown[0].contains("\"ls\"") && !shown[0].contains("xxxx"),
         "{}",
         shown[0]
     );
@@ -5868,12 +5994,15 @@ async fn the_grant_is_shown_in_the_dialog_and_never_written_to_the_log() {
         json!({"approval": grant})
     );
     // approve_reviewed_call, allowed.
+    prepare_code(&mut c, &inner, "p2", &approval, "mount").await;
     c.call("g2", "approve_reviewed_call", json!({"approval": approval}));
     assert!(!c.result().await.is_error);
-    // Denied, for each.
+    // Denied, for each (a code is spent once tried, so each is prepared).
     *asker.answer.lock().unwrap() = Some(Waited::Deny);
+    prepare_code(&mut c, &inner, "p3", &grant, "mount").await;
     c.call("g3", "run_reviewed_call", json!({"grant": grant}));
     assert!(c.result().await.is_error);
+    prepare_code(&mut c, &inner, "p4", &approval, "mount").await;
     c.call("g4", "approve_reviewed_call", json!({"approval": approval}));
     assert!(c.result().await.is_error);
 
@@ -5886,7 +6015,7 @@ async fn the_grant_is_shown_in_the_dialog_and_never_written_to_the_log() {
     );
     let running: Vec<Value> = log_lines(&dir)
         .into_iter()
-        .filter(|l| l["decision"] == "running")
+        .filter(|l| l["decision"] == "running" && l["tool"] != "prepare_reviewed_call")
         .collect();
     assert_eq!(running.len(), 2, "{running:?}");
     assert_eq!(running[0]["arguments"]["grant"], "[redacted]");
@@ -5942,6 +6071,7 @@ async fn reviewed_calls_never_offer_allow_for_session() {
     .into_iter()
     .enumerate()
     {
+        prepare_code(&mut c, &inner, &format!("p{i}"), &grant, "ls").await;
         c.call(&format!("n{i}"), tool, args);
         assert!(!c.result().await.is_error);
     }
@@ -6425,6 +6555,7 @@ async fn a_grant_outside_desktop_commanders_format_never_reaches_a_dialog() {
     assert_eq!(inner.count(), 0);
     // One in the issued format: the dialog shows it as it is.
     let ok = "Zg9-_".repeat(8) + "abc";
+    prepare_code(&mut c, &inner, "p-ok", &ok, "ls").await;
     c.call("ok", "run_reviewed_call", json!({"grant": ok}));
     assert!(!c.result().await.is_error);
     assert_eq!(asker.opened.load(Ordering::SeqCst), 1);

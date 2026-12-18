@@ -1712,9 +1712,11 @@ mod tests {
         assert!(text(&r).starts_with("Waiting for you to allow"), "{r}");
     }
 
-    /// A panel-only call still answers once the call budget is spent, with
-    /// the call id, rather than holding the request open: the budget is the
-    /// cap, and the gateway's timeout on /mcp/ sits above it.
+    /// A panel-only call still answers once the call budget is spent, rather
+    /// than holding the request open, and with the call's own timeout error
+    /// (a plain end the panel can show), not the AI app's "still running"
+    /// text: the budget is the cap, `PANEL_GRACE` lets the deadline answer
+    /// first, and the gateway's timeout on /mcp/ sits above both.
     #[tokio::test]
     async fn a_panel_only_call_answers_at_the_call_budget() {
         let budget = BACKGROUND * 2;
@@ -1738,6 +1740,11 @@ mod tests {
             .unwrap();
         let took = started.elapsed();
         assert!(took >= budget, "answered at {took:?}, before the budget");
-        assert!(!call_id_of(&r).is_empty(), "{r}");
+        assert!(
+            took < budget + super::super::PANEL_GRACE,
+            "answered at {took:?}: the fallback, not the deadline"
+        );
+        assert_eq!(r["result"]["isError"], true, "{r}");
+        assert!(!text(&r).contains(GET_TOOL_RESULT), "{r}");
     }
 }

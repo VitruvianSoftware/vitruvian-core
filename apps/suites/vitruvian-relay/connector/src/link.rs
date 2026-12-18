@@ -1210,6 +1210,9 @@ struct Shared<T, A> {
     tools: Arc<T>,
     asker: Arc<A>,
     rules: Mutex<Rules>,
+    /// The commands desktop-commander issued one-time codes for, so the
+    /// run's dialog shows what it runs ([`crate::panel_tools::Prepared`]).
+    prepared: crate::panel_tools::Prepared,
     awake: Arc<Awake>,
     calls: Mutex<Calls>,
     dir: PathBuf,
@@ -1740,6 +1743,7 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             .lock()
             .unwrap()
             .decide_at(&tool, &arguments, (self.clock)());
+        let decision = self.check_review_codes(&tool, &arguments, decision);
         if !matches!(decision, Decision::Refuse(_)) {
             if calls.in_flight() >= self.timing.max_in_flight {
                 drop(calls);
@@ -1896,6 +1900,32 @@ impl<T: Tools, A: Asker> Shared<T, A> {
         }
     }
 
+    /// The rules' decision, tightened for a reviewed command's codes. A
+    /// `prepare_reviewed_call` is refused while [`MAX_LIVE_CODES`] codes are
+    /// live, so desktop-commander never drops one a person is about to
+    /// spend. A run that would show the Allow dialog is refused when its code
+    /// was not issued here (or has expired): the dialog must show the
+    /// command it runs, and without the record it could show only the code.
+    ///
+    /// [`MAX_LIVE_CODES`]: crate::panel_tools::MAX_LIVE_CODES
+    fn check_review_codes(&self, tool: &str, args: &Value, decision: Decision) -> Decision {
+        if matches!(decision, Decision::Refuse(_)) {
+            return decision;
+        }
+        let now = (self.clock)();
+        if tool == crate::panel_tools::PREPARE && !self.prepared.has_room(now) {
+            return Decision::Refuse(crate::panel_tools::TOO_MANY_REVIEWS);
+        }
+        if decision == Decision::AskFirst {
+            if let Some(code) = crate::panel_tools::run_code(tool, args) {
+                if self.prepared.describe(code, now).is_none() {
+                    return Decision::Refuse(crate::panel_tools::UNKNOWN_CODE);
+                }
+            }
+        }
+        decision
+    }
+
     async fn ask_then_run(
         self: Arc<Self>,
         call_id: String,
@@ -1921,6 +1951,13 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             Waited::Dismissed
         } else {
             let mut summary = summarize(&tool, &args);
+            // The run of a reviewed command: say what it runs, not only its
+            // code (`check_review_codes` refused a code with no command).
+            if let Some(shown) = crate::panel_tools::run_code(&tool, &args)
+                .and_then(|c| self.prepared.describe(c, (self.clock)()))
+            {
+                summary.push_str(&format!("\n\nRuns once: {shown}"));
+            }
             if let Some(key) = &session_key {
                 summary.push_str(&format!(
                     "\n\n{}: {} run without asking for {minutes} min.",
@@ -2234,6 +2271,15 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             meta: output.meta,
         };
         self.explain_blocked(&tool, &args, &mut r);
+        // A reviewed command's code: remembered when issued, so the run's
+        // dialog can show the command; gone once tried, as in
+        // desktop-commander.
+        if tool == crate::panel_tools::PREPARE && !r.is_error {
+            self.prepared.record(&args, r.meta.as_ref(), (self.clock)());
+        }
+        if let Some(code) = crate::panel_tools::run_code(&tool, &args) {
+            self.prepared.forget(code);
+        }
         let was_shutdown = tool == crate::shutdown::TOOL;
         let cancelled = {
             let mut calls = self.calls.lock().unwrap();
@@ -3050,6 +3096,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
         // The macOS permission state, read again on every reload too.
         let permissions = Arc::new(Mutex::new(None));
         let shared = Arc::new(Shared {
+            prepared: Default::default(),
             tools: self.tools.clone(),
             asker: self.asker.clone(),
             rules: Mutex::new(self.rules.clone()),

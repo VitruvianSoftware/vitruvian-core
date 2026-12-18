@@ -243,6 +243,11 @@ fn waiting_text(place: &str, id: &RequestId) -> String {
     )
 }
 
+/// How long past the call budget a panel's call (a tool only a panel calls)
+/// waits before the "still running" fallback: long enough for the call's own
+/// deadline, counted from when it was sent, to answer first.
+pub(crate) const PANEL_GRACE: Duration = Duration::from_secs(5);
+
 /// The reply to a `check_request` for a call that has not reported a dialog:
 /// the computer is still on it, and nobody is being asked.
 fn still_working_text(place: &str, id: &RequestId) -> String {
@@ -1831,9 +1836,13 @@ impl Mcp {
         // run with nothing ("The one-time run wasn't available"). The review
         // panel itself waits up to 180 s for the run, and the gateway's
         // timeout on /mcp/ is above the call budget (deploy/chart
-        // httproute.yaml).
+        // httproute.yaml). The call's own deadline (the budget, counted from
+        // when it is sent, a moment after `started`) answers first, with the
+        // timeout error, a plain end the panel can show; `PANEL_GRACE` keeps
+        // the "still running" text from winning that race.
         let (reply_after, background_after) = if for_panel_only {
-            (self.call_budget, self.call_budget)
+            let cap = self.call_budget + PANEL_GRACE;
+            (cap, cap)
         } else {
             (self.approval_reply, self.background_reply)
         };
@@ -2158,9 +2167,10 @@ mod tests {
             .expect("a request timeout on the MCP rule")
             .parse()
             .expect("whole seconds");
+        let held = CALL_BUDGET_SECS + PANEL_GRACE.as_secs();
         assert!(
-            secs >= CALL_BUDGET_SECS + 15,
-            "the MCP rule's {secs} s is not above the {CALL_BUDGET_SECS} s call budget with room"
+            secs >= held + 15,
+            "the MCP rule's {secs} s is not above the {held} s a panel's call is held, with room"
         );
         assert!(!rule_with("/connect").contains("timeouts:"));
     }
