@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.94](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.93...vitruvian-remote-v0.1.94) (2026-12-18)
+
+
+### Bug Fixes
+
+* **vitruvian-remote:** show the Mac's real memory pressure, load, battery and throttling ([#6970](https://github.com/VitruvianSoftware/vitruvian-core/issues/6970)) ([f882bb9](https://github.com/VitruvianSoftware/vitruvian-core/commit/f882bb92d04130535452c1cbfe955a36453ab731))
+
 ## [0.1.93](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.92...vitruvian-remote-v0.1.93) (2026-12-18)
 
 
