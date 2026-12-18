@@ -62,6 +62,7 @@ on:
     paths:
       - 'packages/macos-permissions/**'
       - 'packages/syntax-highlight/**'
+      - 'packages/script-env/**'
       - 'apps/desktop/vitruvian-code/macos/Package.swift'
       - 'apps/desktop/vitruvian-code/macos/Sources/**'
       - 'apps/desktop/vitruvian-code/macos/Tests/**'
@@ -79,6 +80,7 @@ on:
     paths:
       - 'packages/macos-permissions/**'
       - 'packages/syntax-highlight/**'
+      - 'packages/script-env/**'
       - 'apps/desktop/vitruvian-code/macos/Package.swift'
       - 'apps/desktop/vitruvian-code/macos/Sources/**'
       - 'apps/desktop/vitruvian-code/macos/Tests/**'
@@ -509,7 +511,8 @@ jobs:
 
       - name: Assemble .app bundles
         run: |
-          rustc +1.98.1 --edition 2021 --crate-type lib --crate-name vitruvian_code_scripts_lib apps/desktop/vitruvian-code/macos/scripts/src/lib.rs -o "$RUNNER_TEMP/libvitruvian_code_scripts_lib.rlib"
+          rustc +1.98.1 --edition 2021 --crate-type lib --crate-name script_env packages/script-env/src/lib.rs -o "$RUNNER_TEMP/libscript_env.rlib"
+          rustc +1.98.1 --edition 2021 --crate-type lib --crate-name vitruvian_code_scripts_lib apps/desktop/vitruvian-code/macos/scripts/src/lib.rs -L "$RUNNER_TEMP" --extern script_env="$RUNNER_TEMP/libscript_env.rlib" -o "$RUNNER_TEMP/libvitruvian_code_scripts_lib.rlib"
           rustc +1.98.1 --edition 2021 apps/desktop/vitruvian-code/macos/scripts/src/bin/bundle.rs -L "$RUNNER_TEMP" --extern vitruvian_code_scripts_lib="$RUNNER_TEMP/libvitruvian_code_scripts_lib.rlib" -o "$RUNNER_TEMP/bundle-app"
 
           # Universal
@@ -543,7 +546,8 @@ jobs:
           if [ "${SIGNING:-developer-id}" != "adhoc" ]; then
             export CHECK_NOTARIZED=1
           fi
-          rustc +1.98.1 --edition 2021 --crate-type lib --crate-name vitruvian_code_scripts_lib apps/desktop/vitruvian-code/macos/scripts/src/lib.rs -o "$RUNNER_TEMP/libvitruvian_code_scripts_lib.rlib"
+          rustc +1.98.1 --edition 2021 --crate-type lib --crate-name script_env packages/script-env/src/lib.rs -o "$RUNNER_TEMP/libscript_env.rlib"
+          rustc +1.98.1 --edition 2021 --crate-type lib --crate-name vitruvian_code_scripts_lib apps/desktop/vitruvian-code/macos/scripts/src/lib.rs -L "$RUNNER_TEMP" --extern script_env="$RUNNER_TEMP/libscript_env.rlib" -o "$RUNNER_TEMP/libvitruvian_code_scripts_lib.rlib"
           rustc +1.98.1 --edition 2021 apps/desktop/vitruvian-code/macos/scripts/src/bin/check_packaged_app.rs -L "$RUNNER_TEMP" --extern vitruvian_code_scripts_lib="$RUNNER_TEMP/libvitruvian_code_scripts_lib.rlib" -o "$RUNNER_TEMP/check-packaged-app"
           "$RUNNER_TEMP/check-packaged-app" "/tmp/dist-universal/Vitruvian Code.app" arm64 x86_64
           "$RUNNER_TEMP/check-packaged-app" "/tmp/dist-arm64/Vitruvian Code.app" arm64
