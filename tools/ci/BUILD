@@ -54,12 +54,16 @@ rust_test(
 _BUILD_CI_TOOLS = [
     "agent_pr_open",
     "backstage_boot_smoke",
+    "bisect_culprit",
     "changelog_summary",
     "chart_render",
     "delivery_drift",
+    "dependabot_lock_rebase",
     "deploy_affected",
+    "ensure_site_verification",
     "foundation_app_digest_guard",
     "foundation_leaf_guard",
+    "gcp_secret_or_fail",
     "gitops_validate",
     "gitops_values_render",
     "go_test_lanes",
@@ -72,12 +76,14 @@ _BUILD_CI_TOOLS = [
     "migration_safety",
     "notify_ci_issues",
     "pnpm_lock_gate",
+    "preview_reaper",
     "prune_agent_branches",
     "prune_pr_caches",
     "pulumi_summary",
     "queue_fast_pass",
     "queue_requeue",
     "queue_runner_watch",
+    "rdeps_map_ref",
     "release_beta_gate",
     "release_hold",
     "release_pr_dequeue",
@@ -139,11 +145,13 @@ rust_test(
         "$(rootpath //apps/desktop/vitruvian-code:release_workflow)",
         "$(rootpath //:.github/workflows/vitruvian-code-mirror-toolchain.yaml)",
         "$(rootpath //:.github/actions/rust-cache-dir/action.yml)",
+        "$(rootpath //tools/copybara:copy.bara.sky)",
     ],
     data = [
         "//:.github/actions/rust-cache-dir/action.yml",
         "//:.github/workflows/vitruvian-code-mirror-toolchain.yaml",
         "//apps/desktop/vitruvian-code:release_workflow",
+        "//tools/copybara:copy.bara.sky",
     ],
     edition = "2021",
     use_libtest_harness = False,
@@ -1339,7 +1347,7 @@ rust_binary(
 # the lookup. Ported case for case from the former queue-fast-pass_test.sh.
 rust_test(
     name = "queue_fast_pass_test",
-    size = "small",
+    size = "medium",
     srcs = ["src/queue_fast_pass/tests.rs"],
     data = [
         ":queue_fast_pass",
@@ -1410,9 +1418,14 @@ rust_binary(
 
 # Black-box: runs the REAL binary as CI does, with fake gh/gcloud/curl on
 # PATH and throwaway git repos. Ported case for case from the shell suite.
+# Medium: each case builds its own git repos, and the binary runs git and the
+# fakes against them, so a run starts a great many processes. About 13 s on an
+# idle Mac, but past small's 60 s on a busy one (it timed out 6 of 10 runs at
+# a load of 155); no case waits on a clock, so more time only lets a slow
+# machine finish.
 rust_test(
     name = "dependabot_lock_rebase_test",
-    size = "small",
+    size = "medium",
     srcs = ["src/dependabot_lock_rebase/tests.rs"],
     data = [":dependabot_lock_rebase"],
     edition = "2021",
@@ -1783,9 +1796,12 @@ rust_binary(
 # ignore sets read straight out of ci.yaml, tidy-check.yaml and
 # conformance-check.yaml. Ported case for case from the former
 # relevant-paths_test.sh (and the relevant-paths-test workflow that ran it).
+# Medium: 65 cases, each a fresh git repo and two commits, about 600 processes
+# a run. About 12 s on an idle Mac, but past small's 60 s on a busy one (it
+# timed out 10 of 10 runs at a load of 155); nothing in it waits on a clock.
 rust_test(
     name = "relevant_paths_test",
-    size = "small",
+    size = "medium",
     srcs = ["src/relevant_paths/tests.rs"],
     data = [
         ":relevant_paths",
@@ -1895,6 +1911,15 @@ rust_binary(
         ":vitruvian_tabs_deploy_preflight_lib",
         "//tools/shell-compat:shell_compat",
     ],
+)
+
+filegroup(
+    name = "vitruvian_tabs_deploy_preflight_srcs",
+    srcs = [
+        "src/vitruvian_tabs_deploy_preflight/lib.rs",
+        "src/vitruvian_tabs_deploy_preflight/main.rs",
+    ],
+    visibility = ["//tools/deploy:__pkg__"],
 )
 
 # Black-box: runs the REAL binary as CI does, with fake gh/gcloud/curl on

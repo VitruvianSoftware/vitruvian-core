@@ -34,7 +34,7 @@ use unitfile::gocompat::oserr;
 use crate::git::{self, DiffOptions, GitRevGraph};
 use crate::query::{self, BazelQueryRunner};
 use crate::{
-    check_global_impact, earlier_map_base, is_docs_only, load_rdeps_map, peek_rdeps_map_commit,
+    check_global_impact_in, earlier_map_base, is_docs_only, load_rdeps_map, peek_rdeps_map_commit,
     widening_for_go, widening_note, Engine, GoReach, MatrixEntry, Widening,
 };
 
@@ -414,7 +414,7 @@ pub fn plan_against_older_map(
     if rdeps_map_path.is_empty() || max_behind <= 0 || is_docs_only(&changed_files) {
         return unchanged(changed_files, base_rev, String::new());
     }
-    if check_global_impact(&changed_files).0 {
+    if check_global_impact_in(&diff.repo_root, &changed_files).0 {
         return unchanged(changed_files, base_rev, String::new());
     }
     let map_commit = peek_rdeps_map_commit(rdeps_map_path);

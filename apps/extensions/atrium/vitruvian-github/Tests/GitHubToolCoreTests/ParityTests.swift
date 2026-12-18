@@ -87,8 +87,8 @@ final class ParityTests: XCTestCase {
         XCTAssertEqual(list.rows.map { $0.title.text(for: "en") },
                        ["a-fail", "b-fail", "a-run", "a-wait", "z-pass", "c-unknown"],
                        "red, then amber, then green, then grey; by name within each")
-        XCTAssertEqual(list.rows.map { $0.trailing?.text(for: "en") }, ["Failed", "Failed", "Running", "Running", "Passed", nil])
-        XCTAssertEqual(list.rows.map(\.icon), ["xmark.circle.fill", "xmark.circle.fill", "clock.fill", "clock.fill",
+        XCTAssertEqual(list.rows.map { $0.trailing?.text(for: "en") }, ["Failed", "Failed", "Running", "Waiting for approval", "Passed", nil])
+        XCTAssertEqual(list.rows.map(\.icon), ["xmark.circle.fill", "xmark.circle.fill", "clock.fill", "hand.raised.fill",
                                                "checkmark.circle.fill", "circle.dashed"])
         XCTAssertEqual(list.rows[0].id, "branchcheck.acme.web.workflow__run_c4")
         XCTAssertEqual(Pages.branchCheck(ofRow: list.rows[0].id)?.runID, "workflow_run:4")

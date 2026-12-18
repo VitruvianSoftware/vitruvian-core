@@ -25,6 +25,8 @@
 # gazelle:ignore
 
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load(":crate_srcs.bzl", "crate_srcs")
 
 rust_library(
     name = "delivery_orchestrate_lib",
@@ -37,9 +39,7 @@ rust_library(
     edition = "2021",
     deps = [
         "//packages/gocompat:vitruvian_gocompat",
-        "//packages/gocompat/gojson:vitruvian_gojson",
-        "@crates//:serde",
-        "@crates//:serde_json",
+        "//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat",
     ],
 )
 
@@ -51,7 +51,6 @@ rust_binary(
     visibility = ["//visibility:public"],
     deps = [
         ":delivery_orchestrate_lib",
-        "@rules_rust//rust/runfiles",
     ],
 )
 
@@ -64,7 +63,36 @@ rust_test(
     env = {"DEPLOY_AFFECTED": "$(rootpath //tools/ci:deploy_affected)"},
 )
 
+crate_srcs(
+    name = "vitruvian_gocompat_srcs",
+    dep = "//packages/gocompat:vitruvian_gocompat",
+)
+
+crate_srcs(
+    name = "vitruvian_pycompat_srcs",
+    dep = "//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat",
+)
+
+sh_test(
+    name = "rustc_build_orchestrate_test",
+    size = "medium",
+    srcs = ["rustc_build_orchestrate_test.sh"],
+    data = glob(["src/**/*.rs"]) + [
+        "rustc-build-orchestrate.sh",
+        ":vitruvian_gocompat_srcs",
+        ":vitruvian_pycompat_srcs",
+        "@rules_rust//rust/toolchain:current_rust_stdlib_files",
+        "@rules_rust//rust/toolchain:current_rust_toolchain",
+        "@rules_rust//rust/toolchain:current_rustc_files",
+        "@rules_rust//rust/toolchain:current_rustc_lib_files",
+    ],
+    env = {"REAL_RUSTC": "$(rootpath @rules_rust//rust/toolchain:current_rustc_files)"},
+)
+
 test_suite(
     name = "delivery_orchestrate_lib_test",
-    tests = [":orchestrate_test"],
+    tests = [
+        ":orchestrate_test",
+        ":rustc_build_orchestrate_test",
+    ],
 )

@@ -70,10 +70,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The relevant-paths gate (below) diffs HEAD against the PR merge-base,
-          # so the merge-base must be present locally; full history makes it
-          # reliable. On push/merge_group the gate is skipped and the check runs.
-          fetch-depth: 0
+          # The relevant-paths gate (below) runs only on pull_request and diffs
+          # HEAD against the PR merge-base, so PR runs need full commit/tree
+          # history while push and merge_group only need a shallow checkout.
+          # Use `!= 'pull_request' && 1 || 0` (not `== 'pull_request' && 0 || 1`)
+          # because numeric 0 is falsy in GitHub Actions expressions.
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+          filter: blob:none
 
       # Changed-paths gate (CI lead-time optimisation, NOT a safety floor). Like
       # tidy-check, this is intended to be a REQUIRED status check, so it must

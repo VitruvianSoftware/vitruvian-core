@@ -40,7 +40,7 @@ load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 # The one Rust library of this package (//tools/lint-naming allows one per
 # directory), holding two things:
 #   - fedora-power-cycle in Rust, standard library only;
-#   - src/ops/: the 13 GitOps tools below in Rust. JSON (bw, kubectl,
+#   - src/ops/: the GitOps tools below in Rust. JSON (bw, kubectl,
 #     Prometheus, Tempo, ArgoCD) is read and written with vitruvian_jq /
 #     vitruvian_pycompat (and serde_json for typed creds); the bash
 #     behaviours they rely on come from //tools/shell-compat.
@@ -88,6 +88,17 @@ rust_test(
     name = "backup_file_modes_test",
     size = "small",
     srcs = ["tests/backup_file_modes.rs"],
+    data = [":gitops-cli"],
+    edition = "2021",
+    env = {"GITOPS_CLI_BIN": "$(rootpath :gitops-cli)"},
+)
+
+# prom-query end to end against a stub kubectl: the request it makes, what it
+# prints, and its exit status for each kind of answer.
+rust_test(
+    name = "prom_query_test",
+    size = "small",
+    srcs = ["tests/prom_query.rs"],
     data = [":gitops-cli"],
     edition = "2021",
     env = {"GITOPS_CLI_BIN": "$(rootpath :gitops-cli)"},
@@ -314,6 +325,8 @@ TOOLS = {
     "rotate-github-otel-webhook-secret": ("rotate_github_otel_webhook_secret.sh", []),
     "rotate-relay-github-webhook-secret": ("rotate_relay_github_webhook_secret.sh", []),
     "cicd-telemetry-smoke": ("cicd_telemetry_smoke.sh", []),
+    # One PromQL instant query, read only (`-- '<promql>'`, `--json`).
+    "prom-query": ("prom_query.sh", []),
     "seal-arc-github-app": ("seal_arc_github_app.sh", []),
     "seal-backstage-github-app": ("seal_backstage_github_app.sh", []),
 }
@@ -322,6 +335,7 @@ TOOLS = {
 TOOL_OF = {
     "argocd-secret.sh": "argocd-secret",
     "cicd_telemetry_smoke.sh": "cicd-telemetry-smoke",
+    "prom_query.sh": "prom-query",
     "gitops-cmd.sh": "gitops-cmd",
     "headscale_ops.sh": "headscale-ops",
     "ntfy_bootstrap_users.sh": "ntfy-bootstrap-users",

@@ -16,6 +16,9 @@ go_library(
 
 go_test(
     name = "doctor_test",
-    srcs = ["bridged_ip_test.go"],
+    srcs = [
+        "bridged_ip_test.go",
+        "memory_budget_test.go",
+    ],
     embed = [":doctor"],
 )

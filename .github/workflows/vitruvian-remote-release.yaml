@@ -294,6 +294,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
 
       # No Bazel on this job: site_pr_automerge is built with the runner's

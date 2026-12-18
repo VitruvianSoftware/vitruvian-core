@@ -34,7 +34,19 @@ let args = Array(CommandLine.arguments.dropFirst())
 let seconds = args.first.flatMap(UInt32.init) ?? 10
 let model = args.count > 1 ? args[1] : nil
 let log = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs/vitruvian-remote-mirror.log")
-let mirror = PhoneMirror(logURL: log)
+// Under `bazel run` the window and the jar are this probe's runfiles.
+var env = ProcessInfo.processInfo.environment
+func runfile(_ name: String) -> String? {
+    let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).deletingLastPathComponent()
+    let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
+    while let url = walker?.nextObject() as? URL {
+        if url.lastPathComponent == name { return url.resolvingSymlinksInPath().path }
+    }
+    return nil
+}
+if env["VITRUVIAN_PHONE_MIRROR"] == nil, let window = runfile("vitruvian-phone-mirror") { env["VITRUVIAN_PHONE_MIRROR"] = window }
+if env["VITRUVIAN_SCRCPY_SERVER"] == nil, let jar = runfile("scrcpy-server") { env["VITRUVIAN_SCRCPY_SERVER"] = jar }
+let mirror = PhoneMirror(logURL: log, env: env)
 
 let began = Date()
 let started = mirror.start(pairedModel: model)

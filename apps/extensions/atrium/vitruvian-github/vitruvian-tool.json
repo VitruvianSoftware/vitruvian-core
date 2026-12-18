@@ -20,7 +20,7 @@
     "zh-TW": "顯示你關注的儲存庫中 main 是否為綠色，以及你的拉取要求進度如何。",
     "zh-HK": "顯示你關注的儲存庫中 main 是否為綠色，以及你的拉取要求進度如何。"
   },
-  "version": "1.7.1",
+  "version": "1.8.0",
   "protocol": "2",
   "publisher": "VitruvianSoftware",
   "license": "GPL-3.0-or-later",
@@ -77,6 +77,30 @@
           "zh-HK": "打開我的拉取請求"
         },
         "icon": "arrow.triangle.pull",
+        "surfaces": [
+          "commandBar"
+        ]
+      },
+      {
+        "id": "openReviews",
+        "title": {
+          "en": "Open review requests",
+          "pt-BR": "Abrir pedidos de revisão",
+          "tr": "İnceleme isteklerini aç",
+          "ru": "Открыть запросы на ревью",
+          "es": "Abrir solicitudes de revisión",
+          "sk": "Otvoriť žiadosti o kontrolu",
+          "de": "Review-Anfragen öffnen",
+          "fr": "Ouvrir les demandes de relecture",
+          "it": "Apri richieste di revisione",
+          "ja": "レビュー依頼を開く",
+          "ko": "리뷰 요청 열기",
+          "uk": "Відкрити запити на рев’ю",
+          "zh-Hans": "打开审阅请求",
+          "zh-TW": "打開審查要求",
+          "zh-HK": "打開審查要求"
+        },
+        "icon": "checklist",
         "surfaces": [
           "commandBar"
         ]
@@ -170,6 +194,50 @@
       },
       "type": "integer",
       "default": 5
+    },
+    {
+      "id": "notifyApprovals",
+      "title": {
+        "en": "Notify on approvals and reviews",
+        "pt-BR": "Notificar aprovações e revisões",
+        "tr": "Onay ve incelemelerde bildir",
+        "ru": "Уведомлять об одобрениях и ревью",
+        "es": "Notificar aprobaciones y revisiones",
+        "sk": "Upozorniť na schválenia a kontroly",
+        "de": "Freigaben und Reviews melden",
+        "fr": "Notifier approbations et relectures",
+        "it": "Notifica approvazioni e revisioni",
+        "ja": "承認とレビュー依頼を通知",
+        "ko": "승인 및 리뷰 요청 알림",
+        "uk": "Сповіщати про схвалення та рев’ю",
+        "zh-Hans": "审批与审阅请求通知",
+        "zh-TW": "核准與審查要求通知",
+        "zh-HK": "核准與審查要求通知"
+      },
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "id": "notifyFailures",
+      "title": {
+        "en": "Notify when checks fail",
+        "pt-BR": "Notificar quando verificações falharem",
+        "tr": "Denetimler başarısız olduğunda bildir",
+        "ru": "Уведомлять при сбое проверок",
+        "es": "Notificar cuando fallen las comprobaciones",
+        "sk": "Upozorniť, keď kontroly zlyhajú",
+        "de": "Benachrichtigen, wenn Prüfungen fehlschlagen",
+        "fr": "Notifier en cas d’échec des vérifications",
+        "it": "Notifica quando i controlli falliscono",
+        "ja": "チェックが失敗したときに通知する",
+        "ko": "검사 실패 시 알림",
+        "uk": "Сповіщати при збої перевірок",
+        "zh-Hans": "检查失败时通知",
+        "zh-TW": "檢查失敗時通知",
+        "zh-HK": "檢查失敗時通知"
+      },
+      "type": "boolean",
+      "default": true
     },
     {
       "id": "mouseIndicator",

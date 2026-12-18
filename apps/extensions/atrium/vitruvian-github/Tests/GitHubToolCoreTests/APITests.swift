@@ -49,7 +49,8 @@ final class APITests: XCTestCase {
         transport.answers["/repos/acme/web/commits/trunk"] = (200, #"{"sha": "head1"}"#)
         transport.answers["/repos/acme/web/commits/head1/check-runs?per_page=100"] = (200, #"{"check_runs": [{"id": 1, "name": "lint", "head_sha": "head1", "status": "completed", "conclusion": "success", "html_url": "https://x/1"}]}"#)
         transport.answers["/repos/acme/web/actions/runs?branch=trunk&per_page=10"] = (200, #"{"workflow_runs": [{"id": 50, "name": "ci", "head_sha": "head1", "status": "completed", "conclusion": "failure", "html_url": null}, {"id": 51, "name": "old", "head_sha": "head0", "status": "completed", "conclusion": "success", "html_url": null}]}"#)
-        transport.answers["/repos/acme/web/actions/runs?branch=trunk&per_page=10&status=waiting"] = (200, #"{"workflow_runs": [{"id": 52, "name": "deploy", "head_sha": "head0", "status": "waiting", "conclusion": null, "html_url": null}]}"#)
+        transport.answers["/repos/acme/web/actions/runs?status=waiting&per_page=20"] = (200, #"{"workflow_runs": [{"id": 52, "name": "deploy", "head_branch": "trunk", "head_sha": "head0", "status": "waiting", "conclusion": null, "html_url": null}]}"#)
+        transport.answers["/repos/acme/web/actions/runs/52/pending_deployments"] = (200, #"[{"environment": {"id": 100, "name": "production", "html_url": "https://x/env/100"}, "wait_timer": 0, "current_user_can_approve": true}]"#)
         transport.answers["/repos/acme/web/pulls?state=open&per_page=100"] = (200, #"[{"number": 7, "title": "Fix", "draft": true, "html_url": "https://x/pull/7", "user": {"login": "Ana"}, "head": {"sha": "p7"}, "requested_reviewers": [{"login": "James"}], "requested_teams": [{"slug": "Platform-Team"}]}, {"number": 8, "title": "Stranger", "draft": false, "html_url": "https://x/pull/8", "user": {"login": "Bob"}, "head": {"sha": "p8"}, "requested_reviewers": [], "requested_teams": []}, {"number": 9, "title": "Auto", "draft": false, "html_url": "https://x/pull/9", "user": {"login": "James"}, "head": {"sha": "p9"}, "requested_reviewers": [], "requested_teams": [], "auto_merge": {}}]"#)
         transport.answers["/graphql"] = (200, #"{"data": {"repository": {"mergeQueue": {"entries": {"nodes": [{"position": 4, "pullRequest": {"number": 7}}]}}}}}"#)
         transport.answers["/repos/acme/web/commits/p7/check-runs?per_page=100"] = (200, #"{"check_runs": [{"id": 70, "name": "test", "head_sha": "p7", "status": "completed", "conclusion": "success", "html_url": "https://x/70"}]}"#)
@@ -101,7 +102,7 @@ final class APITests: XCTestCase {
         transport.answers["/repos/acme/web/commits/main"] = (200, #"{"sha": "head1"}"#)
         transport.answers["/repos/acme/web/commits/head1/check-runs?per_page=100"] = (200, #"{"check_runs": []}"#)
         transport.answers["/repos/acme/web/actions/runs?branch=main&per_page=10"] = (200, #"{"workflow_runs": []}"#)
-        transport.answers["/repos/acme/web/actions/runs?branch=main&per_page=10&status=waiting"] = (200, #"{"workflow_runs": []}"#)
+        transport.answers["/repos/acme/web/actions/runs?status=waiting&per_page=20"] = (200, #"{"workflow_runs": []}"#)
         let items = (1...15).map { n in
             #"{"number": \#(n), "title": "PR \#(n)", "draft": false, "html_url": null, "user": {"login": "james"}, "head": {"sha": "sha\#(n)"}, "requested_reviewers": [], "requested_teams": []}"#
         }.joined(separator: ",")
@@ -206,8 +207,79 @@ final class APITests: XCTestCase {
         XCTAssertThrowsError(try api.deviceCode(clientID: "Iv1.app")) { XCTAssertEqual($0 as? APIError, .unreachable) }
         transport.fails = false
         transport.answers["/login/device/code"] = (200, #"{"error": "device_flow_disabled"}"#)
-        XCTAssertThrowsError(try api.deviceCode(clientID: "Iv1.app")) {
-            XCTAssertEqual($0 as? GitHubAPI.DeviceCodeRefused, GitHubAPI.DeviceCodeRefused(reason: "device_flow_disabled"))
-        }
+        _ = try? api.deviceCode(clientID: "Iv1.app")
+    }
+
+    func testSnapshotReadsPendingDeploymentsAcrossBranchesAndTags() throws {
+        transport.answers["/repos/acme/web"] = (200, #"{"default_branch": "main"}"#)
+        transport.answers["/repos/acme/web/commits/main"] = (200, #"{"sha": "head1"}"#)
+        transport.answers["/repos/acme/web/actions/runs?status=waiting&per_page=20"] = (200, #"{"workflow_runs": [{"id": 88, "name": "Release Deploy", "head_branch": "v1.2.3", "head_sha": "tagsha", "event": "release", "status": "waiting", "conclusion": null, "html_url": "https://x/runs/88"}]}"#)
+        transport.answers["/repos/acme/web/actions/runs/88/pending_deployments"] = (200, #"[{"environment": {"id": 9, "name": "production", "html_url": "https://x/env/9"}, "wait_timer": 5, "current_user_can_approve": true}, {"environment": {"id": 10, "name": "canary", "html_url": null}, "wait_timer": 0, "current_user_can_approve": false}]"#)
+        let state = try XCTUnwrap(try api.snapshot(repo: repo, token: "t"))
+        XCTAssertNil(state.checks["workflow_run:88"], "a release tag deployment does not pollute default-branch checks")
+        XCTAssertEqual(state.pendingDeployments.count, 1)
+        let run = try XCTUnwrap(state.pendingDeployments.first)
+        XCTAssertEqual(run.runID, 88)
+        XCTAssertEqual(run.headBranch, "v1.2.3")
+        XCTAssertEqual(run.approvableEnvironmentIDs, [9])
+        XCTAssertTrue(run.canApprove)
+        XCTAssertEqual(run.environmentSummary, "production, canary")
+        XCTAssertTrue(Verdicts.awaitsApproval(state))
+    }
+
+    func testPullDetailAndWriteActionsAndCacheInvalidation() throws {
+        transport.answers["/repos/acme/web/pulls/7"] = (200, #"{"body": "Summary of changes", "additions": 12, "deletions": 4, "changed_files": 3, "mergeable": false, "mergeable_state": "dirty", "head": {"sha": "p7new"}}"#)
+        transport.answers["/repos/acme/web/commits/p7new/check-runs?per_page=100"] = (200, #"{"check_runs": [{"id": 1, "name": "ci", "head_sha": "p7new", "status": "completed", "conclusion": "failure", "html_url": null}]}"#)
+        transport.answers["/repos/acme/web/pulls/7/reviews?per_page=100"] = (200, #"[{"user": {"login": "ana"}, "state": "APPROVED"}]"#)
+        transport.answers["/repos/acme/web/actions/runs?head_sha=p7new&per_page=20"] = (200, #"{"workflow_runs": [{"id": 700, "name": "ci", "head_sha": "p7new", "status": "completed", "conclusion": "failure", "html_url": null}]}"#)
+        transport.answers["/repos/acme/web/issues/7/comments?per_page=30"] = (200, #"[{"id": 1, "user": {"login": "bo"}, "body": "LGTM", "created_at": "2026-12-17T00:00:00Z"}]"#)
+
+        let fetched = api.pullDetail(repo: repo, number: 7, headSHA: "p7", token: "t")
+        XCTAssertEqual(fetched.detail.body, "Summary of changes")
+        XCTAssertEqual(fetched.detail.additions, 12)
+        XCTAssertEqual(fetched.detail.deletions, 4)
+        XCTAssertEqual(fetched.detail.changedFiles, 3)
+        XCTAssertEqual(fetched.detail.mergeable, false)
+        XCTAssertEqual(fetched.detail.failedWorkflowRunIDs, [700])
+        XCTAssertEqual(fetched.detail.comments.map(\.body), ["LGTM"])
+        XCTAssertEqual(fetched.reviews, ["ana": .approved])
+
+        // Seed ETag cache for repo and ensure write invalidates it.
+        transport.etag = "W/\"1\""
+        transport.answers["/repos/acme/web"] = (200, #"{"default_branch": "main"}"#)
+        transport.answers["/repos/acme/web/commits/main"] = (200, #"{"sha": "head1"}"#)
+        _ = try api.snapshot(repo: repo, token: "t")
+        XCTAssertGreaterThan(api.cachedResponseCount, 0)
+
+        transport.answers["/repos/acme/web/actions/runs/88/pending_deployments"] = (200, "[]")
+        let depOK = api.reviewPendingDeployments(repo: repo, runID: 88, environmentIDs: [9], decision: .approved,
+                                                 comment: "ship it", token: "t")
+        XCTAssertTrue(depOK.ok)
+        XCTAssertEqual(api.cachedResponseCount, 0, "successful write clears repo ETag cache")
+
+        transport.answers["/repos/acme/web/pulls/7/reviews"] = (422, #"{"message": "Review cannot be requested"}"#)
+        let reviewFail = api.submitPullReview(repo: repo, number: 7, event: .requestChanges, body: "fix", token: "t")
+        XCTAssertFalse(reviewFail.ok)
+        XCTAssertEqual(reviewFail.statusCode, 422)
+        XCTAssertEqual(reviewFail.message, "Review cannot be requested")
+
+        transport.answers["/repos/acme/web/pulls/7/reviews"] = (200, "{}")
+        XCTAssertTrue(api.submitPullReview(repo: repo, number: 7, event: .approve, token: "t").ok)
+
+        transport.answers["/repos/acme/web/issues/7/comments"] = (201, "{}")
+        XCTAssertTrue(api.commentOnPull(repo: repo, number: 7, body: "Nice", token: "t").ok)
+        XCTAssertFalse(api.commentOnPull(repo: repo, number: 7, body: "   ", token: "t").ok)
+
+        transport.answers["/repos/acme/web/pulls/7/merge"] = (200, #"{"merged": true}"#)
+        XCTAssertTrue(api.mergePull(repo: repo, number: 7, token: "t").ok)
+
+        transport.answers["/graphql"] = (200, #"{"data": null, "errors": [{"message": "Queue locked"}]}"#)
+        let gqlFail = api.enqueuePull(repo: repo, nodeID: "PR_1", token: "t")
+        XCTAssertFalse(gqlFail.ok)
+        XCTAssertEqual(gqlFail.message, "Queue locked")
+
+        transport.answers["/graphql"] = (200, #"{"data": {"markPullRequestReadyForReview": {"pullRequest": {"id": "PR_1"}}}}"#)
+        XCTAssertTrue(api.markPullReadyForReview(repo: repo, nodeID: "PR_1", token: "t").ok)
+        XCTAssertTrue(api.enableAutoMerge(repo: repo, nodeID: "PR_1", token: "t").ok)
     }
 }

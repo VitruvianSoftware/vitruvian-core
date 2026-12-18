@@ -79,16 +79,30 @@ public enum Runner {
         } catch {
             return CommandResult(exitStatus: -1, output: error.localizedDescription)
         }
+        // Drain both pipes while it runs: a command that writes more than a
+        // pipe holds (`adb shell dumpsys activity activities`) would
+        // otherwise block on the full pipe until the timeout.
+        let drained = DispatchGroup()
+        let outBox = DataBox(), errBox = DataBox()
+        for (pipe, box) in [(out, outBox), (err, errBox)] {
+            drained.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                box.data = pipe.fileHandleForReading.readDataToEndOfFile()
+                drained.leave()
+            }
+        }
         let deadline = Date().addingTimeInterval(15)
         while p.isRunning, Date() < deadline {
             usleep(30_000)
         }
         if p.isRunning {
             p.terminate()
+            _ = drained.wait(timeout: .now() + 2)
             return CommandResult(exitStatus: -1, output: "timed out after 15s")
         }
-        let o = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        let e = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        _ = drained.wait(timeout: .now() + 5)
+        let o = String(data: outBox.data, encoding: .utf8) ?? ""
+        let e = String(data: errBox.data, encoding: .utf8) ?? ""
         let combined = [e.trimmingCharacters(in: .whitespacesAndNewlines), o.trimmingCharacters(in: .whitespacesAndNewlines)]
             .filter { !$0.isEmpty }
             .joined(separator: "\n")
@@ -107,4 +121,9 @@ public struct CommandResult: Sendable, Equatable {
     }
 
     public var succeeded: Bool { exitStatus == 0 }
+}
+
+/// One pipe's output, filled on a reader thread.
+private final class DataBox: @unchecked Sendable {
+    var data = Data()
 }

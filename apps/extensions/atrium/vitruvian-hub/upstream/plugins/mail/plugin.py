@@ -9,6 +9,7 @@ import ssl
 import time
 
 from dashhub.api import Plugin, action, field, preset
+from dashhub.net import ssl_context
 
 # Looked up at call time, so the tests can put fake servers in their place.
 IMAP4 = imaplib.IMAP4
@@ -75,7 +76,7 @@ def counts(data):
 
 
 def connect(host, port):
-    context = ssl.create_default_context()
+    context = ssl_context()
     try:
         if port == 143:
             box = IMAP4(host, port, timeout=TIMEOUT)

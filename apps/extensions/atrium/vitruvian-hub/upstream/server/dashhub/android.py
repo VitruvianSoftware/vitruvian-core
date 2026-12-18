@@ -18,6 +18,8 @@ from urllib.parse import urlencode
 import aiohttp
 from aiohttp import web
 
+from .net import client_session
+
 SCREEN_PREFIX = "android-usb:"
 COOKIE = "dashhub_usb"
 PACKAGE = "com.dashhub.companion"
@@ -133,7 +135,7 @@ class AndroidBridge:
         path = None
         try:
             timeout = aiohttp.ClientTimeout(total=600, connect=15, sock_read=30)
-            async with aiohttp.ClientSession(trust_env=True, timeout=timeout) as http:
+            async with client_session(trust_env=True, timeout=timeout) as http:
                 async with http.get(RELEASE, headers={"Accept": "application/vnd.github+json"}) as res:
                     if res.status != 200:
                         raise AdbError("download")

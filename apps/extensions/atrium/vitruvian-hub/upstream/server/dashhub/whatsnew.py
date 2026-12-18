@@ -6,6 +6,7 @@ import sys
 import aiohttp
 
 from .market import MARKET
+from .net import client_session
 from .paths import FROZEN
 
 REPO = os.getenv("DASHHUB_RELEASES_REPO", "alexistb2904/DashHub")
@@ -38,7 +39,7 @@ def highlights(body):
 async def release(version):
     if version not in _notes:
         url = f"https://api.github.com/repos/{REPO}/releases/tags/v{version}"
-        async with aiohttp.ClientSession(timeout=TIMEOUT) as http:
+        async with client_session(timeout=TIMEOUT) as http:
             async with http.get(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "DashHub"}) as r:
                 r.raise_for_status()
                 _notes[version] = highlights((await r.json()).get("body") or "")
@@ -71,6 +72,6 @@ def system(env=None):
 
 
 async def send_feedback(payload):
-    async with aiohttp.ClientSession(timeout=TIMEOUT) as http:
+    async with client_session(timeout=TIMEOUT) as http:
         async with http.post(f"{MARKET}/api/v1/feedback", json=payload) as r:
             return r.status

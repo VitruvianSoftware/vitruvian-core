@@ -6,6 +6,7 @@ use std::path::Path;
 
 const KIT_WITH_STATUS_WORDS: (u32, u32, u32) = (1, 4, 0);
 const KIT_WITH_AUTORELEASEPOOL: (u32, u32, u32) = (1, 9, 4);
+const KIT_WITH_RICH_UI: (u32, u32, u32) = (1, 12, 1);
 
 pub fn semver(text: &str) -> Option<(u32, u32, u32)> {
     let parts: Vec<&str> = text.split('.').collect();
@@ -226,6 +227,12 @@ pub fn check_version(base: &Path) -> Vec<String> {
                     KIT_WITH_AUTORELEASEPOOL.1,
                     KIT_WITH_AUTORELEASEPOOL.2
                 ));
+            } else if kit_ver < KIT_WITH_RICH_UI {
+                problems.push(format!(
+                    "Package.swift builds against kit {kit_ver_str}, \
+                     before rich UI blocks and notices ({}.{}.{})",
+                    KIT_WITH_RICH_UI.0, KIT_WITH_RICH_UI.1, KIT_WITH_RICH_UI.2
+                ));
             }
         }
     }
@@ -304,10 +311,11 @@ mod tests {
 
     #[test]
     fn kit_at_threshold() {
-        let text = r#".package(url: "https://github.com/VitruvianSoftware/vitruvian-sdk", from: "1.9.4"),"#;
+        let text = r#".package(url: "https://github.com/VitruvianSoftware/vitruvian-sdk", from: "1.12.1"),"#;
         let ver = extract_kit_version(text).unwrap();
         let parsed = semver(&ver).unwrap();
         assert!(parsed >= KIT_WITH_STATUS_WORDS);
         assert!(parsed >= KIT_WITH_AUTORELEASEPOOL);
+        assert!(parsed >= KIT_WITH_RICH_UI);
     }
 }

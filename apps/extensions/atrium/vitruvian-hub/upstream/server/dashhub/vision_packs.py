@@ -17,6 +17,7 @@ from pathlib import Path
 import aiohttp
 from yarl import URL
 
+from .net import client_session
 from .paths import BUNDLE, FROZEN
 
 _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?")
@@ -318,7 +319,7 @@ class OCRInstall:
 
     @staticmethod
     def http():
-        return aiohttp.ClientSession(trust_env=True, auto_decompress=False, headers={"Accept-Encoding": "identity"},
+        return client_session(trust_env=True, auto_decompress=False, headers={"Accept-Encoding": "identity"},
             timeout=aiohttp.ClientTimeout(total=600, connect=15, sock_read=30))
 
     def status(self):

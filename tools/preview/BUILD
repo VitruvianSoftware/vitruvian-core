@@ -12,6 +12,7 @@ and the sticky PR comment.
 # gazelle:ignore
 
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -87,5 +88,29 @@ test_suite(
 
 test_suite(
     name = "pr-comment_test",
-    tests = [":preview_lib_test"],
+    tests = [
+        ":preview_lib_test",
+        ":rustc_build_pr_comment_test",
+    ],
+)
+
+# preview-teardown.yaml's reap job sets up no Bazel and builds pr-comment with
+# plain rustc through rustc-build-pr-comment.sh. This runs that script with
+# Bazel's rustc on every PR, so plain-rustc drift fails presubmit, not the
+# teardown.
+sh_test(
+    name = "rustc_build_pr_comment_test",
+    size = "medium",
+    srcs = ["rustc_build_pr_comment_test.sh"],
+    data = glob(["src/**/*.rs"]) + [
+        "rustc-build-pr-comment.sh",
+        "//packages/jq:srcs",
+        "//packages/pycompat/vitruvian-pycompat:srcs",
+        "//tools/shell-compat:src/lib.rs",
+        "@rules_rust//rust/toolchain:current_rust_stdlib_files",
+        "@rules_rust//rust/toolchain:current_rust_toolchain",
+        "@rules_rust//rust/toolchain:current_rustc_files",
+        "@rules_rust//rust/toolchain:current_rustc_lib_files",
+    ],
+    env = {"REAL_RUSTC": "$(rootpath @rules_rust//rust/toolchain:current_rustc_files)"},
 )

@@ -223,6 +223,21 @@ fn the_phone_gets_the_dialogs_text_not_the_raw_call() {
         .as_str()
         .unwrap()
         .ends_with("/Vitruvian Desktop Relay"));
+    // Remote v1.32 names the asker in the card's title.
+    assert_eq!(b["asker"], "Vitruvian Desktop Relay");
+}
+
+/// Remote takes an asker only if it is at most 40 characters of letters,
+/// digits, single spaces and `-._()`, and shows "Claude" otherwise. Keep the
+/// relay's name inside that.
+#[test]
+fn remote_accepts_the_relays_name() {
+    assert!(SOURCE.chars().count() <= 40);
+    assert!(!SOURCE.contains("  "));
+    assert_eq!(SOURCE.trim(), SOURCE);
+    assert!(SOURCE
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || " -._()".contains(c)));
 }
 
 #[test]

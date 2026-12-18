@@ -50,12 +50,16 @@ const MIT_LICENSE_HEADER: &str = r#"# Copyright (c) 2026 VitruvianSoftware
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE."#;
 
+/// The condition on steps that decide whether planning runs (fastpass lookup).
+const LOOKUP_NEEDED: &str =
+    "steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'";
+
 /// The condition on every step that only feeds the planner.
 #[cfg(test)]
 pub(crate) const PLAN_GATE_FOR_TEST: &str = PLAN_NEEDED;
 
 const PLAN_NEEDED: &str =
-    "steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'";
+    "steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'";
 
 /// Why rendering stopped: a DAG error is reported, an action-pin problem is
 /// what the Go tool panicked with.
@@ -244,16 +248,18 @@ pub fn render_presubmit_workflow(
         "            echo \"- why: $(sed -n 's/^reason=//p' \"$RUNNER_TEMP/queued.out\")\"\n",
     );
     b.push_str("          } >> \"$GITHUB_STEP_SUMMARY\"\n\n");
-    // LOG ONLY (#2841). In the merge queue, ask whether a pull-request run
-    // already passed this workflow on these exact files, and say so in the
-    // job summary. Nothing reads the verdict yet: every unit still runs. On a
-    // pull request it only reports the tree hash, which the gate uses to
-    // name its "passed" marker. continue-on-error: a broken lookup must
-    // never cost a plan.
-    b.push_str("      - name: Has this exact code already passed? (log only)\n");
+    // In the merge queue (#2841), ask whether a same-repo pull-request run
+    // already passed this workflow on these exact files (git tree hash). On
+    // a hit, skip Bazel setup/planning and emit units=[] so every unit skips
+    // and gate/all-required-passed reports green. Any miss, lookup error, or
+    // empty verdict falls through to normal planning (fail closed). On a pull
+    // request or push it only reports the tree hash, which the gate uses to
+    // name its "passed" marker. continue-on-error: a broken lookup must never
+    // cost a plan.
+    b.push_str("      - name: Has this exact code already passed?\n");
     b.push_str("        id: fastpass\n");
     b.push_str("        if: ");
-    b.push_str(PLAN_NEEDED);
+    b.push_str(LOOKUP_NEEDED);
     b.push('\n');
     b.push_str("        continue-on-error: true\n");
     b.push_str("        env:\n");
@@ -270,7 +276,7 @@ pub fn render_presubmit_workflow(
         "          \"$QUEUE_FAST_PASS_BIN\" lookup presubmit | tee \"$RUNNER_TEMP/fastpass.out\"\n",
     );
     b.push_str("          {\n");
-    b.push_str("            echo \"### Already tested? (log only, nothing is skipped)\"\n");
+    b.push_str("            echo \"### Already passed on a pull request?\"\n");
     b.push_str("            echo \"\"\n");
     b.push_str("            echo \"- verdict: $(sed -n 's/^verdict=//p' \"$RUNNER_TEMP/fastpass.out\")\"\n");
     b.push_str(
@@ -305,6 +311,20 @@ pub fn render_presubmit_workflow(
     // The Actions cache below evicts maps within the hour while the repo is
     // over its 10 GiB budget (#2841); a ref is never evicted. The cache steps
     // stay as the fallback, so nothing is lost if the ref is not there.
+    //
+    // The runner's rustc builds the fetcher (std + shell_compat only), so it
+    // costs no Bazel invocation ahead of the planner's own build. A failed
+    // build leaves the fetch with no binary: a miss, and the cache restore
+    // below takes over.
+    b.push_str("      - name: Build rdeps_map_ref (rustc, no Bazel)\n");
+    b.push_str("        id: rdeps-map-ref-bin\n");
+    b.push_str("        if: ");
+    b.push_str(PLAN_NEEDED);
+    b.push('\n');
+    b.push_str("        continue-on-error: true\n");
+    b.push_str("        uses: ./.github/actions/build-ci-tool\n");
+    b.push_str("        with:\n");
+    b.push_str("          tool: rdeps_map_ref\n\n");
     b.push_str("      - name: Fetch the dependency map kept under a git ref\n");
     b.push_str("        id: mapref\n");
     b.push_str("        if: ");
@@ -314,15 +334,13 @@ pub fn render_presubmit_workflow(
     b.push_str("        env:\n");
     b.push_str("          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}\n");
     b.push_str("          GH_TOKEN: ${{ github.token }}\n");
+    b.push_str("          RDEPS_MAP_REF_BIN: ${{ steps.rdeps-map-ref-bin.outputs.path }}\n");
     b.push_str("        run: |\n");
-    b.push_str("          cache_flags=()\n");
-    b.push_str("          if [ -n \"${BUILDBUDDY_API_KEY:-}\" ]; then\n");
-    b.push_str("            cache_flags=(--config=remotecache-ci \"--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}\")\n");
+    b.push_str("          if [ -z \"$RDEPS_MAP_REF_BIN\" ]; then\n");
+    b.push_str("            echo \"::warning::rdeps_map_ref did not build; falling back to the Actions cache.\"\n");
+    b.push_str("            exit 1\n");
     b.push_str("          fi\n");
-    b.push_str("          bazel build \"${cache_flags[@]}\" //tools/ci:rdeps_map_ref\n");
-    b.push_str("          cp -f bazel-bin/tools/ci/rdeps_map_ref \"$RUNNER_TEMP/rdeps-map-ref\"\n");
-    b.push_str("          chmod +x \"$RUNNER_TEMP/rdeps-map-ref\"\n");
-    b.push_str("          \"$RUNNER_TEMP/rdeps-map-ref\" fetch \"$RUNNER_TEMP/pipeline-rdeps-map.json\" \"$BASE_SHA\"\n\n");
+    b.push_str("          \"$RDEPS_MAP_REF_BIN\" fetch \"$RUNNER_TEMP/pipeline-rdeps-map.json\" \"$BASE_SHA\"\n\n");
     b.push_str("      - name: List recent ancestors of the diff base\n");
     b.push_str("        id: mapkeys\n");
     b.push_str("        if: ");
@@ -366,6 +384,8 @@ pub fn render_presubmit_workflow(
     b.push_str("          RELEASE_SKIP: ${{ steps.release.outputs.skip }}\n");
     b.push_str("          QUEUED: ${{ steps.queued.outputs.verdict }}\n");
     b.push_str("          QUEUED_RUN: ${{ steps.queued.outputs.run }}\n");
+    b.push_str("          FASTPASS: ${{ steps.fastpass.outputs.verdict }}\n");
+    b.push_str("          FASTPASS_RUN: ${{ steps.fastpass.outputs.run }}\n");
     b.push_str(&format!("          ALL_UNITS: '{all_names_json}'\n"));
     b.push_str("        run: |\n");
     // `set +e` is load-bearing and easy to lose. GitHub runs `run:` steps as
@@ -387,6 +407,13 @@ pub fn render_presubmit_workflow(
     b.push_str("            echo \"units=[]\" >> \"$GITHUB_OUTPUT\"\n");
     b.push_str("            echo \"degraded=false\" >> \"$GITHUB_OUTPUT\"\n");
     b.push_str("            printf '### Affected units\\n\\nNone on main: merge queue run %s already passed this exact code.\\n' \"$QUEUED_RUN\" >> \"$GITHUB_STEP_SUMMARY\"\n");
+    b.push_str("            exit 0\n");
+    b.push_str("          fi\n");
+    b.push_str("          if [ \"$FASTPASS\" = \"hit\" ]; then\n");
+    b.push_str("            echo \"Pull request run $FASTPASS_RUN already passed Presubmit on this exact tree; skipping units.\"\n");
+    b.push_str("            echo \"units=[]\" >> \"$GITHUB_OUTPUT\"\n");
+    b.push_str("            echo \"degraded=false\" >> \"$GITHUB_OUTPUT\"\n");
+    b.push_str("            printf '### Affected units\\n\\nNone: pull request run %s already passed Presubmit on this exact tree.\\n' \"$FASTPASS_RUN\" >> \"$GITHUB_STEP_SUMMARY\"\n");
     b.push_str("            exit 0\n");
     b.push_str("          fi\n");
     b.push_str("          case \"$EVENT_NAME\" in\n");
@@ -790,20 +817,26 @@ pub fn render_presubmit_workflow(
     b.push_str("        uses: ./.github/actions/llvm-cache-restore\n");
     b.push_str("        with:\n");
     b.push_str("          restore-only: \"true\"\n\n");
+    // rdeps_map_ref is built with the runner's rustc, so the Bazel build
+    // below is the planner's alone. continue-on-error: a failed build only
+    // costs the git-ref copy; the cache save at the end still runs.
+    b.push_str("      - name: Build rdeps_map_ref (rustc, no Bazel)\n");
+    b.push_str("        id: rdeps-map-ref-bin\n");
+    b.push_str("        continue-on-error: true\n");
+    b.push_str("        uses: ./.github/actions/build-ci-tool\n");
+    b.push_str("        with:\n");
+    b.push_str("          tool: rdeps_map_ref\n\n");
     b.push_str("      - name: Compute the dependency map for this commit\n");
     b.push_str("        run: |\n");
     b.push_str("          cache_flags=()\n");
     b.push_str("          if [ -n \"${BUILDBUDDY_API_KEY:-}\" ]; then\n");
     b.push_str("            cache_flags=(--config=remotecache-ci \"--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}\")\n");
     b.push_str("          fi\n");
-    b.push_str("          bazel build \"${cache_flags[@]}\" //tools/pipeline/plan //tools/ci:rdeps_map_ref\n");
+    b.push_str("          bazel build \"${cache_flags[@]}\" //tools/pipeline/plan\n");
     b.push_str(
         "          cp -f bazel-bin/tools/pipeline/plan/plan \"$RUNNER_TEMP/pipeline-plan\"\n",
     );
-    b.push_str("          cp -f bazel-bin/tools/ci/rdeps_map_ref \"$RUNNER_TEMP/rdeps-map-ref\"\n");
-    b.push_str(
-        "          chmod +x \"$RUNNER_TEMP/pipeline-plan\" \"$RUNNER_TEMP/rdeps-map-ref\"\n",
-    );
+    b.push_str("          chmod +x \"$RUNNER_TEMP/pipeline-plan\"\n");
     b.push_str("          \"$RUNNER_TEMP/pipeline-plan\" --emit-rdeps-map=\"$RUNNER_TEMP/pipeline-rdeps-map.json\" --repo-root=\"$PWD\" --timeout-sec=2100\n\n");
     // The copy that is never evicted (#2841). continue-on-error: the cache
     // save below still happens, so a failed push only costs the speed-up.
@@ -811,9 +844,14 @@ pub fn render_presubmit_workflow(
     b.push_str("        continue-on-error: true\n");
     b.push_str("        env:\n");
     b.push_str("          GH_TOKEN: ${{ github.token }}\n");
+    b.push_str("          RDEPS_MAP_REF_BIN: ${{ steps.rdeps-map-ref-bin.outputs.path }}\n");
     b.push_str("        run: |\n");
-    b.push_str("          \"$RUNNER_TEMP/rdeps-map-ref\" save \"$RUNNER_TEMP/pipeline-rdeps-map.json\" \"$GITHUB_SHA\"\n");
-    b.push_str("          \"$RUNNER_TEMP/rdeps-map-ref\" prune\n\n");
+    b.push_str("          if [ -z \"$RDEPS_MAP_REF_BIN\" ]; then\n");
+    b.push_str("            echo \"::warning::rdeps_map_ref did not build; the map is saved to the Actions cache only.\"\n");
+    b.push_str("            exit 1\n");
+    b.push_str("          fi\n");
+    b.push_str("          \"$RDEPS_MAP_REF_BIN\" save \"$RUNNER_TEMP/pipeline-rdeps-map.json\" \"$GITHUB_SHA\"\n");
+    b.push_str("          \"$RDEPS_MAP_REF_BIN\" prune\n\n");
     b.push_str("      - name: Save it for PRs based on this commit\n");
     b.push_str("        uses: ");
     b.push_str(&pin("actions/cache/save")?);

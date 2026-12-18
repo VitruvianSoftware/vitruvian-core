@@ -634,6 +634,8 @@ mod tests {
                 content: json!([{"type": "text", "text": format!("ran {tool}")}]),
                 is_error: false,
                 truncated: false,
+                structured_content: None,
+                meta: None,
             };
             async move { Some(out) }
         }

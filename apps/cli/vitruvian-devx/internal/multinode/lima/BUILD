@@ -6,6 +6,7 @@ go_library(
         "keeper.go",
         "lima.go",
         "mounts.go",
+        "sizing.go",
     ],
     importpath = "github.com/VitruvianSoftware/vitruvian-devx/internal/multinode/lima",
     visibility = ["//apps/cli/vitruvian-devx:__subpackages__"],
@@ -22,6 +23,7 @@ go_test(
     srcs = [
         "keeper_test.go",
         "mounts_test.go",
+        "sizing_test.go",
     ],
     embed = [":lima"],
     deps = ["//apps/cli/vitruvian-devx/internal/multinode/config"],
