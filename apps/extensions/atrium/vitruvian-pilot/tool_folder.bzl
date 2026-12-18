@@ -30,7 +30,7 @@ def _vitruvian_pilot_folder_impl(ctx):
         ctx.file.binary,
         ctx.file.license_file,
         ctx.file.notices_file,
-    ] + ctx.files.upstream + ctx.files.helpers
+    ] + ctx.files.upstream + ctx.files.helpers + ctx.files.voice
 
     manifest_lines = []
     for f in ctx.files.upstream:
@@ -49,6 +49,19 @@ def _vitruvian_pilot_folder_impl(ctx):
         content = "\n".join(manifest_lines) + "\n",
     )
 
+    # Push-to-talk reuses Vitruvian Scribe's dictation: its model resolver
+    # reads the catalog and the VAD weights under voice/upstream/, as Scribe
+    # keeps them under its own upstream/.
+    voice_lines = []
+    for f in ctx.files.voice:
+        rel = f.short_path.split("/upstream/", 1)[1] if "/upstream/" in f.short_path else f.basename
+        voice_lines.append("{}|{}".format(f.path, rel))
+    voice_file = ctx.actions.declare_file(ctx.label.name + "_voice_map.txt")
+    ctx.actions.write(
+        output = voice_file,
+        content = ("\n".join(voice_lines) + "\n") if voice_lines else "",
+    )
+
     helper_lines = ["{}|{}".format(f.path, f.basename) for f in ctx.files.helpers]
     helper_file = ctx.actions.declare_file(ctx.label.name + "_helpers_map.txt")
     ctx.actions.write(
@@ -64,6 +77,7 @@ LIC="$4"
 NOTICES="$5"
 MAP="$6"
 HELPERS="$7"
+VOICE="$8"
 
 rm -rf "$OUT"
 mkdir -p "$OUT/bin" "$OUT/upstream"
@@ -85,10 +99,17 @@ while IFS='|' read -r src rel; do
   mkdir -p "$(dirname "$dst")"
   cp -L "$src" "$dst"
 done < "$MAP"
+
+while IFS='|' read -r src rel; do
+  [ -n "$src" ] || continue
+  dst="$OUT/voice/upstream/$rel"
+  mkdir -p "$(dirname "$dst")"
+  cp -L "$src" "$dst"
+done < "$VOICE"
 """
 
     ctx.actions.run_shell(
-        inputs = inputs + [map_file, helper_file],
+        inputs = inputs + [map_file, helper_file, voice_file],
         outputs = [out_dir],
         command = script,
         arguments = [
@@ -99,6 +120,7 @@ done < "$MAP"
             ctx.file.notices_file.path,
             map_file.path,
             helper_file.path,
+            voice_file.path,
         ],
         mnemonic = "VitruvianPilotFolder",
         progress_message = "Assembling Vitruvian Pilot extension folder",
@@ -115,5 +137,6 @@ vitruvian_pilot_folder = rule(
         "notices_file": attr.label(allow_single_file = True, mandatory = True),
         "upstream": attr.label_list(allow_files = True, mandatory = True),
         "helpers": attr.label_list(allow_files = True, default = []),
+        "voice": attr.label_list(allow_files = True, default = []),
     },
 )

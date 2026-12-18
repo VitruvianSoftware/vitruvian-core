@@ -114,6 +114,21 @@ public final class AgentRunner {
     public static let backgroundNeedsApp =
         "Background works in one app: pick it under App first. With the whole screen, Pilot would type into whatever is in front."
 
+    /// Push-to-talk's phase changed (with an error to show, if any).
+    public func setVoice(_ phase: AgentVoice, error: String? = nil) {
+        state.voice = phase
+        if let error { state.error = error }
+        note("voice \(phase.rawValue)\(error.map { ": \($0)" } ?? "")")
+        changed()
+    }
+
+    /// Push-to-talk heard `text`: it runs as the task, as if typed.
+    public func heardSpeech(_ text: String) {
+        state.heard = text
+        note("heard: \(text)")
+        run(text)
+    }
+
     /// Brings the running app named `name` (or with that bundle id) to the
     /// front. False when no such app runs.
     @discardableResult

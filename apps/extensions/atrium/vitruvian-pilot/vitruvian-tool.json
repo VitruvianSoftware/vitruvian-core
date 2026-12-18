@@ -19,6 +19,17 @@
   "contributes": {
     "commands": [
       {
+        "id": "talk",
+        "title": {
+          "en": "Pilot: Talk"
+        },
+        "icon": "mic",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
+      },
+      {
         "id": "checkScreen",
         "title": {
           "en": "Pilot: Check Screen Capture"

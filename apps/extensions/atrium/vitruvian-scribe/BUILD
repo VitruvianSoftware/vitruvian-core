@@ -104,6 +104,12 @@ swift_library(
     module_name = "ScribeToolCore",
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    # Vitruvian Pilot reuses its offline dictation (capture, worker, models)
+    # for push-to-talk.
+    visibility = [
+        "//apps/extensions/atrium/vitruvian-pilot:__pkg__",
+        "//apps/extensions/atrium/vitruvian-scribe:__subpackages__",
+    ],
     deps = [
         ":CScribeAudioTap",
         ":CTranscribe",
@@ -113,6 +119,18 @@ swift_library(
         "//packages/vitruvian-sdk:VitruvianToolKit",
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
     ],
+)
+
+# What Scribe's model resolver needs beside a tool that reuses its dictation:
+# the model catalog, the Silero VAD weights and Handy's license.
+filegroup(
+    name = "voice_assets",
+    srcs = [
+        "upstream/LICENSE",
+        "upstream/src-tauri/resources/models/silero-vad-v6.2-F32.gguf",
+        "upstream/src-tauri/src/catalog/catalog.json",
+    ],
+    visibility = ["//apps/extensions/atrium/vitruvian-pilot:__pkg__"],
 )
 
 swift_test(

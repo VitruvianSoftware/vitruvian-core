@@ -31,6 +31,13 @@ import PilotToolCore
 import VitruvianToolKit
 import VitruvianToolProtocol
 
+// `bin/tool --transcribe-worker`: push-to-talk's transcription runs in a
+// process of its own, as in Vitruvian Scribe, so a native fault never ends
+// the tool.
+if CommandLine.arguments.dropFirst().first == "--transcribe-worker" {
+    exit(runTranscribeWorker())
+}
+
 let dryRun = isDryRun()
 let tool = Tool(version: ToolVersion.current)
 let pilot = PilotTool(runner: dryRun ? DryRunChecks() : LiveChecks())
@@ -44,6 +51,14 @@ var agent: AgentRunner?
 /// `bin/pilot-brain`, beside this program.
 let brainPath = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
     .deletingLastPathComponent().appendingPathComponent("pilot-brain").path
+
+/// Push-to-talk (main thread only). None in dry-run.
+var voice: PilotVoice?
+
+/// Talk: listen, or send what was heard. Main thread.
+func talk() {
+    DispatchQueue.main.async { voice?.toggle() }
+}
 
 /// Runs `body` with the agent on the main thread.
 func withAgent(_ body: @escaping (AgentRunner) -> Void) {
@@ -85,6 +100,10 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
         agentState.targetApp = picked
         remember(app, AgentSettings.appKey, picked ?? "")
         withAgent { $0.setTargetApp(picked) }
+    case AgentBlocks.talk?:
+        // Dry-run mode (VITRUVIAN_PILOT_DRY_RUN) has no microphone.
+        if dryRun { agentState.error = "Talk is off here: Pilot runs without its microphone in this mode." }
+        talk()
     case AgentBlocks.stop?:
         withAgent { $0.stopTask() }
     case let block? where AgentBlocks.answer(block) != nil:
@@ -131,6 +150,10 @@ func startOverlay(_ app: App, _ panel: Panel) {
 
 tool.command("checkScreen") { app in startScreen(app, island) }
 tool.command("showOverlay") { app in startOverlay(app, island) }
+tool.command("talk") { app in
+    talk()
+    show(app, island)
+}
 tool.command("stop") { app in
     withAgent { $0.stopTask() }
     show(app, island)
@@ -230,6 +253,13 @@ if dryRun {
             }
         }
         agent = runner
+        let folder = URL(fileURLWithPath: brainPath).deletingLastPathComponent().deletingLastPathComponent()
+        let talker = PilotVoice(
+            dataFolder: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true),
+            bundleRoot: folder.appendingPathComponent("voice", isDirectory: true))
+        talker.changed = { phase, error in runner.setVoice(phase, error: error) }
+        talker.heard = { text in runner.heardSpeech(text) }
+        voice = talker
         let snapshot = runner.state
         waker.later { app in
             agentState = snapshot

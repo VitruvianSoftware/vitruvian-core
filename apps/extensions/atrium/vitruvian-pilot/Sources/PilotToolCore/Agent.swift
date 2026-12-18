@@ -91,6 +91,9 @@ public struct AgentState: Equatable, Sendable {
     /// others) and clicks stay in it, Freefall's target app. nil: the whole
     /// screen.
     public var targetApp: String?
+    /// Push-to-talk's phase, and what it last heard.
+    public var voice: AgentVoice = .idle
+    public var heard: String?
     /// A line the brain waits for the user to allow (Allow / Deny).
     public var confirm: AgentConfirm?
     public var model: String = AgentModels.defaultSpec
@@ -132,6 +135,12 @@ public struct AgentState: Equatable, Sendable {
     public var busy: Bool {
         history.contains { $0.state == "active" } || pending != nil || phase == .starting
     }
+}
+
+/// Push-to-talk: idle, listening (Talk again sends), or turning speech
+/// into the task.
+public enum AgentVoice: String, Equatable, Sendable {
+    case idle, listening, transcribing
 }
 
 /// What Pilot remembers between launches, in Atrium's storage for the tool

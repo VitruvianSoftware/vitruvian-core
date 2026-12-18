@@ -26,6 +26,7 @@ public enum AgentBlocks {
     public static let task = "task"
     public static let mode = "mode"
     public static let app = "targetApp"
+    public static let talk = "talk"
     public static let stop = "stop"
     public static let model = "model"
     public static let key = "apiKey"
@@ -65,6 +66,18 @@ public extension AgentState {
         }
         field(AgentBlocks.task, placeholder: "What should Pilot do?", submitTitle: composer ? "Run" : nil,
               submitIcon: composer ? "play.fill" : nil, clearOnSubmit: composer ? true : nil)
+        switch voice {
+        case .idle:
+            button(AgentBlocks.talk, "Talk", enabled: !busy)
+        case .listening:
+            button(AgentBlocks.talk, "Send what I said", style: .prominent)
+            text("Listening. Say what Pilot should do, then press it again (or Pilot: Talk).", style: .secondary)
+        case .transcribing:
+            text("Turning what you said into the task…", style: .secondary)
+        }
+        if let heard, voice == .idle {
+            text(.plain("Heard: \(heard)"), style: .secondary)
+        }
         if !ready {
             text("Pilot needs Screen Recording and Accessibility for Vitruvian Atrium before it can see or act.",
                  style: .secondary)

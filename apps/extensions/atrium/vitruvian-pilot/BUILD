@@ -107,6 +107,8 @@ swift_binary(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":PilotToolCore",
+        # Push-to-talk: Vitruvian Scribe's offline dictation (Sources/PilotTool/Voice.swift).
+        "//apps/extensions/atrium/vitruvian-scribe:ScribeToolCore",
         "//packages/vitruvian-sdk:VitruvianToolKit",
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
     ],
@@ -131,6 +133,7 @@ vitruvian_pilot_folder(
     target_compatible_with = MACOS_ONLY,
     upstream = [":upstream_runtime_files"],
     visibility = ["//visibility:public"],
+    voice = ["//apps/extensions/atrium/vitruvian-scribe:voice_assets"],
 )
 
 # Atrium's size and item limits, `vitruvian-tool validate`, and the SDK's

@@ -164,7 +164,13 @@ final class AgentRunnerTests: XCTestCase {
         s.said = "On it."
         s.targetApp = "An App That Is Not Running"
         s.confirm = AgentConfirm(id: "6ad290c3d9dadacf54ae6027eeb1ba43", summary: "type \"hello\" (the focused element is unknown)")
-        for (state, composer) in [(AgentState(), true), (s, true), (s, false)] {
+        var listening = s
+        listening.voice = .listening
+        var transcribing = s
+        transcribing.voice = .transcribing
+        var heard = AgentState()
+        heard.heard = "open a new note in Notes"
+        for (state, composer) in [(AgentState(), true), (s, true), (s, false), (listening, true), (transcribing, true), (heard, true)] {
             let tree = PilotTool(runner: DryRunChecks()).islandPage(agent: state, composer: composer)
             let data = try JSONEncoder().encode(tree)
             XCTAssertNoThrow(try JSONDecoder().decode(UITree.self, from: data), String(decoding: data, as: UTF8.self))
