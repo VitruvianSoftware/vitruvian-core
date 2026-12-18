@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.6](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.5...vitruvian-pilot-v0.1.6) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-pilot:** draw and point on the overlay, as Freefall's brain does ([#6778](https://github.com/VitruvianSoftware/vitruvian-core/issues/6778)) ([5376438](https://github.com/VitruvianSoftware/vitruvian-core/commit/5376438f0c14418686f029ddd943866cb6a2287b))
+* **vitruvian-pilot:** read the client's focus and front-app reports, as Freefall's gate does ([#6758](https://github.com/VitruvianSoftware/vitruvian-core/issues/6758)) ([60ea24e](https://github.com/VitruvianSoftware/vitruvian-core/commit/60ea24e5d298592c531dfad0eeabb41f57a50d06))
+
 ## [0.1.5](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.4...vitruvian-pilot-v0.1.5) (2026-12-18)
 
 
