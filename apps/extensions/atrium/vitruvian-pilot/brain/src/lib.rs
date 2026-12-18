@@ -26,8 +26,10 @@
 //! own Rust (`upstream/clients/`); this crate is the session around them.
 //! Every part is held to what the Python brain does: see the parity tests.
 
+pub mod acting;
 pub mod crop;
 pub mod decide;
+pub mod egress;
 pub mod frame;
 pub mod planner;
 pub mod prompt;

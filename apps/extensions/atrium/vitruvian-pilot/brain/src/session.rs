@@ -285,6 +285,15 @@ pub struct Session {
     frame_arrived: Notify,
 }
 
+/// The mode this brain plans in: dry-run only (session.create refuses others).
+pub const SESSION_MODE: &str = "dry-run";
+
+/// Whether a mode posts real input, and so must hold the acting lock
+/// (loop.py: not dry-run, not guide).
+pub fn posts_input(mode: &str) -> bool {
+    mode != "dry-run" && mode != "guide"
+}
+
 /// A 32-character random hex string, like Python's `uuid4().hex`.
 pub fn random_hex() -> String {
     let mut b = [0u8; 16];
@@ -647,6 +656,22 @@ impl Session {
         self.label("Listening");
     }
 
+    /// A task refused because another run acts (session.py `except
+    /// AgentActing`): the error, the note, the task stopped.
+    fn refuse(&self, task: i64, e: &crate::acting::ActingError) {
+        let message = e.message();
+        self.emit("error", json!({ "code": e.code(), "message": message }));
+        {
+            let mut s = self.inner.lock().unwrap();
+            s.tasks.note_for(Some(task), &message);
+            s.stopped.insert(task);
+            s.tasks.done(task);
+            s.current = None;
+        }
+        self.publish_tasks();
+        self.label("Listening");
+    }
+
     async fn first_frame(&self) -> Option<Frame> {
         let deadline = tokio::time::Instant::now() + FIRST_FRAME_TIMEOUT;
         loop {
@@ -664,6 +689,19 @@ impl Session {
     async fn plan(self: Arc<Self>, task: i64, title: String) {
         self.publish_tasks();
         self.label("Thinking");
+        // A run that posts real input holds the acting lock throughout
+        // (loop.py `acting`); dry-run, the only mode this brain takes, never does.
+        let _acting = if posts_input(SESSION_MODE) {
+            match crate::acting::acting() {
+                Ok(lock) => Some(lock),
+                Err(e) => {
+                    self.refuse(task, &e);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let result = match tokio::time::timeout(MAX_SECONDS, self.run(&title)).await {
             Ok(r) => r,
             Err(_) => RunResult::new("timeout"),
