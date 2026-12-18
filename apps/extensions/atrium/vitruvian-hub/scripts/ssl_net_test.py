@@ -92,12 +92,14 @@ class _RecordingHandler(http.server.BaseHTTPRequestHandler):
     def _handle(self, method):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
-        self.server.records.append({
-            "method": method,
-            "path": self.path,
-            "proxy_auth": self.headers.get("Proxy-Authorization"),
-            "body": body,
-        })
+        self.server.records.append(
+            {
+                "method": method,
+                "path": self.path,
+                "proxy_auth": self.headers.get("Proxy-Authorization"),
+                "body": body,
+            }
+        )
         if self.path.startswith("/status/"):
             code = int(self.path.split("/")[2])
             self.send_response(code)
@@ -106,7 +108,9 @@ class _RecordingHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"{}")
             return
-        payload = json.dumps({"ok": True, "path": self.path, "method": method}).encode("utf-8")
+        payload = json.dumps({"ok": True, "path": self.path, "method": method}).encode(
+            "utf-8"
+        )
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
@@ -129,6 +133,7 @@ class CachedSslContextTests(unittest.TestCase):
     def setUp(self):
         _ensure_server_on_path()
         import dashhub.net as net
+
         self.net = net
         net._ssl_context.cache_clear()
         net._opener_for.cache_clear()
@@ -169,6 +174,7 @@ class EnvProxyUrlopenTests(unittest.TestCase):
     def setUp(self):
         _ensure_server_on_path()
         import dashhub.net as net
+
         self.net = net
         net._ssl_context.cache_clear()
         net._opener_for.cache_clear()
@@ -186,21 +192,36 @@ class EnvProxyUrlopenTests(unittest.TestCase):
             raise AssertionError("_scproxy must never be called")
 
         stack = [
-            mock.patch.object(urllib.request, "getproxies_macosx_sysconf", side_effect=boom, create=True),
-            mock.patch.object(urllib.request, "proxy_bypass_macosx_sysconf", side_effect=boom, create=True),
+            mock.patch.object(
+                urllib.request,
+                "getproxies_macosx_sysconf",
+                side_effect=boom,
+                create=True,
+            ),
+            mock.patch.object(
+                urllib.request,
+                "proxy_bypass_macosx_sysconf",
+                side_effect=boom,
+                create=True,
+            ),
             mock.patch.object(urllib.request, "getproxies", side_effect=boom),
             mock.patch.object(urllib.request, "proxy_bypass", side_effect=boom),
         ]
         try:
             import _scproxy
+
             stack.append(mock.patch.object(_scproxy, "_get_proxies", side_effect=boom))
-            stack.append(mock.patch.object(_scproxy, "_get_proxy_settings", side_effect=boom))
+            stack.append(
+                mock.patch.object(_scproxy, "_get_proxy_settings", side_effect=boom)
+            )
         except ImportError:
             pass
         return stack
 
     def test_direct_and_cached_opener_without_scproxy(self):
-        clean_env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
+        clean_env = {
+            k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")
+        }
         url = f"http://127.0.0.1:{self.direct.server_port}/usage"
         patches = self._forbid_scproxy_patches()
         with mock.patch.dict(os.environ, clean_env, clear=True):
@@ -218,7 +239,9 @@ class EnvProxyUrlopenTests(unittest.TestCase):
         self.assertEqual(self.net._opener_for.cache_info().hits, 1)
 
     def test_http_proxy_auth_and_no_proxy_without_scproxy(self):
-        clean_env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
+        clean_env = {
+            k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")
+        }
         clean_env["HTTP_PROXY"] = f"http://u%40:p%3A@127.0.0.1:{self.proxy.server_port}"
         clean_env["NO_PROXY"] = "localhost,127.0.0.1"
         patches = self._forbid_scproxy_patches()
@@ -227,8 +250,12 @@ class EnvProxyUrlopenTests(unittest.TestCase):
                 p.start()
             try:
                 with self.net.urlopen("http://remote.invalid/hello", timeout=2) as resp:
-                    self.assertEqual(json.loads(resp.read())["path"], "http://remote.invalid/hello")
-                with self.net.urlopen(f"http://127.0.0.1:{self.direct.server_port}/bypass", timeout=2) as resp:
+                    self.assertEqual(
+                        json.loads(resp.read())["path"], "http://remote.invalid/hello"
+                    )
+                with self.net.urlopen(
+                    f"http://127.0.0.1:{self.direct.server_port}/bypass", timeout=2
+                ) as resp:
                     self.assertEqual(json.loads(resp.read())["path"], "/bypass")
             finally:
                 for p in reversed(patches):
@@ -239,15 +266,22 @@ class EnvProxyUrlopenTests(unittest.TestCase):
         self.assertEqual(len(self.direct.records), 1)
 
     def test_all_proxy_routes_without_scproxy(self):
-        clean_env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
+        clean_env = {
+            k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")
+        }
         clean_env["ALL_PROXY"] = f"http://127.0.0.1:{self.proxy.server_port}"
         patches = self._forbid_scproxy_patches()
         with mock.patch.dict(os.environ, clean_env, clear=True):
             for p in patches:
                 p.start()
             try:
-                with self.net.urlopen("http://example.invalid/all-proxy", timeout=2) as resp:
-                    self.assertEqual(json.loads(resp.read())["path"], "http://example.invalid/all-proxy")
+                with self.net.urlopen(
+                    "http://example.invalid/all-proxy", timeout=2
+                ) as resp:
+                    self.assertEqual(
+                        json.loads(resp.read())["path"],
+                        "http://example.invalid/all-proxy",
+                    )
             finally:
                 for p in reversed(patches):
                     p.stop()
@@ -255,7 +289,9 @@ class EnvProxyUrlopenTests(unittest.TestCase):
 
     def test_opener_wires_cached_ssl_context(self):
         opener = self.net._opener_for((), None)
-        https_handlers = [h for h in opener.handlers if isinstance(h, urllib.request.HTTPSHandler)]
+        https_handlers = [
+            h for h in opener.handlers if isinstance(h, urllib.request.HTTPSHandler)
+        ]
         self.assertEqual(len(https_handlers), 1)
         self.assertIs(https_handlers[0]._context, self.net.ssl_context())
 
@@ -264,11 +300,14 @@ class PluginAndClientSessionTests(unittest.TestCase):
     def setUp(self):
         _ensure_server_on_path()
         import dashhub.net as net
+
         self.net = net
         net._ssl_context.cache_clear()
 
     def test_websites_and_printers_use_cached_contexts(self):
-        websites = _load_plugin_module("dashhub_test_websites", _PLUGINS_DIR / "websites" / "plugin.py")
+        websites = _load_plugin_module(
+            "dashhub_test_websites", _PLUGINS_DIR / "websites" / "plugin.py"
+        )
         printers_pkg = types.ModuleType("dashhub_test_printers_pkg")
         printers_pkg.__path__ = [str(_PLUGINS_DIR / "printers")]
         mqtt_mod = types.ModuleType("dashhub_test_printers_pkg.mqtt")
@@ -276,13 +315,18 @@ class PluginAndClientSessionTests(unittest.TestCase):
         printers = _load_plugin_module(
             "dashhub_test_printers_pkg.plugin",
             _PLUGINS_DIR / "printers" / "plugin.py",
-            extra_stubs={"dashhub_test_printers_pkg": printers_pkg, "dashhub_test_printers_pkg.mqtt": mqtt_mod},
+            extra_stubs={
+                "dashhub_test_printers_pkg": printers_pkg,
+                "dashhub_test_printers_pkg.mqtt": mqtt_mod,
+            },
         )
         self.assertIs(websites.tls_context(), self.net.ssl_context())
         self.assertIs(printers.insecure_tls(), self.net.ssl_context(insecure=True))
 
     def test_mail_connect_passes_cached_ssl_context(self):
-        mail = _load_plugin_module("dashhub_test_mail", _PLUGINS_DIR / "mail" / "plugin.py")
+        mail = _load_plugin_module(
+            "dashhub_test_mail", _PLUGINS_DIR / "mail" / "plugin.py"
+        )
         captured = {}
 
         class FakeImap:
@@ -323,29 +367,47 @@ class PluginAndClientSessionTests(unittest.TestCase):
             async def run():
                 for _ in range(2):
                     with self.assertRaises(RuntimeError):
-                        await googlehome.grpc("assistant.invalid", "/assist", b"", "tok")
+                        await googlehome.grpc(
+                            "assistant.invalid", "/assist", b"", "tok"
+                        )
 
-            with mock.patch.object(googlehome.certifi, "where", return_value=fake_ca.name), \
-                 mock.patch.object(self.net.ssl, "create_default_context", side_effect=lambda cafile=None: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)), \
-                 mock.patch("asyncio.open_connection", side_effect=fake_open):
+            with (
+                mock.patch.object(
+                    googlehome.certifi, "where", return_value=fake_ca.name
+                ),
+                mock.patch.object(
+                    self.net.ssl,
+                    "create_default_context",
+                    side_effect=lambda cafile=None: ssl.SSLContext(
+                        ssl.PROTOCOL_TLS_CLIENT
+                    ),
+                ),
+                mock.patch("asyncio.open_connection", side_effect=fake_open),
+            ):
                 asyncio.run(run())
 
             self.assertEqual(len(seen_ssl), 2)
             self.assertIs(seen_ssl[0], seen_ssl[1])
-            self.assertIs(seen_ssl[0], self.net.ssl_context(cafile=fake_ca.name, alpn=("h2",)))
+            self.assertIs(
+                seen_ssl[0], self.net.ssl_context(cafile=fake_ca.name, alpn=("h2",))
+            )
 
     def test_agents_accounts_and_quotas_use_net_urlopen(self):
         pkg = types.ModuleType("dashhub_test_agents")
         pkg.__path__ = [str(_PLUGINS_DIR / "agents")]
         sys.modules["dashhub_test_agents"] = pkg
         try:
-            spec_acc = importlib.util.spec_from_file_location("dashhub_test_agents.accounts", _PLUGINS_DIR / "agents" / "accounts.py")
+            spec_acc = importlib.util.spec_from_file_location(
+                "dashhub_test_agents.accounts", _PLUGINS_DIR / "agents" / "accounts.py"
+            )
             accounts = importlib.util.module_from_spec(spec_acc)
             sys.modules["dashhub_test_agents.accounts"] = accounts
             assert spec_acc.loader is not None
             spec_acc.loader.exec_module(accounts)
 
-            spec_q = importlib.util.spec_from_file_location("dashhub_test_agents.quotas", _PLUGINS_DIR / "agents" / "quotas.py")
+            spec_q = importlib.util.spec_from_file_location(
+                "dashhub_test_agents.quotas", _PLUGINS_DIR / "agents" / "quotas.py"
+            )
             quotas = importlib.util.module_from_spec(spec_q)
             sys.modules["dashhub_test_agents.quotas"] = quotas
             assert spec_q.loader is not None
@@ -357,8 +419,12 @@ class PluginAndClientSessionTests(unittest.TestCase):
 
         srv = _start_server()
         try:
-            res_a = accounts._call(f"http://127.0.0.1:{srv.server_port}/acc", {"X-Test": "1"})
-            res_q = quotas._get(f"http://127.0.0.1:{srv.server_port}/quota", {"X-Test": "2"})
+            res_a = accounts._call(
+                f"http://127.0.0.1:{srv.server_port}/acc", {"X-Test": "1"}
+            )
+            res_q = quotas._get(
+                f"http://127.0.0.1:{srv.server_port}/quota", {"X-Test": "2"}
+            )
             self.assertTrue(res_a["ok"])
             self.assertTrue(res_q["ok"])
             with self.assertRaises(accounts.Stale):
@@ -372,14 +438,25 @@ class PluginAndClientSessionTests(unittest.TestCase):
     def test_statusline_posts_via_http_client_without_urllib_request(self):
         srv = _start_server()
         try:
-            spec = importlib.util.spec_from_file_location("dashhub_test_statusline", _PLUGINS_DIR / "agents" / "statusline.py")
+            spec = importlib.util.spec_from_file_location(
+                "dashhub_test_statusline", _PLUGINS_DIR / "agents" / "statusline.py"
+            )
             mod = importlib.util.module_from_spec(spec)
             assert spec.loader is not None
-            payload = json.dumps({"model": {"display_name": "Claude"}, "rate_limits": {}})
-            with mock.patch.object(sys, "argv", ["statusline.py", str(srv.server_port)]), \
-                 mock.patch.object(sys, "stdin", io.StringIO(payload)), \
-                 mock.patch.object(sys, "stdout", io.StringIO()), \
-                 mock.patch("urllib.request.urlopen", side_effect=AssertionError("urllib.request.urlopen must not be used")):
+            payload = json.dumps(
+                {"model": {"display_name": "Claude"}, "rate_limits": {}}
+            )
+            with (
+                mock.patch.object(sys, "argv", ["statusline.py", str(srv.server_port)]),
+                mock.patch.object(sys, "stdin", io.StringIO(payload)),
+                mock.patch.object(sys, "stdout", io.StringIO()),
+                mock.patch(
+                    "urllib.request.urlopen",
+                    side_effect=AssertionError(
+                        "urllib.request.urlopen must not be used"
+                    ),
+                ),
+            ):
                 spec.loader.exec_module(mod)
             self.assertEqual(len(srv.records), 1)
             self.assertEqual(srv.records[0]["path"], "/p/agents/statusline")
