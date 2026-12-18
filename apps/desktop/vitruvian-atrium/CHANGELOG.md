@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.115.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.115.0...vitruvian-atrium-v3.115.1) (2026-12-18)
+
+
+### Performance Improvements
+
+* **atrium:** lazy-activate UI extensions and pause non-exempt extensions on display sleep ([#6837](https://github.com/VitruvianSoftware/vitruvian-core/issues/6837)) ([e62fdf5](https://github.com/VitruvianSoftware/vitruvian-core/commit/e62fdf5e551ee82e7cb8ff99793ea5d0ecdc8ab2))
+
 ## [3.115.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.114.0...vitruvian-atrium-v3.115.0) (2026-12-17)
 
 
