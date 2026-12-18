@@ -207,9 +207,42 @@ claude_cli_pin() {
 	echo "PASS claude_cli_pin and its tests build with plain rustc and run"
 }
 
+model_prices() {
+	# As the model-prices workflow builds it, linking vitruvian_pycompat.
+	bash "$build" "$out/model-prices" model_prices \
+		tools/model-prices/src/lib.rs tools/model-prices/src/main.rs -O
+	test -f "$out/model-prices/libvitruvian_pycompat.rlib"
+	# --help needs no BUILD_WORKSPACE_DIRECTORY.
+	env -u BUILD_WORKSPACE_DIRECTORY "$out/model-prices/model_prices" --help >"$out/model-prices/help.out"
+	grep -q -- '--max-change' "$out/model-prices/help.out"
+	bash "$build" --test "$out/model-prices" model_prices tools/model-prices/src/lib.rs -O
+	"$out/model-prices/model_prices-test" >"$out/model-prices/test.out" 2>&1 || {
+		cat "$out/model-prices/test.out" >&2
+		return 1
+	}
+	grep -q 'test result: ok' "$out/model-prices/test.out"
+	echo "PASS model_prices and its tests build with plain rustc (linking vitruvian_pycompat) and run"
+}
+
+agent_roster() {
+	bash "$build" "$out/agent-roster" agent_roster \
+		tools/agent-roster/src/lib.rs tools/agent-roster/src/main.rs -O
+	env -u BUILD_WORKSPACE_DIRECTORY "$out/agent-roster/agent_roster" --help >"$out/agent-roster/help.out"
+	grep -q -- '--write' "$out/agent-roster/help.out"
+	bash "$build" --test "$out/agent-roster" agent_roster tools/agent-roster/src/lib.rs -O
+	# Run from the runfiles root, as the Bazel rust_test does: the tests read
+	# the roster and generated files relative to the working directory.
+	"$out/agent-roster/agent_roster-test" >"$out/agent-roster/test.out" 2>&1 || {
+		cat "$out/agent-roster/test.out" >&2
+		return 1
+	}
+	grep -q 'test result: ok' "$out/agent-roster/test.out"
+	echo "PASS agent_roster and its tests build with plain rustc and run"
+}
+
 jobs_list=(sync_downloads permission_drift release_scope appset_render_lib appset_render
 	pipeline_status osv_scan catalog_bump catalog_check_downloads catalog_sign registry_trust dupcheck
-	license_verify lint_naming claude_cli_pin)
+	license_verify lint_naming claude_cli_pin model_prices agent_roster)
 max_jobs=${RUSTC_BUILD_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 logs="$out/_logs"
 mkdir -p "$logs"

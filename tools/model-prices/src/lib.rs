@@ -21,13 +21,13 @@
 //! Refresh `packages/orchestrator-core/src/prices.mjs` from `tools/model-prices/models.tsv`
 //! and OpenRouter's public `/api/v1/models` catalog.
 
-use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
+use vitruvian_pycompat::json;
 
 pub const OPENROUTER_MODELS_URL: &str = "https://openrouter.ai/api/v1/models";
 pub const MODELS_TSV_REL: &str = "tools/model-prices/models.tsv";
@@ -600,47 +600,113 @@ fn parse_models_tsv_checked(content: &str) -> Result<Vec<ModelSpec>, PriceError>
     Ok(specs)
 }
 
-#[derive(Deserialize)]
-struct OpenRouterResponse {
-    data: Vec<OpenRouterModel>,
-}
-
-#[derive(Deserialize)]
-struct OpenRouterModel {
-    id: String,
-    #[serde(default)]
-    pricing: Option<RawOpenRouterPricing>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default)]
 pub struct RawOpenRouterPricing {
-    #[serde(default)]
     pub prompt: Option<String>,
-    #[serde(default)]
     pub completion: Option<String>,
-    #[serde(default)]
     pub input_cache_read: Option<String>,
-    #[serde(default)]
     pub input_cache_write: Option<String>,
+}
+
+/// An optional string field: missing or `null` is `None`, a string is kept,
+/// anything else is an error naming the field.
+fn optional_json_str(obj: &json::Value, key: &str, ctx: &str) -> Result<Option<String>, String> {
+    match obj.get(key) {
+        None | Some(json::Value::Null) => Ok(None),
+        Some(json::Value::Str(s)) => Ok(Some(s.clone())),
+        Some(other) => Err(format!(
+            "{ctx}.{key}: expected a string or null, found {}",
+            other.type_name()
+        )),
+    }
+}
+
+fn parse_openrouter_pricing(
+    pricing: Option<&json::Value>,
+    ctx: &str,
+) -> Result<RawOpenRouterPricing, String> {
+    let pricing = match pricing {
+        None | Some(json::Value::Null) => return Ok(RawOpenRouterPricing::default()),
+        Some(p) if p.is_obj() => p,
+        Some(other) => {
+            return Err(format!(
+                "{ctx}.pricing: expected an object or null, found {}",
+                other.type_name()
+            ))
+        }
+    };
+    let ctx = format!("{ctx}.pricing");
+    Ok(RawOpenRouterPricing {
+        prompt: optional_json_str(pricing, "prompt", &ctx)?,
+        completion: optional_json_str(pricing, "completion", &ctx)?,
+        input_cache_read: optional_json_str(pricing, "input_cache_read", &ctx)?,
+        input_cache_write: optional_json_str(pricing, "input_cache_write", &ctx)?,
+    })
 }
 
 pub fn parse_openrouter_response(
     json_text: &str,
 ) -> Result<BTreeMap<String, RawOpenRouterPricing>, String> {
-    let parsed: OpenRouterResponse = serde_json::from_str(json_text).map_err(|e| {
-        format!(
-            "failed to parse OpenRouter JSON response: {:?}",
-            e.to_string()
-        )
-    })?;
-    if parsed.data.is_empty() {
+    let shape_err = |msg: String| format!("failed to parse OpenRouter JSON response: {msg:?}");
+    let parsed = json::loads(json_text).map_err(|e| shape_err(e.to_string()))?;
+    if !parsed.is_obj() {
+        return Err(shape_err(format!(
+            "expected a top-level object, found {}",
+            parsed.type_name()
+        )));
+    }
+    let data = match parsed.get("data") {
+        Some(json::Value::Arr(items)) => items,
+        Some(other) => {
+            return Err(shape_err(format!(
+                "data: expected an array, found {}",
+                other.type_name()
+            )))
+        }
+        None => return Err(shape_err("missing field `data`".to_string())),
+    };
+    if data.is_empty() {
         return Err("OpenRouter JSON response contained 0 models in `data`".to_string());
     }
     let mut map = BTreeMap::new();
-    for entry in parsed.data {
-        map.insert(entry.id, entry.pricing.unwrap_or_default());
+    for (idx, entry) in data.iter().enumerate() {
+        let ctx = format!("data[{idx}]");
+        if !entry.is_obj() {
+            return Err(shape_err(format!(
+                "{ctx}: expected an object, found {}",
+                entry.type_name()
+            )));
+        }
+        let id = match entry.get("id") {
+            Some(json::Value::Str(s)) => s.clone(),
+            Some(other) => {
+                return Err(shape_err(format!(
+                    "{ctx}.id: expected a string, found {}",
+                    other.type_name()
+                )))
+            }
+            None => return Err(shape_err(format!("{ctx}: missing field `id`"))),
+        };
+        let pricing = parse_openrouter_pricing(entry.get("pricing"), &ctx).map_err(shape_err)?;
+        map.insert(id, pricing);
     }
     Ok(map)
+}
+
+/// Decodes one JSON string literal (quotes included), as `prices.mjs` writes
+/// them; anything other than a single string is an error.
+fn json_string_literal(literal: &str) -> Result<String, String> {
+    let value = json::loads(literal).map_err(|e| e.to_string())?;
+    value
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("expected a JSON string, found {}", value.type_name()))
+}
+
+/// A string as a JSON literal: only `"`, `\` and control characters escaped,
+/// non-ASCII kept as is.
+fn json_quote(s: &str) -> String {
+    json::quote(s, false)
 }
 
 pub fn openrouter_curl_args() -> &'static [&'static str] {
@@ -841,7 +907,7 @@ fn parse_prices_mjs_checked(content: &str) -> Result<ExistingPricesFile, PriceEr
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("export const PRICES_UPDATED =") {
             let literal = rest.trim().trim_end_matches(';').trim();
-            let parsed: String = serde_json::from_str(literal).map_err(|e| {
+            let parsed: String = json_string_literal(literal).map_err(|e| {
                 syntax(format!(
                     "invalid PRICES_UPDATED string in prices.mjs: {:?}",
                     e.to_string()
@@ -937,7 +1003,7 @@ fn parse_existing_row_checked(obj_text: &str) -> Result<ExistingRow, PriceError>
         let val = raw_val.trim();
         match key {
             "match" => {
-                let parsed: String = serde_json::from_str(val).map_err(|e| {
+                let parsed: String = json_string_literal(val).map_err(|e| {
                     syntax(format!(
                         "invalid `match` string {val:?} in prices.mjs: {:?}",
                         e.to_string()
@@ -970,7 +1036,7 @@ fn parse_existing_row_checked(obj_text: &str) -> Result<ExistingRow, PriceError>
                 })?);
             }
             "source" => {
-                let parsed: String = serde_json::from_str(val).map_err(|e| {
+                let parsed: String = json_string_literal(val).map_err(|e| {
                     syntax(format!(
                         "invalid `source` string {val:?} in prices.mjs: {:?}",
                         e.to_string()
@@ -1080,15 +1146,15 @@ pub fn render_prices_mjs(prices_updated: &str, rows: &[ResolvedRow]) -> String {
     let mut out = String::with_capacity(2048);
     out.push_str(LICENSE_AND_BANNER);
     out.push('\n');
-    let updated_json = serde_json::to_string(prices_updated).expect("JSON string");
+    let updated_json = json_quote(prices_updated);
     out.push_str(&format!("export const PRICES_UPDATED = {updated_json};\n"));
     out.push_str("export const PRICES = [\n");
     out.push_str(
         "  // { match: <case-insensitive regex source>, input, output, cacheRead, cacheWrite, source }\n",
     );
     for row in rows {
-        let match_json = serde_json::to_string(&row.match_pattern).expect("JSON string");
-        let source_json = serde_json::to_string(row.source.as_str()).expect("JSON string");
+        let match_json = json_quote(&row.match_pattern);
+        let source_json = json_quote(row.source.as_str());
         out.push_str("  {\n");
         out.push_str(&format!("    match: {match_json},\n"));
         out.push_str(&format!("    input: {},\n", row.input));
@@ -2287,5 +2353,73 @@ opus\tanthropic/claude-opus-5.5\t4\t20\t0.2\t5
         assert!(args.windows(2).any(|w| w == ["--max-redirs", "5"]));
         assert!(args.windows(2).any(|w| w == ["--max-filesize", "16777216"]));
         assert!(args.windows(2).any(|w| w == ["--max-time", "30"]));
+    }
+
+    #[test]
+    fn openrouter_response_shape_matches_the_former_serde_contract() {
+        // Missing or null pricing, null fields and unknown keys are fine.
+        let ok = r#"{"data": [
+            {"id": "a/no-pricing"},
+            {"id": "a/null-pricing", "pricing": null},
+            {"id": "a/partial", "pricing": {"prompt": "0.000001", "completion": null, "extra": 7}, "name": "x"}
+        ], "other": true}"#;
+        let map = parse_openrouter_response(ok).unwrap();
+        assert_eq!(map.len(), 3);
+        assert!(map["a/no-pricing"].prompt.is_none());
+        assert!(map["a/null-pricing"].completion.is_none());
+        assert_eq!(map["a/partial"].prompt.as_deref(), Some("0.000001"));
+        assert!(map["a/partial"].completion.is_none());
+        assert!(map["a/partial"].input_cache_read.is_none());
+
+        // Wrong types and missing required fields are refused, as serde did.
+        for bad in [
+            "not json",
+            r#"[]"#,
+            r#"{}"#,
+            r#"{"data": {}}"#,
+            r#"{"data": [1]}"#,
+            r#"{"data": [{"pricing": {}}]}"#,
+            r#"{"data": [{"id": 5}]}"#,
+            r#"{"data": [{"id": "x", "pricing": "free"}]}"#,
+            r#"{"data": [{"id": "x", "pricing": {"prompt": 0.000001}}]}"#,
+            r#"{"data": [{"id": "x"}] } trailing"#,
+        ] {
+            let err = parse_openrouter_response(bad).unwrap_err();
+            assert!(
+                err.starts_with("failed to parse OpenRouter JSON response: "),
+                "{bad:?} -> {err:?}"
+            );
+        }
+        assert_eq!(
+            parse_openrouter_response(r#"{"data": []}"#).unwrap_err(),
+            "OpenRouter JSON response contained 0 models in `data`"
+        );
+    }
+
+    #[test]
+    fn json_string_literals_round_trip_like_serde_json() {
+        // serde_json::to_string escaped only `"`, `\` and control characters,
+        // in lowercase \u00XX form, and kept non-ASCII as UTF-8.
+        assert_eq!(json_quote("a\"b\\c"), r#""a\"b\\c""#);
+        assert_eq!(
+            json_quote("tab\tnl\n\x01\x7f"),
+            "\"tab\\tnl\\n\\u0001\x7f\""
+        );
+        assert_eq!(
+            json_quote("caf\u{e9} \u{1F600}/"),
+            "\"caf\u{e9} \u{1F600}/\""
+        );
+        for s in [
+            "",
+            "opus-5-5|opus",
+            "a\"b\\c\n\u{e9}\u{1F600}",
+            "2026-12-18",
+        ] {
+            assert_eq!(json_string_literal(&json_quote(s)).unwrap(), s);
+        }
+        assert_eq!(json_string_literal(r#""é😀""#).unwrap(), "\u{e9}\u{1F600}");
+        assert!(json_string_literal("5").is_err());
+        assert!(json_string_literal("\"a\" \"b\"").is_err());
+        assert!(json_string_literal("\"unterminated").is_err());
     }
 }

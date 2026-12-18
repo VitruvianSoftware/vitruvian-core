@@ -19,20 +19,42 @@
 // SOFTWARE.
 
 //! `bazel run //tools/agent-roster -- [--check|--write]` (see lib.rs).
+//!
+//! Outside Bazel (the weekly model-prices workflow builds it with plain
+//! rustc), the workspace is the enclosing git checkout, else the current
+//! directory.
 
-use std::path::Path;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+const USAGE: &str = "usage: agent-roster [--check|--write]\n\n\
+  --check     Exit 1 if any generated subagent file is out of date (default)\n\
+  --write     Regenerate the subagent files from .agents/roster/\n\
+  -h, --help  Show this help text";
+
+/// The repository to work on: `BUILD_WORKSPACE_DIRECTORY` under `bazel run`,
+/// else `git rev-parse --show-toplevel`, else the current directory.
+fn repo_root() -> Result<PathBuf, String> {
+    match std::env::var("BUILD_WORKSPACE_DIRECTORY") {
+        Ok(dir) if !dir.trim().is_empty() => return Ok(PathBuf::from(dir)),
+        _ => {}
+    }
+    if let Ok(out) = Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    {
+        let top = String::from_utf8_lossy(&out.stdout);
+        let top = top.trim_end_matches('\n');
+        if out.status.success() && !top.is_empty() {
+            return Ok(PathBuf::from(top));
+        }
+    }
+    std::env::current_dir().map_err(|e| format!("cannot determine the repository root: {e}"))
+}
 
 fn main() {
-    let workspace = match std::env::var("BUILD_WORKSPACE_DIRECTORY") {
-        Ok(dir) if !dir.trim().is_empty() => dir,
-        _ => {
-            eprintln!(
-                "error: BUILD_WORKSPACE_DIRECTORY is not set; run via `bazel run //tools/agent-roster -- [--check|--write]`"
-            );
-            std::process::exit(1);
-        }
-    };
-
     let default_mode = match option_env!("AGENT_ROSTER_DEFAULT_MODE") {
         Some("write") => agent_roster::Mode::Write,
         _ => agent_roster::Mode::Check,
@@ -41,6 +63,10 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mode = match args.as_slice() {
         [] => default_mode,
+        [flag] if flag == "-h" || flag == "--help" => {
+            println!("{USAGE}");
+            return;
+        }
         [flag] if flag == "--check" => agent_roster::Mode::Check,
         [flag] if flag == "--write" => agent_roster::Mode::Write,
         _ => {
@@ -49,6 +75,14 @@ fn main() {
         }
     };
 
-    let code = agent_roster::run_in_workspace(Path::new(&workspace), mode);
+    let workspace = match repo_root() {
+        Ok(dir) => dir,
+        Err(err) => {
+            eprintln!("error: {err}");
+            std::process::exit(1);
+        }
+    };
+
+    let code = agent_roster::run_in_workspace(&workspace, mode);
     std::process::exit(code);
 }
