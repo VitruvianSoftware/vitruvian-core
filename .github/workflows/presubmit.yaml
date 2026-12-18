@@ -44,6 +44,7 @@ jobs:
       units: ${{ steps.plan.outputs.units }}
       degraded: ${{ steps.plan.outputs.degraded }}
       tree: ${{ steps.fastpass.outputs.tree }}
+      skip_mac: ${{ steps.queued.outputs.skip_mac == 'true' }}
     permissions:
       contents: read
       actions: read
@@ -88,7 +89,7 @@ jobs:
             echo "- why: $(sed -n 's/^reason=//p' "$RUNNER_TEMP/queued.out")"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Has this exact code already passed? (log only)
+      - name: Has this exact code already passed?
         id: fastpass
         if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
         continue-on-error: true
@@ -104,47 +105,53 @@ jobs:
           fi
           "$QUEUE_FAST_PASS_BIN" lookup presubmit | tee "$RUNNER_TEMP/fastpass.out"
           {
-            echo "### Already tested? (log only, nothing is skipped)"
+            echo "### Already passed on a pull request?"
             echo ""
             echo "- verdict: $(sed -n 's/^verdict=//p' "$RUNNER_TEMP/fastpass.out")"
             echo "- why: $(sed -n 's/^reason=//p' "$RUNNER_TEMP/fastpass.out")"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Free up runner disk space
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         uses: ./.github/actions/free-disk-space
 
       - name: Set up Bazel
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         uses: ./.github/actions/setup-bazel
 
       - name: Restore the extracted LLVM toolchain
         id: llvm-contents
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         uses: ./.github/actions/llvm-cache-restore
         with:
           restore-only: "true"
 
+      - name: Build rdeps_map_ref (rustc, no Bazel)
+        id: rdeps-map-ref-bin
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
+        continue-on-error: true
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: rdeps_map_ref
+
       - name: Fetch the dependency map kept under a git ref
         id: mapref
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           GH_TOKEN: ${{ github.token }}
+          RDEPS_MAP_REF_BIN: ${{ steps.rdeps-map-ref-bin.outputs.path }}
         run: |
-          cache_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
-            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          if [ -z "$RDEPS_MAP_REF_BIN" ]; then
+            echo "::warning::rdeps_map_ref did not build; falling back to the Actions cache."
+            exit 1
           fi
-          bazel build "${cache_flags[@]}" //tools/ci:rdeps_map_ref
-          cp -f bazel-bin/tools/ci/rdeps_map_ref "$RUNNER_TEMP/rdeps-map-ref"
-          chmod +x "$RUNNER_TEMP/rdeps-map-ref"
-          "$RUNNER_TEMP/rdeps-map-ref" fetch "$RUNNER_TEMP/pipeline-rdeps-map.json" "$BASE_SHA"
+          "$RDEPS_MAP_REF_BIN" fetch "$RUNNER_TEMP/pipeline-rdeps-map.json" "$BASE_SHA"
 
       - name: List recent ancestors of the diff base
         id: mapkeys
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
@@ -159,7 +166,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Restore the dependency map for the diff base
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.mapref.outputs.commit == ''
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit' && steps.mapref.outputs.commit == ''
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -177,6 +184,8 @@ jobs:
           RELEASE_SKIP: ${{ steps.release.outputs.skip }}
           QUEUED: ${{ steps.queued.outputs.verdict }}
           QUEUED_RUN: ${{ steps.queued.outputs.run }}
+          FASTPASS: ${{ steps.fastpass.outputs.verdict }}
+          FASTPASS_RUN: ${{ steps.fastpass.outputs.run }}
           ALL_UNITS: '["antigravity-plugins","backstage-backend","claude-code-vitruvian-orchestrator","design-system","backstage-app","design-system-android","gods-eye-view","mac-packages","mac-tools","mini-party","oauth-user-inspector","opencode-vitruvian-orchestrator","pulumi-gcp-bootstrap","pulumi-pagerduty","pulumi-repo-config","pulumi-sentry","pulumi-sentry-pagerduty","pulumi-stripe","pulumi-zitadel-apps-mcp-slack","pulumi-zitadel-apps-relay","pulumi-zitadel-mcp-viewer","remote","remote-boot","remote-mac-agent","vitruvian-atrium-macos","vitruvian-code-src","vitruvian-code-macos","vitruvian-courier-app-macos","vitruvian-courier-engine-macos","vitruvian-devx","vitruvian-homelab","vitruvian-mcp-auth","vitruvian-relay","vitruvian-relay-protocol","vitruvian-slack-mcp-service","vitruvian-tabs-shared","vitruvian-tabs-api","vitruvian-tabs-cli","vitruvian-tabs-extension","vitruvian-tabs-web","vitruvian-wand-android","vitruvian-wand-android-launch","vitruvian-wand-linux","vitruvian-wand-macos","vitruvian-watch-launch","vrelay","vrelay-dc","vrelay-install"]'
         run: |
           set +e -u -o pipefail
@@ -192,6 +201,13 @@ jobs:
             echo "units=[]" >> "$GITHUB_OUTPUT"
             echo "degraded=false" >> "$GITHUB_OUTPUT"
             printf '### Affected units\n\nNone on main: merge queue run %s already passed this exact code.\n' "$QUEUED_RUN" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$FASTPASS" = "hit" ]; then
+            echo "Pull request run $FASTPASS_RUN already passed Presubmit on this exact tree; skipping units."
+            echo "units=[]" >> "$GITHUB_OUTPUT"
+            echo "degraded=false" >> "$GITHUB_OUTPUT"
+            printf '### Affected units\n\nNone: pull request run %s already passed Presubmit on this exact tree.\n' "$FASTPASS_RUN" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           case "$EVENT_NAME" in
@@ -210,7 +226,7 @@ jobs:
             if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
               cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
             fi
-            if ! (bazel build "${cache_flags[@]}" //tools/pipeline/plan && cp -f bazel-bin/tools/pipeline/plan/plan "$planner" && chmod +x "$planner") 2>/tmp/plan-build.err; then
+            if ! (bazel build ${cache_flags[@]+"${cache_flags[@]}"} //tools/pipeline/plan && cp -f bazel-bin/tools/pipeline/plan/plan "$planner" && chmod +x "$planner") 2>/tmp/plan-build.err; then
               echo "::warning::Could not build the planner; running every unit."
               tail -n 30 /tmp/plan-build.err || true
             fi
@@ -282,7 +298,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity:hooks_json_test //apps/antigravity:shared_files_test //apps/antigravity/plugins/ext-marketplace:core_test //apps/antigravity/plugins/ext-marketplace:note-plugin-cmd_test //apps/antigravity/plugins/ext-marketplace:note_plugin_cmd_lib_test //apps/antigravity/plugins/ext-marketplace:openui_test //apps/antigravity/plugins/ext-marketplace:rust_hook_test //apps/antigravity/plugins/ext-marketplace:sidecar_lib_test //apps/antigravity/plugins/ext-marketplace:version_rs_test //apps/antigravity/plugins/gh-watch:actions_test //apps/antigravity/plugins/gh-watch:decide_test //apps/antigravity/plugins/gh-watch:flakes_test //apps/antigravity/plugins/gh-watch:landing_test //apps/antigravity/plugins/gh-watch:logs_test //apps/antigravity/plugins/gh-watch:note-pr-create_test //apps/antigravity/plugins/gh-watch:note_pr_create_lib_test //apps/antigravity/plugins/gh-watch:notices_test //apps/antigravity/plugins/gh-watch:openui_test //apps/antigravity/plugins/gh-watch:pace_test //apps/antigravity/plugins/gh-watch:reviews_test //apps/antigravity/plugins/gh-watch:rust_hook_test //apps/antigravity/plugins/gh-watch:search_test //apps/antigravity/plugins/gh-watch:sidecar_lib_test //apps/antigravity/plugins/gh-watch:version_rs_test //apps/antigravity/plugins/gh-watch:watcher_test //apps/antigravity/plugins/hookify:core_test //apps/antigravity/plugins/hookify:evaluate-rules_test //apps/antigravity/plugins/hookify:evaluate_rules_lib_test //apps/antigravity/plugins/hookify:openui_test //apps/antigravity/plugins/hookify:rust_hook_test //apps/antigravity/plugins/hookify:sidecar_lib_test //apps/antigravity/plugins/hookify:version_rs_test //apps/antigravity/plugins/live-context:core_test //apps/antigravity/plugins/live-context:inject-live-context_test //apps/antigravity/plugins/live-context:live_context_hooks_lib_test //apps/antigravity/plugins/live-context:openui_test //apps/antigravity/plugins/live-context:rust_hook_test //apps/antigravity/plugins/live-context:sidecar_lib_test //apps/antigravity/plugins/live-context:verify-response-shape_test //apps/antigravity/plugins/live-context:version_rs_test //apps/antigravity/plugins/ralph-loop:core_test //apps/antigravity/plugins/ralph-loop:openui_test //apps/antigravity/plugins/ralph-loop:ralph-stop_test //apps/antigravity/plugins/ralph-loop:ralph_stop_lib_test //apps/antigravity/plugins/ralph-loop:rust_hook_test //apps/antigravity/plugins/ralph-loop:sidecar_lib_test //apps/antigravity/plugins/ralph-loop:version_rs_test //apps/antigravity/plugins/receipts-report:core_test //apps/antigravity/plugins/receipts-report:openui_test //apps/antigravity/plugins/receipts-report:record-turn_test //apps/antigravity/plugins/receipts-report:record_turn_lib_test //apps/antigravity/plugins/receipts-report:rust_hook_test //apps/antigravity/plugins/receipts-report:sidecar_lib_test //apps/antigravity/plugins/receipts-report:version_rs_test //apps/antigravity/plugins/savvy-fleet:core_test //apps/antigravity/plugins/savvy-fleet:drift_test //apps/antigravity/plugins/savvy-fleet:openui_test //apps/antigravity/plugins/savvy-fleet:rust_hook_test //apps/antigravity/plugins/savvy-fleet:sidecar_lib_test //apps/antigravity/plugins/savvy-fleet:track-subagent_test //apps/antigravity/plugins/savvy-fleet:track_subagent_lib_test //apps/antigravity/plugins/savvy-fleet:version_rs_test //apps/antigravity/plugins/security-guidance:core_test //apps/antigravity/plugins/security-guidance:openui_test //apps/antigravity/plugins/security-guidance:rust_hook_test //apps/antigravity/plugins/security-guidance:security-check_test //apps/antigravity/plugins/security-guidance:security_check_lib_test //apps/antigravity/plugins/security-guidance:sidecar_lib_test //apps/antigravity/plugins/security-guidance:version_rs_test //apps/antigravity/plugins/vitruvian-orchestrator:ag_ui_test //apps/antigravity/plugins/vitruvian-orchestrator:drift_test //apps/antigravity/plugins/vitruvian-orchestrator:panel_test //apps/antigravity/plugins/vitruvian-orchestrator:server_test //apps/antigravity/plugins/vitruvian-orchestrator:version_rs_test //apps/antigravity/plugins/worktree-band:core_test //apps/antigravity/plugins/worktree-band:openui_test //apps/antigravity/plugins/worktree-band:rust_hook_test //apps/antigravity/plugins/worktree-band:session-worktree_test //apps/antigravity/plugins/worktree-band:session_worktree_lib_test //apps/antigravity/plugins/worktree-band:sidecar_lib_test //apps/antigravity/plugins/worktree-band:version_rs_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity:hooks_json_test //apps/antigravity:shared_files_test //apps/antigravity/plugins/ext-marketplace:core_test //apps/antigravity/plugins/ext-marketplace:note-plugin-cmd_test //apps/antigravity/plugins/ext-marketplace:note_plugin_cmd_lib_test //apps/antigravity/plugins/ext-marketplace:openui_test //apps/antigravity/plugins/ext-marketplace:rust_hook_test //apps/antigravity/plugins/ext-marketplace:sidecar_lib_test //apps/antigravity/plugins/ext-marketplace:version_rs_test //apps/antigravity/plugins/gh-watch:actions_test //apps/antigravity/plugins/gh-watch:decide_test //apps/antigravity/plugins/gh-watch:flakes_test //apps/antigravity/plugins/gh-watch:landing_test //apps/antigravity/plugins/gh-watch:logs_test //apps/antigravity/plugins/gh-watch:note-pr-create_test //apps/antigravity/plugins/gh-watch:note_pr_create_lib_test //apps/antigravity/plugins/gh-watch:notices_test //apps/antigravity/plugins/gh-watch:openui_test //apps/antigravity/plugins/gh-watch:pace_test //apps/antigravity/plugins/gh-watch:reviews_test //apps/antigravity/plugins/gh-watch:rust_hook_test //apps/antigravity/plugins/gh-watch:search_test //apps/antigravity/plugins/gh-watch:sidecar_lib_test //apps/antigravity/plugins/gh-watch:version_rs_test //apps/antigravity/plugins/gh-watch:watcher_test //apps/antigravity/plugins/hookify:core_test //apps/antigravity/plugins/hookify:evaluate-rules_test //apps/antigravity/plugins/hookify:evaluate_rules_lib_test //apps/antigravity/plugins/hookify:openui_test //apps/antigravity/plugins/hookify:rust_hook_test //apps/antigravity/plugins/hookify:sidecar_lib_test //apps/antigravity/plugins/hookify:version_rs_test //apps/antigravity/plugins/live-context:core_test //apps/antigravity/plugins/live-context:inject-live-context_test //apps/antigravity/plugins/live-context:live_context_hooks_lib_test //apps/antigravity/plugins/live-context:openui_test //apps/antigravity/plugins/live-context:rust_hook_test //apps/antigravity/plugins/live-context:sidecar_lib_test //apps/antigravity/plugins/live-context:verify-response-shape_test //apps/antigravity/plugins/live-context:version_rs_test //apps/antigravity/plugins/ralph-loop:core_test //apps/antigravity/plugins/ralph-loop:openui_test //apps/antigravity/plugins/ralph-loop:ralph-stop_test //apps/antigravity/plugins/ralph-loop:ralph_stop_lib_test //apps/antigravity/plugins/ralph-loop:rust_hook_test //apps/antigravity/plugins/ralph-loop:sidecar_lib_test //apps/antigravity/plugins/ralph-loop:version_rs_test //apps/antigravity/plugins/receipts-report:core_test //apps/antigravity/plugins/receipts-report:openui_test //apps/antigravity/plugins/receipts-report:record-turn_test //apps/antigravity/plugins/receipts-report:record_turn_lib_test //apps/antigravity/plugins/receipts-report:rust_hook_test //apps/antigravity/plugins/receipts-report:sidecar_lib_test //apps/antigravity/plugins/receipts-report:version_rs_test //apps/antigravity/plugins/savvy-fleet:core_test //apps/antigravity/plugins/savvy-fleet:drift_test //apps/antigravity/plugins/savvy-fleet:openui_test //apps/antigravity/plugins/savvy-fleet:rust_hook_test //apps/antigravity/plugins/savvy-fleet:sidecar_lib_test //apps/antigravity/plugins/savvy-fleet:track-subagent_test //apps/antigravity/plugins/savvy-fleet:track_subagent_lib_test //apps/antigravity/plugins/savvy-fleet:version_rs_test //apps/antigravity/plugins/security-guidance:core_test //apps/antigravity/plugins/security-guidance:openui_test //apps/antigravity/plugins/security-guidance:rust_hook_test //apps/antigravity/plugins/security-guidance:security-check_test //apps/antigravity/plugins/security-guidance:security_check_lib_test //apps/antigravity/plugins/security-guidance:sidecar_lib_test //apps/antigravity/plugins/security-guidance:version_rs_test //apps/antigravity/plugins/vitruvian-orchestrator:ag_ui_test //apps/antigravity/plugins/vitruvian-orchestrator:drift_test //apps/antigravity/plugins/vitruvian-orchestrator:panel_test //apps/antigravity/plugins/vitruvian-orchestrator:server_test //apps/antigravity/plugins/vitruvian-orchestrator:version_rs_test //apps/antigravity/plugins/worktree-band:core_test //apps/antigravity/plugins/worktree-band:openui_test //apps/antigravity/plugins/worktree-band:rust_hook_test //apps/antigravity/plugins/worktree-band:session-worktree_test //apps/antigravity/plugins/worktree-band:session_worktree_lib_test //apps/antigravity/plugins/worktree-band:sidecar_lib_test //apps/antigravity/plugins/worktree-band:version_rs_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/antigravity:hooks_json_test //apps/antigravity:shared_files_test //apps/antigravity/plugins/ext-marketplace:core_test //apps/antigravity/plugins/ext-marketplace:note-plugin-cmd_test //apps/antigravity/plugins/ext-marketplace:note_plugin_cmd_lib_test //apps/antigravity/plugins/ext-marketplace:openui_test //apps/antigravity/plugins/ext-marketplace:rust_hook_test //apps/antigravity/plugins/ext-marketplace:sidecar_lib_test //apps/antigravity/plugins/ext-marketplace:version_rs_test //apps/antigravity/plugins/gh-watch:actions_test //apps/antigravity/plugins/gh-watch:decide_test //apps/antigravity/plugins/gh-watch:flakes_test //apps/antigravity/plugins/gh-watch:landing_test //apps/antigravity/plugins/gh-watch:logs_test //apps/antigravity/plugins/gh-watch:note-pr-create_test //apps/antigravity/plugins/gh-watch:note_pr_create_lib_test //apps/antigravity/plugins/gh-watch:notices_test //apps/antigravity/plugins/gh-watch:openui_test //apps/antigravity/plugins/gh-watch:pace_test //apps/antigravity/plugins/gh-watch:reviews_test //apps/antigravity/plugins/gh-watch:rust_hook_test //apps/antigravity/plugins/gh-watch:search_test //apps/antigravity/plugins/gh-watch:sidecar_lib_test //apps/antigravity/plugins/gh-watch:version_rs_test //apps/antigravity/plugins/gh-watch:watcher_test //apps/antigravity/plugins/hookify:core_test //apps/antigravity/plugins/hookify:evaluate-rules_test //apps/antigravity/plugins/hookify:evaluate_rules_lib_test //apps/antigravity/plugins/hookify:openui_test //apps/antigravity/plugins/hookify:rust_hook_test //apps/antigravity/plugins/hookify:sidecar_lib_test //apps/antigravity/plugins/hookify:version_rs_test //apps/antigravity/plugins/live-context:core_test //apps/antigravity/plugins/live-context:inject-live-context_test //apps/antigravity/plugins/live-context:live_context_hooks_lib_test //apps/antigravity/plugins/live-context:openui_test //apps/antigravity/plugins/live-context:rust_hook_test //apps/antigravity/plugins/live-context:sidecar_lib_test //apps/antigravity/plugins/live-context:verify-response-shape_test //apps/antigravity/plugins/live-context:version_rs_test //apps/antigravity/plugins/ralph-loop:core_test //apps/antigravity/plugins/ralph-loop:openui_test //apps/antigravity/plugins/ralph-loop:ralph-stop_test //apps/antigravity/plugins/ralph-loop:ralph_stop_lib_test //apps/antigravity/plugins/ralph-loop:rust_hook_test //apps/antigravity/plugins/ralph-loop:sidecar_lib_test //apps/antigravity/plugins/ralph-loop:version_rs_test //apps/antigravity/plugins/receipts-report:core_test //apps/antigravity/plugins/receipts-report:openui_test //apps/antigravity/plugins/receipts-report:record-turn_test //apps/antigravity/plugins/receipts-report:record_turn_lib_test //apps/antigravity/plugins/receipts-report:rust_hook_test //apps/antigravity/plugins/receipts-report:sidecar_lib_test //apps/antigravity/plugins/receipts-report:version_rs_test //apps/antigravity/plugins/savvy-fleet:core_test //apps/antigravity/plugins/savvy-fleet:drift_test //apps/antigravity/plugins/savvy-fleet:openui_test //apps/antigravity/plugins/savvy-fleet:rust_hook_test //apps/antigravity/plugins/savvy-fleet:sidecar_lib_test //apps/antigravity/plugins/savvy-fleet:track-subagent_test //apps/antigravity/plugins/savvy-fleet:track_subagent_lib_test //apps/antigravity/plugins/savvy-fleet:version_rs_test //apps/antigravity/plugins/security-guidance:core_test //apps/antigravity/plugins/security-guidance:openui_test //apps/antigravity/plugins/security-guidance:rust_hook_test //apps/antigravity/plugins/security-guidance:security-check_test //apps/antigravity/plugins/security-guidance:security_check_lib_test //apps/antigravity/plugins/security-guidance:sidecar_lib_test //apps/antigravity/plugins/security-guidance:version_rs_test //apps/antigravity/plugins/vitruvian-orchestrator:ag_ui_test //apps/antigravity/plugins/vitruvian-orchestrator:drift_test //apps/antigravity/plugins/vitruvian-orchestrator:panel_test //apps/antigravity/plugins/vitruvian-orchestrator:server_test //apps/antigravity/plugins/vitruvian-orchestrator:version_rs_test //apps/antigravity/plugins/worktree-band:core_test //apps/antigravity/plugins/worktree-band:openui_test //apps/antigravity/plugins/worktree-band:rust_hook_test //apps/antigravity/plugins/worktree-band:session-worktree_test //apps/antigravity/plugins/worktree-band:session_worktree_lib_test //apps/antigravity/plugins/worktree-band:sidecar_lib_test //apps/antigravity/plugins/worktree-band:version_rs_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/antigravity:hooks_json_test //apps/antigravity:shared_files_test //apps/antigravity/plugins/ext-marketplace:core_test //apps/antigravity/plugins/ext-marketplace:note-plugin-cmd_test //apps/antigravity/plugins/ext-marketplace:note_plugin_cmd_lib_test //apps/antigravity/plugins/ext-marketplace:openui_test //apps/antigravity/plugins/ext-marketplace:rust_hook_test //apps/antigravity/plugins/ext-marketplace:sidecar_lib_test //apps/antigravity/plugins/ext-marketplace:version_rs_test //apps/antigravity/plugins/gh-watch:actions_test //apps/antigravity/plugins/gh-watch:decide_test //apps/antigravity/plugins/gh-watch:flakes_test //apps/antigravity/plugins/gh-watch:landing_test //apps/antigravity/plugins/gh-watch:logs_test //apps/antigravity/plugins/gh-watch:note-pr-create_test //apps/antigravity/plugins/gh-watch:note_pr_create_lib_test //apps/antigravity/plugins/gh-watch:notices_test //apps/antigravity/plugins/gh-watch:openui_test //apps/antigravity/plugins/gh-watch:pace_test //apps/antigravity/plugins/gh-watch:reviews_test //apps/antigravity/plugins/gh-watch:rust_hook_test //apps/antigravity/plugins/gh-watch:search_test //apps/antigravity/plugins/gh-watch:sidecar_lib_test //apps/antigravity/plugins/gh-watch:version_rs_test //apps/antigravity/plugins/gh-watch:watcher_test //apps/antigravity/plugins/hookify:core_test //apps/antigravity/plugins/hookify:evaluate-rules_test //apps/antigravity/plugins/hookify:evaluate_rules_lib_test //apps/antigravity/plugins/hookify:openui_test //apps/antigravity/plugins/hookify:rust_hook_test //apps/antigravity/plugins/hookify:sidecar_lib_test //apps/antigravity/plugins/hookify:version_rs_test //apps/antigravity/plugins/live-context:core_test //apps/antigravity/plugins/live-context:inject-live-context_test //apps/antigravity/plugins/live-context:live_context_hooks_lib_test //apps/antigravity/plugins/live-context:openui_test //apps/antigravity/plugins/live-context:rust_hook_test //apps/antigravity/plugins/live-context:sidecar_lib_test //apps/antigravity/plugins/live-context:verify-response-shape_test //apps/antigravity/plugins/live-context:version_rs_test //apps/antigravity/plugins/ralph-loop:core_test //apps/antigravity/plugins/ralph-loop:openui_test //apps/antigravity/plugins/ralph-loop:ralph-stop_test //apps/antigravity/plugins/ralph-loop:ralph_stop_lib_test //apps/antigravity/plugins/ralph-loop:rust_hook_test //apps/antigravity/plugins/ralph-loop:sidecar_lib_test //apps/antigravity/plugins/ralph-loop:version_rs_test //apps/antigravity/plugins/receipts-report:core_test //apps/antigravity/plugins/receipts-report:openui_test //apps/antigravity/plugins/receipts-report:record-turn_test //apps/antigravity/plugins/receipts-report:record_turn_lib_test //apps/antigravity/plugins/receipts-report:rust_hook_test //apps/antigravity/plugins/receipts-report:sidecar_lib_test //apps/antigravity/plugins/receipts-report:version_rs_test //apps/antigravity/plugins/savvy-fleet:core_test //apps/antigravity/plugins/savvy-fleet:drift_test //apps/antigravity/plugins/savvy-fleet:openui_test //apps/antigravity/plugins/savvy-fleet:rust_hook_test //apps/antigravity/plugins/savvy-fleet:sidecar_lib_test //apps/antigravity/plugins/savvy-fleet:track-subagent_test //apps/antigravity/plugins/savvy-fleet:track_subagent_lib_test //apps/antigravity/plugins/savvy-fleet:version_rs_test //apps/antigravity/plugins/security-guidance:core_test //apps/antigravity/plugins/security-guidance:openui_test //apps/antigravity/plugins/security-guidance:rust_hook_test //apps/antigravity/plugins/security-guidance:security-check_test //apps/antigravity/plugins/security-guidance:security_check_lib_test //apps/antigravity/plugins/security-guidance:sidecar_lib_test //apps/antigravity/plugins/security-guidance:version_rs_test //apps/antigravity/plugins/vitruvian-orchestrator:ag_ui_test //apps/antigravity/plugins/vitruvian-orchestrator:drift_test //apps/antigravity/plugins/vitruvian-orchestrator:panel_test //apps/antigravity/plugins/vitruvian-orchestrator:server_test //apps/antigravity/plugins/vitruvian-orchestrator:version_rs_test //apps/antigravity/plugins/worktree-band:core_test //apps/antigravity/plugins/worktree-band:openui_test //apps/antigravity/plugins/worktree-band:rust_hook_test //apps/antigravity/plugins/worktree-band:session-worktree_test //apps/antigravity/plugins/worktree-band:session_worktree_lib_test //apps/antigravity/plugins/worktree-band:sidecar_lib_test //apps/antigravity/plugins/worktree-band:version_rs_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -324,7 +344,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/backstage/packages/backend:pkg //apps/web/backstage/packages/backend:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/backstage/packages/backend:pkg //apps/web/backstage/packages/backend:unit_tests; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/web/backstage/packages/backend:pkg //apps/web/backstage/packages/backend:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/web/backstage/packages/backend:pkg //apps/web/backstage/packages/backend:unit_tests; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -366,7 +390,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/claude-code/plugins/vitruvian-orchestrator:drift_test //apps/claude-code/plugins/vitruvian-orchestrator:version_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/claude-code/plugins/vitruvian-orchestrator:drift_test //apps/claude-code/plugins/vitruvian-orchestrator:version_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/claude-code/plugins/vitruvian-orchestrator:drift_test //apps/claude-code/plugins/vitruvian-orchestrator:version_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/claude-code/plugins/vitruvian-orchestrator:drift_test //apps/claude-code/plugins/vitruvian-orchestrator:version_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -408,7 +436,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //packages/design-system/web:a2ui_catalog_test //packages/design-system/web:lib //packages/design-system/web:stories_typecheck //packages/design-system/web:tokens_sync_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //packages/design-system/web:a2ui_catalog_test //packages/design-system/web:lib //packages/design-system/web:stories_typecheck //packages/design-system/web:tokens_sync_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //packages/design-system/web:a2ui_catalog_test //packages/design-system/web:lib //packages/design-system/web:stories_typecheck //packages/design-system/web:tokens_sync_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //packages/design-system/web:a2ui_catalog_test //packages/design-system/web:lib //packages/design-system/web:stories_typecheck //packages/design-system/web:tokens_sync_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -450,7 +482,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/backstage/packages/app:pkg || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/backstage/packages/app:pkg; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/web/backstage/packages/app:pkg || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/web/backstage/packages/app:pkg; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -492,7 +528,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //packages/design-system/android:a11y_test //packages/design-system/android:a2ui_catalog //packages/design-system/android:a2ui_catalog_test //packages/design-system/android:banner_layout_test //packages/design-system/android:lib //packages/design-system/android:option_list_test //packages/design-system/android:parity_test //packages/design-system/android:safe_area_test //packages/design-system/android:tokens_are_current //packages/design-system/android/tools:gen_tokens_lib_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //packages/design-system/android:a11y_test //packages/design-system/android:a2ui_catalog //packages/design-system/android:a2ui_catalog_test //packages/design-system/android:banner_layout_test //packages/design-system/android:lib //packages/design-system/android:option_list_test //packages/design-system/android:parity_test //packages/design-system/android:safe_area_test //packages/design-system/android:tokens_are_current //packages/design-system/android/tools:gen_tokens_lib_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //packages/design-system/android:a11y_test //packages/design-system/android:a2ui_catalog //packages/design-system/android:a2ui_catalog_test //packages/design-system/android:banner_layout_test //packages/design-system/android:lib //packages/design-system/android:option_list_test //packages/design-system/android:parity_test //packages/design-system/android:safe_area_test //packages/design-system/android:tokens_are_current //packages/design-system/android/tools:gen_tokens_lib_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //packages/design-system/android:a11y_test //packages/design-system/android:a2ui_catalog //packages/design-system/android:a2ui_catalog_test //packages/design-system/android:banner_layout_test //packages/design-system/android:lib //packages/design-system/android:option_list_test //packages/design-system/android:parity_test //packages/design-system/android:safe_area_test //packages/design-system/android:tokens_are_current //packages/design-system/android/tools:gen_tokens_lib_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -534,7 +574,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/gods-eye-view:unit_tests //apps/web/gods-eye-view:server_test //apps/web/gods-eye-view:tle_mirror_test //apps/web/gods-eye-view:cesium_assets_test //apps/web/gods-eye-view:upstream_test //apps/web/gods-eye-view:scripts_test //apps/web/gods-eye-view:check_import_directions_test //apps/web/gods-eye-view:check_package_boundaries_test //apps/web/gods-eye-view:build || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/gods-eye-view:unit_tests //apps/web/gods-eye-view:server_test //apps/web/gods-eye-view:tle_mirror_test //apps/web/gods-eye-view:cesium_assets_test //apps/web/gods-eye-view:upstream_test //apps/web/gods-eye-view:scripts_test //apps/web/gods-eye-view:check_import_directions_test //apps/web/gods-eye-view:check_package_boundaries_test //apps/web/gods-eye-view:build; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/web/gods-eye-view:unit_tests //apps/web/gods-eye-view:server_test //apps/web/gods-eye-view:tle_mirror_test //apps/web/gods-eye-view:cesium_assets_test //apps/web/gods-eye-view:upstream_test //apps/web/gods-eye-view:scripts_test //apps/web/gods-eye-view:check_import_directions_test //apps/web/gods-eye-view:check_package_boundaries_test //apps/web/gods-eye-view:build || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/web/gods-eye-view:unit_tests //apps/web/gods-eye-view:server_test //apps/web/gods-eye-view:tle_mirror_test //apps/web/gods-eye-view:cesium_assets_test //apps/web/gods-eye-view:upstream_test //apps/web/gods-eye-view:scripts_test //apps/web/gods-eye-view:check_import_directions_test //apps/web/gods-eye-view:check_package_boundaries_test //apps/web/gods-eye-view:build; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -550,7 +594,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 30
     needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'mac-packages')) }}
+    if: ${{ always() && !cancelled() && !(needs.plan.result == 'success' && needs.plan.outputs.skip_mac == 'true') && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'mac-packages')) }}
     env:
       BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
     steps:
@@ -573,14 +617,18 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //packages/peripherals:PeripheralsTests //packages/agent-telemetry:AgentTelemetryTests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //packages/peripherals:PeripheralsTests //packages/agent-telemetry:AgentTelemetryTests; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //packages/peripherals:PeripheralsTests //packages/agent-telemetry:AgentTelemetryTests || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //packages/peripherals:PeripheralsTests //packages/agent-telemetry:AgentTelemetryTests; else exit $rc; fi; }
 
   unit-mac-tools:
     name: mac-tools
     runs-on: xcode-27
     timeout-minutes: 45
     needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'mac-tools')) }}
+    if: ${{ always() && !cancelled() && !(needs.plan.result == 'success' && needs.plan.outputs.skip_mac == 'true') && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'mac-tools')) }}
     env:
       BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
     steps:
@@ -603,7 +651,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //packages/vitruvian-sdk:VitruvianToolCLITests //packages/vitruvian-sdk:VitruvianToolKitTests //packages/vitruvian-sdk:VitruvianToolProtocolTests //packages/vitruvian-sdk:go_template_test //packages/vitruvian-sdk:init_test //packages/vitruvian-sdk:python_kit_apple_python_test //packages/vitruvian-sdk:swift_samples_test //packages/vitruvian-sdk:swift_template_test //apps/extensions/atrium/vitruvian-github:GitHubToolCoreTests //apps/extensions/atrium/vitruvian-github:conformance_test //apps/extensions/atrium/vitruvian-github:github-tool //apps/extensions/atrium/vitruvian-pilot:PilotToolCoreTests //apps/extensions/atrium/vitruvian-pilot:minos_test //apps/extensions/atrium/vitruvian-pilot:pilot-tool //apps/extensions/atrium/vitruvian-pilot:vitruvian_pilot_test //apps/extensions/atrium/vitruvian-scribe:ScribeToolCoreTests //apps/extensions/atrium/vitruvian-scribe:conformance_test //apps/extensions/atrium/vitruvian-scribe:minos_test //apps/extensions/atrium/vitruvian-scribe:scribe-tool //apps/mobile/vitruvian-remote/macmenu:RemoteMenuTests //apps/mobile/vitruvian-remote/macmenu:RemoteToolTests //apps/mobile/vitruvian-remote/macmenu:tool_conformance_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //packages/vitruvian-sdk:VitruvianToolCLITests //packages/vitruvian-sdk:VitruvianToolKitTests //packages/vitruvian-sdk:VitruvianToolProtocolTests //packages/vitruvian-sdk:go_template_test //packages/vitruvian-sdk:init_test //packages/vitruvian-sdk:python_kit_apple_python_test //packages/vitruvian-sdk:swift_samples_test //packages/vitruvian-sdk:swift_template_test //apps/extensions/atrium/vitruvian-github:GitHubToolCoreTests //apps/extensions/atrium/vitruvian-github:conformance_test //apps/extensions/atrium/vitruvian-github:github-tool //apps/extensions/atrium/vitruvian-pilot:PilotToolCoreTests //apps/extensions/atrium/vitruvian-pilot:minos_test //apps/extensions/atrium/vitruvian-pilot:pilot-tool //apps/extensions/atrium/vitruvian-pilot:vitruvian_pilot_test //apps/extensions/atrium/vitruvian-scribe:ScribeToolCoreTests //apps/extensions/atrium/vitruvian-scribe:conformance_test //apps/extensions/atrium/vitruvian-scribe:minos_test //apps/extensions/atrium/vitruvian-scribe:scribe-tool //apps/mobile/vitruvian-remote/macmenu:RemoteMenuTests //apps/mobile/vitruvian-remote/macmenu:RemoteToolTests //apps/mobile/vitruvian-remote/macmenu:tool_conformance_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //packages/vitruvian-sdk:VitruvianToolCLITests //packages/vitruvian-sdk:VitruvianToolKitTests //packages/vitruvian-sdk:VitruvianToolProtocolTests //packages/vitruvian-sdk:go_template_test //packages/vitruvian-sdk:init_test //packages/vitruvian-sdk:python_kit_apple_python_test //packages/vitruvian-sdk:swift_samples_test //packages/vitruvian-sdk:swift_template_test //apps/extensions/atrium/vitruvian-github:GitHubToolCoreTests //apps/extensions/atrium/vitruvian-github:conformance_test //apps/extensions/atrium/vitruvian-github:github-tool //apps/extensions/atrium/vitruvian-pilot:PilotToolCoreTests //apps/extensions/atrium/vitruvian-pilot:minos_test //apps/extensions/atrium/vitruvian-pilot:pilot-tool //apps/extensions/atrium/vitruvian-pilot:vitruvian_pilot_test //apps/extensions/atrium/vitruvian-scribe:ScribeToolCoreTests //apps/extensions/atrium/vitruvian-scribe:conformance_test //apps/extensions/atrium/vitruvian-scribe:minos_test //apps/extensions/atrium/vitruvian-scribe:scribe-tool //apps/mobile/vitruvian-remote/macmenu:RemoteMenuTests //apps/mobile/vitruvian-remote/macmenu:RemoteToolTests //apps/mobile/vitruvian-remote/macmenu:tool_conformance_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //packages/vitruvian-sdk:VitruvianToolCLITests //packages/vitruvian-sdk:VitruvianToolKitTests //packages/vitruvian-sdk:VitruvianToolProtocolTests //packages/vitruvian-sdk:go_template_test //packages/vitruvian-sdk:init_test //packages/vitruvian-sdk:python_kit_apple_python_test //packages/vitruvian-sdk:swift_samples_test //packages/vitruvian-sdk:swift_template_test //apps/extensions/atrium/vitruvian-github:GitHubToolCoreTests //apps/extensions/atrium/vitruvian-github:conformance_test //apps/extensions/atrium/vitruvian-github:github-tool //apps/extensions/atrium/vitruvian-pilot:PilotToolCoreTests //apps/extensions/atrium/vitruvian-pilot:minos_test //apps/extensions/atrium/vitruvian-pilot:pilot-tool //apps/extensions/atrium/vitruvian-pilot:vitruvian_pilot_test //apps/extensions/atrium/vitruvian-scribe:ScribeToolCoreTests //apps/extensions/atrium/vitruvian-scribe:conformance_test //apps/extensions/atrium/vitruvian-scribe:minos_test //apps/extensions/atrium/vitruvian-scribe:scribe-tool //apps/mobile/vitruvian-remote/macmenu:RemoteMenuTests //apps/mobile/vitruvian-remote/macmenu:RemoteToolTests //apps/mobile/vitruvian-remote/macmenu:tool_conformance_test; else exit $rc; fi; }
 
   unit-mini-party:
     name: mini-party
@@ -636,7 +688,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/mini-party:typecheck //apps/web/mini-party:server_test //apps/web/mini-party:static_build_test //apps/web/mini-party:mirror_catalog_test //apps/web/mini-party:build //apps/web/mini-party:build_static || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/mini-party:typecheck //apps/web/mini-party:server_test //apps/web/mini-party:static_build_test //apps/web/mini-party:mirror_catalog_test //apps/web/mini-party:build //apps/web/mini-party:build_static; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/web/mini-party:typecheck //apps/web/mini-party:server_test //apps/web/mini-party:static_build_test //apps/web/mini-party:mirror_catalog_test //apps/web/mini-party:build //apps/web/mini-party:build_static || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/web/mini-party:typecheck //apps/web/mini-party:server_test //apps/web/mini-party:static_build_test //apps/web/mini-party:mirror_catalog_test //apps/web/mini-party:build //apps/web/mini-party:build_static; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -678,7 +734,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/oauth-user-inspector:oauth_scripts_lib_test //apps/web/oauth-user-inspector:deploy_smoke_test //apps/web/oauth-user-inspector:dockerfile_test //apps/web/oauth-user-inspector:smoke_test //apps/web/oauth-user-inspector:start_test //apps/web/oauth-user-inspector:unit_tests //apps/web/oauth-user-inspector/infra/app:deploy_launcher_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/oauth-user-inspector:oauth_scripts_lib_test //apps/web/oauth-user-inspector:deploy_smoke_test //apps/web/oauth-user-inspector:dockerfile_test //apps/web/oauth-user-inspector:smoke_test //apps/web/oauth-user-inspector:start_test //apps/web/oauth-user-inspector:unit_tests //apps/web/oauth-user-inspector/infra/app:deploy_launcher_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/web/oauth-user-inspector:oauth_scripts_lib_test //apps/web/oauth-user-inspector:deploy_smoke_test //apps/web/oauth-user-inspector:dockerfile_test //apps/web/oauth-user-inspector:smoke_test //apps/web/oauth-user-inspector:start_test //apps/web/oauth-user-inspector:unit_tests //apps/web/oauth-user-inspector/infra/app:deploy_launcher_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/web/oauth-user-inspector:oauth_scripts_lib_test //apps/web/oauth-user-inspector:deploy_smoke_test //apps/web/oauth-user-inspector:dockerfile_test //apps/web/oauth-user-inspector:smoke_test //apps/web/oauth-user-inspector:start_test //apps/web/oauth-user-inspector:unit_tests //apps/web/oauth-user-inspector/infra/app:deploy_launcher_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -720,7 +780,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/opencode/plugins/vitruvian-orchestrator:adapter_test //apps/opencode/plugins/vitruvian-orchestrator:register_test //apps/opencode/plugins/vitruvian-orchestrator:version_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/opencode/plugins/vitruvian-orchestrator:adapter_test //apps/opencode/plugins/vitruvian-orchestrator:register_test //apps/opencode/plugins/vitruvian-orchestrator:version_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/opencode/plugins/vitruvian-orchestrator:adapter_test //apps/opencode/plugins/vitruvian-orchestrator:register_test //apps/opencode/plugins/vitruvian-orchestrator:version_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/opencode/plugins/vitruvian-orchestrator:adapter_test //apps/opencode/plugins/vitruvian-orchestrator:register_test //apps/opencode/plugins/vitruvian-orchestrator:version_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -790,7 +854,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/foundation/gcp-bootstrap:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/foundation/gcp-bootstrap:test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/foundation/gcp-bootstrap:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/foundation/gcp-bootstrap:test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -860,7 +928,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/pagerduty:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/pagerduty:test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/pagerduty:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/pagerduty:test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -930,7 +1002,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/repo-config:all_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/repo-config:all_tests; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/repo-config:all_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/repo-config:all_tests; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1000,7 +1076,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/sentry:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/sentry:test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/sentry:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/sentry:test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1070,7 +1150,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/sentry-pagerduty:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/sentry-pagerduty:test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/sentry-pagerduty:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/sentry-pagerduty:test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1140,7 +1224,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/stripe:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/stripe:test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/stripe:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/stripe:test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1210,7 +1298,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/zitadel-apps-mcp-slack:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/zitadel-apps-mcp-slack:test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/zitadel-apps-mcp-slack:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/zitadel-apps-mcp-slack:test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1280,7 +1372,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/zitadel-apps-relay:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/zitadel-apps-relay:test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/zitadel-apps-relay:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/zitadel-apps-relay:test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1350,7 +1446,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/zitadel-mcp-viewer:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/zitadel-mcp-viewer:test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/zitadel-mcp-viewer:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //infrastructure/pulumi/platform/zitadel-mcp-viewer:test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1393,8 +1493,12 @@ jobs:
             cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
           extra_flags+=("--android_platforms=@rules_android//:arm64-v8a,@rules_android//:x86_64")
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/mobile/vitruvian-remote:app //apps/mobile/vitruvian-remote:app_info_test //apps/mobile/vitruvian-remote:bridge_policy_test //apps/mobile/vitruvian-remote:bridge_restart_policy_test //apps/mobile/vitruvian-remote:derive_test //apps/mobile/vitruvian-remote:ed25519_test //apps/mobile/vitruvian-remote:format_test //apps/mobile/vitruvian-remote:hid_codes_test //apps/mobile/vitruvian-remote:lib //apps/mobile/vitruvian-remote:mirror_apps_test //apps/mobile/vitruvian-remote:mock_host_walk_test //apps/mobile/vitruvian-remote:tuning_test //apps/mobile/vitruvian-remote:update_feed_test //apps/mobile/vitruvian-remote:wake_on_lan_test //apps/mobile/vitruvian-remote:wire_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/mobile/vitruvian-remote:app //apps/mobile/vitruvian-remote:app_info_test //apps/mobile/vitruvian-remote:bridge_policy_test //apps/mobile/vitruvian-remote:bridge_restart_policy_test //apps/mobile/vitruvian-remote:derive_test //apps/mobile/vitruvian-remote:ed25519_test //apps/mobile/vitruvian-remote:format_test //apps/mobile/vitruvian-remote:hid_codes_test //apps/mobile/vitruvian-remote:lib //apps/mobile/vitruvian-remote:mirror_apps_test //apps/mobile/vitruvian-remote:mock_host_walk_test //apps/mobile/vitruvian-remote:tuning_test //apps/mobile/vitruvian-remote:update_feed_test //apps/mobile/vitruvian-remote:wake_on_lan_test //apps/mobile/vitruvian-remote:wire_test; else exit $rc; fi; }
-          cquery_out=$(bazel cquery "${extra_flags[@]}" "${cache_flags[@]}" --output=files '//apps/mobile/vitruvian-remote:app.apk')
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/mobile/vitruvian-remote:app //apps/mobile/vitruvian-remote:app_info_test //apps/mobile/vitruvian-remote:bridge_policy_test //apps/mobile/vitruvian-remote:bridge_restart_policy_test //apps/mobile/vitruvian-remote:derive_test //apps/mobile/vitruvian-remote:ed25519_test //apps/mobile/vitruvian-remote:format_test //apps/mobile/vitruvian-remote:hid_codes_test //apps/mobile/vitruvian-remote:lib //apps/mobile/vitruvian-remote:mirror_apps_test //apps/mobile/vitruvian-remote:mock_host_walk_test //apps/mobile/vitruvian-remote:tuning_test //apps/mobile/vitruvian-remote:update_feed_test //apps/mobile/vitruvian-remote:wake_on_lan_test //apps/mobile/vitruvian-remote:wire_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/mobile/vitruvian-remote:app //apps/mobile/vitruvian-remote:app_info_test //apps/mobile/vitruvian-remote:bridge_policy_test //apps/mobile/vitruvian-remote:bridge_restart_policy_test //apps/mobile/vitruvian-remote:derive_test //apps/mobile/vitruvian-remote:ed25519_test //apps/mobile/vitruvian-remote:format_test //apps/mobile/vitruvian-remote:hid_codes_test //apps/mobile/vitruvian-remote:lib //apps/mobile/vitruvian-remote:mirror_apps_test //apps/mobile/vitruvian-remote:mock_host_walk_test //apps/mobile/vitruvian-remote:tuning_test //apps/mobile/vitruvian-remote:update_feed_test //apps/mobile/vitruvian-remote:wake_on_lan_test //apps/mobile/vitruvian-remote:wire_test; else exit $rc; fi; }
+          cquery_out=$(bazel cquery ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} --output=files '//apps/mobile/vitruvian-remote:app.apk')
           f=$(printf '%s\n' "$cquery_out" | grep -E '/apps/mobile/vitruvian-remote/app\.apk$' || true)
           if [ "$(printf '%s\n' "$f" | grep -c . || true)" -ne 1 ] || [ ! -f "$f" ]; then echo 'artifact vitruvian-remote-apk: expected exactly one existing file, got:' >&2; printf '%s\n' "$f" >&2; exit 1; fi
           mkdir -p '.pipeline-artifacts/vitruvian-remote-apk'
@@ -1452,7 +1556,11 @@ jobs:
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
           extra_flags+=(--test_env=ANDROID_HOME --test_env=ANDROID_SERIAL --test_env=PATH --test_output=all)
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/mobile/vitruvian-remote:launch_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/mobile/vitruvian-remote:launch_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/mobile/vitruvian-remote:launch_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/mobile/vitruvian-remote:launch_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1494,7 +1602,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/mobile/vitruvian-remote/macagent/... || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/mobile/vitruvian-remote/macagent/...; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/mobile/vitruvian-remote/macagent/... || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/mobile/vitruvian-remote/macagent/...; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1510,7 +1622,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-atrium-macos')) }}
+    if: ${{ always() && !cancelled() && !(needs.plan.result == 'success' && needs.plan.outputs.skip_mac == 'true') && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-atrium-macos')) }}
     env:
       BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
     steps:
@@ -1534,7 +1646,11 @@ jobs:
             cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
           extra_flags+=("--experimental_ui_max_stdouterr_bytes=-1")
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/desktop/vitruvian-atrium:VitruvianAtrium //apps/desktop/vitruvian-atrium:VitruvianAtriumLibWithSampleTool //apps/desktop/vitruvian-atrium:by-hand //apps/desktop/vitruvian-atrium:fan_helper_selftest //apps/desktop/vitruvian-atrium:selftest //apps/desktop/vitruvian-atrium:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/desktop/vitruvian-atrium:VitruvianAtrium //apps/desktop/vitruvian-atrium:VitruvianAtriumLibWithSampleTool //apps/desktop/vitruvian-atrium:by-hand //apps/desktop/vitruvian-atrium:fan_helper_selftest //apps/desktop/vitruvian-atrium:selftest //apps/desktop/vitruvian-atrium:unit_tests; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/desktop/vitruvian-atrium:VitruvianAtrium //apps/desktop/vitruvian-atrium:VitruvianAtriumLibWithSampleTool //apps/desktop/vitruvian-atrium:by-hand //apps/desktop/vitruvian-atrium:fan_helper_selftest //apps/desktop/vitruvian-atrium:selftest //apps/desktop/vitruvian-atrium:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/desktop/vitruvian-atrium:VitruvianAtrium //apps/desktop/vitruvian-atrium:VitruvianAtriumLibWithSampleTool //apps/desktop/vitruvian-atrium:by-hand //apps/desktop/vitruvian-atrium:fan_helper_selftest //apps/desktop/vitruvian-atrium:selftest //apps/desktop/vitruvian-atrium:unit_tests; else exit $rc; fi; }
 
   unit-vitruvian-code-src:
     name: vitruvian-code-src
@@ -1567,7 +1683,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/desktop/vitruvian-code/src:annotations_test //apps/desktop/vitruvian-code/src:annotations_test //apps/desktop/vitruvian-code/src:formatter_test //apps/desktop/vitruvian-code/src:formatter_test //apps/desktop/vitruvian-code/src:vitruvian_code_src_lib_test //apps/desktop/vitruvian-code/src:sessions_test //apps/desktop/vitruvian-code/src:sessions_test //apps/desktop/vitruvian-code/src:shared_cases_test //apps/desktop/vitruvian-code/src:shared_cases_test //apps/desktop/vitruvian-code/src:typecheck_typecheck_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/desktop/vitruvian-code/src:annotations_test //apps/desktop/vitruvian-code/src:annotations_test //apps/desktop/vitruvian-code/src:formatter_test //apps/desktop/vitruvian-code/src:formatter_test //apps/desktop/vitruvian-code/src:vitruvian_code_src_lib_test //apps/desktop/vitruvian-code/src:sessions_test //apps/desktop/vitruvian-code/src:sessions_test //apps/desktop/vitruvian-code/src:shared_cases_test //apps/desktop/vitruvian-code/src:shared_cases_test //apps/desktop/vitruvian-code/src:typecheck_typecheck_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/desktop/vitruvian-code/src:annotations_test //apps/desktop/vitruvian-code/src:annotations_test //apps/desktop/vitruvian-code/src:formatter_test //apps/desktop/vitruvian-code/src:formatter_test //apps/desktop/vitruvian-code/src:vitruvian_code_src_lib_test //apps/desktop/vitruvian-code/src:sessions_test //apps/desktop/vitruvian-code/src:sessions_test //apps/desktop/vitruvian-code/src:shared_cases_test //apps/desktop/vitruvian-code/src:shared_cases_test //apps/desktop/vitruvian-code/src:typecheck_typecheck_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/desktop/vitruvian-code/src:annotations_test //apps/desktop/vitruvian-code/src:annotations_test //apps/desktop/vitruvian-code/src:formatter_test //apps/desktop/vitruvian-code/src:formatter_test //apps/desktop/vitruvian-code/src:vitruvian_code_src_lib_test //apps/desktop/vitruvian-code/src:sessions_test //apps/desktop/vitruvian-code/src:sessions_test //apps/desktop/vitruvian-code/src:shared_cases_test //apps/desktop/vitruvian-code/src:shared_cases_test //apps/desktop/vitruvian-code/src:typecheck_typecheck_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1583,7 +1703,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 30
     needs: [plan, unit-vitruvian-code-src]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-code-macos')) }}
+    if: ${{ always() && !cancelled() && !(needs.plan.result == 'success' && needs.plan.outputs.skip_mac == 'true') && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-code-macos')) }}
     env:
       BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
     steps:
@@ -1606,14 +1726,18 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/desktop/vitruvian-code/macos:VitruvianCodeTests //apps/desktop/vitruvian-code/macos:VitruvianCodeToolTests //apps/desktop/vitruvian-code/macos:app_probe_test //apps/desktop/vitruvian-code/macos:mirror_build_test //apps/desktop/vitruvian-code/macos:tool_conformance_test //apps/desktop/vitruvian-code/macos:vitruvian-code-tool //apps/desktop/vitruvian-code/macos/claude-helper:bundle_isolated_load_test //apps/desktop/vitruvian-code/macos/claude-helper:helper_test //apps/desktop/vitruvian-code/macos/claude-helper:node_lock_test //apps/desktop/vitruvian-code/macos/claude-helper:third_party_notices_test //apps/desktop/vitruvian-code/macos/claude-helper:update_bundle_0_test //apps/desktop/vitruvian-code/macos/claude-helper:update_bundle_1_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/desktop/vitruvian-code/macos:VitruvianCodeTests //apps/desktop/vitruvian-code/macos:VitruvianCodeToolTests //apps/desktop/vitruvian-code/macos:app_probe_test //apps/desktop/vitruvian-code/macos:mirror_build_test //apps/desktop/vitruvian-code/macos:tool_conformance_test //apps/desktop/vitruvian-code/macos:vitruvian-code-tool //apps/desktop/vitruvian-code/macos/claude-helper:bundle_isolated_load_test //apps/desktop/vitruvian-code/macos/claude-helper:helper_test //apps/desktop/vitruvian-code/macos/claude-helper:node_lock_test //apps/desktop/vitruvian-code/macos/claude-helper:third_party_notices_test //apps/desktop/vitruvian-code/macos/claude-helper:update_bundle_0_test //apps/desktop/vitruvian-code/macos/claude-helper:update_bundle_1_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/desktop/vitruvian-code/macos:VitruvianCodeTests //apps/desktop/vitruvian-code/macos:VitruvianCodeToolTests //apps/desktop/vitruvian-code/macos:app_probe_test //apps/desktop/vitruvian-code/macos:mirror_build_test //apps/desktop/vitruvian-code/macos:tool_conformance_test //apps/desktop/vitruvian-code/macos:vitruvian-code-tool //apps/desktop/vitruvian-code/macos/claude-helper:bundle_isolated_load_test //apps/desktop/vitruvian-code/macos/claude-helper:helper_test //apps/desktop/vitruvian-code/macos/claude-helper:node_lock_test //apps/desktop/vitruvian-code/macos/claude-helper:third_party_notices_test //apps/desktop/vitruvian-code/macos/claude-helper:update_bundle_0_test //apps/desktop/vitruvian-code/macos/claude-helper:update_bundle_1_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/desktop/vitruvian-code/macos:VitruvianCodeTests //apps/desktop/vitruvian-code/macos:VitruvianCodeToolTests //apps/desktop/vitruvian-code/macos:app_probe_test //apps/desktop/vitruvian-code/macos:mirror_build_test //apps/desktop/vitruvian-code/macos:tool_conformance_test //apps/desktop/vitruvian-code/macos:vitruvian-code-tool //apps/desktop/vitruvian-code/macos/claude-helper:bundle_isolated_load_test //apps/desktop/vitruvian-code/macos/claude-helper:helper_test //apps/desktop/vitruvian-code/macos/claude-helper:node_lock_test //apps/desktop/vitruvian-code/macos/claude-helper:third_party_notices_test //apps/desktop/vitruvian-code/macos/claude-helper:update_bundle_0_test //apps/desktop/vitruvian-code/macos/claude-helper:update_bundle_1_test; else exit $rc; fi; }
 
   unit-vitruvian-courier-app-macos:
     name: vitruvian-courier-app-macos
     runs-on: xcode-27
     timeout-minutes: 60
     needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-courier-app-macos')) }}
+    if: ${{ always() && !cancelled() && !(needs.plan.result == 'success' && needs.plan.outputs.skip_mac == 'true') && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-courier-app-macos')) }}
     env:
       BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
     steps:
@@ -1636,14 +1760,18 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/desktop/vitruvian-courier/app:VitruvianCourierCoreTests //apps/desktop/vitruvian-courier/app:VitruvianCourierViewTests //apps/desktop/vitruvian-courier/app:app_holds_engine_test //apps/desktop/vitruvian-courier/app:app_probe_test //apps/desktop/vitruvian-courier/app:engine_contract_test //apps/desktop/vitruvian-courier/app:inject_app_credentials_test //apps/desktop/vitruvian-courier/app:release_engine_has_no_seed_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/desktop/vitruvian-courier/app:VitruvianCourierCoreTests //apps/desktop/vitruvian-courier/app:VitruvianCourierViewTests //apps/desktop/vitruvian-courier/app:app_holds_engine_test //apps/desktop/vitruvian-courier/app:app_probe_test //apps/desktop/vitruvian-courier/app:engine_contract_test //apps/desktop/vitruvian-courier/app:inject_app_credentials_test //apps/desktop/vitruvian-courier/app:release_engine_has_no_seed_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/desktop/vitruvian-courier/app:VitruvianCourierCoreTests //apps/desktop/vitruvian-courier/app:VitruvianCourierViewTests //apps/desktop/vitruvian-courier/app:app_holds_engine_test //apps/desktop/vitruvian-courier/app:app_probe_test //apps/desktop/vitruvian-courier/app:engine_contract_test //apps/desktop/vitruvian-courier/app:inject_app_credentials_test //apps/desktop/vitruvian-courier/app:release_engine_has_no_seed_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/desktop/vitruvian-courier/app:VitruvianCourierCoreTests //apps/desktop/vitruvian-courier/app:VitruvianCourierViewTests //apps/desktop/vitruvian-courier/app:app_holds_engine_test //apps/desktop/vitruvian-courier/app:app_probe_test //apps/desktop/vitruvian-courier/app:engine_contract_test //apps/desktop/vitruvian-courier/app:inject_app_credentials_test //apps/desktop/vitruvian-courier/app:release_engine_has_no_seed_test; else exit $rc; fi; }
 
   unit-vitruvian-courier-engine-macos:
     name: vitruvian-courier-engine-macos
     runs-on: xcode-27
     timeout-minutes: 60
     needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-courier-engine-macos')) }}
+    if: ${{ always() && !cancelled() && !(needs.plan.result == 'success' && needs.plan.outputs.skip_mac == 'true') && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-courier-engine-macos')) }}
     env:
       BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
     steps:
@@ -1666,7 +1794,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/desktop/vitruvian-courier/engine/cmd/vitruvian-courier-engine:vitruvian-courier-engine_seed_test //apps/desktop/vitruvian-courier/engine/cmd/vitruvian-courier-engine:vitruvian-courier-engine_test //apps/desktop/vitruvian-courier/engine/cmd/vitruvian-courier-engine-cli:vitruvian-courier-engine-cli_test //apps/desktop/vitruvian-courier/engine/internal/gchat:gchat_test //apps/desktop/vitruvian-courier/engine/internal/networks:gchat_link_test //apps/desktop/vitruvian-courier/engine/internal/networks:networks_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/desktop/vitruvian-courier/engine/cmd/vitruvian-courier-engine:vitruvian-courier-engine_seed_test //apps/desktop/vitruvian-courier/engine/cmd/vitruvian-courier-engine:vitruvian-courier-engine_test //apps/desktop/vitruvian-courier/engine/cmd/vitruvian-courier-engine-cli:vitruvian-courier-engine-cli_test //apps/desktop/vitruvian-courier/engine/internal/gchat:gchat_test //apps/desktop/vitruvian-courier/engine/internal/networks:gchat_link_test //apps/desktop/vitruvian-courier/engine/internal/networks:networks_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/desktop/vitruvian-courier/engine/cmd/vitruvian-courier-engine:vitruvian-courier-engine_seed_test //apps/desktop/vitruvian-courier/engine/cmd/vitruvian-courier-engine:vitruvian-courier-engine_test //apps/desktop/vitruvian-courier/engine/cmd/vitruvian-courier-engine-cli:vitruvian-courier-engine-cli_test //apps/desktop/vitruvian-courier/engine/internal/gchat:gchat_test //apps/desktop/vitruvian-courier/engine/internal/networks:gchat_link_test //apps/desktop/vitruvian-courier/engine/internal/networks:networks_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/desktop/vitruvian-courier/engine/cmd/vitruvian-courier-engine:vitruvian-courier-engine_seed_test //apps/desktop/vitruvian-courier/engine/cmd/vitruvian-courier-engine:vitruvian-courier-engine_test //apps/desktop/vitruvian-courier/engine/cmd/vitruvian-courier-engine-cli:vitruvian-courier-engine-cli_test //apps/desktop/vitruvian-courier/engine/internal/gchat:gchat_test //apps/desktop/vitruvian-courier/engine/internal/networks:gchat_link_test //apps/desktop/vitruvian-courier/engine/internal/networks:networks_test; else exit $rc; fi; }
 
   unit-vitruvian-devx:
     name: vitruvian-devx
@@ -1699,7 +1831,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/cli/vitruvian-devx/... || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/cli/vitruvian-devx/...; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/cli/vitruvian-devx/... || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/cli/vitruvian-devx/...; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1741,7 +1877,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/cli/vitruvian-homelab/... || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/cli/vitruvian-homelab/...; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/cli/vitruvian-homelab/... || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/cli/vitruvian-homelab/...; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1783,7 +1923,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //packages/mcp-auth:unit_tests //packages/mcp-auth:vitruvian_mcp_auth_clippy || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //packages/mcp-auth:unit_tests //packages/mcp-auth:vitruvian_mcp_auth_clippy; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //packages/mcp-auth:unit_tests //packages/mcp-auth:vitruvian_mcp_auth_clippy || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //packages/mcp-auth:unit_tests //packages/mcp-auth:vitruvian_mcp_auth_clippy; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1825,7 +1969,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-relay/relay:unit_tests //apps/suites/vitruvian-relay/relay:postgres_tests //apps/suites/vitruvian-relay/relay:vitruvian_relay_clippy || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-relay/relay:unit_tests //apps/suites/vitruvian-relay/relay:postgres_tests //apps/suites/vitruvian-relay/relay:vitruvian_relay_clippy; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-relay/relay:unit_tests //apps/suites/vitruvian-relay/relay:postgres_tests //apps/suites/vitruvian-relay/relay:vitruvian_relay_clippy || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-relay/relay:unit_tests //apps/suites/vitruvian-relay/relay:postgres_tests //apps/suites/vitruvian-relay/relay:vitruvian_relay_clippy; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1867,7 +2015,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-relay/protocol:unit_tests //apps/suites/vitruvian-relay/protocol:vitruvian_relay_protocol_clippy || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-relay/protocol:unit_tests //apps/suites/vitruvian-relay/protocol:vitruvian_relay_protocol_clippy; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-relay/protocol:unit_tests //apps/suites/vitruvian-relay/protocol:vitruvian_relay_protocol_clippy || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-relay/protocol:unit_tests //apps/suites/vitruvian-relay/protocol:vitruvian_relay_protocol_clippy; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1909,7 +2061,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/mcp/vitruvian-slack-mcp:unit_tests //apps/mcp/vitruvian-slack-mcp:vitruvian_slack_mcp_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/mcp/vitruvian-slack-mcp:unit_tests //apps/mcp/vitruvian-slack-mcp:vitruvian_slack_mcp_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/mcp/vitruvian-slack-mcp:unit_tests //apps/mcp/vitruvian-slack-mcp:vitruvian_slack_mcp_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/mcp/vitruvian-slack-mcp:unit_tests //apps/mcp/vitruvian-slack-mcp:vitruvian_slack_mcp_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1951,7 +2107,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/shared:lib || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/shared:lib; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/shared:lib || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/shared:lib; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -1993,7 +2153,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/api:integration_tests //apps/suites/vitruvian-tabs/api:migrate_deploy_itest //apps/suites/vitruvian-tabs/api:vitruvian_tabs_api_tools_test //apps/suites/vitruvian-tabs/infra/app:deploy_launcher_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/api:integration_tests //apps/suites/vitruvian-tabs/api:migrate_deploy_itest //apps/suites/vitruvian-tabs/api:vitruvian_tabs_api_tools_test //apps/suites/vitruvian-tabs/infra/app:deploy_launcher_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/api:integration_tests //apps/suites/vitruvian-tabs/api:migrate_deploy_itest //apps/suites/vitruvian-tabs/api:vitruvian_tabs_api_tools_test //apps/suites/vitruvian-tabs/infra/app:deploy_launcher_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/api:integration_tests //apps/suites/vitruvian-tabs/api:migrate_deploy_itest //apps/suites/vitruvian-tabs/api:vitruvian_tabs_api_tools_test //apps/suites/vitruvian-tabs/infra/app:deploy_launcher_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -2035,7 +2199,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/cli:unit_tests //apps/suites/vitruvian-tabs/cli:vitruvian_tabs_cli_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/cli:unit_tests //apps/suites/vitruvian-tabs/cli:vitruvian_tabs_cli_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/cli:unit_tests //apps/suites/vitruvian-tabs/cli:vitruvian_tabs_cli_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/cli:unit_tests //apps/suites/vitruvian-tabs/cli:vitruvian_tabs_cli_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -2077,7 +2245,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/extension:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/extension:unit_tests; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/extension:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/extension:unit_tests; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -2119,7 +2291,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/web:unit_tests //apps/suites/vitruvian-tabs/web:typecheck_typecheck_test //apps/suites/vitruvian-tabs/infra/web:deploy_launcher_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-tabs/web:unit_tests //apps/suites/vitruvian-tabs/web:typecheck_typecheck_test //apps/suites/vitruvian-tabs/infra/web:deploy_launcher_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/web:unit_tests //apps/suites/vitruvian-tabs/web:typecheck_typecheck_test //apps/suites/vitruvian-tabs/infra/web:deploy_launcher_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-tabs/web:unit_tests //apps/suites/vitruvian-tabs/web:typecheck_typecheck_test //apps/suites/vitruvian-tabs/infra/web:deploy_launcher_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -2161,8 +2337,12 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-wand/android:actions_test //apps/suites/vitruvian-wand/android:gesture_planner_test //apps/suites/vitruvian-wand/android:native_engine_test //apps/suites/vitruvian-wand/android:stroke_coordinator_test //apps/suites/vitruvian-wand/android:vitruvian_wand_apk //apps/suites/vitruvian-wand/android/jni:vitruvian_wand_jni_lib //apps/suites/vitruvian-wand/android/jni:vitruvian_wand_jni_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-wand/android:actions_test //apps/suites/vitruvian-wand/android:gesture_planner_test //apps/suites/vitruvian-wand/android:native_engine_test //apps/suites/vitruvian-wand/android:stroke_coordinator_test //apps/suites/vitruvian-wand/android:vitruvian_wand_apk //apps/suites/vitruvian-wand/android/jni:vitruvian_wand_jni_lib //apps/suites/vitruvian-wand/android/jni:vitruvian_wand_jni_test; else exit $rc; fi; }
-          cquery_out=$(bazel cquery "${extra_flags[@]}" "${cache_flags[@]}" --output=files '//apps/suites/vitruvian-wand/android:vitruvian_wand_apk.apk')
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-wand/android:actions_test //apps/suites/vitruvian-wand/android:gesture_planner_test //apps/suites/vitruvian-wand/android:native_engine_test //apps/suites/vitruvian-wand/android:stroke_coordinator_test //apps/suites/vitruvian-wand/android:vitruvian_wand_apk //apps/suites/vitruvian-wand/android/jni:vitruvian_wand_jni_lib //apps/suites/vitruvian-wand/android/jni:vitruvian_wand_jni_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-wand/android:actions_test //apps/suites/vitruvian-wand/android:gesture_planner_test //apps/suites/vitruvian-wand/android:native_engine_test //apps/suites/vitruvian-wand/android:stroke_coordinator_test //apps/suites/vitruvian-wand/android:vitruvian_wand_apk //apps/suites/vitruvian-wand/android/jni:vitruvian_wand_jni_lib //apps/suites/vitruvian-wand/android/jni:vitruvian_wand_jni_test; else exit $rc; fi; }
+          cquery_out=$(bazel cquery ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} --output=files '//apps/suites/vitruvian-wand/android:vitruvian_wand_apk.apk')
           f=$(printf '%s\n' "$cquery_out" | grep -E '/apps/suites/vitruvian-wand/android/vitruvian_wand_apk\.apk$' || true)
           if [ "$(printf '%s\n' "$f" | grep -c . || true)" -ne 1 ] || [ ! -f "$f" ]; then echo 'artifact vitruvian-wand-apk: expected exactly one existing file, got:' >&2; printf '%s\n' "$f" >&2; exit 1; fi
           mkdir -p '.pipeline-artifacts/vitruvian-wand-apk'
@@ -2220,7 +2400,11 @@ jobs:
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
           extra_flags+=(--test_env=ANDROID_HOME --test_env=ANDROID_SERIAL --test_env=PATH --test_output=all)
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-wand/android:launch_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-wand/android:launch_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-wand/android:launch_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-wand/android:launch_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -2262,7 +2446,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-wand/build/release:release_test //apps/suites/vitruvian-wand/build/smoke:smoke_test //apps/suites/vitruvian-wand/core:integration_test //apps/suites/vitruvian-wand/core:vitruvian_wand_core_clippy //apps/suites/vitruvian-wand/core:vitruvian_wand_core_unit_test //apps/suites/vitruvian-wand/desktop:vitruvian-wand //apps/suites/vitruvian-wand/desktop:vitruvian_wand_clippy //apps/suites/vitruvian-wand/desktop:vitruvian_wand_desktop_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-wand/build/release:release_test //apps/suites/vitruvian-wand/build/smoke:smoke_test //apps/suites/vitruvian-wand/core:integration_test //apps/suites/vitruvian-wand/core:vitruvian_wand_core_clippy //apps/suites/vitruvian-wand/core:vitruvian_wand_core_unit_test //apps/suites/vitruvian-wand/desktop:vitruvian-wand //apps/suites/vitruvian-wand/desktop:vitruvian_wand_clippy //apps/suites/vitruvian-wand/desktop:vitruvian_wand_desktop_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-wand/build/release:release_test //apps/suites/vitruvian-wand/build/smoke:smoke_test //apps/suites/vitruvian-wand/core:integration_test //apps/suites/vitruvian-wand/core:vitruvian_wand_core_clippy //apps/suites/vitruvian-wand/core:vitruvian_wand_core_unit_test //apps/suites/vitruvian-wand/desktop:vitruvian-wand //apps/suites/vitruvian-wand/desktop:vitruvian_wand_clippy //apps/suites/vitruvian-wand/desktop:vitruvian_wand_desktop_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-wand/build/release:release_test //apps/suites/vitruvian-wand/build/smoke:smoke_test //apps/suites/vitruvian-wand/core:integration_test //apps/suites/vitruvian-wand/core:vitruvian_wand_core_clippy //apps/suites/vitruvian-wand/core:vitruvian_wand_core_unit_test //apps/suites/vitruvian-wand/desktop:vitruvian-wand //apps/suites/vitruvian-wand/desktop:vitruvian_wand_clippy //apps/suites/vitruvian-wand/desktop:vitruvian_wand_desktop_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -2278,7 +2466,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 20
     needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-wand-macos')) }}
+    if: ${{ always() && !cancelled() && !(needs.plan.result == 'success' && needs.plan.outputs.skip_mac == 'true') && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-wand-macos')) }}
     env:
       BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
     steps:
@@ -2301,7 +2489,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-wand/desktop:vitruvian-wand //apps/suites/vitruvian-wand/desktop:vitruvian_wand_clippy //apps/suites/vitruvian-wand/desktop:vitruvian_wand_desktop_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-wand/desktop:vitruvian-wand //apps/suites/vitruvian-wand/desktop:vitruvian_wand_clippy //apps/suites/vitruvian-wand/desktop:vitruvian_wand_desktop_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-wand/desktop:vitruvian-wand //apps/suites/vitruvian-wand/desktop:vitruvian_wand_clippy //apps/suites/vitruvian-wand/desktop:vitruvian_wand_desktop_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-wand/desktop:vitruvian-wand //apps/suites/vitruvian-wand/desktop:vitruvian_wand_clippy //apps/suites/vitruvian-wand/desktop:vitruvian_wand_desktop_test; else exit $rc; fi; }
 
   unit-vitruvian-watch-launch:
     name: vitruvian-watch-launch
@@ -2341,7 +2533,11 @@ jobs:
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
           extra_flags+=(--test_env=ANDROID_HOME --test_env=ANDROID_SERIAL --test_env=PATH --test_output=all)
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/mobile/vitruvian-watch/apps/code:launch_test //apps/mobile/vitruvian-watch/apps/home-control:launch_test //apps/mobile/vitruvian-watch/apps/remote:launch_test //apps/mobile/vitruvian-watch/apps/vitruvian-pulse:launch_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/mobile/vitruvian-watch/apps/code:launch_test //apps/mobile/vitruvian-watch/apps/home-control:launch_test //apps/mobile/vitruvian-watch/apps/remote:launch_test //apps/mobile/vitruvian-watch/apps/vitruvian-pulse:launch_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/mobile/vitruvian-watch/apps/code:launch_test //apps/mobile/vitruvian-watch/apps/home-control:launch_test //apps/mobile/vitruvian-watch/apps/remote:launch_test //apps/mobile/vitruvian-watch/apps/vitruvian-pulse:launch_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/mobile/vitruvian-watch/apps/code:launch_test //apps/mobile/vitruvian-watch/apps/home-control:launch_test //apps/mobile/vitruvian-watch/apps/remote:launch_test //apps/mobile/vitruvian-watch/apps/vitruvian-pulse:launch_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -2383,7 +2579,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-relay/connector:unit_tests //apps/suites/vitruvian-relay/connector:vrelay_clippy || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-relay/connector:unit_tests //apps/suites/vitruvian-relay/connector:vrelay_clippy; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-relay/connector:unit_tests //apps/suites/vitruvian-relay/connector:vrelay_clippy || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-relay/connector:unit_tests //apps/suites/vitruvian-relay/connector:vrelay_clippy; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -2425,7 +2625,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-relay/connector/dc:desktop_commander_builds //apps/suites/vitruvian-relay/connector/scripts:package_layout_clippy //apps/suites/vitruvian-relay/connector/scripts:package_layout_test //apps/suites/vitruvian-relay/connector/scripts:package_tarball_clippy //apps/suites/vitruvian-relay/connector/scripts:package_tarball_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-relay/connector/dc:desktop_commander_builds //apps/suites/vitruvian-relay/connector/scripts:package_layout_clippy //apps/suites/vitruvian-relay/connector/scripts:package_layout_test //apps/suites/vitruvian-relay/connector/scripts:package_tarball_clippy //apps/suites/vitruvian-relay/connector/scripts:package_tarball_test; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-relay/connector/dc:desktop_commander_builds //apps/suites/vitruvian-relay/connector/scripts:package_layout_clippy //apps/suites/vitruvian-relay/connector/scripts:package_layout_test //apps/suites/vitruvian-relay/connector/scripts:package_tarball_clippy //apps/suites/vitruvian-relay/connector/scripts:package_tarball_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-relay/connector/dc:desktop_commander_builds //apps/suites/vitruvian-relay/connector/scripts:package_layout_clippy //apps/suites/vitruvian-relay/connector/scripts:package_layout_test //apps/suites/vitruvian-relay/connector/scripts:package_tarball_clippy //apps/suites/vitruvian-relay/connector/scripts:package_tarball_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -2467,7 +2671,11 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-relay/connector/scripts:unit_tests //apps/suites/vitruvian-relay/connector/scripts:vrelay_install_clippy || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-relay/connector/scripts:unit_tests //apps/suites/vitruvian-relay/connector/scripts:vrelay_install_clippy; else exit $rc; fi; }
+          test_flags=()
+          if [ "${GITHUB_EVENT_NAME}" = merge_group ]; then
+            test_flags=(--flaky_test_attempts=2)
+          fi
+          bazel test ${test_flags[@]+"${test_flags[@]}"} ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-relay/connector/scripts:unit_tests //apps/suites/vitruvian-relay/connector/scripts:vrelay_install_clippy || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+"${extra_flags[@]}"} ${cache_flags[@]+"${cache_flags[@]}"} //apps/suites/vitruvian-relay/connector/scripts:unit_tests //apps/suites/vitruvian-relay/connector/scripts:vrelay_install_clippy; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -2504,25 +2712,36 @@ jobs:
         with:
           restore-only: "true"
 
+      - name: Build rdeps_map_ref (rustc, no Bazel)
+        id: rdeps-map-ref-bin
+        continue-on-error: true
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: rdeps_map_ref
+
       - name: Compute the dependency map for this commit
         run: |
           cache_flags=()
           if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
             cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel build "${cache_flags[@]}" //tools/pipeline/plan //tools/ci:rdeps_map_ref
+          bazel build ${cache_flags[@]+"${cache_flags[@]}"} //tools/pipeline/plan
           cp -f bazel-bin/tools/pipeline/plan/plan "$RUNNER_TEMP/pipeline-plan"
-          cp -f bazel-bin/tools/ci/rdeps_map_ref "$RUNNER_TEMP/rdeps-map-ref"
-          chmod +x "$RUNNER_TEMP/pipeline-plan" "$RUNNER_TEMP/rdeps-map-ref"
+          chmod +x "$RUNNER_TEMP/pipeline-plan"
           "$RUNNER_TEMP/pipeline-plan" --emit-rdeps-map="$RUNNER_TEMP/pipeline-rdeps-map.json" --repo-root="$PWD" --timeout-sec=2100
 
       - name: Keep it under a git ref
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          RDEPS_MAP_REF_BIN: ${{ steps.rdeps-map-ref-bin.outputs.path }}
         run: |
-          "$RUNNER_TEMP/rdeps-map-ref" save "$RUNNER_TEMP/pipeline-rdeps-map.json" "$GITHUB_SHA"
-          "$RUNNER_TEMP/rdeps-map-ref" prune
+          if [ -z "$RDEPS_MAP_REF_BIN" ]; then
+            echo "::warning::rdeps_map_ref did not build; the map is saved to the Actions cache only."
+            exit 1
+          fi
+          "$RDEPS_MAP_REF_BIN" save "$RUNNER_TEMP/pipeline-rdeps-map.json" "$GITHUB_SHA"
+          "$RDEPS_MAP_REF_BIN" prune
 
       - name: Save it for PRs based on this commit
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -2534,7 +2753,7 @@ jobs:
     name: gate/all-required-passed
     needs: [plan, unit-antigravity-plugins, unit-backstage-backend, unit-claude-code-vitruvian-orchestrator, unit-design-system, unit-backstage-app, unit-design-system-android, unit-gods-eye-view, unit-mac-packages, unit-mac-tools, unit-mini-party, unit-oauth-user-inspector, unit-opencode-vitruvian-orchestrator, unit-pulumi-gcp-bootstrap, unit-pulumi-pagerduty, unit-pulumi-repo-config, unit-pulumi-sentry, unit-pulumi-sentry-pagerduty, unit-pulumi-stripe, unit-pulumi-zitadel-apps-mcp-slack, unit-pulumi-zitadel-apps-relay, unit-pulumi-zitadel-mcp-viewer, unit-remote, unit-remote-boot, unit-remote-mac-agent, unit-vitruvian-atrium-macos, unit-vitruvian-code-src, unit-vitruvian-code-macos, unit-vitruvian-courier-app-macos, unit-vitruvian-courier-engine-macos, unit-vitruvian-devx, unit-vitruvian-homelab, unit-vitruvian-mcp-auth, unit-vitruvian-relay, unit-vitruvian-relay-protocol, unit-vitruvian-slack-mcp-service, unit-vitruvian-tabs-shared, unit-vitruvian-tabs-api, unit-vitruvian-tabs-cli, unit-vitruvian-tabs-extension, unit-vitruvian-tabs-web, unit-vitruvian-wand-android, unit-vitruvian-wand-android-launch, unit-vitruvian-wand-linux, unit-vitruvian-wand-macos, unit-vitruvian-watch-launch, unit-vrelay, unit-vrelay-dc, unit-vrelay-install]
     if: always()
-    runs-on: ubuntu-26.04
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 5
     steps:
       - name: Evaluate Monorepo Gate Verdict

@@ -97,6 +97,8 @@ case "$cmd" in
   <dict>
     <key>AGENT_PLUGINS_MAIN_CHECKOUT</key>
     <string>$(xml "$MAIN")</string>
+    <key>AGENT_PLUGINS_LOG_FILE</key>
+    <string>$(xml "$LOG")</string>
   </dict>
   <key>StartInterval</key>
   <integer>$((every * 60))</integer>

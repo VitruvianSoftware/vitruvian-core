@@ -17,6 +17,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+from dashhub.net import urlopen as net_urlopen
+
 from .accounts import Later, Stale
 
 GROK = "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
@@ -52,7 +54,7 @@ def _pct(value):
 def _get(url, headers):
     request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "DashHub", **headers})
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
+        with net_urlopen(request, timeout=15) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
         if error.code in (429, 503):

@@ -280,6 +280,8 @@ pub fn remembered_device(dir: &Path) -> Option<DeviceInfo> {
     load_device(dir).or_else(|| read_device(&remembered_device_path(dir)))
 }
 
+pub use vitruvian_log_cap::DEFAULT_MAX_BYTES as DEFAULT_LOG_MAX_BYTES;
+
 /// `vrelay.log`, where launchd sends the agent's stdout and stderr. launchd
 /// never rotates it.
 pub const AGENT_LOG: &str = "vrelay.log";
@@ -293,42 +295,8 @@ pub const AGENT_LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
 /// is that very file (`path`), opened for appending (as launchd opens
 /// `StandardErrorPath`; anything else would leave a hole). True if it was
 /// cut back.
-// The `stat` field types differ between macOS and Linux, so a cast that is
-// needed on one is a no-op on the other.
-#[allow(clippy::unnecessary_cast)]
 pub fn cap_log(fd: i32, path: &Path, max_bytes: u64) -> Result<bool> {
-    use std::os::unix::fs::MetadataExt;
-    // SAFETY: fstat and fcntl on a descriptor we were given; `st` is plain
-    // memory fstat fills in.
-    let (st, flags) = unsafe {
-        let mut st: libc::stat = std::mem::zeroed();
-        if libc::fstat(fd, &mut st) != 0 {
-            return Ok(false);
-        }
-        (st, libc::fcntl(fd, libc::F_GETFL))
-    };
-    let Ok(named) = std::fs::metadata(path) else {
-        return Ok(false);
-    };
-    let same = named.dev() == st.st_dev as u64 && named.ino() == st.st_ino as u64;
-    let size = st.st_size as u64;
-    if !same || flags < 0 || flags & libc::O_APPEND == 0 || size <= max_bytes {
-        return Ok(false);
-    }
-    let old = path.with_file_name(format!(
-        "{}.1",
-        path.file_name().unwrap_or_default().to_string_lossy()
-    ));
-    std::fs::copy(path, &old).map_err(|e| format!("keep {}: {e}", old.display()))?;
-    // SAFETY: truncating a descriptor we were given.
-    if unsafe { libc::ftruncate(fd, 0) } != 0 {
-        return Err(format!(
-            "empty {}: {}",
-            path.display(),
-            std::io::Error::last_os_error()
-        ));
-    }
-    Ok(true)
+    vitruvian_log_cap::cap_fd(fd, path, max_bytes)
 }
 
 /// Held while the sign-in files change: `vrelay logout` removing them, and a

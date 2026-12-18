@@ -1,5 +1,5 @@
-// vitruviansoftware.dev — theme toggle, mobile navigation and the image
-// lightbox. No dependencies.
+// vitruviansoftware.dev — theme toggle, mobile navigation, image lightbox,
+// ecosystem filters, and article feedback / read-time tracking. No dependencies.
 (function () {
   "use strict";
 
@@ -350,5 +350,186 @@
         applyFilter(window.location.hash.slice(5), false);
       }
     });
+  }
+
+  // ── Article helpfulness toggle & read-time engagement ────────────────────
+  var trackUmami = function (eventName, payload) {
+    try {
+      if (window.umami && typeof window.umami.track === "function") {
+        window.umami.track(eventName, payload);
+      }
+    } catch (e) {}
+  };
+
+  var feedback = document.querySelector("[data-article-feedback]");
+  if (feedback) {
+    var articlePath =
+      feedback.getAttribute("data-article-path") || window.location.pathname;
+    var storageKey = "article-feedback:" + articlePath;
+    var feedbackBtns = Array.prototype.slice.call(
+      feedback.querySelectorAll("[data-feedback-choice]"),
+    );
+    var feedbackStatus = feedback.querySelector("[data-feedback-status]");
+
+    var readChoice = function () {
+      try {
+        var val = localStorage.getItem(storageKey);
+        return val === "yes" || val === "no" ? val : null;
+      } catch (e) {
+        return null;
+      }
+    };
+
+    var writeChoice = function (val) {
+      try {
+        if (val === "yes" || val === "no") {
+          localStorage.setItem(storageKey, val);
+        } else {
+          localStorage.removeItem(storageKey);
+        }
+      } catch (e) {}
+    };
+
+    var renderFeedback = function (choice, statusMessage) {
+      feedbackBtns.forEach(function (btn) {
+        var active = btn.getAttribute("data-feedback-choice") === choice;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      });
+      if (feedbackStatus) {
+        if (typeof statusMessage === "string") {
+          feedbackStatus.textContent = statusMessage;
+        } else {
+          feedbackStatus.textContent = choice ? "Thanks for the feedback." : "";
+        }
+      }
+    };
+
+    var currentChoice = readChoice();
+    renderFeedback(currentChoice);
+
+    feedbackBtns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var clicked = btn.getAttribute("data-feedback-choice");
+        if (clicked === currentChoice) {
+          var prev = currentChoice;
+          currentChoice = null;
+          writeChoice(null);
+          renderFeedback(null, "Feedback cleared.");
+          trackUmami("article-feedback", {
+            helpful: "cleared",
+            previous: prev,
+            path: articlePath,
+          });
+        } else {
+          var prevChoice = currentChoice || "none";
+          currentChoice = clicked;
+          writeChoice(clicked);
+          renderFeedback(clicked, "Thanks for the feedback.");
+          trackUmami("article-feedback", {
+            helpful: clicked,
+            previous: prevChoice,
+            path: articlePath,
+          });
+        }
+      });
+    });
+
+    var activeMs = 0;
+    var visibleSince =
+      document.visibilityState === "visible" ? Date.now() : null;
+    var elapsedSec = function () {
+      return (
+        (activeMs + (visibleSince !== null ? Date.now() - visibleSince : 0)) /
+        1000
+      );
+    };
+
+    var maxScrollPct = 0;
+    var prose = document.querySelector(".prose");
+    var updateScrollPct = function () {
+      var viewH =
+        window.innerHeight || document.documentElement.clientHeight || 0;
+      var scrollY =
+        window.scrollY ||
+        window.pageYOffset ||
+        document.documentElement.scrollTop ||
+        0;
+      var pct = 0;
+      if (prose && typeof prose.getBoundingClientRect === "function") {
+        var rect = prose.getBoundingClientRect();
+        var topDoc = rect.top + scrollY;
+        var height = rect.height || 1;
+        var reached = scrollY + viewH - topDoc;
+        pct = Math.round((reached / height) * 100);
+      } else {
+        var docH = document.documentElement.scrollHeight - viewH;
+        pct = docH > 0 ? Math.round((scrollY / docH) * 100) : 100;
+      }
+      if (pct < 0) pct = 0;
+      if (pct > 100) pct = 100;
+      if (pct > maxScrollPct) maxScrollPct = pct;
+    };
+    updateScrollPct();
+    window.addEventListener("scroll", updateScrollPct, { passive: true });
+
+    var milestones = [15, 60, 180];
+    var firedMilestones = {};
+    var engagedTimer = null;
+    var checkMilestones = function () {
+      if (document.visibilityState !== "visible") return;
+      var sec = elapsedSec();
+      var remaining = 0;
+      for (var i = 0; i < milestones.length; i += 1) {
+        var m = milestones[i];
+        if (!firedMilestones[m]) {
+          if (sec >= m) {
+            firedMilestones[m] = true;
+            trackUmami("article-engaged", {
+              milestone: m + "s",
+              path: articlePath,
+            });
+          } else {
+            remaining += 1;
+          }
+        }
+      }
+      if (remaining === 0 && engagedTimer) {
+        clearInterval(engagedTimer);
+        engagedTimer = null;
+      }
+    };
+    engagedTimer = setInterval(checkMilestones, 5000);
+
+    var readSent = false;
+    var flushRead = function () {
+      if (visibleSince !== null) {
+        activeMs += Date.now() - visibleSince;
+        visibleSince = null;
+      }
+      checkMilestones();
+      if (readSent) return;
+      var totalSec = Math.round(elapsedSec());
+      if (totalSec < 5) return;
+      readSent = true;
+      if (engagedTimer) {
+        clearInterval(engagedTimer);
+        engagedTimer = null;
+      }
+      trackUmami("article-read", {
+        seconds: totalSec,
+        scroll_pct: maxScrollPct,
+        path: articlePath,
+      });
+    };
+
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "hidden") {
+        flushRead();
+      } else if (!readSent && visibleSince === null) {
+        visibleSince = Date.now();
+      }
+    });
+    window.addEventListener("pagehide", flushRead);
   }
 })();

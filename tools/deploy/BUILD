@@ -16,6 +16,7 @@
 # gazelle:ignore
 
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 # The sequencer, in Rust (src/).
 rust_library(
@@ -27,8 +28,8 @@ rust_library(
     # vitruvian-tabs-deploy-preflight reuses serving_revision, so both agree on "live".
     visibility = ["//tools/ci:__pkg__"],
     deps = [
+        "//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat",
         "//tools/shell-compat:shell_compat",
-        "@crates//:serde_json",
     ],
 )
 
@@ -75,4 +76,23 @@ rust_test(
 test_suite(
     name = "cloud-run_test",
     tests = [":deploy_lib_test"],
+)
+
+sh_test(
+    name = "rustc_build_deploy_test",
+    size = "medium",
+    srcs = ["rustc_build_deploy_test.sh"],
+    data = glob(["src/**/*.rs"]) + [
+        "rustc-build-deploy.sh",
+        "//packages/pycompat/vitruvian-pycompat:srcs",
+        "//tools/ci:vitruvian_tabs_deploy_preflight_srcs",
+        "//tools/gcp-token:rust_sources",
+        "//tools/pulumi:rust_sources",
+        "//tools/shell-compat:src/lib.rs",
+        "@rules_rust//rust/toolchain:current_rust_stdlib_files",
+        "@rules_rust//rust/toolchain:current_rust_toolchain",
+        "@rules_rust//rust/toolchain:current_rustc_files",
+        "@rules_rust//rust/toolchain:current_rustc_lib_files",
+    ],
+    env = {"REAL_RUSTC": "$(rootpath @rules_rust//rust/toolchain:current_rustc_files)"},
 )

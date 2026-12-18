@@ -21,14 +21,24 @@
 //! The cases of plan_test.go, rdepsmap_test.go and units_test.go.
 
 use super::*;
-use crate::query::{go_deps_reach, go_deps_repo_names, has_local_replace, main_repo_refs};
+use crate::query::{
+    go_deps_reach, go_deps_repo_names, has_local_replace, main_repo_refs, query_error_line,
+};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod scope_qa;
+
 struct Mock {
     rdeps: HashMap<String, Vec<String>>,
     should_err: bool,
+    /// For query_reaching: (from package, to package) pairs where a target
+    /// of the first depends on one of the second. None cannot tell.
+    reaching: Option<Vec<(String, String)>>,
+    /// For query_reaching: what the query printed, read the way
+    /// BazelQueryRunner reads it. Takes precedence over `reaching`.
+    printed: Option<String>,
 }
 
 impl Mock {
@@ -39,12 +49,39 @@ impl Mock {
                 .map(|(k, v)| (k.to_string(), v.iter().map(|s| s.to_string()).collect()))
                 .collect(),
             should_err: false,
+            reaching: None,
+            printed: None,
         }
     }
     fn failing() -> Mock {
         Mock {
             rdeps: HashMap::new(),
             should_err: true,
+            reaching: None,
+            printed: None,
+        }
+    }
+    /// A runner whose graph at the head has these reaching edges.
+    fn reaching(pairs: &[(&str, &str)]) -> Mock {
+        Mock {
+            rdeps: HashMap::new(),
+            should_err: false,
+            reaching: Some(
+                pairs
+                    .iter()
+                    .map(|(a, b)| (a.to_string(), b.to_string()))
+                    .collect(),
+            ),
+            printed: None,
+        }
+    }
+    /// A runner whose reaching query prints `stdout`.
+    fn printing(stdout: &str) -> Mock {
+        Mock {
+            rdeps: HashMap::new(),
+            should_err: false,
+            reaching: None,
+            printed: Some(stdout.to_string()),
         }
     }
 }
@@ -60,6 +97,30 @@ impl QueryRunner for Mock {
             .flatten()
             .cloned()
             .collect())
+    }
+
+    fn query_reaching(
+        &self,
+        _: &str,
+        from: &[String],
+        to: &[String],
+    ) -> Result<Vec<String>, String> {
+        if self.should_err {
+            return Err("simulated query error".into());
+        }
+        if let Some(stdout) = &self.printed {
+            return crate::query::reaching_packages(stdout);
+        }
+        let Some(pairs) = &self.reaching else {
+            return Err("simulated: cannot tell".into());
+        };
+        let mut out: Vec<String> = from
+            .iter()
+            .filter(|f| to.contains(f) || pairs.iter().any(|(a, b)| a == *f && to.contains(b)))
+            .cloned()
+            .collect();
+        out.sort();
+        Ok(out)
     }
 }
 
@@ -3107,6 +3168,25 @@ fn plan_queue_entry_with(
     map_extra: &[(&str, &[&str])],
     go_deps_reach: Option<&[&str]>,
 ) -> (Vec<String>, String, Vec<String>, String, String, Plan) {
+    plan_queue_entry_reaching(
+        tag,
+        at_map,
+        between,
+        map_extra,
+        go_deps_reach,
+        &Mock::failing(),
+    )
+}
+
+/// plan_queue_entry_with, where `reach` answers scope_widening's query.
+fn plan_queue_entry_reaching(
+    tag: &str,
+    at_map: &[(&str, &str)],
+    between: &[(&str, &str)],
+    map_extra: &[(&str, &[&str])],
+    go_deps_reach: Option<&[&str]>,
+    reach: &Mock,
+) -> (Vec<String>, String, Vec<String>, String, String, Plan) {
     let (d, map_commit, base, head) = queue_git_repo(tag, at_map, between);
     let root = d.to_str().unwrap().to_string();
     let map_path = d.join("rdeps-map.json");
@@ -3142,6 +3222,7 @@ fn plan_queue_entry_with(
     assert_eq!(own, v(&["apps/courier/Inbox.swift"]));
     let (files, rev, own_change, why) = crate::cli::plan_against_older_map(
         &ctx,
+        reach,
         &diff,
         map_path.to_str().unwrap(),
         9,
@@ -3492,6 +3573,7 @@ fn a_macro_the_root_build_loads_changed_ahead_keeps_the_older_map_out() {
     let own = v(&["apps/courier/Inbox.swift"]);
     let (files, rev, own_change, why) = crate::cli::plan_against_older_map(
         &ctx,
+        &Mock::failing(),
         &diff,
         map_path.to_str().unwrap(),
         9,
@@ -3633,6 +3715,7 @@ fn root_config_changed_ahead_still_keeps_the_older_map_out() {
     let own = v(&["apps/courier/Inbox.swift"]);
     let (files, rev, own_change, why) = crate::cli::plan_against_older_map(
         &ctx,
+        &Mock::failing(),
         &diff,
         map_path.to_str().unwrap(),
         9,
@@ -3690,12 +3773,21 @@ fn no_older_map_leaves_the_diff_alone() {
     };
     let own = v(&["apps/courier/Inbox.swift"]);
     // No map, and a map for the diff base itself: nothing to decide.
-    let got = crate::cli::plan_against_older_map(&ctx, &diff, "", 9, own.clone(), base.clone());
+    let got = crate::cli::plan_against_older_map(
+        &ctx,
+        &Mock::failing(),
+        &diff,
+        "",
+        9,
+        own.clone(),
+        base.clone(),
+    );
     assert_eq!(got, (own.clone(), base.clone(), None, String::new()));
     let map_path = d.join("same.json");
     fs::write(&map_path, format!(r#"{{"schema":1,"commit":"{base}"}}"#)).unwrap();
     let got = crate::cli::plan_against_older_map(
         &ctx,
+        &Mock::failing(),
         &diff,
         map_path.to_str().unwrap(),
         9,
@@ -3838,4 +3930,789 @@ fn a_symlinked_file_module_bazel_names_is_not_read_as_its_link() {
         err.contains("tools/go_deps/fix.patch is a symlink"),
         "{err}"
     );
+}
+
+// Board #16: with the map a few commits old, a package whose BUILD file
+// changed in between (a release version bump) was planned as if this change
+// had changed it, and its dependents ran: mac-tools woke in 17 of 84 merge
+// groups for that alone. scope_widening keeps such a package only when one of
+// its targets reaches this change at the head.
+
+/// A version bump to Wand's BUILD file, ahead of a Courier entry.
+fn wand_version_bump() -> String {
+    unit_build("wand-macos", "//apps/wand:wand_test") + "# version = \"1.2.4\"\n"
+}
+
+#[test]
+fn a_build_file_changed_ahead_that_cannot_reach_the_change_is_left_out() {
+    let (files, rev, units, why, map_commit, p) = plan_queue_entry_reaching(
+        "scope-drop",
+        &[],
+        &[("apps/wand/BUILD", &wand_version_bump())],
+        &[],
+        None,
+        // Nothing in apps/wand depends on apps/courier at the head.
+        &Mock::reaching(&[]),
+    );
+    assert_eq!(files, v(&["apps/courier/Inbox.swift"]), "{why}");
+    assert_eq!(rev, map_commit, "the map still answers, for its own commit");
+    assert_eq!(units, vec!["courier-macos"], "{why}");
+    assert_eq!(p.affected_packages, Some(v(&["//apps/courier:all"])));
+    assert!(why.contains("leaves out 1 of them (apps/wand)"), "{why}");
+}
+
+/// A Courier entry behind a commit that made apps/g depend on Courier; a
+/// test in apps/t reached apps/g already when the map was built, so it
+/// reaches Courier now only through that new edge, which the map lacks.
+fn new_edge_entry(tag: &str, reach: &Mock) -> (Vec<String>, Vec<String>, String) {
+    let (files, _, units, why, _, _) = plan_queue_entry_reaching(
+        tag,
+        &[
+            ("apps/g/BUILD", "filegroup(name = \"g\")\n"),
+            ("apps/t/BUILD", &unit_build("t-tests", "//apps/t:t_test")),
+        ],
+        &[(
+            "apps/g/BUILD",
+            "filegroup(name = \"g\", srcs = [\"//apps/courier:Inbox.swift\"])\n",
+        )],
+        &[
+            ("apps/g", &["//apps/t:t_test"]),
+            ("apps/t", &["//apps/t:t_test"]),
+        ],
+        None,
+        reach,
+    );
+    (files, units, why)
+}
+
+#[test]
+fn a_build_file_changed_ahead_with_a_new_edge_to_the_change_is_kept() {
+    let (files, units, why) =
+        new_edge_entry("scope-keep", &Mock::reaching(&[("apps/g", "apps/courier")]));
+    assert_eq!(
+        files,
+        v(&["apps/courier/Inbox.swift", "apps/g/BUILD"]),
+        "{why}"
+    );
+    assert_eq!(units, vec!["courier-macos", "t-tests"], "{why}");
+    assert!(
+        why.contains(
+            "has a target that depends on this change at the head, so it keeps them (apps/g)"
+        ),
+        "{why}"
+    );
+    // The proof that keeping apps/g is what plans apps/t's test: were it
+    // left out (a query that wrongly said apps/g does not reach), the map
+    // alone would miss it.
+    let (_, units, why) = new_edge_entry("scope-keep-neg", &Mock::reaching(&[]));
+    assert_eq!(units, vec!["courier-macos"], "{why}");
+}
+
+#[test]
+fn a_failed_reaching_query_keeps_the_whole_widening() {
+    let (files, _, units, why, _, _) = plan_queue_entry_reaching(
+        "scope-fail",
+        &[],
+        &[("apps/wand/BUILD", &wand_version_bump())],
+        &[],
+        None,
+        &Mock::failing(),
+    );
+    assert_eq!(
+        files,
+        v(&["apps/courier/Inbox.swift", "apps/wand/BUILD"]),
+        "{why}"
+    );
+    assert_eq!(units, vec!["courier-macos", "wand-macos"], "{why}");
+    assert!(
+        why.contains("keeps every one of them, since which of them reach this change could not be told (simulated query error)"),
+        "{why}"
+    );
+    // A runner that cannot ask at all (the trait's default) keeps it too.
+    let (_, _, units, why, _, _) = plan_queue_entry_reaching(
+        "scope-cannot",
+        &[],
+        &[("apps/wand/BUILD", &wand_version_bump())],
+        &[],
+        None,
+        &Mock::new(&[]),
+    );
+    assert_eq!(units, vec!["courier-macos", "wand-macos"], "{why}");
+}
+
+#[test]
+fn only_build_files_changed_ahead_that_load_and_use_nothing_changed_can_be_left_out() {
+    let base = tree(&[
+        ("apps/a/BUILD", ""),
+        ("apps/gone/BUILD", ""),
+        ("apps/m/BUILD", ""),
+        ("apps/m/defs.bzl", ""),
+        ("apps/u/BUILD", "load(\"//apps/m:defs.bzl\", \"x\")\n"),
+    ]);
+    let head = tree(&[
+        ("apps/a/BUILD", "# bumped\n"),
+        ("apps/m/BUILD", ""),
+        ("apps/m/defs.bzl", "# changed\n"),
+        (
+            "apps/u/BUILD",
+            "load(\"//apps/m:defs.bzl\", \"x\")\n# bumped\n",
+        ),
+    ]);
+    let between = v(&[
+        "apps/a/BUILD",
+        "apps/gone/BUILD",
+        "apps/m/defs.bzl",
+        "apps/u/BUILD",
+    ]);
+    let (w, skipped, prunable) = widening_for_scoped(&between, &[base, head], None);
+    assert_eq!(
+        w,
+        Widening::BuildFiles(v(&[
+            "apps/a/BUILD",
+            "apps/gone/BUILD",
+            "apps/m/defs.bzl",
+            "apps/u/BUILD"
+        ]))
+    );
+    assert!(!skipped);
+    // apps/u loads the changed macro (no query follows a load) and
+    // apps/gone is not at the head to be asked about: both stay.
+    assert_eq!(prunable, v(&["apps/a/BUILD"]));
+    // Whatever is not a BuildFiles widening has nothing to leave out.
+    let (w, _, prunable) = widening_for_scoped(&v(&["apps/a/BUILD", ".bazelignore"]), &[], None);
+    assert!(matches!(w, Widening::Full(_)));
+    assert!(prunable.is_empty());
+}
+
+#[test]
+fn scope_widening_keeps_everything_it_cannot_vouch_for() {
+    let d = tmp("scope-unit");
+    for p in ["apps/a/BUILD", "apps/b/BUILD", "apps/own/BUILD"] {
+        write(&d, p, "");
+    }
+    let root = d.to_str().unwrap();
+    let files = v(&["apps/a/BUILD", "apps/b/BUILD", "apps/m/defs.bzl"]);
+    let prunable = v(&["apps/a/BUILD", "apps/b/BUILD"]);
+    let own = v(&["apps/own/x.go"]);
+    // apps/b reaches the change; apps/a does not.
+    let s = scope_widening(
+        &Mock::reaching(&[("apps/b", "apps/own")]),
+        root,
+        files.clone(),
+        &prunable,
+        &own,
+    );
+    assert_eq!(
+        s.files,
+        v(&["apps/b/BUILD", "apps/m/defs.bzl"]),
+        "{}",
+        s.note
+    );
+    assert!(
+        s.note.contains("leaves out 1 of them (apps/a)"),
+        "{}",
+        s.note
+    );
+    // The change's own .bzl or lockfile reaches by loads or hubs.
+    for f in [
+        "apps/own/defs.bzl",
+        "apps/own/go.sum",
+        "apps/own/pnpm-lock.yaml",
+    ] {
+        let s = scope_widening(
+            &Mock::reaching(&[]),
+            root,
+            files.clone(),
+            &prunable,
+            &v(&[f]),
+        );
+        assert_eq!(s.files, files, "{f}");
+        assert!(s.note.contains("bazel query does not follow"), "{}", s.note);
+    }
+    // Nothing to leave out: no query, no note.
+    let s = scope_widening(&Mock::failing(), root, files.clone(), &[], &own);
+    assert_eq!((s.files, s.note), (files.clone(), String::new()));
+    // A query error or one that cannot be asked keeps them.
+    for m in [Mock::failing(), Mock::new(&[])] {
+        let s = scope_widening(&m, root, files.clone(), &prunable, &own);
+        assert_eq!(s.files, files);
+        assert!(s.note.contains("could not be told"), "{}", s.note);
+    }
+}
+
+#[test]
+fn reaching_query_shape() {
+    let q = reaching_query(&v(&["apps/g", ""]), &v(&["apps/own"]));
+    assert_eq!(
+        q,
+        "let w = set(//apps/g:* //:*) in $w intersect rdeps(deps($w), set(//apps/own:*))"
+    );
+}
+
+#[test]
+fn a_failed_reaching_query_is_logged_by_its_error_line() {
+    let e = "bazel query 'let w = ...' failed: exit status 7: Loading: 73 packages loaded\n\
+             ERROR: Evaluation of subquery \"deps($w)\" failed: no such target '@@x//:y'\n\
+             INFO: Streaming build results to: https://example.invalid";
+    assert_eq!(
+        query_error_line(e),
+        "ERROR: Evaluation of subquery \"deps($w)\" failed: no such target '@@x//:y'"
+    );
+    assert_eq!(
+        query_error_line("simulated query error"),
+        "simulated query error"
+    );
+    assert_eq!(query_error_line(&"x".repeat(400)).len(), 303);
+}
+
+#[test]
+fn reaching_output_in_any_other_form_keeps_the_whole_widening() {
+    let d = tmp("scope-printed");
+    for p in ["apps/a/BUILD", "apps/b/BUILD", "apps/own/BUILD"] {
+        write(&d, p, "");
+    }
+    let root = d.to_str().unwrap();
+    let files = v(&["apps/a/BUILD", "apps/b/BUILD"]);
+    let own = v(&["apps/own/x.go"]);
+    // Labels as --consistent_labels prints them, or any line that is not
+    // `//pkg:name`: an error, so nothing is left out.
+    for out in [
+        "@@//apps/b:b\n",
+        "@//apps/b:b\n",
+        "//apps/b:b\n@@//apps/a:a\n",
+        "apps/b\n",
+        "//apps/b\n",
+        "INFO: something\n",
+    ] {
+        let s = scope_widening(&Mock::printing(out), root, files.clone(), &files, &own);
+        assert_eq!(s.files, files, "{out:?}: {}", s.note);
+        assert!(
+            s.note.contains("could not be told") && s.note.contains("not a main-repository label"),
+            "{out:?}: {}",
+            s.note
+        );
+    }
+    // Plain labels are read by package: apps/b reaches, apps/a is left out.
+    let s = scope_widening(
+        &Mock::printing("//apps/b:b\n//apps/b:c\n\n"),
+        root,
+        files.clone(),
+        &files,
+        &own,
+    );
+    assert_eq!(s.files, v(&["apps/b/BUILD"]), "{}", s.note);
+    // Nothing printed: nothing reaches, both are left out.
+    let s = scope_widening(&Mock::printing(""), root, files.clone(), &files, &own);
+    assert!(s.files.is_empty(), "{}", s.note);
+    assert_eq!(
+        crate::query::reaching_packages("//:root\n//a/b:c\n"),
+        Ok(v(&["", "a/b"]))
+    );
+}
+
+// ---------------------------------------------------------------------------
+// tools/ classes: graph-scoped packages, runtime wrappers and docs (#6840).
+// ---------------------------------------------------------------------------
+
+/// A repository with the tools/ files #6840 changed: the tools/ root package
+/// (an exports_files entry), the Bazelisk wrapper tools/bazel, and the inert
+/// tools/worktree package. Units: one Linux unit whose test reaches //tools,
+/// one that nothing changed reaches, and a macOS unit.
+fn tools_repo(tag: &str, tools_build: &str) -> PathBuf {
+    let d = tmp(tag);
+    write(&d, "BUILD", "");
+    write(&d, "tools/BUILD", tools_build);
+    write(
+        &d,
+        "tools/bazel",
+        "#!/usr/bin/env bash\nexec \"$BAZEL_REAL\" \"$@\"\n",
+    );
+    write(
+        &d,
+        "tools/worktree/BUILD",
+        "rust_library(name = \"worktree_lib\")\n",
+    );
+    write(&d, "tools/worktree/README.md", "# worktree\n");
+    write(&d, "tools/worktree/bazel_wrapper_test.sh", "#!/bin/sh\n");
+    write(&d, "tools/worktree/src/lib.rs", "pub fn f() {}\n");
+    write(&d, "tools/remote/BUILD", "rust_binary(name = \"setup\")\n");
+    write(&d, "tools/platforms/BUILD", "platform(name = \"linux\")\n");
+    write(
+        &d,
+        "packages/sdk/BUILD",
+        r#"pipeline_unit(name = "sdk", tier = "L1", persona = "backend", runner = "ubuntu-26.04", test_targets = [":sdk_test"])"#,
+    );
+    write(
+        &d,
+        "apps/x/BUILD",
+        r#"pipeline_unit(name = "x", tier = "L1", persona = "backend", runner = "ubuntu-26.04", test_targets = [":x_test"])"#,
+    );
+    write(
+        &d,
+        "apps/desktop/code/macos/BUILD",
+        r#"pipeline_unit(name = "code-macos", tier = "L1", persona = "frontend", runner = "xcode-27", test_targets = [":mac_test"])"#,
+    );
+    d
+}
+
+const TOOLS_BUILD_6840: &str = r#"load("@rules_rust//rust:defs.bzl", "rust_binary")
+
+package(default_visibility = ["//:__subpackages__"])
+
+exports_files(["workspace-status.sh", "bazel"])
+
+rust_binary(name = "workspace-status", srcs = ["src/workspace_status/main.rs"])
+"#;
+
+fn tools_runner() -> Mock {
+    Mock::new(&[
+        ("//tools:all", &["//packages/sdk:sdk_test"]),
+        ("//tools/worktree:all", &["//tools/worktree:worktree_test"]),
+    ])
+}
+
+const PR_6840_FILES: &[&str] = &[
+    "tools/BUILD",
+    "tools/bazel",
+    "tools/worktree/BUILD",
+    "tools/worktree/README.md",
+    "tools/worktree/bazel_wrapper_test.sh",
+    "tools/worktree/src/lib.rs",
+];
+
+#[test]
+fn pr_6840_tools_change_runs_only_what_the_graph_reaches() {
+    let d = tools_repo("tools-6840", TOOLS_BUILD_6840);
+    let runner = tools_runner();
+    let p = Engine::new(d.to_str().unwrap(), &runner)
+        .compute_plan(v(PR_6840_FILES), "main", "HEAD")
+        .unwrap();
+    assert!(!p.is_global_impact, "{}", p.sweep_reason);
+    let names: Vec<&str> = p.matrix.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, vec!["sdk"], "{p:?}");
+    assert_eq!(
+        p.affected_packages,
+        Some(v(&["//tools/worktree:all", "//tools:all"]))
+    );
+}
+
+#[test]
+fn tools_bazel_alone_is_not_global_and_runs_what_rdeps_finds_for_its_package() {
+    let d = tools_repo("tools-bazel", TOOLS_BUILD_6840);
+    let root = d.to_str().unwrap();
+    assert_eq!(
+        check_global_impact_in(root, &v(&["tools/bazel"])),
+        (false, String::new())
+    );
+    assert_eq!(
+        check_global_impact(&v(&["tools/bazel"])),
+        (false, String::new())
+    );
+    // It maps to //tools like any file, so the tests that use it as data
+    // (the wrapper's own test) are what the units come from.
+    let runner = tools_runner();
+    let p = Engine::new(root, &runner)
+        .compute_plan(v(&["tools/bazel"]), "main", "HEAD")
+        .unwrap();
+    assert!(!p.is_global_impact, "{}", p.sweep_reason);
+    assert_eq!(p.affected_packages, Some(v(&["//tools:all"])));
+    assert_eq!(p.targets, Some(v(&["//packages/sdk:sdk_test"])));
+    let names: Vec<&str> = p.matrix.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, vec!["sdk"], "{p:?}");
+    // And with nothing depending on //tools, nothing runs.
+    let none = Mock::new(&[]);
+    let p = Engine::new(root, &none)
+        .compute_plan(v(&["tools/bazel"]), "main", "HEAD")
+        .unwrap();
+    assert!(!p.is_global_impact, "{}", p.sweep_reason);
+    assert!(p.matrix.is_empty(), "{p:?}");
+}
+
+#[test]
+fn tools_classes_global_impact() {
+    let d = tools_repo("tools-classes", TOOLS_BUILD_6840);
+    write(&d, "tools/crates/BUILD", "rust_binary(name = \"lock\")\n");
+    let root = d.to_str().unwrap();
+    let core = |f: &str| (true, format!("core toolchain directory changed: {f}"));
+    let not = (false, String::new());
+    let cases: Vec<(Vec<&str>, (bool, String))> = vec![
+        // #6840's own files: a graph-scoped BUILD, a runtime wrapper, an
+        // inert tool and its docs.
+        (PR_6840_FILES.to_vec(), not.clone()),
+        // Genuinely global entries stay global.
+        (vec!["tools/preset.bazelrc"], core("tools/preset.bazelrc")),
+        (vec!["tools/java17.bazelrc"], core("tools/java17.bazelrc")),
+        (vec!["tools/remote.bazelrc"], core("tools/remote.bazelrc")),
+        (vec!["tools/downloader.cfg"], core("tools/downloader.cfg")),
+        (
+            vec!["tools/workspace-status.sh"],
+            core("tools/workspace-status.sh"),
+        ),
+        (vec!["tools/tools.lock.json"], core("tools/tools.lock.json")),
+        (vec!["tools/platforms/BUILD"], core("tools/platforms/BUILD")),
+        (
+            vec!["tools/toolchains/BUILD"],
+            core("tools/toolchains/BUILD"),
+        ),
+        (vec!["tools/go_deps/x.patch"], core("tools/go_deps/x.patch")),
+        (vec!["tools/rules_rs/x"], core("tools/rules_rs/x")),
+        (vec!["tools/android_ndk/x"], core("tools/android_ndk/x")),
+        (vec!["tools/android_sdk/x"], core("tools/android_sdk/x")),
+        (vec!["tools/testinfra/x"], core("tools/testinfra/x")),
+        (vec!["tools/apple/x"], core("tools/apple/x")),
+        (vec!["tools/crates/hub/x"], core("tools/crates/hub/x")),
+        (
+            vec!["tools/crates/hub/Cargo.toml"],
+            core("tools/crates/hub/Cargo.toml"),
+        ),
+        // A .bzl file: rdeps follows no load edge. A macro-only package and
+        // a .bzl inside a graph-scoped directory alike.
+        (vec!["tools/pytest/defs.bzl"], core("tools/pytest/defs.bzl")),
+        (vec!["tools/remote/defs.bzl"], core("tools/remote/defs.bzl")),
+        (vec!["tools/crates/defs.bzl"], core("tools/crates/defs.bzl")),
+        // An unlisted tools/ entry: unknown is global.
+        (vec!["tools/newdir/x"], core("tools/newdir/x")),
+        (vec!["tools/newfile"], core("tools/newfile")),
+        // Docs mixed with code no longer force a sweep.
+        (vec!["tools/README.md", "apps/x.go"], not.clone()),
+        (
+            vec!["tools/OWNERS.yaml", "tools/catalog-info.yaml"],
+            not.clone(),
+        ),
+        (vec!["tools/toolchains/README.md"], not.clone()),
+        // Graph-scoped, non-.bzl files.
+        (
+            vec!["tools/crates/src/lock.rs", "tools/crates/BUILD"],
+            not.clone(),
+        ),
+        (
+            vec!["tools/remote/BUILD", "tools/remote/src/main.rs"],
+            not.clone(),
+        ),
+        (
+            vec!["tools/package.json", "tools/src/workspace_status/lib.rs"],
+            not.clone(),
+        ),
+    ];
+    for (files, want) in cases {
+        assert_eq!(check_global_impact_in(root, &v(&files)), want, "{files:?}");
+    }
+    // Every graph-scoped entry: a source file in it is not global, a .bzl
+    // file in it is.
+    for e in GRAPH_SCOPED_TOOLS {
+        let (src, bzl) = match e.strip_suffix('/') {
+            Some(dir) => (format!("tools/{dir}/x.rs"), format!("tools/{dir}/x.bzl")),
+            None => (format!("tools/{e}"), String::new()),
+        };
+        if src != "tools/BUILD" {
+            assert_eq!(check_global_impact(&v(&[&src])), not, "{src}");
+        }
+        if !bzl.is_empty() {
+            assert_eq!(check_global_impact(&v(&[&bzl])), core(&bzl), "{bzl}");
+        }
+    }
+    for w in RUNTIME_WRAPPERS {
+        let f = format!("tools/{w}");
+        assert_eq!(check_global_impact(&v(&[&f])), not, "{f}");
+    }
+}
+
+#[test]
+fn a_graph_scoped_build_file_that_declares_a_toolchain_or_platform_is_global() {
+    for (tag, content) in [
+        (
+            "tc",
+            "toolchain(name = \"t\", toolchain = \":x\", toolchain_type = \":y\")\n",
+        ),
+        ("go-tc", "go_toolchain(name = \"t\")\n"),
+        ("tc-type", "toolchain_type(name = \"y\")\n"),
+        (
+            "platform",
+            "platform(name = \"p\", constraint_values = [])\n",
+        ),
+        (
+            "constraint",
+            "constraint_value(name = \"c\", constraint_setting = \":s\")\n",
+        ),
+    ] {
+        let d = tools_repo(&format!("tools-decl-{tag}"), content);
+        let root = d.to_str().unwrap();
+        let (global, reason) = check_global_impact_in(root, &v(&["tools/BUILD"]));
+        assert!(global, "{tag}");
+        assert_eq!(
+            reason,
+            "core toolchain directory changed: tools/BUILD (it declares a toolchain or platform)",
+            "{tag}"
+        );
+        let runner = tools_runner();
+        let p = Engine::new(root, &runner)
+            .compute_plan(v(PR_6840_FILES), "main", "HEAD")
+            .unwrap();
+        assert!(p.is_global_impact, "{tag}");
+        assert_eq!(p.matrix.len(), 3, "{tag}: every unit");
+    }
+    // Through a main-repository macro it loads, by any spelling of the label.
+    for (tag, load) in [
+        ("abs", "//rules/tc:defs.bzl"),
+        ("at", "@//rules/tc:defs.bzl"),
+        ("self", "@vitruvian_core//rules/tc:defs.bzl"),
+    ] {
+        let d = tools_repo(
+            &format!("tools-macro-{tag}"),
+            &format!("load(\"{load}\", \"rust_tc\")\n\nrust_tc(name = \"t\")\n"),
+        );
+        write(&d, "MODULE.bazel", "module(name = \"vitruvian_core\")\n");
+        write(&d, "rules/tc/BUILD", "");
+        write(&d, "rules/tc/defs.bzl", "load(\":impl.bzl\", \"x\")\n");
+        write(
+            &d,
+            "rules/tc/impl.bzl",
+            "def x():\n    native.toolchain(name = \"t\")\n",
+        );
+        let (global, reason) = check_global_impact_in(d.to_str().unwrap(), &v(&["tools/BUILD"]));
+        assert!(global, "{tag}");
+        assert_eq!(
+            reason,
+            "core toolchain directory changed: tools/BUILD (rules/tc/impl.bzl, which it loads, declares a toolchain or platform)",
+            "{tag}"
+        );
+    }
+    // An external macro is not read; a main-repository one that cannot be
+    // read, or a BUILD file that cannot (deleted), is global.
+    let d = tools_repo(
+        "tools-macro-external",
+        "load(\"@rules_rust//rust:defs.bzl\", \"rust_binary\")\nload(\"@npm//:defs.bzl\", \"x\")\n",
+    );
+    assert_eq!(
+        check_global_impact_in(d.to_str().unwrap(), &v(&["tools/BUILD"])),
+        (false, String::new())
+    );
+    let d = tools_repo(
+        "tools-macro-missing",
+        "load(\"//nowhere:defs.bzl\", \"x\")\n",
+    );
+    assert!(check_global_impact_in(d.to_str().unwrap(), &v(&["tools/BUILD"])).0);
+    let d = tools_repo("tools-build-gone", "");
+    assert_eq!(
+        check_global_impact_in(d.to_str().unwrap(), &v(&["tools/dupcheck/BUILD"])),
+        (
+            true,
+            "core toolchain directory changed: tools/dupcheck/BUILD (it could not be read, so it may declare a toolchain or platform)".to_string()
+        )
+    );
+    // Path-only, a graph-scoped BUILD file is global: its content is unknown.
+    assert!(check_global_impact(&v(&["tools/BUILD"])).0);
+    assert!(check_global_impact(&v(&["tools/remote/BUILD"])).0);
+}
+
+#[test]
+fn owners_yaml_is_a_docs_file() {
+    assert!(is_docs_only(&v(&["tools/OWNERS.yaml"])));
+    assert!(!is_docs_only(&v(&[
+        "tools/OWNERS.yaml",
+        "tools/remote/src/main.rs"
+    ])));
+}
+
+// QA review of #6852: probes of the graph-scoped tools/ rule.
+
+#[test]
+fn qa_6852_a_global_change_still_selects_every_unit() {
+    let d = tools_repo("qa-6852-global", TOOLS_BUILD_6840);
+    write(&d, "MODULE.bazel", "module(name = \"vitruvian_core\")\n");
+    write(&d, "tools/preset.bazelrc", "common --x\n");
+    write(&d, "tools/toolchains/BUILD", "toolchain(name = \"t\")\n");
+    let root = d.to_str().unwrap();
+    for files in [
+        vec!["MODULE.bazel"],
+        vec!["tools/preset.bazelrc"],
+        vec!["tools/toolchains/BUILD"],
+        // Graph-scoped and docs files beside it do not hide it.
+        vec![
+            "tools/remote/src/main.rs",
+            "tools/README.md",
+            "tools/bazel",
+            "tools/preset.bazelrc",
+        ],
+    ] {
+        let runner = tools_runner();
+        let p = Engine::new(root, &runner)
+            .compute_plan(v(&files), "main", "HEAD")
+            .unwrap();
+        assert!(p.is_global_impact, "{files:?}: {p:?}");
+        assert_eq!(
+            p.matrix.len(),
+            3,
+            "{files:?}: every unit, the macOS one too"
+        );
+    }
+}
+
+#[test]
+fn qa_6852_a_moved_build_file_is_judged_at_both_ends() {
+    // The planner diffs with --no-renames, so a move is a delete and an add.
+    let d = tools_repo("qa-6852-move", TOOLS_BUILD_6840);
+    fs::remove_file(d.join("tools/platforms/BUILD")).unwrap();
+    write(
+        &d,
+        "tools/remote/platforms/BUILD",
+        "filegroup(name = \"p\")\n",
+    );
+    let root = d.to_str().unwrap();
+    // Out of a global package: the deleted end is global by its path.
+    let (global, reason) = check_global_impact_in(
+        root,
+        &v(&["tools/remote/platforms/BUILD", "tools/platforms/BUILD"]),
+    );
+    assert!(global);
+    assert_eq!(
+        reason,
+        "core toolchain directory changed: tools/platforms/BUILD"
+    );
+    // Within a graph-scoped package: the deleted end cannot be read.
+    assert!(
+        check_global_impact_in(
+            root,
+            &v(&["tools/remote/platforms/BUILD", "tools/remote/gone/BUILD"])
+        )
+        .0
+    );
+    // The added end alone declares nothing: graph-scoped.
+    assert_eq!(
+        check_global_impact_in(root, &v(&["tools/remote/platforms/BUILD"])),
+        (false, String::new())
+    );
+}
+
+#[test]
+fn qa_6852_an_unchanged_macro_that_declares_a_platform_keeps_its_build_file_global() {
+    let d = tools_repo("qa-6852-samepkg", TOOLS_BUILD_6840);
+    write(
+        &d,
+        "tools/remote/BUILD",
+        "load(\":defs.bzl\", \"tc\")\n\ntc(name = \"t\")\n",
+    );
+    write(
+        &d,
+        "tools/remote/defs.bzl",
+        "load(\"//tools/remote:internal/impl.bzl\", \"x\")\n\ndef tc(name):\n    x(name)\n",
+    );
+    write(
+        &d,
+        "tools/remote/internal/impl.bzl",
+        "def x(name):\n    native.platform(name = name)\n",
+    );
+    let root = d.to_str().unwrap();
+    // Only the BUILD file changed; the macro two loads away declares.
+    let (global, reason) = check_global_impact_in(root, &v(&["tools/remote/BUILD"]));
+    assert!(global);
+    assert!(
+        reason.contains("tools/remote/internal/impl.bzl, which it loads,"),
+        "{reason}"
+    );
+    // A load cycle with no declaration ends, and is not global.
+    write(&d, "tools/remote/BUILD", "load(\":a.bzl\", \"a\")\n");
+    write(&d, "tools/remote/a.bzl", "load(\":b.bzl\", \"b\")\n");
+    write(&d, "tools/remote/b.bzl", "load(\":a.bzl\", \"a\")\n");
+    assert_eq!(
+        check_global_impact_in(root, &v(&["tools/remote/BUILD"])),
+        (false, String::new())
+    );
+}
+
+#[test]
+fn only_markdown_and_metadata_skip_the_global_check_in_tools() {
+    // An unknown data file in a global directory stays global: only Markdown
+    // and the DOCS_NAMES files are skipped (QA #13).
+    let core = |f: &str| (true, format!("core toolchain directory changed: {f}"));
+    for f in [
+        "tools/toolchains/x.txt",
+        "tools/platforms/x.png",
+        "tools/apple/x.svg",
+        "tools/go_deps/x.jpg",
+        "tools/testinfra/x.jpeg",
+        "tools/newdir/notes.txt",
+    ] {
+        assert_eq!(check_global_impact(&v(&[f])), core(f), "{f}");
+    }
+    for f in [
+        "tools/toolchains/README.md",
+        "tools/apple/notes.md",
+        "tools/OWNERS.yaml",
+        "tools/platforms/OWNERS",
+        "tools/catalog-info.yaml",
+        "tools/testinfra/CODEOWNERS",
+        // Graph-scoped: a data file there reaches what rdeps finds.
+        "tools/dupcheck/allow.txt",
+    ] {
+        assert_eq!(check_global_impact(&v(&[f])), (false, String::new()), "{f}");
+    }
+}
+
+#[test]
+fn repo_bazel_and_bazelignore_are_global() {
+    for f in ["REPO.bazel", ".bazelignore", "./REPO.bazel"] {
+        let clean = f.trim_start_matches("./");
+        assert_eq!(
+            check_global_impact(&v(&[f])),
+            (
+                true,
+                format!("root build/toolchain config changed: {clean}")
+            ),
+            "{f}"
+        );
+    }
+    // Only at the root: a nested one is an ordinary file.
+    assert!(!check_global_impact(&v(&["apps/x/REPO.bazel"])).0);
+}
+
+#[test]
+fn a_pip_lock_is_never_docs() {
+    for f in [
+        "requirements/all.txt",
+        "requirements/runtime.txt",
+        "requirements.txt",
+        "apps/py/requirements_lock.txt",
+        "apps/py/requirements-dev.txt",
+        "docs/requirements.txt",
+    ] {
+        assert!(is_pip_lock(f), "{f}");
+        assert!(!is_docs_only(&v(&[f])), "{f}");
+        assert!(!is_docs_only(&v(&[f, "docs/guide.md"])), "{f}");
+    }
+    for f in [
+        "notes.txt",
+        "docs/x.txt",
+        "requirements/all.in",
+        "tools/dupcheck/allow.txt",
+    ] {
+        assert!(!is_pip_lock(f), "{f}");
+    }
+    // Like the other lockfiles: a dependency update.
+    assert_eq!(
+        classify_persona_and_operation(&v(&["requirements/all.txt"]), false, false).1,
+        Operation::DepUpdate
+    );
+    // The plan goes on to the graph instead of stopping as docs-only.
+    let d = tmp("pip-lock");
+    write(&d, "BUILD", "");
+    write(
+        &d,
+        "requirements/BUILD",
+        "pip_compile(name = \"requirements.all\")\n",
+    );
+    write(&d, "requirements/all.txt", "x==1\n");
+    write(
+        &d,
+        "apps/py/BUILD",
+        r#"pipeline_unit(name = "py", tier = "L1", persona = "backend", runner = "ubuntu-26.04", test_targets = [":py_test"])"#,
+    );
+    let runner = Mock::new(&[("//requirements:all", &["//apps/py:py_test"])]);
+    let p = Engine::new(d.to_str().unwrap(), &runner)
+        .compute_plan(v(&["requirements/all.txt"]), "main", "HEAD")
+        .unwrap();
+    assert!(!p.is_docs_only);
+    assert_eq!(p.affected_packages, Some(v(&["//requirements:all"])));
+    let names: Vec<&str> = p.matrix.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, vec!["py"], "{p:?}");
 }

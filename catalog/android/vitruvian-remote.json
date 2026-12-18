@@ -2,17 +2,17 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.89",
-  "versionCode": 189,
+  "version": "0.1.91",
+  "versionCode": 191,
   "minSdk": 26,
-  "published": "2026-12-17",
+  "published": "2026-12-18",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.89/VitruvianRemote-0.1.89.apk",
-    "size": 17196929,
-    "sha256": "69d030bcfb54278001155447b2e8d0ae00ed7e5a1225595af1a96c9116f0297c"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.91/VitruvianRemote-0.1.91.apk",
+    "size": 17213313,
+    "sha256": "66b518529c31fea6c18ed1b00fb82f5f4c1aff0698d6f1bad213005bc959b8e7"
   },
   "notes": [
-    "clickable phone notifications open in the mirror",
-    "add Mac remote keyboard UI, URL sharing UI, and multi-phone switcher"
+    "native phone mirror window, with dragging files both ways",
+    "eliminate idle CPU wakeups in code, remote-agent, and scribe"
   ]
 }

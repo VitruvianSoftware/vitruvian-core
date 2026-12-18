@@ -124,4 +124,43 @@ final class VerdictTests: XCTestCase {
         pr.reviews["c"] = .changesRequested
         XCTAssertEqual(pr.reviewState, .changesRequested)
     }
+
+    func testNeedsReviewAndBadgeCountWithDeployments() {
+        let me = GitHubIdentity(login: "james", teams: ["vitruviansoftware/platform"])
+        let requestedDirect = PullRequest(number: 1, title: "A", author: "ana", headSHA: "s1", isDraft: false,
+                                          htmlURL: nil, requestedReviewers: ["James"], requestedTeams: [])
+        let requestedTeam = PullRequest(number: 2, title: "B", author: "ana", headSHA: "s2", isDraft: false,
+                                        htmlURL: nil, requestedReviewers: [], requestedTeams: ["platform"])
+        let draftPR = PullRequest(number: 3, title: "C", author: "ana", headSHA: "s3", isDraft: true,
+                                  htmlURL: nil, requestedReviewers: ["james"], requestedTeams: [])
+        let alreadyApprovedByMe = PullRequest(number: 4, title: "D", author: "ana", headSHA: "s4", isDraft: false,
+                                              htmlURL: nil, requestedReviewers: ["james"], requestedTeams: [],
+                                              reviews: ["james": .approved])
+        let authoredByMe = PullRequest(number: 5, title: "E", author: "james", headSHA: "s5", isDraft: false,
+                                       htmlURL: nil, requestedReviewers: ["james"], requestedTeams: [])
+
+        XCTAssertTrue(Verdicts.needsReview(by: me, for: requestedDirect, in: Self.repo))
+        XCTAssertTrue(Verdicts.needsReview(by: me, for: requestedTeam, in: Self.repo))
+        XCTAssertFalse(Verdicts.needsReview(by: me, for: draftPR, in: Self.repo))
+        XCTAssertFalse(Verdicts.needsReview(by: me, for: alreadyApprovedByMe, in: Self.repo))
+        XCTAssertFalse(Verdicts.needsReview(by: me, for: authoredByMe, in: Self.repo))
+
+        let depCanApprove = WaitingDeploymentRun(
+            repo: Self.repo, runID: 10, name: "Deploy", headSHA: "h",
+            deployments: [PendingDeployment(environmentID: 1, environmentName: "prod", currentUserCanApprove: true)])
+        let depCannotApprove = WaitingDeploymentRun(
+            repo: Self.repo, runID: 11, name: "Deploy2", headSHA: "h",
+            deployments: [PendingDeployment(environmentID: 2, environmentName: "stage", currentUserCanApprove: false)])
+
+        let repoState = RepoState(
+            repo: Self.repo, defaultBranch: "main", headSHA: "h",
+            pullRequests: [1: requestedDirect, 4: alreadyApprovedByMe],
+            pendingDeployments: [depCanApprove, depCannotApprove])
+        let summary = GitHubSummary(states: [Self.repo: repoState], watched: [Self.repo], identity: me)
+        XCTAssertEqual(summary.reviewsRequested.map(\.pullRequest.number), [1])
+        XCTAssertEqual(summary.otherPullRequests.map(\.pullRequest.number), [4])
+        XCTAssertEqual(summary.pendingDeployments.map(\.runID), [11, 10])
+        XCTAssertEqual(summary.badgeCount, 1, "only actionable deployments add to badgeCount")
+        XCTAssertTrue(summary.awaitingApproval)
+    }
 }

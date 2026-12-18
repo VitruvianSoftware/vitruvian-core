@@ -179,7 +179,10 @@ genrule(
 # Beside VitruvianCodeTests and Swift compiles on a 3-vCPU CI runner the
 # whole script ran in 6-7 s instead of 1, and the exit missed its two
 # seconds; alone it measures the tool, not the runner. conformance_alone_test
-# keeps the tag.
+# keeps the tag. Running alone only keeps other tests of the same Bazel run
+# away, not builds and tests beside it on the machine, so the limits are also
+# stretched five times, as Remote's and Speaker's are (#6735): a tool that
+# never answers still fails. See packages/vitruvian-sdk/README.md.
 rust_test(
     name = "tool_conformance_test",
     size = "medium",
@@ -195,6 +198,7 @@ rust_test(
         "MANIFEST_PATH": "$(rootpath built/vitruvian-code/vitruvian-tool.json)",
         "CONFORMANCE_BIN": "$(rootpath //packages/vitruvian-sdk:conformance)",
         "VALIDATE_BIN": "$(rootpath //packages/vitruvian-sdk:vitruvian-tool)",
+        "VITRUVIAN_CONFORMANCE_TIME_SCALE": "5",
     },
     tags = [
         "block-network",
@@ -589,6 +593,7 @@ rust_library(
     ),
     crate_name = "vitruvian_code_scripts_lib",
     edition = "2021",
+    deps = ["//packages/script-env:script_env"],
 )
 
 rust_test(

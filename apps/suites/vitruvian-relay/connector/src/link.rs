@@ -555,13 +555,18 @@ pub(crate) struct Hooks {
     /// While set, a `shutdown` cannot write rules.toml (a full or read-only
     /// disk), though the file loads.
     pub fail_rules_write: Option<Arc<AtomicBool>>,
-    /// While set, a `shutdown` call panics once it has paused the rules.
+    /// While set, the next `shutdown` call panics once it has paused the
+    /// rules, and clears it: cleared says the panic has happened.
     pub panic_in_shutdown: Option<Arc<AtomicBool>>,
     /// A `shutdown` whose answer is with the link and whose reload is done,
     /// before it makes sure the relay was told.
     pub finish_gap: Option<Gate>,
     /// A reload that has read the file, before it replaces the rules in use.
     pub reload_mid: Option<Gate>,
+    /// The reloads started so far, kept as each one starts: the count
+    /// `status.json` reaches once it has caught up, which its own writer
+    /// task gets to a moment later. Tests count from this, not the file.
+    pub reloads: Option<Arc<AtomicU64>>,
 }
 
 /// `reached` is notified when the task gets there; it then waits for `go`.
@@ -920,9 +925,10 @@ struct Calls {
 }
 
 fn result_bytes(r: &CallResult) -> usize {
-    serde_json::to_string(&r.content)
-        .map(|s| s.len())
-        .unwrap_or(0)
+    let len = |v: &Value| serde_json::to_string(v).map(|s| s.len()).unwrap_or(0);
+    len(&r.content)
+        + r.structured_content.as_ref().map_or(0, len)
+        + r.meta.as_ref().map_or(0, len)
         + r.call_id.len()
 }
 
@@ -1192,6 +1198,8 @@ fn error_result(call_id: &str, text: &str) -> CallResult {
         content: json!([{"type": "text", "text": text}]),
         is_error: true,
         truncated: false,
+        structured_content: None,
+        meta: None,
     }
 }
 
@@ -2222,6 +2230,8 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             content: output.content,
             is_error: output.is_error,
             truncated: output.truncated,
+            structured_content: output.structured_content,
+            meta: output.meta,
         };
         self.explain_blocked(&tool, &args, &mut r);
         let was_shutdown = tool == crate::shutdown::TOOL;
@@ -2305,7 +2315,7 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             .hooks
             .panic_in_shutdown
             .as_ref()
-            .is_some_and(|p| p.load(Ordering::SeqCst))
+            .is_some_and(|p| p.swap(false, Ordering::SeqCst))
         {
             panic!("test: a shutdown call dies after it has paused");
         }
@@ -2565,6 +2575,10 @@ impl<T: Tools, A: Asker> Shared<T, A> {
         let resume = resumed_at.is_some();
         let current = self.rules.lock().unwrap().clone();
         let n = self.reloads.fetch_add(1, Ordering::SeqCst) + 1;
+        #[cfg(test)]
+        if let Some(r) = &self.hooks.reloads {
+            r.store(n, Ordering::SeqCst);
+        }
         let loaded = rules::reload(&self.dir, &current, &tools);
         #[cfg(test)]
         if let Some(g) = self.hooks.reload_mid.clone() {

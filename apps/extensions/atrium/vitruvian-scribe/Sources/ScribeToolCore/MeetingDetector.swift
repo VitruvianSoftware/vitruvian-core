@@ -50,47 +50,315 @@ public protocol AudioActivityProbing: Sendable {
 
 #if canImport(CoreAudio)
 /// Core Audio's process objects (macOS 14.4 and later here): the same list a process tap uses.
+///
+/// Backed by Core Audio property listeners (`kAudioHardwarePropertyProcessObjectList` and per-call-app
+/// `IsRunningInput`/`IsRunningOutput`) plus a 30 s safety resync, so steady idle ticks make
+/// zero synchronous Mach IPC calls to `coreaudiod`.
 public struct CoreAudioActivityProbe: AudioActivityProbing {
-    public init() {}
+    private let impl: (any AudioActivityProbing)?
+
+    public init(resyncInterval: TimeInterval = 30.0) {
+        if #available(macOS 14.4, *) {
+            self.impl = Cache(resyncInterval: resyncInterval)
+        } else {
+            self.impl = nil
+        }
+    }
 
     public func activity() -> [AudioProcessActivity] {
-        guard #available(macOS 14.4, *) else { return [] }
-        return Self.read()
+        impl?.activity() ?? []
     }
 
     @available(macOS 14.4, *)
     static func read() -> [AudioProcessActivity] {
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
-                                                 mScope: kAudioObjectPropertyScopeGlobal,
-                                                 mElement: kAudioObjectPropertyElementMain)
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
-        var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return [] }
-        let own = getpid()
-        let host = getppid()
-        return objects.compactMap { object -> AudioProcessActivity? in
-            var pid: pid_t = 0
-            guard ProcessTapAudioCapture.read(object, kAudioProcessPropertyPID, into: &pid), pid > 0,
-                  pid != own, pid != host else { return nil }
+        CoreAudioActivityProbe().activity()
+    }
+
+    @available(macOS 14.4, *)
+    private final class Cache: AudioActivityProbing, @unchecked Sendable {
+        private struct TrackedProcess {
+            let pid: pid_t
+            let bundleID: String
+            let isCallApp: Bool
+            var capturingInput: Bool
+            var playingOutput: Bool
+            var inputListener: AudioObjectPropertyListenerBlock?
+            var outputListener: AudioObjectPropertyListenerBlock?
+        }
+
+        private let resyncInterval: TimeInterval
+        private let lock = NSLock()
+        private let listenerQueue = DispatchQueue(label: "dev.vitruvian.scribe.coreaudio.activity", qos: .utility)
+        private var installedSystemListener = false
+        private var systemListener: AudioObjectPropertyListenerBlock?
+        private var tracked: [AudioObjectID: TrackedProcess] = [:]
+        private var dirtyProcessList = true
+        private var dirtyObjects: Set<AudioObjectID> = []
+        private var lastFullSyncUptime: TimeInterval = -.infinity
+        private var snapshot: [AudioProcessActivity] = []
+
+        init(resyncInterval: TimeInterval) {
+            self.resyncInterval = resyncInterval
+        }
+
+        deinit {
+            let (sysBlock, toDetach) = lock.withLock {
+                let s = systemListener
+                systemListener = nil
+                installedSystemListener = false
+                let t = tracked
+                tracked.removeAll()
+                return (s, t)
+            }
+            if let sysBlock {
+                var address = AudioObjectPropertyAddress(
+                    mSelector: kAudioHardwarePropertyProcessObjectList,
+                    mScope: kAudioObjectPropertyScopeGlobal,
+                    mElement: kAudioObjectPropertyElementMain
+                )
+                AudioObjectRemovePropertyListenerBlock(
+                    AudioObjectID(kAudioObjectSystemObject), &address, listenerQueue, sysBlock
+                )
+            }
+            for (object, entry) in toDetach {
+                Self.detachRunningListeners(from: object, input: entry.inputListener, output: entry.outputListener,
+                                            queue: listenerQueue)
+            }
+        }
+
+        func activity() -> [AudioProcessActivity] {
+            let now = ProcessInfo.processInfo.systemUptime
+            let (needListener, needFullSync, dirtyIDs, cachedSnapshot) = lock.withLock {
+                let full = dirtyProcessList || (now - lastFullSyncUptime >= resyncInterval)
+                return (!installedSystemListener, full, dirtyObjects, snapshot)
+            }
+            if !needListener && !needFullSync && dirtyIDs.isEmpty {
+                return cachedSnapshot
+            }
+            if needListener {
+                installSystemListenerIfNeeded()
+            }
+            if needFullSync {
+                return fullSync(now: now)
+            }
+            return refreshDirtyObjects(dirtyIDs)
+        }
+
+        private func installSystemListenerIfNeeded() {
+            let alreadyInstalled = lock.withLock {
+                if installedSystemListener { return true }
+                installedSystemListener = true
+                return false
+            }
+            guard !alreadyInstalled else { return }
+
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyProcessObjectList,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                guard let self else { return }
+                self.lock.withLock {
+                    self.dirtyProcessList = true
+                }
+            }
+            if AudioObjectAddPropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject), &address, listenerQueue, block
+            ) == noErr {
+                lock.withLock { systemListener = block }
+            } else {
+                lock.withLock { installedSystemListener = false }
+            }
+        }
+
+        private func fullSync(now: TimeInterval) -> [AudioProcessActivity] {
+            let currentObjects = Self.readProcessObjectList()
+            let currentSet = Set(currentObjects)
+            let existing = lock.withLock { tracked }
+
+            // Evict departed AudioObjectIDs and unregister their CoreAudio listener blocks.
+            var removedEntries: [(AudioObjectID, TrackedProcess)] = []
+            for (object, entry) in existing where !currentSet.contains(object) {
+                removedEntries.append((object, entry))
+            }
+            for (object, entry) in removedEntries {
+                Self.detachRunningListeners(from: object, input: entry.inputListener, output: entry.outputListener,
+                                            queue: listenerQueue)
+            }
+
+            let own = getpid()
+            let host = getppid()
+            var nextTracked: [AudioObjectID: TrackedProcess] = [:]
+            for object in currentObjects {
+                if var entry = existing[object], !entry.bundleID.isEmpty {
+                    if entry.isCallApp {
+                        let (input, output) = Self.readRunningState(object)
+                        entry.capturingInput = input
+                        entry.playingOutput = output
+                    }
+                    nextTracked[object] = entry
+                    continue
+                }
+                var pid: pid_t = 0
+                guard ProcessTapAudioCapture.read(object, kAudioProcessPropertyPID, into: &pid),
+                      pid > 0, pid != own, pid != host else {
+                    if let stale = existing[object] {
+                        Self.detachRunningListeners(from: object, input: stale.inputListener,
+                                                    output: stale.outputListener, queue: listenerQueue)
+                    }
+                    continue
+                }
+                let bundleID = Self.readBundleID(object)
+                let isCallApp = !bundleID.isEmpty && CallAppCatalog.app(forBundleID: bundleID) != nil
+                var entry = TrackedProcess(
+                    pid: pid,
+                    bundleID: bundleID,
+                    isCallApp: isCallApp,
+                    capturingInput: false,
+                    playingOutput: false,
+                    inputListener: nil,
+                    outputListener: nil
+                )
+                if isCallApp {
+                    let (inBlock, outBlock) = attachRunningListeners(to: object)
+                    entry.inputListener = inBlock
+                    entry.outputListener = outBlock
+                    let (input, output) = Self.readRunningState(object)
+                    entry.capturingInput = input
+                    entry.playingOutput = output
+                }
+                nextTracked[object] = entry
+            }
+
+            let nextSnapshot = Self.buildSnapshot(from: nextTracked)
+            lock.withLock {
+                tracked = nextTracked
+                dirtyProcessList = false
+                dirtyObjects.removeAll()
+                lastFullSyncUptime = now
+                snapshot = nextSnapshot
+            }
+            return nextSnapshot
+        }
+
+        private func refreshDirtyObjects(_ dirtyIDs: Set<AudioObjectID>) -> [AudioProcessActivity] {
+            var currentTracked = lock.withLock { tracked }
+            for object in dirtyIDs {
+                guard var entry = currentTracked[object], entry.isCallApp else { continue }
+                let (input, output) = Self.readRunningState(object)
+                entry.capturingInput = input
+                entry.playingOutput = output
+                currentTracked[object] = entry
+            }
+            let nextSnapshot = Self.buildSnapshot(from: currentTracked)
+            lock.withLock {
+                for object in dirtyIDs {
+                    if let updated = currentTracked[object] {
+                        tracked[object] = updated
+                    }
+                    dirtyObjects.remove(object)
+                }
+                snapshot = nextSnapshot
+            }
+            return nextSnapshot
+        }
+
+        private func attachRunningListeners(
+            to object: AudioObjectID
+        ) -> (AudioObjectPropertyListenerBlock?, AudioObjectPropertyListenerBlock?) {
+            let inputBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                self?.lock.withLock { _ = self?.dirtyObjects.insert(object) }
+            }
+            let outputBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                self?.lock.withLock { _ = self?.dirtyObjects.insert(object) }
+            }
+            var inAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioProcessPropertyIsRunningInput,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            var outAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioProcessPropertyIsRunningOutput,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            let attachedIn = AudioObjectAddPropertyListenerBlock(object, &inAddr, listenerQueue, inputBlock) == noErr
+            let attachedOut = AudioObjectAddPropertyListenerBlock(object, &outAddr, listenerQueue, outputBlock) == noErr
+            return (attachedIn ? inputBlock : nil, attachedOut ? outputBlock : nil)
+        }
+
+        private static func detachRunningListeners(
+            from object: AudioObjectID,
+            input: AudioObjectPropertyListenerBlock?,
+            output: AudioObjectPropertyListenerBlock?,
+            queue: DispatchQueue
+        ) {
+            if let input {
+                var inAddr = AudioObjectPropertyAddress(
+                    mSelector: kAudioProcessPropertyIsRunningInput,
+                    mScope: kAudioObjectPropertyScopeGlobal,
+                    mElement: kAudioObjectPropertyElementMain
+                )
+                AudioObjectRemovePropertyListenerBlock(object, &inAddr, queue, input)
+            }
+            if let output {
+                var outAddr = AudioObjectPropertyAddress(
+                    mSelector: kAudioProcessPropertyIsRunningOutput,
+                    mScope: kAudioObjectPropertyScopeGlobal,
+                    mElement: kAudioObjectPropertyElementMain
+                )
+                AudioObjectRemovePropertyListenerBlock(object, &outAddr, queue, output)
+            }
+        }
+
+        private static func readProcessObjectList() -> [AudioObjectID] {
+            let system = AudioObjectID(kAudioObjectSystemObject)
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyProcessObjectList,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            var size: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr,
+                  size > 0 else { return [] }
+            var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+            guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return [] }
+            return objects
+        }
+
+        private static func readBundleID(_ object: AudioObjectID) -> String {
+            var propertyAddress = AudioObjectPropertyAddress(
+                mSelector: kAudioProcessPropertyBundleID,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            var bundle: Unmanaged<CFString>?
+            var bundleSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+            guard AudioObjectGetPropertyData(object, &propertyAddress, 0, nil, &bundleSize, &bundle) == noErr,
+                  let value = bundle?.takeRetainedValue() else { return "" }
+            return value as String
+        }
+
+        private static func readRunningState(_ object: AudioObjectID) -> (Bool, Bool) {
             var input: UInt32 = 0
             var output: UInt32 = 0
             ProcessTapAudioCapture.read(object, kAudioProcessPropertyIsRunningInput, into: &input)
             ProcessTapAudioCapture.read(object, kAudioProcessPropertyIsRunningOutput, into: &output)
-            guard input != 0 || output != 0 else { return nil }
-            var propertyAddress = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyBundleID,
-                                                             mScope: kAudioObjectPropertyScopeGlobal,
-                                                             mElement: kAudioObjectPropertyElementMain)
-            var bundle: Unmanaged<CFString>?
-            var bundleSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-            var bundleID = ""
-            if AudioObjectGetPropertyData(object, &propertyAddress, 0, nil, &bundleSize, &bundle) == noErr,
-               let value = bundle?.takeRetainedValue() {
-                bundleID = value as String
+            return (input != 0, output != 0)
+        }
+
+        private static func buildSnapshot(from tracked: [AudioObjectID: TrackedProcess]) -> [AudioProcessActivity] {
+            tracked.keys.sorted().compactMap { object in
+                guard let entry = tracked[object], entry.isCallApp,
+                      entry.capturingInput || entry.playingOutput else { return nil }
+                return AudioProcessActivity(
+                    pid: entry.pid,
+                    bundleID: entry.bundleID,
+                    capturingInput: entry.capturingInput,
+                    playingOutput: entry.playingOutput
+                )
             }
-            return AudioProcessActivity(pid: pid, bundleID: bundleID, capturingInput: input != 0,
-                                        playingOutput: output != 0)
         }
     }
 }

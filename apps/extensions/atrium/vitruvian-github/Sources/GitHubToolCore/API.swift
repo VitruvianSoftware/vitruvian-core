@@ -50,6 +50,31 @@ public struct URLSessionTransport: Transport {
     }
 }
 
+/// A decision on a deployment protection rule.
+public enum DeploymentDecision: String, Sendable, Equatable {
+    case approved
+    case rejected
+}
+
+/// A pull request review action.
+public enum PullReviewEvent: String, Sendable, Equatable {
+    case approve = "APPROVE"
+    case requestChanges = "REQUEST_CHANGES"
+}
+
+/// The result of a write request against GitHub.
+public struct ActionOutcome: Sendable, Equatable {
+    public let ok: Bool
+    public let statusCode: Int
+    public let message: String?
+
+    public init(ok: Bool, statusCode: Int, message: String? = nil) {
+        self.ok = ok
+        self.statusCode = statusCode
+        self.message = message
+    }
+}
+
 /// GitHub's REST API, read with conditional requests (ETags), and the two
 /// device-flow requests. Every call waits for its answer.
 public final class GitHubAPI {
@@ -59,6 +84,9 @@ public final class GitHubAPI {
     /// The newest concerning pull requests per repository whose check runs
     /// and reviews are fetched on each poll, bounding the request budget.
     public static let maxDetailedPulls = 10
+    /// The most waiting workflow runs per repository whose pending deployments
+    /// are fetched on each poll.
+    public static let maxPendingDeployments = 10
     /// The most conditional-GET responses kept in memory before the cache is
     /// cleared and refilled.
     public static let maxCachedResponses = 512
@@ -66,7 +94,9 @@ public final class GitHubAPI {
     private struct Run: Decodable {
         let id: Int64
         let name: String
+        let head_branch: String?
         let head_sha: String
+        let event: String?
         let status: String
         let conclusion: String?
         let html_url: String?
@@ -142,16 +172,14 @@ public final class GitHubAPI {
         guard let headSHA = (try? JSONDecoder().decode(Commit.self, from: commitData))?.sha else { return nil }
 
         var checks = checkRuns(base: base, sha: headSHA, token: token) ?? [:]
-        // The head commit's workflow runs, plus any paused for approval on
-        // an earlier commit: a deploy often still waits at its gate after
-        // the next push has moved the branch on.
+        // The head commit's workflow runs on the default branch, plus all waiting
+        // workflow runs across the repository (including release tags and deploy
+        // branches, which often pause at environment protection gates).
         struct WorkflowRuns: Decodable { let workflow_runs: [Run] }
-        for status in [nil, "waiting"] {
-            var parts = URLComponents(url: base.appendingPathComponent("actions/runs"), resolvingAgainstBaseURL: false)
-            parts?.queryItems = [URLQueryItem(name: "branch", value: defaultBranch), URLQueryItem(name: "per_page", value: "10")]
-                + (status.map { [URLQueryItem(name: "status", value: $0)] } ?? [])
-            guard let url = parts?.url, let (data, response) = try? send(url: url, token: token), response.statusCode == 200,
-                  let decoded = try? JSONDecoder().decode(WorkflowRuns.self, from: data) else { continue }
+        var branchRunsURL = URLComponents(url: base.appendingPathComponent("actions/runs"), resolvingAgainstBaseURL: false)
+        branchRunsURL?.queryItems = [URLQueryItem(name: "branch", value: defaultBranch), URLQueryItem(name: "per_page", value: "10")]
+        if let url = branchRunsURL?.url, let (data, response) = try? send(url: url, token: token), response.statusCode == 200,
+           let decoded = try? JSONDecoder().decode(WorkflowRuns.self, from: data) {
             for run in decoded.workflow_runs
             where run.head_sha == headSHA || CheckStatus(raw: run.status).isAwaitingApproval {
                 checks["workflow_run:\(run.id)"] = CheckRun(
@@ -160,6 +188,33 @@ public final class GitHubAPI {
                     htmlURL: run.html_url.flatMap(URL.init(string:)), workflowRunID: run.id)
             }
         }
+
+        var waitingRunsByID: [Int64: Run] = [:]
+        var waitingRunsURL = URLComponents(url: base.appendingPathComponent("actions/runs"), resolvingAgainstBaseURL: false)
+        waitingRunsURL?.queryItems = [URLQueryItem(name: "status", value: "waiting"), URLQueryItem(name: "per_page", value: "20")]
+        if let url = waitingRunsURL?.url, let (data, response) = try? send(url: url, token: token), response.statusCode == 200,
+           let decoded = try? JSONDecoder().decode(WorkflowRuns.self, from: data) {
+            for run in decoded.workflow_runs {
+                waitingRunsByID[run.id] = run
+                if run.head_branch == defaultBranch || run.head_sha == headSHA {
+                    checks["workflow_run:\(run.id)"] = CheckRun(
+                        key: "workflow_run:\(run.id)", name: run.name, headSHA: run.head_sha,
+                        status: CheckStatus(raw: run.status), conclusion: run.conclusion.map(CheckConclusion.init(raw:)),
+                        htmlURL: run.html_url.flatMap(URL.init(string:)), workflowRunID: run.id)
+                }
+            }
+        }
+
+        let pendingDeployments: [WaitingDeploymentRun] = waitingRunsByID.values
+            .sorted { $0.id > $1.id }
+            .prefix(Self.maxPendingDeployments)
+            .map { run in
+                let envs = self.pendingDeployments(base: base, runID: run.id, token: token)
+                return WaitingDeploymentRun(
+                    repo: repo, runID: run.id, name: run.name, headBranch: run.head_branch,
+                    headSHA: run.head_sha, event: run.event, htmlURL: run.html_url.flatMap(URL.init(string:)),
+                    deployments: envs)
+            }
 
         // One query a poll, whatever pull requests there are: the island
         // shows the whole queue, and the person's pull requests take their
@@ -171,13 +226,21 @@ public final class GitHubAPI {
         if let url = pullParts?.url, let (data, response) = try? send(url: url, token: token), response.statusCode == 200 {
             struct Pull: Decodable {
                 let number: Int
+                let node_id: String?
                 let title: String
                 let draft: Bool?
                 let html_url: String?
+                struct AutoMerge: Decodable {}
+                let auto_merge: AutoMerge?
                 struct User: Decodable { let login: String }
                 let user: User?
-                struct Head: Decodable { let sha: String }
-                let head: Head?
+                struct Ref: Decodable {
+                    let sha: String
+                    let ref: String?
+                }
+                let head: Ref?
+                struct BaseRef: Decodable { let ref: String? }
+                let base: BaseRef?
                 struct Reviewer: Decodable { let login: String }
                 let requested_reviewers: [Reviewer]?
                 struct Team: Decodable { let slug: String }
@@ -190,7 +253,9 @@ public final class GitHubAPI {
                     headSHA: pull.head?.sha ?? "", isDraft: pull.draft ?? false,
                     htmlURL: pull.html_url.flatMap(URL.init(string:)),
                     requestedReviewers: Set((pull.requested_reviewers ?? []).map(\.login)),
-                    requestedTeams: Set((pull.requested_teams ?? []).map(\.slug)))
+                    requestedTeams: Set((pull.requested_teams ?? []).map(\.slug)),
+                    nodeID: pull.node_id, autoMergeEnabled: pull.auto_merge != nil,
+                    headRef: pull.head?.ref, baseRef: pull.base?.ref)
                 if let identity, !Verdicts.concerns(candidate, in: repo, identity: identity) { continue }
                 candidates.append(candidate)
             }
@@ -214,7 +279,7 @@ public final class GitHubAPI {
             }
         }
         return RepoState(repo: repo, defaultBranch: defaultBranch, headSHA: headSHA, checks: checks,
-                         pullRequests: pulls, mergeQueue: queue, updatedAt: now)
+                         pullRequests: pulls, mergeQueue: queue, pendingDeployments: pendingDeployments, updatedAt: now)
     }
 
     /// The default branch's merge queue, every entry in it, from GraphQL:
@@ -343,15 +408,263 @@ public final class GitHubAPI {
         return out
     }
 
+    /// `GET /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments`.
+    private func pendingDeployments(base: URL, runID: Int64, token: String) -> [PendingDeployment] {
+        struct Entry: Decodable {
+            struct Environment: Decodable {
+                let id: Int64
+                let name: String
+                let html_url: String?
+            }
+            let environment: Environment
+            let wait_timer: Int?
+            let current_user_can_approve: Bool?
+        }
+        let url = base.appendingPathComponent("actions/runs/\(runID)/pending_deployments")
+        guard let (data, response) = try? send(url: url, token: token), response.statusCode == 200,
+              let decoded = try? JSONDecoder().decode([Entry].self, from: data) else { return [] }
+        return decoded.map {
+            PendingDeployment(
+                environmentID: $0.environment.id,
+                environmentName: $0.environment.name,
+                currentUserCanApprove: $0.current_user_can_approve ?? false,
+                waitTimer: $0.wait_timer ?? 0,
+                htmlURL: $0.environment.html_url.flatMap(URL.init(string:)))
+        }
+    }
+
+    /// Fetches on-demand details for a single pull request when opened.
+    public func pullDetail(repo: RepoKey, number: Int, headSHA: String, token: String)
+        -> (detail: PullRequestDetail, checks: [String: CheckRun]?, reviews: [String: ReviewState]?)
+    {
+        let base = apiURL.appendingPathComponent("repos/\(repo.owner)/\(repo.name)")
+        struct PullMeta: Decodable {
+            struct Head: Decodable { let sha: String }
+            let body: String?
+            let additions: Int?
+            let deletions: Int?
+            let changed_files: Int?
+            let mergeable: Bool?
+            let mergeable_state: String?
+            let head: Head?
+        }
+        var detail = PullRequestDetail()
+        var resolvedSHA = headSHA
+        if let (data, response) = try? send(url: base.appendingPathComponent("pulls/\(number)"), token: token),
+           response.statusCode == 200,
+           let meta = try? JSONDecoder().decode(PullMeta.self, from: data) {
+            detail.body = meta.body
+            detail.additions = meta.additions
+            detail.deletions = meta.deletions
+            detail.changedFiles = meta.changed_files
+            detail.mergeable = meta.mergeable
+            detail.mergeableState = meta.mergeable_state
+            if let sha = meta.head?.sha, !sha.isEmpty { resolvedSHA = sha }
+        }
+
+        let checks = checkRuns(base: base, sha: resolvedSHA, token: token)
+        let reviews = pullReviews(base: base, number: number, token: token)
+
+        if !resolvedSHA.isEmpty {
+            struct WorkflowRuns: Decodable { let workflow_runs: [Run] }
+            var parts = URLComponents(url: base.appendingPathComponent("actions/runs"), resolvingAgainstBaseURL: false)
+            parts?.queryItems = [URLQueryItem(name: "head_sha", value: resolvedSHA), URLQueryItem(name: "per_page", value: "20")]
+            if let url = parts?.url, let (data, response) = try? send(url: url, token: token),
+               response.statusCode == 200,
+               let decoded = try? JSONDecoder().decode(WorkflowRuns.self, from: data) {
+                detail.failedWorkflowRunIDs = decoded.workflow_runs
+                    .filter { $0.conclusion.map(CheckConclusion.init(raw:))?.isFailing == true }
+                    .map(\.id)
+                    .sorted()
+            }
+        }
+
+        struct IssueComment: Decodable {
+            struct User: Decodable { let login: String }
+            let id: Int64
+            let user: User?
+            let body: String?
+            let created_at: String?
+        }
+        var commentParts = URLComponents(url: base.appendingPathComponent("issues/\(number)/comments"),
+                                         resolvingAgainstBaseURL: false)
+        commentParts?.queryItems = [URLQueryItem(name: "per_page", value: "30")]
+        if let url = commentParts?.url, let (data, response) = try? send(url: url, token: token),
+           response.statusCode == 200,
+           let comments = try? JSONDecoder().decode([IssueComment].self, from: data) {
+            detail.comments = comments.suffix(5).compactMap { comment in
+                guard let body = comment.body else { return nil }
+                return PullRequestComment(
+                    id: comment.id,
+                    author: comment.user?.login ?? "",
+                    body: body,
+                    createdAt: comment.created_at)
+            }
+        }
+        return (detail, checks, reviews)
+    }
+
     /// `POST /repos/{owner}/{repo}/actions/runs/{id}/rerun-failed-jobs` for
     /// each run. The ids of the runs GitHub accepted.
     @discardableResult
     public func rerunFailedJobs(repo: RepoKey, runIDs: [Int64], token: String) -> [Int64] {
-        runIDs.filter { id in
+        let accepted = runIDs.filter { id in
             let url = apiURL.appendingPathComponent("repos/\(repo.owner)/\(repo.name)/actions/runs/\(id)/rerun-failed-jobs")
             guard let (_, response) = try? send(url: url, token: token, method: "POST") else { return false }
             return response.statusCode == 201
         }
+        if !accepted.isEmpty { clearCache(for: repo) }
+        return accepted
+    }
+
+    /// `POST /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments`.
+    public func reviewPendingDeployments(repo: RepoKey, runID: Int64, environmentIDs: [Int64],
+                                         decision: DeploymentDecision, comment: String = "",
+                                         token: String) -> ActionOutcome {
+        struct Payload: Encodable {
+            let environment_ids: [Int64]
+            let state: String
+            let comment: String
+        }
+        guard !environmentIDs.isEmpty else {
+            return ActionOutcome(ok: false, statusCode: 0, message: "no approvable environments")
+        }
+        let url = apiURL.appendingPathComponent("repos/\(repo.owner)/\(repo.name)/actions/runs/\(runID)/pending_deployments")
+        let outcome = sendWrite(url: url, method: "POST",
+                                payload: Payload(environment_ids: environmentIDs, state: decision.rawValue, comment: comment),
+                                token: token)
+        if outcome.ok { clearCache(for: repo) }
+        return outcome
+    }
+
+    /// `POST /repos/{owner}/{repo}/pulls/{number}/reviews`.
+    public func submitPullReview(repo: RepoKey, number: Int, event: PullReviewEvent, body: String = "",
+                                 token: String) -> ActionOutcome {
+        struct Payload: Encodable {
+            let event: String
+            let body: String?
+        }
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = apiURL.appendingPathComponent("repos/\(repo.owner)/\(repo.name)/pulls/\(number)/reviews")
+        let outcome = sendWrite(url: url, method: "POST",
+                                payload: Payload(event: event.rawValue, body: trimmed.isEmpty ? nil : trimmed),
+                                token: token)
+        if outcome.ok { clearCache(for: repo) }
+        return outcome
+    }
+
+    /// `POST /repos/{owner}/{repo}/issues/{number}/comments`.
+    public func commentOnPull(repo: RepoKey, number: Int, body: String, token: String) -> ActionOutcome {
+        struct Payload: Encodable { let body: String }
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return ActionOutcome(ok: false, statusCode: 0, message: "empty comment") }
+        let url = apiURL.appendingPathComponent("repos/\(repo.owner)/\(repo.name)/issues/\(number)/comments")
+        let outcome = sendWrite(url: url, method: "POST", payload: Payload(body: trimmed), token: token)
+        if outcome.ok { clearCache(for: repo) }
+        return outcome
+    }
+
+    /// `PUT /repos/{owner}/{repo}/pulls/{number}/merge`.
+    public func mergePull(repo: RepoKey, number: Int, method: String = "squash", token: String) -> ActionOutcome {
+        struct Payload: Encodable { let merge_method: String }
+        let url = apiURL.appendingPathComponent("repos/\(repo.owner)/\(repo.name)/pulls/\(number)/merge")
+        let outcome = sendWrite(url: url, method: "PUT", payload: Payload(merge_method: method), token: token)
+        if outcome.ok { clearCache(for: repo) }
+        return outcome
+    }
+
+    /// GraphQL `markPullRequestReadyForReview`.
+    public func markPullReadyForReview(repo: RepoKey, nodeID: String, token: String) -> ActionOutcome {
+        let query = """
+            mutation($id: ID!) {
+              markPullRequestReadyForReview(input: { pullRequestId: $id }) {
+                pullRequest { id isDraft }
+              }
+            }
+            """
+        return performGraphQLMutation(repo: repo, query: query, variables: ["id": nodeID], token: token)
+    }
+
+    /// GraphQL `enqueuePullRequest`.
+    public func enqueuePull(repo: RepoKey, nodeID: String, token: String) -> ActionOutcome {
+        let query = """
+            mutation($id: ID!) {
+              enqueuePullRequest(input: { pullRequestId: $id }) {
+                mergeQueueEntry { position }
+              }
+            }
+            """
+        return performGraphQLMutation(repo: repo, query: query, variables: ["id": nodeID], token: token)
+    }
+
+    /// GraphQL `enablePullRequestAutoMerge`.
+    public func enableAutoMerge(repo: RepoKey, nodeID: String, token: String) -> ActionOutcome {
+        let query = """
+            mutation($id: ID!) {
+              enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: SQUASH }) {
+                pullRequest { id }
+              }
+            }
+            """
+        return performGraphQLMutation(repo: repo, query: query, variables: ["id": nodeID], token: token)
+    }
+
+    func clearCache(for repo: RepoKey) {
+        let prefix = "/repos/\(repo.owner.lowercased())/\(repo.name.lowercased())"
+        for url in Array(cached.keys) where url.path.lowercased().hasPrefix(prefix) {
+            cached.removeValue(forKey: url)
+        }
+    }
+
+    private func sendWrite<Body: Encodable>(url: URL, method: String, payload: Body, token: String) -> ActionOutcome {
+        guard let body = try? JSONEncoder().encode(payload) else {
+            return ActionOutcome(ok: false, statusCode: 0, message: "malformed payload")
+        }
+        guard let (data, response) = try? send(url: url, token: token, method: method, body: body) else {
+            return ActionOutcome(ok: false, statusCode: 0, message: "GitHub unreachable")
+        }
+        let ok = (200..<300).contains(response.statusCode)
+        return ActionOutcome(ok: ok, statusCode: response.statusCode, message: ok ? nil : Self.errorMessage(from: data))
+    }
+
+    private func performGraphQLMutation(repo: RepoKey, query: String, variables: [String: String],
+                                        token: String) -> ActionOutcome {
+        struct RequestBody: Encodable {
+            let query: String
+            let variables: [String: String]
+        }
+        struct GraphQLResponse: Decodable {
+            struct GraphQLError: Decodable { let message: String? }
+            let errors: [GraphQLError]?
+        }
+        guard let body = try? JSONEncoder().encode(RequestBody(query: query, variables: variables)) else {
+            return ActionOutcome(ok: false, statusCode: 0, message: "malformed payload")
+        }
+        let url = apiURL.appendingPathComponent("graphql")
+        guard let (data, response) = try? send(url: url, token: token, method: "POST", body: body) else {
+            return ActionOutcome(ok: false, statusCode: 0, message: "GitHub unreachable")
+        }
+        guard (200..<300).contains(response.statusCode) else {
+            return ActionOutcome(ok: false, statusCode: response.statusCode, message: Self.errorMessage(from: data))
+        }
+        if let decoded = try? JSONDecoder().decode(GraphQLResponse.self, from: data),
+           let firstError = decoded.errors?.first?.message, !firstError.isEmpty {
+            return ActionOutcome(ok: false, statusCode: response.statusCode, message: firstError)
+        }
+        clearCache(for: repo)
+        return ActionOutcome(ok: true, statusCode: response.statusCode, message: nil)
+    }
+
+    static func errorMessage(from data: Data) -> String? {
+        struct ErrorBody: Decodable {
+            struct ErrorItem: Decodable { let message: String? }
+            let message: String?
+            let errors: [ErrorItem]?
+        }
+        guard let decoded = try? JSONDecoder().decode(ErrorBody.self, from: data) else { return nil }
+        if let item = decoded.errors?.first?.message, !item.isEmpty { return item }
+        if let message = decoded.message, !message.isEmpty { return message }
+        return nil
     }
 
     // MARK: A code

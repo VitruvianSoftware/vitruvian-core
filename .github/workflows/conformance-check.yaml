@@ -70,10 +70,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The relevant-paths gate (below) diffs HEAD against the PR merge-base,
-          # so the merge-base must be present locally; full history makes it
-          # reliable. On push/merge_group the gate is skipped and the check runs.
-          fetch-depth: 0
+          # The relevant-paths gate (below) runs only on pull_request and diffs
+          # HEAD against the PR merge-base, so PR runs need full commit/tree
+          # history while push and merge_group only need a shallow checkout.
+          # Use `!= 'pull_request' && 1 || 0` (not `== 'pull_request' && 0 || 1`)
+          # because numeric 0 is falsy in GitHub Actions expressions.
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
+          filter: blob:none
 
       # Changed-paths gate (CI lead-time optimisation, NOT a safety floor). Like
       # tidy-check, this is intended to be a REQUIRED status check, so it must
@@ -103,24 +106,32 @@ jobs:
         with:
           restore-only: "true"
 
-      - name: Verify version pins are consistent across the repo
+      # One Bazel invocation builds both checkers (one server round-trip, one
+      # analysis, one fetch of the shared toolchain), then each runs as a plain
+      # binary. `bazel run` would only add a second analysis pass per checker.
+      # `--build_runfile_links` overrides `tools/preset.bazelrc`'s
+      # `--nobuild_runfile_links` so `check.runfiles` is materialized for
+      # direct execution of //tools/conformance:check.
+      - name: Build conformance and macos_paths binaries
         if: steps.gate.outputs.relevant != 'false'
         run: |
           cache=()
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel run "${cache[@]}" //tools/conformance:check
+          bazel build --build_runfile_links "${cache[@]}" //tools/conformance:check //tools/ci:macos_paths
+
+      # Same output and exit code as `bazel run //tools/conformance:check`
+      # (the remediation command). `bazel run` only supplies the workspace root;
+      # the checker finds its OWNERS / packages-index / copybara helpers in the
+      # `check.runfiles` tree next to the binary.
+      - name: Verify version pins are consistent across the repo
+        if: steps.gate.outputs.relevant != 'false'
+        run: BUILD_WORKSPACE_DIRECTORY="$PWD" bazel-bin/tools/conformance/check
 
       - name: Verify detect-macos path filter matches the Bazel graph
         if: steps.gate.outputs.relevant != 'false'
-        run: |
-          cache=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel build "${cache[@]}" //tools/ci:macos_paths
-          bazel-bin/tools/ci/macos_paths --check
+        run: bazel-bin/tools/ci/macos_paths --check
 
       # Tripwire: see the llvm-cache-tripwire composite for the rationale.
       - name: LLVM cache tripwire

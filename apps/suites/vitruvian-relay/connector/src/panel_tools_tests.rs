@@ -54,6 +54,8 @@ impl Tools for Inner {
                 content: json!([{"type": "text", "text": "inner"}]),
                 is_error: false,
                 truncated: false,
+                structured_content: None,
+                meta: None,
             })
         }
     }

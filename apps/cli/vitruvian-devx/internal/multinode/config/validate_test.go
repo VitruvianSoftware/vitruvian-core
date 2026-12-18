@@ -200,3 +200,16 @@ func TestValidate_EmptyMountLocation(t *testing.T) {
 		t.Fatalf("want error mentioning mount location, got %v", err)
 	}
 }
+
+func TestValidate_AutoVM(t *testing.T) {
+	cfg := &Config{
+		Cluster: ClusterConfig{Name: "test"},
+		Nodes: []NodeConfig{
+			{Host: "a", Role: "server", Pool: "p1", VM: VMConfig{Auto: true}},
+			{Host: "b", Role: "agent", Pool: "p2", VM: VMConfig{Memory: "auto", Disk: "60GiB"}},
+		},
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("auto VM sizing should pass validation, got: %v", err)
+	}
+}

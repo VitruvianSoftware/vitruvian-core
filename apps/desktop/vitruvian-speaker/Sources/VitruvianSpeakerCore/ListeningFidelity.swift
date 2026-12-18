@@ -72,7 +72,8 @@ public enum ListeningFidelity {
             report.dropped.append(n.text)
         }
         for n in r.numbers where !(o.numbers.contains(where: { $0.isSaid(by: n) }) || n.isOneAsAWord
-                                   || (n.isWhole && o.digitRuns.contains(n.digits)) || n.isShorthandExpanded(from: o)) {
+                                   || (n.isWhole && o.digitRuns.contains(n.digits)) || n.isShorthandExpanded(from: o)
+                                   || (n.isWhole && !n.roundable && o.listPlaces.contains(n.digits))) {
             report.invented.append(n.text)
         }
         for d in o.dates where !r.dates.contains(where: { d.matches($0) }) { report.dropped.append(d.text) }
@@ -124,6 +125,9 @@ public enum ListeningFidelity {
         let words: Set<String>
         /// Every run of digits anywhere in the text, inside names too.
         let digitRuns: Set<String>
+        /// A numbered list's places ("2." → 2): not facts, so never dropped,
+        /// and they explain a bare "step 2" in a rewrite, but not "2 hours".
+        let listPlaces: Set<String>
         var numbers: [Number] = []
         var dates: [DateFact] = []
         var names: [Name] = []
@@ -133,6 +137,12 @@ public enum ListeningFidelity {
             lowered = text.lowercased()
             squashed = Self.squash(text)
             words = Set(Self.wordList(text))
+            names += Self.shortListItems(in: text)
+            // A numbered list's "2." is the item's place, not a fact: said as
+            // "second", or joined into a sentence, it is not dropped.
+            let marker = "(?m)^[ \\t]*\\d{1,2}[.)][ \\t]+"
+            listPlaces = Set(Self.matches(text, marker).map { $0.filter(\.isNumber) })
+            text = text.replacingOccurrences(of: marker, with: "", options: .regularExpression)
             digitRuns = Set(Self.matches(text, "\\d+"))
             names += Self.takeEmails(&text)
             names += Self.takePaths(&text)
@@ -141,6 +151,43 @@ public enum ListeningFidelity {
             numbers = Self.numbers(in: Self.digitsForWords(text))
             names += Self.capitalisedNames(in: Self.withoutTableHeaders(text))
         }
+
+        /// The name a short list item starts with: the whole of a one-word
+        /// item ("- Atrium", "- mac-tools"), or the capitalised first word of
+        /// an item of two or three words ("- Restart the Mac"). A line's first
+        /// word is never a name in `capitalisedNames`, so without this an
+        /// item lost from a list said as one sentence would go unnoticed.
+        /// The rest of an item is checked like any sentence.
+        static func shortListItems(in text: String) -> [Name] {
+            let pattern = "(?m)^[ \\t]*(?:[-+•]|\\d{1,2}[.)])[ \\t]+([^\\n]+?)[ \\t.;,]*$"
+            guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
+            let ns = text as NSString
+            return re.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { m in
+                let words = ns.substring(with: m.range(at: 1)).split(whereSeparator: { $0.isWhitespace }).map(String.init)
+                // A word of letters and hyphens: a number, path or code name
+                // is checked as one, and a contraction is said in other words.
+                guard let first = words.first, (1...3).contains(words.count),
+                      first.range(of: "^[A-Za-z]+(?:-[A-Za-z]+)*$", options: .regularExpression) != nil,
+                      words.count == 1 || first.first?.isUppercase == true,
+                      first.count >= 2, !commonCapitalised.contains(squash(first)), !isCodeShaped(first),
+                      !isCountOrOutcome(first) else { return nil }
+                return Name(text: first, parts: Name.parts(of: first), isListItem: true)
+            }
+        }
+
+        /// "Two", "Every", "Nothing", "Merged": an item that starts with a
+        /// count, a quantity or an outcome is a sentence, and those words
+        /// are checked as numbers and outcomes ("- Nothing failed" may be
+        /// said "no jobs failed").
+        static func isCountOrOutcome(_ word: String) -> Bool {
+            let w = word.lowercased()
+            return NumberWords.value(of: w) != nil || quantityWords.contains(w)
+                || Outcome.allCases.contains { $0.firstWord(in: w) == w }
+        }
+
+        static let quantityWords: Set<String> = [
+            "all", "any", "both", "each", "every", "few", "half", "many", "more", "most", "much", "several", "some",
+        ]
 
         /// A table's header row names its columns ("Measured Improvement"):
         /// labels a rewrite says in its own words, not facts.
@@ -154,6 +201,8 @@ public enum ListeningFidelity {
         /// ticks or emphasis marks: what a listener could be told.
         static func prepare(_ raw: String) -> String {
             var s = raw.replacingOccurrences(of: "```[\\s\\S]*?```", with: " ", options: .regularExpression)
+            // A "* item" bullet is kept as a bullet when emphasis marks go.
+            s = s.replacingOccurrences(of: "(?m)^([ \\t]*)\\*[ \\t]+", with: "$1- ", options: .regularExpression)
             s = s.replacingOccurrences(of: "\\[([^\\]]+)\\]\\([^)]+\\)", with: "$1", options: .regularExpression)
             s = s.replacingOccurrences(of: "https?://\\S+", with: " ", options: .regularExpression)
             s = s.replacingOccurrences(of: "[`*]", with: "", options: .regularExpression)
@@ -471,6 +520,9 @@ public enum ListeningFidelity {
         /// Its words: "AnnouncementStylist" → announcement, stylist.
         let parts: [String]
         var isEmail = false
+        /// From a list item: one word, said whole ("mac-tools" is not said
+        /// by "Mac" alone).
+        var isListItem = false
 
         static func parts(of token: String) -> [String] {
             var spaced = token.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
@@ -502,6 +554,7 @@ public enum ListeningFidelity {
                 return true
             }
             // A code name or path: at least half of its words.
+            guard !isListItem else { return false }
             let wordy = parts.filter { $0.count >= 2 }
             guard wordy.count >= 2 || isEmail else { return false }
             let said = wordy.filter { facts.squashed.contains($0) }.count

@@ -18,6 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+use std::collections::HashSet;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
@@ -79,6 +80,8 @@ pub const WORKTREE_SH: &str = r#"#!/usr/bin/env bash
 #
 # Usage (run through Bazel so $BUILD_WORKSPACE_DIRECTORY points at the checkout):
 #   bazel run //tools/worktree -- <branch> [base-ref]   # create (base defaults to origin/main)
+#   bazel run //tools/worktree -- --init [--force] [--quiet] [--if-linked]
+#                                     # initialize Bazel isolation in an existing linked worktree
 #   bazel run //tools/worktree -- --detach <ref> <name> # a scratch tree at <ref>, no branch (reviews, bisects)
 #   bazel run //tools/worktree -- --list                # list worktrees
 #   bazel run //tools/worktree -- --remove <branch|name>             # remove that worktree (or scratch tree)
@@ -840,6 +843,33 @@ pub fn resolve_output_root_bytes(
     resolve_output_root_bytes_inner(bazelrc_content, cache_root, repo_name, branch_or_name, None)
 }
 
+/// Parse an explicit `startup --output_user_root=<path>` from `user.bazelrc` bytes,
+/// returning `Some(path)` only if an explicit line is present, contains no `..`,
+/// and lives strictly beneath `<cache_root>/`.
+fn parse_pinned_output_root_bytes(bazelrc_content: &[u8], cache_root: &[u8]) -> Option<Vec<u8>> {
+    let mut raw_matched: Option<&[u8]> = None;
+    for line in split_lf(bazelrc_content) {
+        if let Some(val) = line.strip_prefix(b"startup --output_user_root=") {
+            raw_matched = Some(val);
+        }
+    }
+    let val = raw_matched?;
+    let r: Vec<u8> = val
+        .iter()
+        .copied()
+        .filter(|&b| b != 0 && b != b'\r')
+        .collect();
+    if r.is_empty() || r.windows(2).any(|w| w == b"..") {
+        return None;
+    }
+    let prefix = bcat!(cache_root, "/");
+    if r.starts_with(&prefix) && r.len() > prefix.len() {
+        Some(r)
+    } else {
+        None
+    }
+}
+
 /// Compute `output_root_of` from optional `user.bazelrc` contents.
 pub fn resolve_output_root(
     bazelrc_content: Option<&str>,
@@ -1552,46 +1582,112 @@ impl Context {
         }
     }
 
-    fn server_pids(&self, wt_path: &[u8], output_root: &[u8]) -> Vec<u8> {
+    fn live_server_bases(
+        &self,
+        wt_path: &[u8],
+        output_root: &[u8],
+    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, ()> {
         let h = self.md5_of(wt_path);
         if h.is_empty() {
-            return b"unknown(no md5 tool)".to_vec();
+            return Err(());
         }
-        let mut files = vec![bcat!(&self.bazel_root, "/", &h, "/server/server.pid.txt")];
+        let mut bases = vec![bcat!(&self.bazel_root, "/", &h)];
         if !output_root.is_empty() {
-            files.push(bcat!(output_root, "/", &h, "/server/server.pid.txt"));
+            bases.push(bcat!(output_root, "/", &h));
         }
-        let mut out = Vec::new();
-        for f in files {
-            let p = bytes_to_path(&f);
+        let mut live = Vec::new();
+        for base in bases {
+            let pid_file = bcat!(&base, "/server/server.pid.txt");
+            let p = bytes_to_path(&pid_file);
             if !p.is_file() {
                 continue;
             }
             let raw = fs::read(p).unwrap_or_default();
             let pid = comsub_bytes(&raw, &self.argv0, 172);
             if !pid.is_empty() && kill_check(&pid) {
-                out.extend_from_slice(&pid);
-                out.push(b'\n');
+                live.push((base, pid));
             }
+        }
+        Ok(live)
+    }
+
+    fn server_pids(&self, wt_path: &[u8], output_root: &[u8]) -> Vec<u8> {
+        let Ok(live) = self.live_server_bases(wt_path, output_root) else {
+            return b"unknown(no md5 tool)".to_vec();
+        };
+        let mut out = Vec::new();
+        for (_, pid) in live {
+            out.extend_from_slice(&pid);
+            out.push(b'\n');
         }
         trim_trailing_newlines(&out).to_vec()
     }
 
     fn stop_servers(&self, wt_path: &[u8], output_root: &[u8]) -> bool {
-        let mut pids = self.server_pids(wt_path, output_root);
-        if pids.is_empty() {
+        let bazel_bin = env::var_os("BAZEL_REAL")
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| OsString::from("bazel"));
+        self.stop_servers_with_bazel(wt_path, output_root, &bazel_bin)
+    }
+
+    fn stop_servers_with_bazel(
+        &self,
+        wt_path: &[u8],
+        output_root: &[u8],
+        bazel_bin: &OsStr,
+    ) -> bool {
+        let live = match self.live_server_bases(wt_path, output_root) {
+            Ok(v) => v,
+            Err(()) => {
+                let _ = echo_err_ln!(
+                    &self.argv0,
+                    185,
+                    "worktree: cannot tell whether a Bazel server runs for ",
+                    wt_path,
+                    " (no md5 tool)"
+                );
+                return false;
+            }
+        };
+        if live.is_empty() {
             return true;
         }
-        if pids.starts_with(b"unknown") {
-            let _ = echo_err_ln!(
-                &self.argv0,
-                185,
-                "worktree: cannot tell whether a Bazel server runs for ",
-                wt_path,
-                " (no md5 tool)"
-            );
-            return false;
+
+        // Try graceful `bazel shutdown` first for each base with a live server,
+        // preferring BAZEL_REAL so we never re-enter tools/bazel or .bazelversion.
+        let shutdown_dir = if bytes_to_path(&self.repo).is_dir() {
+            bytes_to_os(&self.repo)
+        } else {
+            OsStr::new(".")
+        };
+        let mut seen_bases: HashSet<Vec<u8>> = HashSet::new();
+        for (base, _) in &live {
+            if !seen_bases.insert(base.clone()) {
+                continue;
+            }
+            let _ = Command::new(bazel_bin)
+                .current_dir(shutdown_dir)
+                .arg("--ignore_all_rc_files")
+                .arg("--connect_timeout_secs=5")
+                .arg(OsStr::from_bytes(&bcat!("--output_base=", base)))
+                .arg("shutdown")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
         }
+
+        let mut pids = self.server_pids(wt_path, output_root);
+        if pids.is_empty() {
+            let _ = echo_ln!(
+                &self.argv0,
+                189,
+                "worktree: stopped the Bazel server(s) for ",
+                wt_path
+            );
+            return true;
+        }
+
         for pid in pids
             .split(|&b| b == b' ' || b == b'\t' || b == b'\n')
             .filter(|s| !s.is_empty())
@@ -2875,15 +2971,7 @@ impl Context {
 
     fn setup_tree(&self, dest: &[u8], output_root: &[u8]) -> Result<(), i32> {
         let rc_path = bcat!(dest, "/user.bazelrc");
-        let rc_initial = bcat!(
-            "# Auto-generated by //tools/worktree (issue #455). Gives this worktree its own\n\
-             # Bazel server + analysis cache so it doesn't contend with the main checkout or\n\
-             # sibling worktrees. Safe to edit or delete. Not committed (user.bazelrc is\n\
-             # gitignored).\n\
-             startup --output_user_root=",
-            output_root,
-            "\n"
-        );
+        let rc_initial = worktree_rc_initial(output_root);
         write_file_redirect(&rc_path, &rc_initial, false, &self.argv0, 563)?;
 
         mkdir_p(output_root, &self.argv0, 574)?;
@@ -2952,8 +3040,162 @@ impl Context {
                 .stderr(Stdio::inherit())
                 .status();
         }
+        let _ = fs::set_permissions(bytes_to_path(&rc_path), fs::Permissions::from_mode(0o600));
         Ok(())
     }
+
+    fn choose_output_root(&self, dest: &[u8], slug: &[u8]) -> Vec<u8> {
+        let candidate = bcat!(&self.cache_root, "/", &self.repo_name, "-", slug);
+        let marker_path = bcat!(&candidate, "/", MARKER);
+        if bytes_to_path(&marker_path).is_file() {
+            if let Ok(raw) = fs::read(bytes_to_path(&marker_path)) {
+                let recorded = trim_trailing_newlines(&raw);
+                let recorded = recorded.strip_suffix(b"\r").unwrap_or(recorded);
+                let dest_real = real_path_bytes(dest);
+                if !recorded.is_empty()
+                    && real_path_bytes(recorded) != dest_real
+                    && bytes_to_path(recorded).is_dir()
+                {
+                    let hash = md5_hex(&dest_real);
+                    return bcat!(&candidate, "-", &hash.as_bytes()[..8]);
+                }
+            }
+        }
+        candidate
+    }
+
+    fn cmd_init(&self, args: &[Vec<u8>]) -> i32 {
+        let mut force = false;
+        let mut quiet = false;
+        let mut if_linked = false;
+        for a in args {
+            match a.as_slice() {
+                b"--force" => force = true,
+                b"--quiet" => quiet = true,
+                b"--if-linked" => if_linked = true,
+                _ => {
+                    let _ = echo_err_ln!(&self.argv0, 0, "worktree: unknown --init flag: ", a);
+                    return 2;
+                }
+            }
+        }
+
+        let here_real = real_path_bytes(&self.here);
+        if here_real == self.repo {
+            if if_linked {
+                return 0;
+            }
+            let _ = echo_err_ln!(
+                &self.argv0,
+                0,
+                "worktree: --init is for a linked worktree, not the primary checkout"
+            );
+            return 1;
+        }
+
+        let rc_path = bcat!(&self.here, "/user.bazelrc");
+        if bytes_to_path(&rc_path).is_file() && !force {
+            let bytes = fs::read(bytes_to_path(&rc_path)).unwrap_or_default();
+            if let Some(existing_root) = parse_pinned_output_root_bytes(&bytes, &self.cache_root) {
+                if let Err(code) = mkdir_p(&existing_root, &self.argv0, 0) {
+                    return code;
+                }
+                let marker_path = bcat!(&existing_root, "/", MARKER);
+                if !bytes_to_path(&marker_path).is_file() {
+                    let marker_data = bcat!(&here_real, "\n");
+                    if let Err(code) =
+                        write_file_redirect(&marker_path, &marker_data, false, &self.argv0, 0)
+                    {
+                        return code;
+                    }
+                }
+                if !quiet {
+                    let _ = echo_ln!(
+                        &self.argv0,
+                        0,
+                        "worktree: already initialized (",
+                        &existing_root,
+                        ")"
+                    );
+                }
+                return 0;
+            }
+            let _ = echo_err_ln!(
+                &self.argv0,
+                0,
+                "worktree: ",
+                &rc_path,
+                " exists without startup --output_user_root= under ",
+                &self.cache_root,
+                "; pass --force to replace it"
+            );
+            return if if_linked { 0 } else { 1 };
+        }
+
+        let branch_out = Command::new("git")
+            .arg("-C")
+            .arg(bytes_to_os(&self.here))
+            .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| comsub_bytes(&o.stdout, &self.argv0, 0))
+            .unwrap_or_default();
+
+        let slug = if !branch_out.is_empty() {
+            slug_bytes(&branch_out)
+        } else {
+            slug_bytes(&basename_bytes(&here_real))
+        };
+        let output_root = self.choose_output_root(&self.here, &slug);
+        if let Err(code) = self.setup_tree(&self.here, &output_root) {
+            return code;
+        }
+
+        if !quiet {
+            let done_block = bcat!(
+                "\n  ✔ worktree initialized\n    \
+                 path:               ",
+                &here_real,
+                "\n    \
+                 bazel output root:  ",
+                &output_root,
+                "\n                        \
+                 (pinned in ",
+                &here_real,
+                "/user.bazelrc)\n"
+            );
+            return write_heredoc_cat(&self.argv0, 0, &done_block);
+        }
+        0
+    }
+}
+
+/// The `user.bazelrc` bytes every new worktree starts with.
+///
+/// Besides the per-worktree `--output_user_root` (issue #455), it caps how long
+/// an idle server lives. With one dedicated server per worktree, Bazel's 3-hour
+/// idle default (`--max_idle_secs=10800`) let a fleet of worktrees leave dozens
+/// of idle servers holding tens of GB of memory next to whatever else the
+/// machine runs. 15 minutes survives short breaks and stops the pile-up; the
+/// analysis and output caches are on disk, so a reaped server only costs its
+/// next command a JVM cold start.
+fn worktree_rc_initial(output_root: &[u8]) -> Vec<u8> {
+    bcat!(
+        "# Auto-generated by //tools/worktree (issue #455). Gives this worktree its own\n\
+         # Bazel server + analysis cache so it doesn't contend with the main checkout or\n\
+         # sibling worktrees. Safe to edit or delete. Not committed (user.bazelrc is\n\
+         # gitignored).\n\
+         startup --output_user_root=",
+        output_root,
+        "\n\
+         # Idle servers here are reaped after 15 min (Bazel's default is 3 h); with one\n\
+         # server per worktree, the 3 h default let idle fleets pile up in memory.\n\
+         startup --max_idle_secs=900\n"
+    )
 }
 
 /// Parse a PID argument matching bash's `legal_number` in `builtins/kill.def`:
@@ -3211,6 +3453,9 @@ pub fn run_os(args: &[OsString]) -> i32 {
         }
         b"--prune" => {
             return ctx.cmd_prune(&rest_args[1..]);
+        }
+        b"--init" => {
+            return ctx.cmd_init(&rest_args[1..]);
         }
         b"--lock" | b"--unlock" => {
             let op = &first[2..];
@@ -3691,6 +3936,21 @@ mod tests {
     }
 
     #[test]
+    fn test_worktree_rc_pins_root_and_caps_idle() {
+        let rc = String::from_utf8(worktree_rc_initial(b"/root/wt")).unwrap();
+        assert!(rc.contains("startup --output_user_root=/root/wt\n"), "{rc}");
+        // One dedicated server per worktree × Bazel's 3 h idle default let idle
+        // servers pile up to tens of GB; the generated rc must cap it at 15 min.
+        assert!(rc.contains("startup --max_idle_secs=900\n"), "{rc}");
+        // The extra startup line must not disturb the output-root parser that
+        // --remove/--prune use to find (and clean up) the worktree's server.
+        assert_eq!(
+            resolve_output_root_bytes(Some(rc.as_bytes()), b"/root", b"repo", b"wt"),
+            b"/root/wt".to_vec()
+        );
+    }
+
+    #[test]
     fn test_parse_pid() {
         assert_eq!(parse_pid(b"123"), Some(123));
         assert_eq!(parse_pid(b" 123"), Some(123));
@@ -3911,5 +4171,547 @@ common:remote --bes_header=x-buildbuddy-api-key=secret
         }
         let non_utf8 = b"\xff\xfe\xfd123456789012345";
         assert_eq!(first_n_chars_bytes(non_utf8, 12).len(), 12);
+    }
+
+    fn temp_test_dir(prefix: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let pid = unsafe { getpid() };
+        let dir = env::temp_dir().join(format!("{prefix}-{pid}-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::canonicalize(&dir).unwrap_or(dir)
+    }
+
+    fn run_git_test(cwd: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?} failed in {}: {}",
+            cwd.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn init_temp_repo_with_cache(root: &Path) -> std::path::PathBuf {
+        let repo = root.join("vitruvian-core");
+        fs::create_dir_all(&repo).unwrap();
+        run_git_test(&repo, &["init", "-q", "-b", "main"]);
+        run_git_test(&repo, &["config", "user.name", "test"]);
+        run_git_test(&repo, &["config", "user.email", "test@example.invalid"]);
+        run_git_test(&repo, &["commit", "-q", "--allow-empty", "-m", "initial"]);
+        fs::write(
+            repo.join("user.bazelrc"),
+            "# >>> build cache (managed by tools/remote:setup)\n\
+             build --remote_cache=grpcs://example.com\n\
+             # <<< build cache (managed by tools/remote:setup)\n\
+             common:remote --remote_header=x-buildbuddy-api-key=secret-key\n",
+        )
+        .unwrap();
+        fs::canonicalize(&repo).unwrap_or(repo)
+    }
+
+    fn locate_tool_script(name: &str) -> std::path::PathBuf {
+        for var in ["TEST_SRCDIR", "RUNFILES_DIR"] {
+            if let Some(base) = env::var_os(var) {
+                let cand = std::path::PathBuf::from(base)
+                    .join("_main/tools/worktree")
+                    .join(name);
+                if cand.is_file() {
+                    return cand;
+                }
+            }
+        }
+        let rel = std::path::PathBuf::from("tools/worktree").join(name);
+        if rel.is_file() {
+            return fs::canonicalize(&rel).unwrap_or(rel);
+        }
+        panic!("could not locate script {name}");
+    }
+
+    fn run_worktree_bin(cwd: &Path, home: &Path, args: &[&str]) -> i32 {
+        let bin = locate_tool_script("worktree");
+        let st = Command::new(&bin)
+            .args(args)
+            .current_dir(cwd)
+            .env("HOME", home)
+            .env_remove("BUILD_WORKSPACE_DIRECTORY")
+            .status()
+            .unwrap();
+        st.code().unwrap_or(1)
+    }
+
+    #[test]
+    fn test_parse_pinned_output_root_bytes() {
+        let cache = b"/home/u/.cache/bazel/worktrees";
+        assert_eq!(
+            parse_pinned_output_root_bytes(
+                b"startup --output_user_root=/home/u/.cache/bazel/worktrees/repo-feat\n",
+                cache
+            ),
+            Some(b"/home/u/.cache/bazel/worktrees/repo-feat".to_vec())
+        );
+        assert_eq!(
+            parse_pinned_output_root_bytes(b"build --jobs=8\n", cache),
+            None
+        );
+        assert_eq!(
+            parse_pinned_output_root_bytes(b"startup --output_user_root=/tmp/other\n", cache),
+            None
+        );
+        assert_eq!(
+            parse_pinned_output_root_bytes(
+                b"startup --output_user_root=/home/u/.cache/bazel/worktrees/../evil\n",
+                cache
+            ),
+            None
+        );
+        assert_eq!(
+            parse_pinned_output_root_bytes(
+                b"startup --output_user_root=/home/u/.cache/bazel/worktrees/\n",
+                cache
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn test_cmd_init_linked_worktree_and_idempotency() {
+        let root = temp_test_dir("wt-init-test");
+        let home = root.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let repo = init_temp_repo_with_cache(&root);
+        let wt = root.join("harness-wt-one");
+        run_git_test(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "claude/demo-branch",
+                wt.to_str().unwrap(),
+            ],
+        );
+        let wt = fs::canonicalize(&wt).unwrap_or(wt);
+
+        // Primary checkout: --init fails with exit 1; --init --if-linked exits 0 as no-op.
+        assert_eq!(run_worktree_bin(&repo, &home, &["--init", "--quiet"]), 1);
+        assert_eq!(
+            run_worktree_bin(&repo, &home, &["--init", "--if-linked", "--quiet"]),
+            0
+        );
+
+        // Linked worktree: --init creates user.bazelrc (0600) + .vitruvian-worktree marker.
+        assert_eq!(run_worktree_bin(&wt, &home, &["--init", "--quiet"]), 0);
+        let rc_path = wt.join("user.bazelrc");
+        let rc = fs::read_to_string(&rc_path).unwrap();
+        let expected_root = home.join(".cache/bazel/worktrees/vitruvian-core-claude-demo-branch");
+        assert!(
+            rc.contains(&format!(
+                "startup --output_user_root={}\n",
+                expected_root.display()
+            )),
+            "{rc}"
+        );
+        assert!(rc.contains("startup --max_idle_secs=900\n"), "{rc}");
+        assert!(
+            rc.contains("build --remote_cache=grpcs://example.com\n"),
+            "{rc}"
+        );
+        assert!(
+            rc.contains("common:remote --remote_header=x-buildbuddy-api-key=secret-key\n"),
+            "{rc}"
+        );
+        assert_eq!(
+            fs::metadata(&rc_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::read_to_string(expected_root.join(".vitruvian-worktree"))
+                .unwrap()
+                .trim(),
+            wt.to_str().unwrap()
+        );
+
+        // Idempotent: removing marker and re-running --init restores marker without clobbering user.bazelrc.
+        fs::remove_file(expected_root.join(".vitruvian-worktree")).unwrap();
+        fs::write(&rc_path, format!("{rc}# user note\n")).unwrap();
+        assert_eq!(run_worktree_bin(&wt, &home, &["--init", "--quiet"]), 0);
+        assert!(fs::read_to_string(&rc_path)
+            .unwrap()
+            .contains("# user note\n"));
+        assert!(expected_root.join(".vitruvian-worktree").is_file());
+
+        // Custom user.bazelrc without --output_user_root=: preserved without --force, replaced with --force.
+        fs::write(&rc_path, "build --jobs=4\n").unwrap();
+        assert_eq!(run_worktree_bin(&wt, &home, &["--init", "--quiet"]), 1);
+        assert_eq!(fs::read_to_string(&rc_path).unwrap(), "build --jobs=4\n");
+        assert_eq!(
+            run_worktree_bin(&wt, &home, &["--init", "--force", "--quiet"]),
+            0
+        );
+        assert!(fs::read_to_string(&rc_path)
+            .unwrap()
+            .contains("startup --output_user_root="));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_cmd_init_collision_avoids_sharing_output_root() {
+        let root = temp_test_dir("wt-init-collision");
+        let home = root.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let repo = init_temp_repo_with_cache(&root);
+
+        // Two detached linked worktrees with the same directory basename ("same") under different parents.
+        let wt_a_parent = root.join("a");
+        let wt_b_parent = root.join("b");
+        fs::create_dir_all(&wt_a_parent).unwrap();
+        fs::create_dir_all(&wt_b_parent).unwrap();
+        let wt_a = wt_a_parent.join("same");
+        let wt_b = wt_b_parent.join("same");
+        run_git_test(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                wt_a.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+        run_git_test(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                wt_b.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+        let wt_a = fs::canonicalize(&wt_a).unwrap_or(wt_a);
+        let wt_b = fs::canonicalize(&wt_b).unwrap_or(wt_b);
+
+        assert_eq!(run_worktree_bin(&wt_a, &home, &["--init", "--quiet"]), 0);
+        assert_eq!(run_worktree_bin(&wt_b, &home, &["--init", "--quiet"]), 0);
+
+        let cache_root = home.join(".cache/bazel/worktrees");
+        let root_a = parse_pinned_output_root_bytes(
+            &fs::read(wt_a.join("user.bazelrc")).unwrap(),
+            cache_root.to_str().unwrap().as_bytes(),
+        )
+        .unwrap();
+        let root_b = parse_pinned_output_root_bytes(
+            &fs::read(wt_b.join("user.bazelrc")).unwrap(),
+            cache_root.to_str().unwrap().as_bytes(),
+        )
+        .unwrap();
+        assert_ne!(root_a, root_b);
+        assert!(String::from_utf8_lossy(&root_b).starts_with(&format!(
+            "{}-",
+            cache_root.join("vitruvian-core-same").display()
+        )));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_init_worktree_sh_e2e() {
+        let script = locate_tool_script("init-worktree.sh");
+        let root = temp_test_dir("wt-init-sh");
+        let home = root.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let repo = init_temp_repo_with_cache(&root);
+        let wt = root.join("claude-wt");
+        run_git_test(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "feat/sh-init",
+                wt.to_str().unwrap(),
+            ],
+        );
+        let wt = fs::canonicalize(&wt).unwrap_or(wt);
+
+        // Primary checkout: no-op exit 0, does not overwrite primary user.bazelrc.
+        let primary_before = fs::read_to_string(repo.join("user.bazelrc")).unwrap();
+        let out_primary = Command::new(&script)
+            .arg("--quiet")
+            .current_dir(&repo)
+            .env("HOME", &home)
+            .env_remove("CI")
+            .env_remove("GITHUB_ACTIONS")
+            .output()
+            .unwrap();
+        assert!(out_primary.status.success());
+        assert!(out_primary.stdout.is_empty());
+        assert_eq!(
+            fs::read_to_string(repo.join("user.bazelrc")).unwrap(),
+            primary_before
+        );
+
+        // Linked worktree: initializes user.bazelrc (0600) + .vitruvian-worktree cleanly.
+        let out_wt = Command::new(&script)
+            .arg("--quiet")
+            .current_dir(&wt)
+            .env("HOME", &home)
+            .env_remove("CI")
+            .env_remove("GITHUB_ACTIONS")
+            .output()
+            .unwrap();
+        assert!(
+            out_wt.status.success(),
+            "init-worktree.sh failed: {}",
+            String::from_utf8_lossy(&out_wt.stderr)
+        );
+        assert!(out_wt.stdout.is_empty());
+
+        let rc_path = wt.join("user.bazelrc");
+        let rc = fs::read_to_string(&rc_path).unwrap();
+        let expected_root = home.join(".cache/bazel/worktrees/vitruvian-core-feat-sh-init");
+        assert!(rc.contains(&format!(
+            "startup --output_user_root={}\n",
+            expected_root.display()
+        )));
+        assert!(rc.contains("startup --max_idle_secs=900\n"));
+        assert!(rc.contains("build --remote_cache=grpcs://example.com\n"));
+        assert_eq!(
+            fs::metadata(&rc_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::read_to_string(expected_root.join(".vitruvian-worktree"))
+                .unwrap()
+                .trim(),
+            wt.to_str().unwrap()
+        );
+
+        // Idempotent re-run preserves user edits.
+        fs::write(&rc_path, format!("{rc}# keep me\n")).unwrap();
+        let out_rerun = Command::new(&script)
+            .arg("--quiet")
+            .current_dir(&wt)
+            .env("HOME", &home)
+            .env_remove("CI")
+            .env_remove("GITHUB_ACTIONS")
+            .output()
+            .unwrap();
+        assert!(out_rerun.status.success());
+        assert!(fs::read_to_string(&rc_path)
+            .unwrap()
+            .contains("# keep me\n"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_cleanup_worktree_sh_e2e() {
+        let init_script = locate_tool_script("init-worktree.sh");
+        let cleanup_script = locate_tool_script("cleanup-worktree.sh");
+        let root = temp_test_dir("wt-cleanup-sh");
+        let home = root.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let repo = init_temp_repo_with_cache(&root);
+        let wt1 = root.join("wt1");
+        let wt2 = root.join("wt2");
+        run_git_test(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "feat/clean-one",
+                wt1.to_str().unwrap(),
+            ],
+        );
+        run_git_test(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "feat/clean-two",
+                wt2.to_str().unwrap(),
+            ],
+        );
+        let wt1 = fs::canonicalize(&wt1).unwrap_or(wt1);
+        let wt2 = fs::canonicalize(&wt2).unwrap_or(wt2);
+
+        for wt in [&wt1, &wt2] {
+            let st = Command::new(&init_script)
+                .arg("--quiet")
+                .current_dir(wt)
+                .env("HOME", &home)
+                .env_remove("CI")
+                .env_remove("GITHUB_ACTIONS")
+                .status()
+                .unwrap();
+            assert!(st.success());
+        }
+
+        let cache1 = home.join(".cache/bazel/worktrees/vitruvian-core-feat-clean-one");
+        let cache2 = home.join(".cache/bazel/worktrees/vitruvian-core-feat-clean-two");
+        assert!(cache1.is_dir());
+        assert!(cache2.is_dir());
+
+        // 1) Direct path argument removes cache1.
+        let out1 = Command::new(&cleanup_script)
+            .arg(&wt1)
+            .env("HOME", &home)
+            .output()
+            .unwrap();
+        assert!(out1.status.success());
+        assert!(!cache1.exists());
+        assert!(cache2.is_dir());
+
+        // 2) Delete wt2 directory first, then pass WorktreeRemove JSON on stdin -> marker fallback removes cache2.
+        fs::remove_dir_all(&wt2).unwrap();
+        let payload = format!(r#"{{"worktree_path":"{}"}}"#, wt2.display());
+        let mut child = Command::new(&cleanup_script)
+            .env("HOME", &home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(payload.as_bytes())
+            .unwrap();
+        let out2 = child.wait_with_output().unwrap();
+        assert!(out2.status.success());
+        assert!(!cache2.exists());
+
+        // 3) Safety guard: refuses to delete anything outside $HOME/.cache/bazel/worktrees/.
+        let victim = root.join("do-not-delete");
+        fs::create_dir_all(&victim).unwrap();
+        let wt3 = root.join("wt3");
+        fs::create_dir_all(&wt3).unwrap();
+        fs::write(
+            wt3.join("user.bazelrc"),
+            format!("startup --output_user_root={}\n", victim.display()),
+        )
+        .unwrap();
+        let out3 = Command::new(&cleanup_script)
+            .arg(&wt3)
+            .env("HOME", &home)
+            .output()
+            .unwrap();
+        assert!(out3.status.success());
+        assert!(victim.is_dir());
+    }
+
+    fn test_context(root: &Path) -> Context {
+        Context {
+            argv0: b"worktree".to_vec(),
+            start_pwd: root.as_os_str().as_bytes().to_vec(),
+            here: root.as_os_str().as_bytes().to_vec(),
+            repo: root.as_os_str().as_bytes().to_vec(),
+            repo_name: b"repo".to_vec(),
+            wt_root: root.join("wts").as_os_str().as_bytes().to_vec(),
+            cache_root: root.join("cache").as_os_str().as_bytes().to_vec(),
+            bazel_root: root.join("bazel").as_os_str().as_bytes().to_vec(),
+            user: b"tester".to_vec(),
+            scratch_ttl_hours: b"24".to_vec(),
+            base_ref: b"origin/main".to_vec(),
+            landed_says: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn test_stop_servers_no_live_servers_returns_true() {
+        let base = std::env::temp_dir().join(format!("wt-stop-idle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let ctx = test_context(&base);
+        assert!(ctx.stop_servers(
+            base.join("wt").as_os_str().as_bytes(),
+            base.join("out").as_os_str().as_bytes(),
+        ));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_stop_servers_graceful_shutdown_and_sigterm_fallback() {
+        let root = std::env::temp_dir().join(format!("wt-stop-live-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let repo = root.join("repo");
+        let wt = root.join("wt");
+        let out_root = root.join("out");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&wt).unwrap();
+        let ctx = test_context(&repo);
+        let hash = ctx.md5_of(wt.as_os_str().as_bytes());
+        assert!(!hash.is_empty());
+
+        let output_base = out_root.join(OsStr::from_bytes(&hash));
+        let server_dir = output_base.join("server");
+        fs::create_dir_all(&server_dir).unwrap();
+        let pid_file = server_dir.join("server.pid.txt");
+
+        // 1. Graceful `bazel shutdown` invocation kills server PID cleanly.
+        let mut child1 = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid1 = child1.id();
+        fs::write(&pid_file, format!("{pid1}\n")).unwrap();
+        let reaper1 = std::thread::spawn(move || child1.wait());
+
+        let args_log = root.join("shutdown-args.txt");
+        let fake_bazel = root.join("fake-bazel");
+        let script = format!(
+            "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > \"{}\"\nkill -TERM {}\n",
+            args_log.display(),
+            pid1
+        );
+        fs::write(&fake_bazel, script).unwrap();
+        fs::set_permissions(&fake_bazel, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(ctx.stop_servers_with_bazel(
+            wt.as_os_str().as_bytes(),
+            out_root.as_os_str().as_bytes(),
+            fake_bazel.as_os_str(),
+        ));
+        let _ = reaper1.join();
+        let logged = fs::read_to_string(&args_log).unwrap();
+        let lines: Vec<&str> = logged.lines().collect();
+        assert_eq!(
+            lines,
+            vec![
+                "--ignore_all_rc_files",
+                "--connect_timeout_secs=5",
+                &format!("--output_base={}", output_base.display()),
+                "shutdown",
+            ]
+        );
+
+        // 2. Fallback to SIGTERM when shutdown binary fails without stopping PID.
+        let mut child2 = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid2 = child2.id();
+        fs::write(&pid_file, format!("{pid2}\n")).unwrap();
+        let reaper2 = std::thread::spawn(move || child2.wait());
+
+        let failing_bazel = root.join("failing-bazel");
+        fs::write(&failing_bazel, "#!/usr/bin/env bash\nexit 1\n").unwrap();
+        fs::set_permissions(&failing_bazel, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(ctx.stop_servers_with_bazel(
+            wt.as_os_str().as_bytes(),
+            out_root.as_os_str().as_bytes(),
+            failing_bazel.as_os_str(),
+        ));
+        let _ = reaper2.join();
+        let _ = fs::remove_dir_all(&root);
     }
 }

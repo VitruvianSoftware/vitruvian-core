@@ -28,7 +28,7 @@ backstage:
   image:
     registry: ghcr.io
     repository: vitruviansoftware/backstage
-    tag: latest@sha256:dcca5d17afc4e85217c760ddec604e044412a89d0c6098aa93278306765705f2
+    tag: latest@sha256:58a01f56b5cafab2c012fbda60ec4990a050f399d3ee69c97adee4d571fcfdaf
     pullPolicy: Always
   command:
   - node
@@ -217,6 +217,7 @@ backstage:
       clientIdMetadataDocuments:
         enabled: true
         allowedClientIdPatterns:
+        - "https://antigravity.google/*"
         - "https://gemini.google.com/*"
         - "https://*.google.com/*"
         - "https://claude.ai/*"
@@ -224,6 +225,8 @@ backstage:
         - "http://localhost:*"
         - "http://127.0.0.1:*"
         allowedRedirectUriPatterns:
+        - "https://antigravity.google/**"
+        - "https://antigravity.google/*"
         - "https://gemini.google.com/**"
         - "https://gemini.google.com/*"
         - "https://*.google.com/**"
@@ -237,6 +240,8 @@ backstage:
       experimentalDynamicClientRegistration:
         enabled: true
         allowedRedirectUriPatterns:
+        - "https://antigravity.google/**"
+        - "https://antigravity.google/*"
         - "https://gemini.google.com/**"
         - "https://gemini.google.com/*"
         - "https://*.google.com/**"
