@@ -8,6 +8,7 @@ import aiohttp
 from aiohttp import web
 
 from dashhub.api import Plugin, action, button, control, field, preset, slider
+from dashhub.net import client_session
 
 MODES = [["toggle", "streamlabs.toggle"], ["start", "streamlabs.start"], ["stop", "streamlabs.stop"]]
 LIVE = {"live", "starting", "reconnecting"}
@@ -197,7 +198,7 @@ class Streamlabs(Plugin):
     async def _session(self):
         if not self.config.get("token"):
             raise AuthFailed()
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=5)) as session, \
+        async with client_session(timeout=aiohttp.ClientTimeout(total=None, connect=5)) as session, \
                 session.ws_connect(self._url(), heartbeat=20) as ws:
             self.ws = ws
             reader = asyncio.create_task(self._read(ws))
@@ -484,7 +485,7 @@ class Streamlabs(Plugin):
     async def _socket(self, token):
         if self.feed_status != "auth":
             self._feed("connecting")
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=10)) as session, \
+        async with client_session(timeout=aiohttp.ClientTimeout(total=None, connect=10)) as session, \
                 session.ws_connect(f"{SOCKET}/socket.io/", params={"token": token, "EIO": str(self.eio), "transport": "websocket"}) as ws:
             opened = json.loads((await ws.receive_str(timeout=10))[1:])
             every, patience = opened.get("pingInterval", 25000) / 1000, opened.get("pingTimeout", 20000) / 1000

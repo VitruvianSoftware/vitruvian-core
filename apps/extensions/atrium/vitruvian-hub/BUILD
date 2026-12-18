@@ -174,6 +174,14 @@ py_test(
 )
 
 py_test(
+    name = "ssl_net_test",
+    size = "small",
+    srcs = ["scripts/ssl_net_test.py"],
+    data = [":upstream_files"],
+    main = "scripts/ssl_net_test.py",
+)
+
+py_test(
     name = "macos_volume_test",
     size = "small",
     srcs = ["scripts/macos_volume_test.py"],
