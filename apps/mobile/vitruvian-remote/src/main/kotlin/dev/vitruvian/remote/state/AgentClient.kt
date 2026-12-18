@@ -1864,7 +1864,7 @@ public class AgentClient(
 
     /**
      * `GET /v1/metrics`. Read with [JsonReader] rather than `org.json`, which is a stub off the
-     * phone, so the contract test (MetricsContractTest) can run this exact code on the helper's own
+     * phone, so the contract tests in MockHostWalkTest can run this exact code on the helper's own
      * reply.
      */
     public fun parseMetrics(json: String): AgentMetrics {

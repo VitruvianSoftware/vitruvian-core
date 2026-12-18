@@ -1497,4 +1497,4 @@ them:
 - `hostname` (it was empty) and `unavailable`, the figures that need root, with the reason.
 
 `macagent:golden_metrics` is a reply built by the agent's own parsers; the phone's
-`MetricsContractTest` reads it, so a renamed field fails a test instead of a screen.
+`MockHostWalkTest` reads it, so a renamed field fails a test instead of a screen.
