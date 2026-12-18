@@ -477,9 +477,6 @@ enum ShelfFeatureTests {
         suite.expect(!ShelfEdgeDragSupport.hasDwelled(since: 100.0, now: 100.05, required: 0.15),
                "a dwell shorter than the required duration does not count yet")
 
-        suite.expect(ShelfEdgeDragSupport.triggerDistance == 200 && ShelfEdgeDragSupport.retreatDistance == 330
-               && ShelfEdgeDragSupport.dwell == 0.15,
-               "the shipped trigger distance, retreat distance, and dwell are pinned, so a future retune has to update this test")
         suite.expect(ShelfEdgeDragSupport.match(at: CGPoint(x: 1918, y: 500), screens: sideBySide,
                                           distance: ShelfEdgeDragSupport.triggerDistance) == nil,
                "the seam stays safe at the shipped trigger distance, not just the smaller distance the earlier cases use")
@@ -493,10 +490,6 @@ enum ShelfFeatureTests {
                "the shipped retreat distance comfortably covers the peeking panel's own on-screen strip")
 
         // MARK: Shelf dock drag support
-
-        suite.expect(ShelfDockDragSupport.dwell == 0.15, "dock drag dwell is 150ms")
-        suite.expect(ShelfDockDragSupport.triggerMargin == 16, "dock trigger margin is 16pt")
-        suite.expect(ShelfDockDragSupport.retreatMargin == 32, "dock retreat margin is 32pt")
 
         let testAnchor = CGRect(x: 1200, y: 954, width: 28, height: 28)
         let testPill = CGRect(x: 1178, y: 920, width: 72, height: 30)
@@ -777,10 +770,6 @@ enum ShelfFeatureTests {
         suite.expect(ClipboardHistoryBatch.listOwnsDeleteShortcut(batchCount: 2)
                    && !ClipboardHistoryBatch.listOwnsDeleteShortcut(batchCount: 0),
                "the list only claims command-delete over an explicit selection")
-        suite.expect(String(format: FeatureStrings.clipboard(.enUS).deleteSelectedFormat, 3) == "Delete 3",
-               "English bulk delete string formats count correctly")
-        suite.expect(String(format: FeatureStrings.clipboard(.ptBR).deleteSelectedFormat, 3) == "Apagar 3",
-               "Portuguese bulk delete string formats count correctly")
 
         // The switcher's header names the app and then the window under it. A
         // window titled after its own app made that header say the same word
@@ -996,12 +985,6 @@ enum ShelfFeatureTests {
 
         // Dragging selected text brings the Shelf's pill in. A window a tiling
         // window manager tracks would list this app on the current space.
-        let overlay = OverlayPanel(contentRect: CGRect(x: 0, y: 0, width: 200, height: 40),
-                                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        suite.expect(overlay.accessibilitySubrole() == .unknown,
-               "a floating overlay describes itself as an undescribed window, so window managers skip it")
-        suite.expect(overlay.accessibilityRole() == .window && overlay.isAccessibilityElement(),
-               "a floating overlay stays an accessible window for assistive technology")
         // The pill, the card and the edge peek share one panel kind.
         let shelfPanel = ShelfService.makePanel()
         let tooltipPanel = ShelfTooltipPopover.makePanel()

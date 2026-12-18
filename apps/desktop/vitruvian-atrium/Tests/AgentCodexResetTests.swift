@@ -222,7 +222,8 @@ enum AgentCodexResetTests {
                      "a use answered with an error reads as one, and the account is still read")
 
         let started = Date()
-        let silent = AgentCodexConversation(server, environment: environment("silent"), timeout: 0.5)
+        // The silent server never answers, so the timeout is the behaviour: keep it short.
+        let silent = AgentCodexConversation(server, environment: environment("silent"), timeout: 0.05)
         let unanswered = silent?.start()
         silent?.end()
         let exited = AgentCodexConversation(server, environment: environment("exits"), timeout: 5)

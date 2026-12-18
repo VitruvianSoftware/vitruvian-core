@@ -256,9 +256,5 @@ enum ByHandRulesTests {
         suite.expect(wrong.allSatisfy { parse($0) == nil },
                      "a command line with a word too many, a word too few, a flag it does not know or a "
                          + "number that is none is refused whole: nothing is pressed on a guess")
-        suite.expect(["by-hand", "windows", "dump", "find", "focused", "message", "press", "select", "set-value",
-                      "focus-field", "type-into", "submit", "choose", "scroll-end", "open-settings", "page", "tools", "add-tool", "remove-tool",
-                      "run-command", "quit", "launch", "Exit status"].allSatisfy { ByHandRules.usage.contains($0) },
-                     "the usage text names every command, and what each exit status means")
     }
 }

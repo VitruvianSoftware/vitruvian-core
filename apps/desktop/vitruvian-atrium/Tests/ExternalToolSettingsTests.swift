@@ -51,9 +51,6 @@ enum ExternalToolSettingsTests {
             options: [PreferenceOption(value: "a", title: LocalizedText(["en": "A"]))], picker: .folder), language: .enUS)
         suite.expect(folder.picksFolder && folder.control == .text("~/src") && !plain.picksFolder && !menu.picksFolder,
                      "a folder setting is a field with a Choose… button; a field without the picker, and a menu, have none")
-        suite.expect(AppLanguage.allCases.allSatisfy { !FeatureStrings.externalTools($0).chooseFolder.isEmpty }
-                         && english.chooseFolder == "Choose…",
-                     "the button has words in every language")
     }
 
     static let id = ExternalToolTests.id

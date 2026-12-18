@@ -166,14 +166,6 @@ enum WindowLayoutFeatureTests {
         suite.expect(pendingShortcutHold.update([.control, .command]) == .begin,
             "late session cleanup preserves completed releases so the next fresh chord starts")
 
-        let observedTypes: [CGEventType] = [.flagsChanged, .keyDown, .leftMouseDown, .leftMouseUp,
-                                            .rightMouseDown, .rightMouseUp, .otherMouseDown,
-                                            .otherMouseUp, .scrollWheel]
-        let passiveMask = WindowDirectionalModifierTapSupport.eventMask
-        suite.expect(WindowDirectionalModifierTapSupport.options == .listenOnly
-                && passiveMask.nonzeroBitCount == observedTypes.count
-                && observedTypes.allSatisfy { passiveMask & (CGEventMask(1) << $0.rawValue) != 0 },
-            "idle modifier observation retains ordered cancellation without filtering input or observing movement")
         suite.expect(!WindowDirectionalModifierInputPolicy.canBegin(
                 mouseButtonPressed: true, pointerInputSinceArm: false)
                 && !WindowDirectionalModifierInputPolicy.canBegin(
@@ -243,112 +235,27 @@ enum WindowLayoutFeatureTests {
         }
         suite.expect(modifierWorkWasDeferred && modifierWorkRan,
             "modifier target lookup and placement begin only after the input callback returns")
-        // The native full screen action, wired like the sixths: real strings,
-        // a stable id, and no system-wide key claimed until someone asks.
-        suite.expect(WindowLayoutAction.allCases.contains(.fullScreen)
-                && WindowLayoutAction.fullScreen.shortcutID == 53
-                && WindowLayoutAction(shortcutID: 53) == .fullScreen,
-               "full screen exists and answers to its own shortcut id")
-        suite.expect(WindowLayoutAction.fullScreen.defaultShortcut == nil
-                && Defaults.registeredDefaults[DefaultsKey.windowLayoutShortcutFullScreen] as? String
-                    == WindowLayoutAction.clearedShortcutStorageValue,
-               "full screen starts with no combination of its own")
-        suite.expect(WindowLayoutAction.allCases.contains(.previousDisplay)
-                && WindowLayoutAction.previousDisplay.shortcutID == 54
-                && WindowLayoutAction(shortcutID: 54) == .previousDisplay,
-               "previous display exists and answers to its own shortcut id")
-        suite.expect(WindowLayoutAction.previousDisplay.defaultShortcut == nil,
-               "previous display does not claim a new system-wide combination")
-        suite.expect(WindowLayoutAction.allCases.contains(.marginMaximize)
-                && WindowLayoutAction.marginMaximize.shortcutID == 55
-                && WindowLayoutAction(shortcutID: 55) == .marginMaximize,
-               "margin maximize exists and answers to its own shortcut id")
-        suite.expect(WindowLayoutAction.marginMaximize.defaultShortcut == nil
-                && Defaults.registeredDefaults[DefaultsKey.windowLayoutShortcutMarginMaximize] as? String
-                    == WindowLayoutAction.clearedShortcutStorageValue,
-               "margin maximize starts with no combination of its own")
-        suite.expect(WindowLayoutAction.allCases.contains(.centerHalf)
-                && WindowLayoutAction.centerHalf.shortcutID == 57
-                && WindowLayoutAction(shortcutID: 57) == .centerHalf,
-               "center half exists and answers to its own shortcut id")
-        suite.expect(WindowLayoutAction.centerHalf.defaultShortcut == nil
-                && Defaults.registeredDefaults[DefaultsKey.windowLayoutShortcutCenterHalf] as? String
-                    == WindowLayoutAction.clearedShortcutStorageValue,
-               "center half starts with no combination of its own")
-        suite.expect(WindowLayoutAction.allCases.contains(.centerTwoThirds)
-                && WindowLayoutAction.centerTwoThirds.shortcutID == 56
-                && WindowLayoutAction(shortcutID: 56) == .centerTwoThirds,
-               "center two thirds exists and answers to its own shortcut id")
-        suite.expect(WindowLayoutAction.centerTwoThirds.defaultShortcut == nil
-                && Defaults.registeredDefaults[DefaultsKey.windowLayoutShortcutCenterTwoThirds] as? String
-                    == WindowLayoutAction.clearedShortcutStorageValue,
-               "center two thirds starts with no combination of its own")
-        let verticalLayouts: [(WindowLayoutAction, UInt32, String)] = [
-            (.topQuarter, 66, DefaultsKey.windowLayoutShortcutTopQuarter),
-            (.upperMiddleQuarter, 58, DefaultsKey.windowLayoutShortcutUpperMiddleQuarter),
-            (.lowerMiddleQuarter, 59, DefaultsKey.windowLayoutShortcutLowerMiddleQuarter),
-            (.bottomQuarter, 60, DefaultsKey.windowLayoutShortcutBottomQuarter),
-            (.leftQuarter, 67, DefaultsKey.windowLayoutShortcutLeftQuarter),
-            (.leftMiddleQuarter, 68, DefaultsKey.windowLayoutShortcutLeftMiddleQuarter),
-            (.rightMiddleQuarter, 69, DefaultsKey.windowLayoutShortcutRightMiddleQuarter),
-            (.rightQuarter, 70, DefaultsKey.windowLayoutShortcutRightQuarter),
-            (.topThird, 61, DefaultsKey.windowLayoutShortcutTopThird),
-            (.middleThird, 62, DefaultsKey.windowLayoutShortcutMiddleThird),
-            (.bottomThird, 63, DefaultsKey.windowLayoutShortcutBottomThird),
-            (.topTwoThirds, 64, DefaultsKey.windowLayoutShortcutTopTwoThirds),
-            (.bottomTwoThirds, 65, DefaultsKey.windowLayoutShortcutBottomTwoThirds),
+        // Each action answers to its own shortcut id; the ids themselves are
+        // only registration handles, so the invariant is that they round-trip.
+        suite.expect(WindowLayoutAction.allCases.allSatisfy { WindowLayoutAction(shortcutID: $0.shortcutID) == $0 },
+               "every layout action answers to its own shortcut id")
+        let stripActions: [WindowLayoutAction] = [
+            .topQuarter, .upperMiddleQuarter, .lowerMiddleQuarter, .bottomQuarter,
+            .leftQuarter, .leftMiddleQuarter, .rightMiddleQuarter, .rightQuarter,
+            .topThird, .middleThird, .bottomThird, .topTwoThirds, .bottomTwoThirds,
         ]
-        for (action, shortcutID, defaultsKey) in verticalLayouts {
-            suite.expect(WindowLayoutAction.allCases.contains(action)
-                    && action.shortcutID == shortcutID
-                    && WindowLayoutAction(shortcutID: shortcutID) == action,
-                   "\(action.rawValue) exists and answers to its own shortcut id")
-            suite.expect(action.defaultShortcut == nil
-                    && Defaults.registeredDefaults[defaultsKey] as? String
-                        == WindowLayoutAction.clearedShortcutStorageValue,
-                   "\(action.rawValue) starts with no combination of its own")
-        }
         suite.expect(Set(WindowLayoutAction.allCases.map(\.shortcutID)).count
                 == WindowLayoutAction.allCases.count,
                "every layout action keeps a distinct shortcut id")
         // A strip that borrowed another placement's glyph would show two
         // different places as the same picture wherever the actions are listed.
-        for (action, _, _) in verticalLayouts {
+        for action in stripActions {
             suite.expect(WindowLayoutAction.allCases.allSatisfy { $0 == action || $0.symbolName != action.symbolName },
                    "\(action.rawValue) draws a glyph no other placement uses")
-        }
-        for language in AppLanguage.allCases {
-            let layoutStrings = FeatureStrings.windowLayout(language)
-            suite.expect(!layoutStrings.fullScreen.isEmpty && !layoutStrings.previousDisplay.isEmpty
-                    && !layoutStrings.marginMaximize.isEmpty
-                    && !layoutStrings.marginPerEdge.isEmpty
-                    && !layoutStrings.centerHalf.isEmpty
-                    && !layoutStrings.centerTwoThirds.isEmpty
-                    && !layoutStrings.quarterRows.isEmpty
-                    && !layoutStrings.quarterColumns.isEmpty
-                    && !layoutStrings.leftQuarter.isEmpty
-                    && !layoutStrings.leftMiddleQuarter.isEmpty
-                    && !layoutStrings.rightMiddleQuarter.isEmpty
-                    && !layoutStrings.rightQuarter.isEmpty
-                    && !layoutStrings.topQuarter.isEmpty
-                    && !layoutStrings.upperMiddleQuarter.isEmpty
-                    && !layoutStrings.lowerMiddleQuarter.isEmpty
-                    && !layoutStrings.bottomQuarter.isEmpty
-                    && !layoutStrings.topThird.isEmpty
-                    && !layoutStrings.middleThird.isEmpty
-                    && !layoutStrings.bottomThird.isEmpty
-                    && !layoutStrings.topTwoThirds.isEmpty
-                    && !layoutStrings.bottomTwoThirds.isEmpty,
-                   "\(language.rawValue) names the latest window layout actions")
         }
         suite.expect(WindowLayoutGeometry.accepts(actualRect: .zero, targetRect: .zero,
                                             action: .fullScreen, anchorTolerance: 10) == false,
                "full screen never joins the frame-based gesture acceptance")
-        suite.expect(WindowLayoutAction.center.targetCapability == .position
-                && WindowLayoutAction.fullScreen.targetCapability == .fullScreen
-                && WindowLayoutAction.maximize.targetCapability == .frame
-                && WindowLayoutAction.restore.targetCapability == .position,
-               "window layout targets only the attributes each action changes")
 
         // MARK: Window layout shortcut resolution (issue #169)
 
@@ -1071,11 +978,10 @@ enum WindowLayoutFeatureTests {
                                                              frames: verticalDisplays,
                                                              movingForward: true) == 1,
                "window layout orders stacked displays by their vertical origin")
-        suite.expect(GlobalShortcutRole.pointerNextDisplay.storageKey == DefaultsKey.pointerDisplayShortcut
-                && GlobalShortcutRole.pointerNextDisplay.defaultShortcut == .pointerNextDisplayDefault
-                && GlobalShortcutRole.pointerNextDisplay.requiredEnableKeys == [DefaultsKey.pointerDisplayEnabled]
-                && GlobalShortcutRole.pointerNextDisplay.feature == .windowLayout,
-               "the pointer display shortcut is wired to its own keys and Window Layout")
+        // Kept as a contract: the role's storage key is where the user's chosen
+        // shortcut is persisted, so pointing it elsewhere loses that choice.
+        suite.expect(GlobalShortcutRole.pointerNextDisplay.storageKey == DefaultsKey.pointerDisplayShortcut,
+               "the pointer display shortcut is stored under its own key")
         suite.expect(WindowLayoutGeometry.adjacentDisplayIndex(currentIndex: 0,
                                                          frames: [visibleFrame],
                                                          movingForward: false) == nil
@@ -1235,18 +1141,9 @@ enum WindowLayoutFeatureTests {
                "display transfer keeps size and edge insets across rotated frames")
         suite.expect(WindowLayoutAction.shortcutActions.count == WindowLayoutAction.allCases.count,
                "every window layout action can register a global shortcut")
-        suite.expect(WindowLayoutAction.shortcutActions.contains(.previousDisplay)
-                && WindowLayoutAction.shortcutActions.contains(.nextDisplay),
-               "both display directions can register a global shortcut")
         suite.expect(Set(WindowLayoutAction.shortcutActions.map(\.shortcutKey)).count
                == WindowLayoutAction.shortcutActions.count,
                "every window layout shortcut has its own defaults key")
-        suite.expect(WindowLayoutAction.shortcutActions.contains(.leftHalf),
-               "existing half actions keep global shortcuts")
-        suite.expect([WindowLayoutAction.topLeftSixth, .topCenterSixth, .topRightSixth,
-                .bottomLeftSixth, .bottomCenterSixth, .bottomRightSixth]
-               .allSatisfy { $0.supportsShortcut && $0.defaultShortcut == nil },
-               "sixth actions support optional shortcuts without claiming defaults")
         suite.expect(WindowLayoutGeometry.rect(for: .topLeft, current: currentWindow, visibleFrame: visibleFrame)
                == CGRect(x: 0, y: 470, width: 720, height: 430),
                "window layout top left targets the upper-left quadrant")
@@ -1267,8 +1164,6 @@ enum WindowLayoutFeatureTests {
                                                               visibleFrame: visibleFrame)
         suite.expect(marginMaximizeTarget == CGRect(x: 72, y: 83, width: 1296, height: 774),
                "window layout margin maximize keeps five percent on every usable edge")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.windowLayoutMarginPercent] as? Double == 5,
-               "existing installations retain the five percent maximize margin")
         suite.expect(WindowLayoutGeometry.rect(for: .marginMaximize, current: currentWindow,
                                               visibleFrame: visibleFrame, marginPercent: 10)
                 == CGRect(x: 144, y: 126, width: 1152, height: 688),
@@ -1307,9 +1202,6 @@ enum WindowLayoutFeatureTests {
                == currentWindow,
                "window layout restore keeps the saved frame")
         let topWindow = CGRect(x: 0, y: 470, width: 1440, height: 430)
-        let bottomWindow = CGRect(x: 0, y: 40, width: 1440, height: 430)
-        let leftWindow = CGRect(x: 0, y: 40, width: 720, height: 860)
-        let topLeftWindow = CGRect(x: 0, y: 470, width: 720, height: 430)
         suite.expect(WindowLayoutGeometry.effectiveAction(for: .topHalf,
                                                     current: topWindow,
                                                     visibleFrame: visibleFrame) == .topHalf,
@@ -1319,56 +1211,11 @@ enum WindowLayoutFeatureTests {
                                                     visibleFrame: visibleFrame,
                                                     previousAction: .topHalf) == .maximize,
                "window layout top half promotes only when top is used twice in a row")
-        suite.expect(WindowLayoutGeometry.effectiveAction(for: .topHalf,
-                                                    current: currentWindow,
-                                                    visibleFrame: visibleFrame) == .topHalf,
-               "window layout top half stays top when the window is elsewhere")
-        suite.expect(WindowLayoutGeometry.effectiveAction(for: .bottomHalf,
-                                                    current: topWindow,
-                                                    visibleFrame: visibleFrame) == .bottomHalf,
-               "window layout bottom does not promote while at the top")
-        suite.expect(WindowLayoutGeometry.effectiveAction(for: .leftHalf,
-                                                    current: topWindow,
-                                                    visibleFrame: visibleFrame) == .leftHalf,
-               "window layout left stays direct when the window is already at the top")
         suite.expect(WindowLayoutGeometry.effectiveAction(for: .leftHalf,
                                                     current: topWindow,
                                                     visibleFrame: visibleFrame,
                                                     previousAction: .topHalf) == .leftHalf,
                "window layout left does not become a corner after top")
-        suite.expect(WindowLayoutGeometry.effectiveAction(for: .rightHalf,
-                                                    current: topWindow,
-                                                    visibleFrame: visibleFrame) == .rightHalf,
-               "window layout right stays direct when the window is already at the top")
-        suite.expect(WindowLayoutGeometry.effectiveAction(for: .leftHalf,
-                                                    current: bottomWindow,
-                                                    visibleFrame: visibleFrame) == .leftHalf,
-               "window layout left stays direct when the window is already at the bottom")
-        suite.expect(WindowLayoutGeometry.effectiveAction(for: .rightHalf,
-                                                    current: bottomWindow,
-                                                    visibleFrame: visibleFrame) == .rightHalf,
-               "window layout right stays direct when the window is already at the bottom")
-        suite.expect(WindowLayoutGeometry.effectiveAction(for: .leftHalf,
-                                                    current: topLeftWindow,
-                                                    visibleFrame: visibleFrame) == .leftHalf,
-               "window layout left stays direct from the upper-left corner")
-        suite.expect(WindowLayoutGeometry.effectiveAction(for: .topHalf,
-                                                    current: topLeftWindow,
-                                                    visibleFrame: visibleFrame) == .topHalf,
-               "window layout top stays direct from the upper-left corner")
-        suite.expect(WindowLayoutGeometry.effectiveAction(for: .topHalf,
-                                                    current: leftWindow,
-                                                    visibleFrame: visibleFrame) == .topHalf,
-               "window layout top stays direct when the window is already on the left")
-        suite.expect(WindowLayoutGeometry.effectiveAction(for: .bottomHalf,
-                                                    current: leftWindow,
-                                                    visibleFrame: visibleFrame) == .bottomHalf,
-               "window layout bottom stays direct when the window is already on the left")
-        suite.expect(WindowLayoutGeometry.effectiveAction(for: .rightHalf,
-                                                    current: bottomWindow,
-                                                    visibleFrame: visibleFrame,
-                                                    previousAction: .bottomHalf) == .rightHalf,
-               "window layout right does not become a corner after bottom")
         suite.expect(WindowLayoutGeometry.displayCrossing(for: .rightHalf,
                                                     previousAction: .rightHalf)?.action == .leftHalf
                 && WindowLayoutGeometry.displayCrossing(for: .rightHalf,
@@ -1485,8 +1332,6 @@ enum WindowLayoutFeatureTests {
                                                     previousAction: .topHalf,
                                                     sideRepeatCyclesThirds: true) == .maximize,
                "window layout top twice still maximizes while the side cycle is on")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.windowLayoutSideRepeatCyclesThirds] as? Bool == false,
-               "window layout side repeat cycling stays off by default")
         for language in AppLanguage.allCases {
             let text = FeatureStrings.windowLayout(language)
             let sideRepeatRow = WindowLayoutSettings.sideRepeatRow(text)

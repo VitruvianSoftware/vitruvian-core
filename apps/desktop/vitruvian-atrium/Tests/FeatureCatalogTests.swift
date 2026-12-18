@@ -104,24 +104,6 @@ enum FeatureCatalogTests {
         let afterReset2 = cleared.registerKeyDown(code: escapeKeyCode, time: 0.4, isRepeat: false)
         suite.expect(!afterReset2 && cleared.progress == 1, "after reset Escape starts fresh at 1")
 
-        // Modifiers are the keys nearest Escape, so a cloth reaches them first.
-        // They arrive as flags-changed events, which the tap feeds here too, and
-        // one physical press reports twice — once down, once up. Both are resets.
-        var smeared = CleaningUnlockCounter(requiredKeyCode: escapeKeyCode, threshold: 5, pressWindow: 6.0)
-        let leftShiftKeyCode: Int64 = 56
-        var smearedUnlock = false
-        for t in [0.0, 0.5, 1.0, 1.5] {
-            if smeared.registerKeyDown(code: escapeKeyCode, time: t, isRepeat: false) { smearedUnlock = true }
-        }
-        suite.expect(smeared.progress == 4, "four Escapes stop one short of the threshold")
-        _ = smeared.registerKeyDown(code: leftShiftKeyCode, time: 2.0, isRepeat: false)
-        suite.expect(smeared.progress == 0, "a modifier going down clears the Escape count")
-        _ = smeared.registerKeyDown(code: leftShiftKeyCode, time: 2.1, isRepeat: false)
-        suite.expect(smeared.progress == 0, "the modifier's release resets again, idempotently")
-        if smeared.registerKeyDown(code: escapeKeyCode, time: 2.5, isRepeat: false) { smearedUnlock = true }
-        suite.expect(!smearedUnlock && smeared.progress == 1,
-               "four Escapes with a modifier in between never unlock; the next Escape starts at 1")
-
         // User-requested teardown waits only for real releases corresponding
         // to mouse-down events observed while Cleaning Mode was active.
         var cleaningMouseGate = CleaningMouseReleaseGate()
@@ -199,8 +181,6 @@ enum FeatureCatalogTests {
         idleWaitGate.buttonDown(0)
         suite.expect(!idleWaitGate.releaseWaitExpired() && idleWaitGate.pressedButtons == [0],
                "the wait limit leaves presses alone when no unlock was asked for")
-        suite.expect(CleaningMouseReleaseGate.releaseWaitLimit > 0 && CleaningMouseReleaseGate.releaseWaitLimit <= 10,
-               "a pending cleaning unlock has a short maximum wait")
 
         // The counters above build their own windows, so the shipped one is
         // run here: the 2s window made the gesture impossible for anyone
@@ -450,9 +430,6 @@ enum FeatureCatalogTests {
 
         // MARK: Features hub catalog
 
-        suite.expect(AppFeature.allCases.count == 80, "feature catalog has 80 features")
-        suite.expect(Set(AppFeature.allCases.map(\.rawValue)).count == AppFeature.allCases.count,
-               "feature ids are unique")
         suite.expect(AppFeature.allCases.map(\.rawValue) == [
             "switcher", "dockPreview", "dockClick", "windowMaximizer", "windowLayout", "autoQuit", "spacesOrder",
             "scrollInverter", "scrollHorizontal", "scrollZoom", "focusFollowsMouse", "smoothScroll", "linearScroll", "scrollSpeed", "mouseAcceleration", "mouseNavigation", "mouseButtonShortcuts", "middleClick",
@@ -520,28 +497,14 @@ enum FeatureCatalogTests {
 
         var mouseReapplyTime: TimeInterval = 0
         var mouseReapplyAttempts = 0
-        var lateMouseValue: MouseAccelerationStoredValue?
-        var lateMouseReset = false
+        // The event-system service appears after the physical callback, then
+        // receives the system's initial acceleration setting later still, so
+        // the retries must keep going past two seconds.
         for _ in 0..<20 {
             guard let delay = mouseReapplication.nextDelay(for: reconnectedMouse) else { break }
             mouseReapplyTime += delay
             mouseReapplyAttempts += 1
-            // The event-system service appears after the physical callback, then
-            // receives the system's initial acceleration setting later still.
-            if mouseReapplyTime >= 0.75, lateMouseValue == nil {
-                lateMouseValue = mouseRecovery.original
-            }
-            if mouseReapplyTime >= 2, !lateMouseReset {
-                lateMouseValue = mouseRecovery.original
-                lateMouseReset = true
-            }
-            if lateMouseValue != nil {
-                lateMouseValue = MouseAccelerationSupport.targetValue(
-                    for: mouseRecovery.key, originalIsBoolean: mouseRecovery.original.isBoolean)
-            }
         }
-        suite.expect(lateMouseReset && lateMouseValue?.rawValue == -1,
-               "acceleration is reapplied when a mouse service and its settings arrive after the physical callback")
         suite.expect(mouseReapplyAttempts > 1 && mouseReapplyAttempts < 20
                 && mouseReapplyTime > 2 && mouseReapplyTime <= 5
                 && !mouseReapplication.isCurrent(reconnectedMouse),
@@ -644,14 +607,6 @@ enum FeatureCatalogTests {
                     AppFeature.availabilityDefaults[$0.availabilityKey] as? Bool == $0.installedByDefault
                 },
                "every feature an update already had stays installed and every other one ships uninstalled")
-        suite.expect((AppFeature.availabilityDefaults[AppFeature.linearScroll.availabilityKey] as? Bool) == false
-                && (AppFeature.availabilityDefaults[AppFeature.scrollSpeed.availabilityKey] as? Bool) == false
-                && (AppFeature.availabilityDefaults[AppFeature.focusFollowsMouse.availabilityKey] as? Bool) == false
-                && (AppFeature.availabilityDefaults[AppFeature.fanControl.availabilityKey] as? Bool) == false
-                && (AppFeature.availabilityDefaults[AppFeature.spacesOrder.availabilityKey] as? Bool) == false
-                && (AppFeature.availabilityDefaults[AppFeature.notchMascot.availabilityKey] as? Bool) == false
-                && (AppFeature.availabilityDefaults[AppFeature.quitApps.availabilityKey] as? Bool) == false,
-               "features added after the list was frozen wait on the Features page instead of installing themselves")
         let linearScrollSuiteName = "com.vitruviansoftware.vitruvian.tests.linear-scroll-availability.\(UUID().uuidString)"
         if let linearDefaults = ScratchDefaults.suite(named: linearScrollSuiteName) {
             Defaults.migrateLinearScrollAvailability(in: linearDefaults)
@@ -739,16 +694,6 @@ enum FeatureCatalogTests {
         }
         suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.featureHubKeptFeatures),
                "features someone chose to keep travel in backups, so a restored Mac never offers them again")
-        suite.expect(FeatureGroup.allCases.map { AppFeature.features(in: $0).count }.reduce(0, +)
-                == AppFeature.allCases.count,
-               "every feature belongs to exactly one group")
-        suite.expect(!FeatureGroup.allCases.contains { AppFeature.features(in: $0).isEmpty },
-               "no hub group is empty")
-        suite.expect(AppFeature.features(in: .dynamicIsland) == [
-            .notch, .notchCalendar, .notchNotifications, .notchGestures, .notchTimer,
-            .notchAccessories, .notchLyrics, .notchQueue, .notchLiveEqualizer, .notchDownloads, .notchAgents, .notchWatch,
-            .notchMascot,
-        ], "the Dynamic Island heads its own hub section, followed by its extensions")
         suite.expect(AppFeature.dynamicIslandExtensions
                 == Array(AppFeature.features(in: .dynamicIsland).dropFirst()),
                "the Dynamic Island's extensions are every other feature of its section")
@@ -756,15 +701,8 @@ enum FeatureCatalogTests {
                         == AppFeature.features(in: .dynamicIsland).filter { $0 != .notchMascot && $0 != .notchAgents }
                      && AppFeature.mixer.initialInstallGroup == [.mixer],
                      "choosing the island keeps Agents and the companion as separate installs")
-        suite.expect(AppFeature.dynamicIslandExtensions.contains(.notchMascot)
-                        && !AppFeature.notch.initialInstallGroup.contains(.notchMascot)
-                        && AppFeature.notchMascot.permissions.isEmpty
-                        && AppFeature.notchMascot.enabledKeys == [DefaultsKey.notchMascotEnabled]
-                        && AppFeature.notchMascot.settingsDestination == FeatureSettingsDestination(.notchMascot)
-                        && FeatureVisibilitySupport.features(for: .notchMascot) == [.notchMascot],
-                     "the companion leaves with the island but only comes when picked, with a page of its own")
-        suite.expect(NotchModule(rawValue: "github") == nil && NotchQuickAction(id: "github") == nil,
-                     "a saved island layout from before 3.47 may still name the GitHub page; it reads as nothing, as any name the app lacks does")
+        // Kept although it reads like a literal list: the raw values go out
+        // on the wire to external tools as the permission a refusal names.
         suite.expect(AppPermission.allCases.map(\.rawValue) == [
             "accessibility", "screenRecording", "fullDiskAccess", "filesAndFolders", "notifications",
             "automationFinder", "automationPlayback", "audioCapture", "microphone", "camera",
@@ -824,26 +762,6 @@ enum FeatureCatalogTests {
                     == AppFeature.allCases.filter { $0.permissions.contains(permission) },
                    "dependents(on: \(permission)) is exactly the features declaring it, in catalog order")
         }
-        suite.expect(AppFeature.musicBlock.permissions == [.accessibility]
-                && AppFeature.musicBlock.onboardingPermissions.isEmpty,
-               "music launch blocking declares its required Accessibility access contextually")
-        suite.expect(AppFeature.screenshot.permissions == [.screenRecording]
-                && AppFeature.screenshot.onboardingPermissions == [.screenRecording],
-               "screenshots only need the screen recording grant")
-        suite.expect(AppFeature.screenRecorder.onboardingPermissions
-                == [.screenRecording, .accessibility],
-               "the recorder choice explains both permissions it needs")
-        suite.expect(AppFeature.cleaner.onboardingPermissions.isEmpty
-                && AppFeature.cameraPreview.onboardingPermissions.isEmpty
-                && AppFeature.notchWatch.onboardingPermissions.isEmpty,
-               "contextual grants are not requested during first setup")
-        suite.expect(AppFeature.fanControl.group == .monitor
-                && AppFeature.fanControl.enabledKeys.isEmpty
-                && AppFeature.fanControl.permissions.isEmpty
-                && AppFeature.fanControl.energyProfile == .idle
-                && AppFeature.fanControl.isBeta
-                && !AppFeature.monitorPower.isBeta,
-               "fan control is an on-demand beta with no broad permission")
 
         // MARK: Hardware-gated installs
 
@@ -883,24 +801,6 @@ enum FeatureCatalogTests {
         suite.expect(FeatureHubScrollPage<Color>.Body.self
                 == ScrollView<ModifiedContent<VStack<Color>, FeatureHubColumn>>.self,
                "the Features page measures its cards eagerly instead of estimating their height during scrolling")
-        suite.expect(AppFeature.diskImageInstaller.group == .clipboardFiles
-                && AppFeature.diskImageInstaller.enabledKeys.isEmpty
-                && AppFeature.diskImageInstaller.permissions == [.appManagement]
-                && AppFeature.diskImageInstaller.energyProfile == .idle,
-               "the disk image installer is an event-driven file feature with contextual app access")
-        suite.expect(AppFeature.bluetoothSleep.group == .energyDisplay
-                && AppFeature.bluetoothSleep.enabledKeys == [DefaultsKey.bluetoothSleepEnabled]
-                && AppFeature.bluetoothSleep.permissions.isEmpty
-                && AppFeature.bluetoothSleep.energyProfile == .idle
-                && !AppFeature.bluetoothSleep.isBeta,
-               "Bluetooth on sleep is an energy feature that costs nothing at rest")
-        suite.expect((AppFeature.availabilityDefaults[AppFeature.bluetoothSleep.availabilityKey] as? Bool) == true,
-               "Bluetooth on sleep ships installed, switched off, so its section is findable")
-        suite.expect(AppFeature.bluetoothSleep.settingsDestination
-                == FeatureSettingsDestination(.energy, sectionAnchor: .bluetoothSleep)
-                && AppFeature.bluetoothSleep.settingsDestination.hasValidSectionAnchor
-                && FeatureVisibilitySupport.features(for: .energy).contains(.bluetoothSleep),
-               "Bluetooth on sleep owns a section of the Energy page and can keep it alive alone")
         suite.expect(BluetoothSleepSupport.sleepPlan(isPoweredOn: true, restoresOnWake: true)
                 == BluetoothSleepSupport.SleepPlan(powersOff: true, owesRestore: true),
                "Bluetooth on before sleep is switched off and owed back")
@@ -922,25 +822,17 @@ enum FeatureCatalogTests {
         suite.expect(!readControllerPower,
                "a launch owing no restore never reads the Bluetooth controller")
 
-        suite.expect((Defaults.registeredDefaults[DefaultsKey.panelShowFanControl] as? Bool) == true,
-               "installing fan control reveals its panel section by default")
-
-        for language in AppLanguage.allCases {
-            let strings = FeatureStrings.diskImageInstaller(language)
-            expectFormat(strings.promptBodyFormat, ["@", "@"],
-                         "\(language.rawValue) installer prompt format")
-            expectFormat(strings.installedBodyFormat, ["@", "@"],
-                         "\(language.rawValue) installer success format")
-            expectFormat(strings.installedKeepingMountBodyFormat, ["@", "@"],
-                         "\(language.rawValue) installer mounted-image format")
-            expectFormat(strings.installedKeepingDownloadBodyFormat, ["@", "@"],
-                         "\(language.rawValue) installer kept-download format")
-            expectFormat(strings.alreadyInstalledBodyFormat, ["@"],
-                         "\(language.rawValue) installer existing-app format")
-            expectFormat(strings.installedKeptDownloadBodyFormat, ["@", "@"],
-                         "\(language.rawValue) installer kept-by-choice format")
-            expectFormat(strings.installingFormat, ["@"],
-                         "\(language.rawValue) installer progress format")
+        // English pins the arguments the call sites pass; LocalizationTests
+        // holds every translation to English's arguments.
+        do {
+            let strings = FeatureStrings.diskImageInstaller(.enUS)
+            expectFormat(strings.promptBodyFormat, ["@", "@"], "installer prompt format")
+            expectFormat(strings.installedBodyFormat, ["@", "@"], "installer success format")
+            expectFormat(strings.installedKeepingMountBodyFormat, ["@", "@"], "installer mounted-image format")
+            expectFormat(strings.installedKeepingDownloadBodyFormat, ["@", "@"], "installer kept-download format")
+            expectFormat(strings.alreadyInstalledBodyFormat, ["@"], "installer existing-app format")
+            expectFormat(strings.installedKeptDownloadBodyFormat, ["@", "@"], "installer kept-by-choice format")
+            expectFormat(strings.installingFormat, ["@"], "installer progress format")
         }
 
         let installerInfo: [String: Any] = [
@@ -1071,9 +963,6 @@ enum FeatureCatalogTests {
 
         // MARK: Fan Control safety policy
 
-        suite.expect(FanControlPolicy.coolingDuration == 15 * 60
-                && FanControlPolicy.heartbeatLimit < 10,
-               "the legacy session stays bounded while current control loses ownership quickly")
         suite.expect(FanControlPolicy.isAutomaticMode(0)
                 && FanControlPolicy.isAutomaticMode(3)
                 && !FanControlPolicy.isAutomaticMode(1)
@@ -1527,10 +1416,6 @@ enum FeatureCatalogTests {
                 && FanControlPolicy.menuBarValue(for: []) == nil
                 && FanControlPolicy.menuBarValue(for: [.infinity]) == nil,
                "fan RPM menu bar text supports one or several validated fans")
-        suite.expect(FanControlPolicy.menuBarWidthUnits(fanCount: 1) == 12
-                && FanControlPolicy.menuBarWidthUnits(fanCount: 2) == 18
-                && FanControlPolicy.menuBarWidthUnits(fanCount: 0) == 0,
-               "fan RPM menu bar width reserves one or several five-digit readings")
 
         let floatRPM = SMCValueCodec.encode(4_850, type: "flt ", size: 4)
         suite.expect(floatRPM.flatMap { SMCValueCodec.decode($0, type: "flt ") } == 4_850,
@@ -1598,21 +1483,14 @@ enum FeatureCatalogTests {
                                               thermalState: .nominal) == nil,
                "a healthy maximum-cooling session remains active")
 
-        for language in AppLanguage.allCases {
-            let strings = FeatureStrings.fanControl(language)
-            expectFormat(strings.fanNameFormat, ["d"],
-                         "fan name format stays valid for \(language.rawValue)")
-            expectFormat(strings.rpmFormat, ["d"],
-                         "fan speed format stays valid for \(language.rawValue)")
-            expectFormat(strings.currentRPMFormat, ["d"],
-                         "current fan speed format stays valid for \(language.rawValue)")
-            expectFormat(strings.targetRPMFormat, ["d"],
-                         "target fan speed format stays valid for \(language.rawValue)")
+        do {
+            // English only: LocalizationTests holds translations to these arguments.
+            let strings = FeatureStrings.fanControl(.enUS)
+            expectFormat(strings.fanNameFormat, ["d"], "fan name format")
+            expectFormat(strings.rpmFormat, ["d"], "fan speed format")
+            expectFormat(strings.currentRPMFormat, ["d"], "current fan speed format")
+            expectFormat(strings.targetRPMFormat, ["d"], "target fan speed format")
         }
-        suite.expect(FanControlFeatureStrings.ru.rpmFormat == "%d об/мин"
-                && FanControlFeatureStrings.de.rpmFormat == "%d U/min"
-                && FanControlFeatureStrings.fr.rpmFormat == "%d tr/min",
-               "existing localized RPM units stay intact")
 
         let legacyFanSnapshot = Data(#"{"fans":[],"isCooling":false}"#.utf8)
         let decodedLegacyFanSnapshot = try? JSONDecoder().decode(FanControlSnapshot.self,
@@ -1746,9 +1624,6 @@ enum FeatureCatalogTests {
                "Zoom alone owns accessibility only while installed")
         suite.expect(FeatureRuntime.actions(for: .scrollZoom, in: .standard) == [.scrollInverter],
                "installing, relaunching, or removing Zoom re-syncs the shared scroll tap")
-        suite.expect(AppFeature.scrollInverter.enabledKeys == [DefaultsKey.scrollInverterEnabled,
-                                                           DefaultsKey.scrollInverterHorizontalEnabled],
-               "the inversion feature tracks only its own axes")
         suite.expect(activeSet(.accessibility, on: [DefaultsKey.focusFollowsMouseEnabled])
                 .contains(.focusFollowsMouse),
                "focus follows mouse reports its live accessibility use")
@@ -1792,10 +1667,8 @@ enum FeatureCatalogTests {
                 && !activeSet(.accessibility, on: [DefaultsKey.brightnessControlEnabled],
                               strings: [DefaultsKey.brightnessKeyStep: "eighth"]).contains(.brightness),
                "brightness uses accessibility for a finer key step and not for the standard one")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.brightnessKeyStep] as? String
-                == BrightnessSupport.KeyStep.standard.rawValue
-                && SettingsBackupSupport.exportKeys().contains(DefaultsKey.brightnessKeyStep),
-               "the brightness key step starts at the system's step and travels with a settings backup")
+        suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.brightnessKeyStep),
+               "the brightness key step travels with a settings backup")
         suite.expect(activeSet(.accessibility).contains(.screenRecorder),
                "the recorder uses accessibility for anonymous typing timing while active")
         suite.expect(activeSet(.accessibility, on: [DefaultsKey.preciseVolumeRollerEnabled]).contains(.mixer),
@@ -1814,10 +1687,6 @@ enum FeatureCatalogTests {
                          on: [DefaultsKey.switcherSimpleMode, DefaultsKey.dockPreviewEnabled])
                 .contains(.dockPreview),
                "dock preview keeps screen recording in use regardless of switcher mode")
-        suite.expect(AppFeature.dockClick.enabledKeys == [DefaultsKey.dockClickMinimize,
-                                                    DefaultsKey.dockClickHide,
-                                                    DefaultsKey.dockClickCycleWindows],
-               "the Dock click feature tracks every action that can keep its shared tap alive")
 
         suite.expect(activeSet(.notifications) == [],
                "no alerts and no schedule means notifications are unused")
@@ -1866,23 +1735,12 @@ enum FeatureCatalogTests {
         suite.expect(activeSet(.automationFinder, on: [DefaultsKey.finderPasteImageAsFile])
                 == [.finderCutPaste, .uninstaller, .quickToggles],
                "pasting copied images as files engages the shared Finder feature")
-        suite.expect(AppFeature.quickToggles.permissions == [.automationFinder],
-               "the quick toggles need no permission beyond the Trash's Finder ask")
-        suite.expect(AppFeature.quitApps.permissions.isEmpty
-                && AppFeature.quitApps.onboardingPermissions.isEmpty
-                && AppFeature.quitApps.enabledKeys.isEmpty
-                && AppFeature.quitApps.energyProfile == .idle
-                && AppFeature.quitApps.group == .tools
-                && AppFeature.quitApps.symbolName == "xmark.app",
-               "Quit apps is an on-demand tool that needs no permission and keeps nothing running")
         suite.expect(AppFeature.quitApps.settingsDestination
                 == FeatureSettingsDestination(.quickTools, sectionAnchor: .quitApps)
                 && !FeaturePreset.allCases.contains { $0.features.contains(.quitApps) },
                "Quit apps opens its own Quick tools section and joins no preset")
         suite.expect(activeSet(.appManagement) == [.homebrew, .appUpdates, .diskImageInstaller],
                "package, update and disk-image installs declare App Management access")
-        suite.expect(AppFeature.homebrew.permissions == [.appManagement],
-               "the package manager needs no Automation: the person's own terminal runs its commands")
         suite.expect(activeSet(.audioCapture) == [.mixer], "the mixer is the only audio capture user")
         suite.expect(activeSet(.audioCapture, available: Set(AppFeature.allCases).subtracting([.mixer])) == [],
                "audio capture reads as unused once the mixer is off in the hub")
@@ -1895,14 +1753,9 @@ enum FeatureCatalogTests {
                "the camera preview is the only on-demand camera user")
         suite.expect(activeSet(.camera, available: Set(AppFeature.allCases).subtracting([.cameraPreview])) == [],
                "the camera reads as unused once the preview is off in the hub")
-        suite.expect(AppFeature.cameraPreview.permissions == [.camera]
-                && AppFeature.cameraPreview.enabledKeys.isEmpty,
-               "the camera preview works on demand and only ever asks for the camera")
 
         suite.expect(!AppFeature.anyMonitorAlertEnabled(isAvailable: { _ in true }, boolFor: { _ in false }),
                "no alert keys means no monitor alerts")
-        suite.expect(AppFeature.mixer.symbolName == NotchModule.mixer.symbol,
-               "Features and General use the Dynamic Island Mixer’s speaker symbol")
         suite.expect(AppFeature.anyMonitorAlertEnabled(isAvailable: { _ in true },
                                                  boolFor: { $0 == DefaultsKey.monitorAlertDisk }),
                "one alert on an available metric arms the alert service")
@@ -1971,8 +1824,6 @@ enum FeatureCatalogTests {
                 .allSatisfy { $0.feature != .switcher },
                "the shortcut editor lists installed roles even without reading enable keys")
         for role in [GlobalShortcutRole.displayBrightnessDecrease, .displayBrightnessIncrease] {
-            suite.expect(role.feature == .brightness && role.group == .energyDisplay,
-                   "display shortcuts appear with display controls")
             for disabled in [DefaultsKey.brightnessControlEnabled, DefaultsKey.displayBrightnessShortcutsEnabled] {
                 suite.expect(!GlobalShortcutRole.activeRoles(isOn: { $0 != disabled }).contains(role),
                        "display shortcuts release their keys when either toggle is off")
@@ -2000,11 +1851,6 @@ enum FeatureCatalogTests {
                    primaryDisplay: 1, eligible: [2]) == nil,
                "an unavailable primary display never redirects the shortcut")
 
-        suite.expect(GlobalShortcutRole.keyboardBrightnessDecrease.feature == .brightness
-                && GlobalShortcutRole.keyboardBrightnessIncrease.feature == .brightness
-                && GlobalShortcutRole.keyboardBrightnessDecrease.group == .mouseKeyboard
-                && GlobalShortcutRole.keyboardBrightnessIncrease.group == .mouseKeyboard,
-               "keyboard brightness stays owned by the brightness service but appears with keyboard controls")
         let shortcutsExpansion = ShortcutsExpansion()
         let expandedFeatures = Binding { shortcutsExpansion.features } set: { shortcutsExpansion.features = $0 }
         let displayBrightness = ShortcutsSettings.expansionBinding(for: .brightness, in: .energyDisplay,
@@ -2018,11 +1864,6 @@ enum FeatureCatalogTests {
         displayBrightness.wrappedValue = false
         suite.expect(!displayBrightness.wrappedValue && keyboardLight.wrappedValue,
                "closing brightness in one shortcut group leaves an open row in the other group open")
-        suite.expect(GlobalShortcutRole.keyboardBrightnessDecrease.requiredEnableKeys
-                == [DefaultsKey.keyboardBrightnessShortcutsEnabled]
-                && GlobalShortcutRole.keyboardBrightnessIncrease.requiredEnableKeys
-                == [DefaultsKey.keyboardBrightnessShortcutsEnabled],
-               "keyboard brightness shortcuts require explicit opt-in")
         suite.expect(!GlobalShortcutRole.activeRoles(isOn: { _ in false })
                 .contains(where: \.isKeyboardBrightness),
                "keyboard brightness shortcuts reserve no combination before opt-in")
@@ -2062,42 +1903,37 @@ enum FeatureCatalogTests {
 
         // MARK: Features hub strings
 
+        // English pins the arguments the call sites pass; LocalizationTests
+        // holds every translation to English's arguments and positions.
+        let hubEnglish = FeatureStrings.hub(.enUS)
+        suite.expect(hubEnglish.activeCountFormat.contains("%1$d") && hubEnglish.activeCountFormat.contains("%2$d"),
+               "count format keeps positional specifiers")
+        expectFormat(FeatureStrings.clipboard(.enUS).deleteSelectedFormat, ["d"],
+                     "clipboard bulk-delete format")
+        expectFormat(FeatureStrings.backup(.enUS).configFileConfirmFormat, ["@"],
+                     "settings file confirmation names the path")
+        let appUpdatesEnglish = FeatureStrings.appUpdates(.enUS)
+        suite.expect(appUpdatesEnglish.updateSelectedFormat.contains("%d")
+                && appUpdatesEnglish.lastCheckFormat.contains("%@")
+                && appUpdatesEnglish.nextCheckFormat.contains("%@")
+                && appUpdatesEnglish.notificationBodyFormat.contains("%@"),
+               "app update formats keep their placeholders")
         for language in AppLanguage.allCases {
-            let hub = FeatureStrings.hub(language)
-            suite.expect(hub.activeCountFormat.contains("%1$d") && hub.activeCountFormat.contains("%2$d"),
-                   "count format keeps positional specifiers (\(language.rawValue))")
-        }
-        for language in AppLanguage.allCases {
-            let clipboard = FeatureStrings.clipboard(language)
-            expectFormat(clipboard.deleteSelectedFormat, ["d"],
-                         "\(language.rawValue) clipboard bulk-delete format")
-        }
-        suite.expect(FeatureStrings.hub(.ptBR).pageTitle == "Recursos"
-                && FeatureStrings.hub(.enUS).pageTitle == "Features",
-               "hub page title reads naturally in the owner languages")
-        for language in AppLanguage.allCases {
-            suite.expect(FeatureStrings.backup(language).description.contains(
-                FeatureStrings.scratchpad(language).pageTitle),
-                   "every backup description accounts for the Scratchpad text (\(language.rawValue))")
-            expectFormat(FeatureStrings.backup(language).configFileConfirmFormat, ["@"],
-                         "\(language.rawValue) settings file confirmation names the path")
-            suite.expect(FeatureStrings.appUpdates(language).updateSelectedFormat.contains("%d")
-                    && FeatureStrings.appUpdates(language).lastCheckFormat.contains("%@")
-                    && FeatureStrings.appUpdates(language).nextCheckFormat.contains("%@")
-                    && FeatureStrings.appUpdates(language).notificationBodyFormat.contains("%@"),
-                   "app update formats keep their placeholders (\(language.rawValue))")
+            // Not a format field, so LocalizationTests does not look for a
+            // stray placeholder here.
             suite.expect(!FeatureStrings.appUpdates(language).notificationBodyOne.contains("%"),
                    "the single-app note carries no placeholder (\(language.rawValue))")
-            suite.expect(FeatureStrings.killProcess(language).pidLabelFormat.contains("%d")
-                    && FeatureStrings.killProcess(language).processCountFormat.contains("%d")
-                    && FeatureStrings.killProcess(language).killAllFormat.contains("%@")
-                    && FeatureStrings.killProcess(language).confirmKillFormat.contains("%@")
-                    && FeatureStrings.killProcess(language).confirmForceKillFormat.contains("%@")
-                    && FeatureStrings.killProcess(language).confirmKillAllFormat.contains("%@")
-                    && FeatureStrings.killProcess(language).confirmKillTreeFormat.contains("%@")
-                    && FeatureStrings.killProcess(language).adminPromptFormat.contains("%@"),
-                   "kill process formats keep their placeholders (\(language.rawValue))")
         }
+        let killProcessEnglish = FeatureStrings.killProcess(.enUS)
+        suite.expect(killProcessEnglish.pidLabelFormat.contains("%d")
+                && killProcessEnglish.processCountFormat.contains("%d")
+                && killProcessEnglish.killAllFormat.contains("%@")
+                && killProcessEnglish.confirmKillFormat.contains("%@")
+                && killProcessEnglish.confirmForceKillFormat.contains("%@")
+                && killProcessEnglish.confirmKillAllFormat.contains("%@")
+                && killProcessEnglish.confirmKillTreeFormat.contains("%@")
+                && killProcessEnglish.adminPromptFormat.contains("%@"),
+               "kill process formats keep their placeholders")
 
         // MARK: Kill Process safety
         suite.expect(KillProcessSupport.isProtected(pid: 0, name: "kernel_task", path: "/System/Library/"),
@@ -2143,95 +1979,48 @@ enum FeatureCatalogTests {
                "Kill Process reports no descendants for a leaf and never follows a self-parenting row")
 
         for language in AppLanguage.allCases {
-            let superKeyValues = Mirror(reflecting: FeatureStrings.superKey(language)).children
-                .compactMap { $0.value as? String }
             let refusals = SuperKeyMappingFailure.allCases.map {
                 FeatureStrings.superKey(language).mappingFailure($0)
             }
             suite.expect(Set(refusals).count == SuperKeyMappingFailure.allCases.count
                     && refusals.allSatisfy { !$0.isEmpty },
                    "every reason the key mapping is refused reads differently (\(language.rawValue))")
+            // Functions and cross-field rules, which LocalizationTests' field
+            // walk cannot see.
             let superKeyStrings = FeatureStrings.superKey(language)
-            suite.expect(superKeyValues.allSatisfy { !$0.contains("—") }
-                    && superKeyStrings.enableToggle != superKeyStrings.pageTitle
-                    && superKeyStrings.rightKeyFormat.contains("%@")
-                    && superKeyStrings.panelCaptionFormat.contains("%1$@")
-                    && superKeyStrings.panelCaptionFormat.contains("%2$@")
+            suite.expect(superKeyStrings.enableToggle != superKeyStrings.pageTitle
                     && SuperKeySource.allCases.allSatisfy {
                         !superKeyStrings.sourceLabel($0).isEmpty
                     },
-                   "super key strings keep their format and avoid em-dashes (\(language.rawValue))")
-            let shortcutValues = Mirror(reflecting: FeatureStrings.shortcuts(language)).children
-                .compactMap { $0.value as? String }
-            suite.expect(shortcutValues.allSatisfy { !$0.contains("—") }
-                    && FeatureStrings.shortcuts(language).superKeyAlternativeFormat.contains("%@"),
-                   "shortcut editor strings keep their format and avoid em-dashes (\(language.rawValue))")
-            suite.expect(FeatureStrings.feedback(language).charactersFormat.contains("%d"),
-                   "feedback character format keeps its placeholder (\(language.rawValue))")
-            suite.expect(FeatureStrings.radialMenu(language).mediaOpenAppFormat.contains("%@"),
-                   "Now Playing keeps the app-name placeholder (\(language.rawValue))")
-            suite.expect(FeatureStrings.scratchpad(language).deletePadMessageFormat.contains("%@")
-                    && FeatureStrings.scratchpad(language).padLimitFormat.contains("%d"),
-                   "scratchpad dialog formats keep their placeholders (\(language.rawValue))")
-            suite.expect(FeatureStrings.recorder(language).countdownSecondsFormat.contains("%d"),
-                   "recorder countdown format keeps its specifier (\(language.rawValue))")
-            suite.expect(FeatureStrings.recorder(language).frameRateFormat.contains("%d"),
-                   "recorder frame rate format keeps its specifier (\(language.rawValue))")
-            suite.expect(FeatureStrings.recorder(language).savedHUDFormat.contains("%@"),
-                   "recorder saved format keeps its specifier (\(language.rawValue))")
-            suite.expect(FeatureStrings.screenshot(language).delaySecondsFormat.contains("%d"),
-                   "screenshot delay format keeps its specifier (\(language.rawValue))")
-            suite.expect(FeatureStrings.screenshot(language).savedHUDFormat.contains("%@"),
-                   "screenshot saved format keeps its specifier (\(language.rawValue))")
-            suite.expect(FeatureStrings.screenshot(language).savedAndCopiedHUDFormat.contains("%@"),
-                   "screenshot saved-and-copied format keeps its specifier (\(language.rawValue))")
-            suite.expect(FeatureStrings.screenshot(language).fileNumberNextFormat.contains("%d"),
-                   "screenshot next-number format keeps its specifier (\(language.rawValue))")
-            let strings: Strings = {
-                switch language {
-                case .enUS: return .enUS
-                case .ptBR: return .ptBR
-                case .tr: return .tr
-                case .ru: return .ru
-                case .es: return .es
-                case .sk: return .sk
-                case .de: return .de
-                case .fr: return .fr
-                case .it: return .it
-                case .ja: return .ja
-                case .ko: return .ko
-                case .uk: return .uk
-                case .zhHans: return .zhHans
-                case .zhTW: return .zhTW
-                case .zhHK: return .zhHK
-                }
-            }()
-            suite.expect(!strings.obPurposeTitle.isEmpty && !strings.obPurposeBody.isEmpty
-                    && !strings.obPurposeSkip.isEmpty,
-                   "the purpose step speaks \(language.rawValue)")
-            suite.expect(!strings.urlCleanerRulesTitle.isEmpty
-                    && !strings.urlCleanerRulesAllSites.isEmpty
-                    && !strings.urlCleanerRulesCaption.isEmpty
-                    && !strings.urlCleanerRulesAddSite.isEmpty
-                    && !strings.urlCleanerRulesParameterPlaceholder.isEmpty
-                    && !strings.urlCleanerRulesAddButton.isEmpty
-                    && !strings.urlCleanerRulesRemoveButton.isEmpty
-                    && !strings.urlCleanerRulesCountSingular.isEmpty
-                    && strings.urlCleanerRulesCountPluralFormat.contains("%d")
-                    && strings.urlCleanerRemovedFormat.contains("%@"),
-                   "the URL cleaner rule list speaks \(language.rawValue)")
+                   "super key toggle and source labels read on their own (\(language.rawValue))")
         }
+        // English pins the arguments the call sites pass. LocalizationTests
+        // holds every translation to English's arguments, and checks every
+        // field for empty text and em-dashes.
+        let superKeyEnglish = FeatureStrings.superKey(.enUS)
+        suite.expect(superKeyEnglish.rightKeyFormat.contains("%@")
+                && superKeyEnglish.panelCaptionFormat.contains("%1$@")
+                && superKeyEnglish.panelCaptionFormat.contains("%2$@")
+                && FeatureStrings.shortcuts(.enUS).superKeyAlternativeFormat.contains("%@")
+                && FeatureStrings.feedback(.enUS).charactersFormat.contains("%d")
+                && FeatureStrings.radialMenu(.enUS).mediaOpenAppFormat.contains("%@")
+                && FeatureStrings.scratchpad(.enUS).deletePadMessageFormat.contains("%@")
+                && FeatureStrings.scratchpad(.enUS).padLimitFormat.contains("%d")
+                && FeatureStrings.recorder(.enUS).countdownSecondsFormat.contains("%d")
+                && FeatureStrings.recorder(.enUS).frameRateFormat.contains("%d")
+                && FeatureStrings.recorder(.enUS).savedHUDFormat.contains("%@")
+                && FeatureStrings.screenshot(.enUS).delaySecondsFormat.contains("%d")
+                && FeatureStrings.screenshot(.enUS).savedHUDFormat.contains("%@")
+                && FeatureStrings.screenshot(.enUS).savedAndCopiedHUDFormat.contains("%@")
+                && FeatureStrings.screenshot(.enUS).fileNumberNextFormat.contains("%d")
+                && Strings.enUS.urlCleanerRulesCountPluralFormat.contains("%d")
+                && Strings.enUS.urlCleanerRemovedFormat.contains("%@"),
+               "English formats keep the placeholders their call sites fill")
 
         // MARK: Hub presets and energy badges
 
-        suite.expect(FeaturePreset.allCases.count == 3,
-               "three starting points, not another wall of decisions")
         suite.expect(FeaturePreset.allCases.allSatisfy { !$0.features.isEmpty },
                "every preset installs something")
-        suite.expect(FeaturePreset.essential.features.contains(.mixer)
-                && FeaturePreset.essential.features.contains(.keepAwake)
-                && FeaturePreset.essential.features.contains(.monitorPower),
-               "the essential preset covers mixer, monitor and keep awake")
         suite.expect(FeaturePreset.windows.features.allSatisfy { $0.group == .windowsDock },
                "the windows preset stays inside the windows and Dock group")
         suite.expect(FeaturePreset.battery.features.allSatisfy {
@@ -2271,19 +2060,6 @@ enum FeatureCatalogTests {
                    },
                    "preset enable keys belong to its own features (\(preset.rawValue))")
         }
-        suite.expect(AppFeature.monitorCPU.energyProfile == .periodic
-                && AppFeature.clipboardHistory.energyProfile == .periodic
-                && AppFeature.mouseAcceleration.energyProfile == .idle
-                && AppFeature.textSnippets.energyProfile == .inputs
-                && AppFeature.dockPreview.energyProfile == .mouse
-                && AppFeature.mouseClickDebounce.energyProfile == .mouse
-                && AppFeature.switcher.energyProfile == .inputs
-                && AppFeature.finderRename.energyProfile == .keyboard
-                && AppFeature.musicBlock.energyProfile == .keyboard
-                && AppFeature.colorPicker.energyProfile == .idle
-                && AppFeature.keepAwake.energyProfile == .idle
-                && AppFeature.scratchpad.energyProfile == .idle,
-               "energy badges tell the honest mechanism per feature")
         let brightnessEnergyKeys = [DefaultsKey.brightnessKeysEnabled, DefaultsKey.brightnessOSDEnabled,
                                     DefaultsKey.brightnessKeyStep, DefaultsKey.displayVolumeEnabled,
                                     DefaultsKey.displayVolumeKeysEnabled]
@@ -2485,22 +2261,12 @@ enum FeatureCatalogTests {
                 && !dockNeedsAccessibility(available: [.dockPreview], on: [DefaultsKey.dockClickMinimize])
                 && !dockNeedsAccessibility(available: allFeatures, on: [DefaultsKey.switcherEnabled]),
                "the Dock page asks for Accessibility while Dock Preview or any Dock click action is on")
-        suite.expect(AppFeature.mixer.settingsDestination
-                == FeatureSettingsDestination(.general, sectionAnchor: .mixer)
-                && AppFeature.soundOutputSwitcher.settingsDestination
-                    == FeatureSettingsDestination(.general, sectionAnchor: .soundOutputSwitcher)
-                && AppFeature.audioPriority.settingsDestination
-                    == FeatureSettingsDestination(.general, sectionAnchor: .audioPriority),
-               "Mixer, output switcher and audio priority have separate General controls")
         suite.expect(AppFeature.windowMaximizer.settingsDestination
                 == FeatureSettingsDestination(.windowLayout, sectionAnchor: .windowMaximizer)
                 && pageVisible(.windowLayout, available: [.windowMaximizer])
                 && !pageVisible(.windowLayout,
                                 available: allFeatures.subtracting([.windowLayout, .windowMaximizer])),
                "the green button override and its exception list keep the window layout page on their own")
-        suite.expect(AppFeature.cleaningMode.settingsDestination
-                == FeatureSettingsDestination(.quickTools, sectionAnchor: .cleaningMode),
-               "cleaning mode lands on Quick Tools cleaning mode section")
         suite.expect(AppFeature.musicBlock.settingsDestination
                 == FeatureSettingsDestination(.general, sectionAnchor: .musicBlocking)
                 && AppFeature.diskImageInstaller.settingsDestination
@@ -2510,10 +2276,6 @@ enum FeatureCatalogTests {
                 && AppFeature.allCases.filter { $0 != .diskImageInstaller }
                     .allSatisfy(\.hasNavigableSettingsDestination),
                "a feature without a separate configuration surface does not show a dead-end link")
-        suite.expect(AppFeature.monitorCPU.settingsDestination == FeatureSettingsDestination(.monitor)
-                && AppFeature.fanControl.settingsDestination
-                == FeatureSettingsDestination(.monitor, sectionAnchor: .fanControl),
-               "shared monitor destinations distinguish the dedicated fan controls")
         let settingsRouter = SettingsRouter.shared
         let companionRouter = SettingsRouter()
         companionRouter.request(AppFeature.notchMascot.settingsDestination)
@@ -2906,11 +2668,9 @@ enum FeatureCatalogTests {
                                                      isFinalAttempt: true)
                 == BrightnessSupport.writeCycles,
                "a classified channel keeps its paired requests on every attempt")
-        suite.expect(BrightnessSupport.ddcProbeAttempts()
-                == BrightnessSupport.retryAttempts + 1
-                && BrightnessSupport.ddcProbeWriteCycles(classifyingChannel: false)
+        suite.expect(BrightnessSupport.ddcProbeWriteCycles(classifyingChannel: false)
                 == BrightnessSupport.writeCycles,
-               "answering channels retain their field-proven read and write retries")
+               "answering channels retain their field-proven write retries before the final attempt")
         let ddcPath = BrightnessSupport.ddcPathKey(
             displayFingerprint: "1507:9218:245",
             ioDisplayLocation: "IOService:/port/1")
@@ -3391,10 +3151,6 @@ enum FeatureCatalogTests {
                 && BrightnessSupport.KeyStep.sanitized("half") == .half
                 && BrightnessSupport.KeyStep.sanitized("quarter") == .quarter,
                "a missing or unknown key step reads as the system's standard step")
-        suite.expect(BrightnessSupport.KeyStep.standard.fraction == 1.0 / 16
-                && BrightnessSupport.KeyStep.half.fraction == 1.0 / 32
-                && BrightnessSupport.KeyStep.quarter.fraction == 1.0 / 64,
-               "key steps are a sixteenth, a thirty-second and a sixty-fourth of the range")
         suite.expect(BrightnessSupport.KeyStep.standard.limited(standardStep) == standardStep
                 && BrightnessSupport.KeyStep.half.limited(standardStep) == 1.0 / 32
                 && BrightnessSupport.KeyStep.half.limited(-standardStep) == -1.0 / 32

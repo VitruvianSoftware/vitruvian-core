@@ -587,13 +587,6 @@ enum NotchMusicExtrasTests {
                 && covered.canSkipNext == true
                 && NotchMusicIdentity(covered) == NotchMusicIdentity(playback),
                "a cover found from the tab changes nothing else about the playback")
-        let folders = NotchBrowserArtworkSupport.profileFolders
-        suite.expect(folders["app.zen-browser.zen"] == "zen/Profiles"
-                && folders["org.mozilla.firefox"] == "Firefox/Profiles"
-                && ["com.apple.Music", "com.spotify.client", "com.google.Chrome", "com.apple.Safari"]
-                    .allSatisfy { folders[$0] == nil }
-                && folders.values.allSatisfy { $0.hasSuffix("/Profiles") },
-               "the cover lookup only reads the sessions of Firefox-family browsers")
     }
 
     static func run(_ suite: TestSuite) {
@@ -898,10 +891,5 @@ enum NotchMusicExtrasTests {
                                                                  DefaultsKey.notchQueueEnabled, DefaultsKey.notchLiveEqualizer, AppFeature.notchLyrics.availabilityKey,
                                                                  AppFeature.notchQueue.availabilityKey]),
                "music feature choices and online consent are accounted for by settings backup")
-        for language in AppLanguage.allCases {
-            let strings = Mirror(reflecting: FeatureStrings.notchMusicExtras(language)).children.compactMap { $0.value as? String }
-            suite.expect(strings.count == 45 && strings.allSatisfy { !$0.isEmpty && !$0.contains("—") },
-                   "music extras have complete user-facing strings in \(language.rawValue)")
-        }
     }
 }

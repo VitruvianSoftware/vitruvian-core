@@ -79,6 +79,25 @@ package enum ScreenshotScrollingCapture {
     private static let settleInterval: TimeInterval = 0.22
     private static let finishGraceInterval: TimeInterval = 0.85
 
+    /// How often the loop looks at the region, how long a frame must stay
+    /// still to count as settled, and how long Done waits for that. The app
+    /// always uses `standard`; tests pass shorter ones.
+    package struct Timing: Sendable {
+        package var sample: TimeInterval
+        package var settle: TimeInterval
+        package var finishGrace: TimeInterval
+
+        package init(sample: TimeInterval, settle: TimeInterval, finishGrace: TimeInterval) {
+            self.sample = sample
+            self.settle = settle
+            self.finishGrace = finishGrace
+        }
+
+        package static let standard = Timing(sample: ScreenshotScrollingCapture.sampleInterval,
+                                             settle: ScreenshotScrollingCapture.settleInterval,
+                                             finishGrace: ScreenshotScrollingCapture.finishGraceInterval)
+    }
+
     /// Takes one frame of the region on each call.
     package struct FrameSource: Sendable {
         package var image: @Sendable () async -> CGImage?
@@ -113,6 +132,7 @@ package enum ScreenshotScrollingCapture {
                                 finishSignal: FinishSignal,
                                 autoScroll: AutomaticScroller? = nil,
                                 onProgress: @escaping @MainActor (Int) -> Void,
+                                timing: Timing = .standard,
                                 prepare: @Sendable () async -> FrameSource?) async -> Result {
         do {
             try Task.checkCancellation()
@@ -152,7 +172,7 @@ package enum ScreenshotScrollingCapture {
                     scrollPending = true
                 }
                 if let finishRequestedAt,
-                   !scrollPending || now - finishRequestedAt >= finishGraceInterval {
+                   !scrollPending || now - finishRequestedAt >= timing.finishGrace {
                     return completedByUser(
                         slices: slices,
                         footerSlice: footerSlice,
@@ -171,9 +191,9 @@ package enum ScreenshotScrollingCapture {
                 // Observe pixels throughout the session. Wheel monitors miss
                 // scrollbar drags, keyboard scrolling and some other apps.
                 let sinceLastCapture = now - lastCaptureAt
-                if sinceLastCapture < sampleInterval {
+                if sinceLastCapture < timing.sample {
                     try await Task.sleep(nanoseconds: UInt64(
-                        (sampleInterval - sinceLastCapture) * 1_000_000_000))
+                        (timing.sample - sinceLastCapture) * 1_000_000_000))
                     continue
                 }
 
@@ -307,7 +327,7 @@ package enum ScreenshotScrollingCapture {
                     hasUnmatchedContent = true
                 }
 
-                scrollPending = !frameIsStable || lastCaptureAt - lastChangedAt < settleInterval
+                scrollPending = !frameIsStable || lastCaptureAt - lastChangedAt < timing.settle
                 if let autoScroll, !finishSignal.isRequested {
                     switch automatic.next(now: lastCaptureAt, height: totalHeight,
                                           settled: !scrollPending, unmatched: hasUnmatchedContent) {

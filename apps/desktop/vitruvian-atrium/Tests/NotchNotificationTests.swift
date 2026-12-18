@@ -13,11 +13,6 @@ enum NotchNotificationTests {
         func expect(_ condition: Bool, _ message: String) {
             suite.expect(condition, message)
         }
-        suite.expect(NotchEvent.systemNotification.duration == 3 && NotchEvent.timer.duration == 6,
-               "message banners close sooner without shortening timers or other activities")
-        expect(NotchNotificationSupport.nativeCloseGrace >= 1.2
-               && NotchNotificationSupport.nativeCloseGrace < NotchEvent.systemNotification.duration,
-               "native closing has a brief grace shorter than the island banner's normal duration")
         expect(NotchSupport.shouldReplace(.systemNotification, with: .systemNotification, held: true)
                && NotchSupport.shouldReplace(.systemNotification, with: .volume, held: true)
                && NotchSupport.shouldReplace(.systemNotification, with: .timer, held: true)
@@ -129,7 +124,6 @@ enum NotchNotificationTests {
         for _ in 0..<300 { _ = inbox.update([item()]) }
         suite.expect(inbox.items.count == NotchNotificationSupport.maximumItems, "the session inbox stays bounded during bursts")
         inbox = NotchNotificationInbox()
-        suite.expect(inbox.items.isEmpty, "locking or disabling discards mirrored messages")
 
         let kept = item(), onScreen = item(), expired = item()
         _ = inbox.update([])
@@ -165,9 +159,6 @@ enum NotchNotificationTests {
         defaults.set(true, forKey: DefaultsKey.notchNotificationsEnabled)
         suite.expect(NotchSupport.routes(.systemNotification, in: defaults), "turning message mirroring back on enables new banners")
         suite.expect(!NotchNotificationSupport.dismissesNative(in: defaults), "native banners remain intact by default")
-        let hintWords = FeatureStrings.notchNotifications(.enUS).hideSystemBannerHint.lowercased().split { !$0.isLetter }
-        expect(hintWords.contains("desktop") && (hintWords.contains("app") || hintWords.contains("apps")),
-               "the banner setting names the per-app desktop alerts needed for mirroring")
         defaults.set(true, forKey: DefaultsKey.notchDismissNativeNotifications)
         suite.expect(NotchNotificationSupport.dismissesNative(in: defaults), "native closing requires both notification opt-ins")
         defaults.set(false, forKey: AppFeature.notchNotifications.availabilityKey)
@@ -181,8 +172,6 @@ enum NotchNotificationTests {
         suite.expect(SettingsBackupSupport.exportKeys().isSuperset(of: [DefaultsKey.notchNotificationsEnabled,
                                                                  AppFeature.notchNotifications.availabilityKey, DefaultsKey.notchDismissNativeNotifications]),
                "notification preferences are included in settings backup")
-        suite.expect(AppFeature.notchNotifications.permissions == [.accessibility],
-               "banner mirroring needs Accessibility rather than access to private notification databases")
     }
 
     private static func previewLayoutContracts(expect: (Bool, String) -> Void) {

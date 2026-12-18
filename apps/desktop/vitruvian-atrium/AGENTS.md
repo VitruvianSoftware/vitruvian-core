@@ -550,8 +550,9 @@ of it but the protocol.
 - The app's words about these tools are `ExternalToolStrings`
   (`Core/ExternalToolStrings.swift`), in all fifteen languages. A tool's
   name, publisher, description and command titles are shown as the tool
-  wrote them and are never translated by the app. A text added there
-  changes `ExternalToolStringsTests.count`.
+  wrote them and are never translated by the app. `ExternalToolStringsTests`
+  holds each text added there to be written, translated and filled like the
+  English one in every language.
 - The person is told once per tool, per run of the app, that a tool stopped
   working: at its first crash, in the app's short on-screen message
   (`ExternalToolStore.tellStopped`). It is also a line in the system log.

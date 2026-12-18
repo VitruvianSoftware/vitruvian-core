@@ -54,9 +54,10 @@ enum CommandBarCatalogRowContract {
         // Relaunching.
         log.calls = []
         let restart = CommandBarCatalog.restartAppEntry(bar: bar, relaunch: { log.calls.append("relaunch") })
-        suite.expect(restart.id == "action.restartApp"
-                     && restart.title == String(format: bar.restartAppFormat, AppInfo.name),
-                     "the Command Bar names its own relaunch action in the person's language")
+        // Kept although it pins a literal: run counts are saved under the
+        // row's id, so renaming it drops the person's history for the row.
+        suite.expect(restart.id == "action.restartApp",
+                     "the relaunch row keeps the id its saved run counts are stored under")
         restart.run(nil)
         suite.expect(log.calls == ["relaunch"], "the relaunch row relaunches")
 

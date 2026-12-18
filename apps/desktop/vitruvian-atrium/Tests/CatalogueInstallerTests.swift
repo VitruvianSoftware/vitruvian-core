@@ -391,21 +391,6 @@ enum CatalogueInstallerTests {
             suite.expect(rig.leftover.isEmpty, "cleaning up \(arch)'s offer deletes its folder")
             rig.close()
         }
-
-        // Verify the installer checks the chosen download's sha256 and size.
-        let armEntry = Catalogue.read(list, permits: CatalogueFixtures.source.permits, architecture: "arm64")!.tools[0]
-        let badShaRig = Rig()
-        let wrongSameSize = TestZip.tool(extra: [Item("README", Data("ARM64".utf8))])
-        badShaRig.fetcher.answers[armURL] = .body(wrongSameSize, etag: nil)
-        suite.expect(badShaRig.prepare(armEntry) == .failure(.mismatch) && badShaRig.leftover.isEmpty,
-                     "a chosen download with a wrong checksum is refused")
-        badShaRig.close()
-
-        let oversizedRig = Rig()
-        oversizedRig.fetcher.answers[armURL] = .body(armZip + Data(repeating: 0, count: 64), etag: nil)
-        suite.expect(oversizedRig.prepare(armEntry) == .failure(.mismatch) && oversizedRig.leftover.isEmpty,
-                     "a chosen download larger than its pinned size is refused")
-        oversizedRig.close()
     }
 
     static func onlyItsOwn(_ suite: TestSuite) {

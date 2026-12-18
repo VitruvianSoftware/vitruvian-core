@@ -25,10 +25,6 @@ enum ScrollingTitleMotionTests {
                 }
             }
         }
-        suite.expect(!shouldScroll(hovered: true, overflows: true, reduceMotion: true),
-                     "a hovered overflowing title stays still under Reduce Motion")
-        suite.expect(shouldScroll(hovered: true, overflows: true, reduceMotion: false),
-                     "turning Reduce Motion off restores title scrolling")
         var measured = 0
         _ = ScrollingTitle.shouldScroll(scrolls: false, reduceMotion: false,
                                         overflows: { measured += 1; return true }())

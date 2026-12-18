@@ -8,10 +8,6 @@ enum ClipboardSensitiveTextPreferenceTests {
     static func run(_ suite: TestSuite) {
         let key = DefaultsKey.clipboardHistoryFilterSensitiveText
         let legacyKey = "clipboardHistorySkipSensitive"
-        suite.expect(Defaults.registeredDefaults[key] as? Bool == false,
-                     "text-based clipboard filtering requires an explicit opt-in")
-        suite.expect(Defaults.registeredDefaults[legacyKey] == nil,
-                     "the old enabled-by-default filter is no longer registered")
 
         let domain = "com.vitruviansoftware.vitruvian.tests.clipboard-sensitive-opt-in.\(UUID().uuidString)"
         let defaults = ScratchDefaults.suite(named: domain)!
@@ -24,7 +20,6 @@ enum ClipboardSensitiveTextPreferenceTests {
                                                     forName: UserDefaults.registrationDomain)
         }
         defaults.register(defaults: Defaults.registeredDefaults)
-        suite.expect(!defaults.bool(forKey: key), "a fresh clipboard history does not guess secrets")
 
         let history = Data("saved history sentinel".utf8)
         let ignoredApps = ["com.example.password-manager"]

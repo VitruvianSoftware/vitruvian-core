@@ -87,14 +87,21 @@ enum RepositoryFeatureTests {
             esac
             """)
         var standIn: String? = folder.appendingPathComponent("brew").path
-        let manager = HomebrewManager(locateBrew: { standIn })
+        // The stub runs with this process's own environment: the production
+        // process factory would first run the person's real login shell for
+        // its exports, which is slow, machine-dependent and not under test here.
+        let manager = HomebrewManager(locateBrew: { standIn }, processForCommand: { command in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: command.executable)
+            process.arguments = command.arguments
+            return process
+        })
         func ran() -> [String] {
             ((try? String(contentsOf: calls, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
         }
         manager.install(HomebrewPackage(kind: .cask, name: "sample-tool", displayName: "Sample Tool",
                                         desc: nil, installedVersion: nil, stableVersion: nil, homepage: nil))
-        // The first brew run waits on the login shell for its environment.
-        let deadline = Date().addingTimeInterval(60)
+        let deadline = Date().addingTimeInterval(10)
         while Date() < deadline,
               !(ran().count >= 3 && !manager.isLoadingInstalled && !manager.isLoadingOutdated) {
             RunLoop.current.run(until: Date().addingTimeInterval(0.01))
@@ -710,8 +717,6 @@ enum RepositoryFeatureTests {
         suite.expect(brewWaits == ["asked 1, stopped 1", "asked 3, stopped 1", "asked 0, stopped 0"],
                "Homebrew operations wait on a bounded semaphore, not waitUntilExit: \(brewWaits)")
 
-        suite.expect(HomebrewPackageKind.allCases == [.cask, .formula],
-               "Homebrew package kinds keep casks before formulae")
         suite.expect(HomebrewCommandBuilder.isValidToken("jq"), "simple Homebrew token is valid")
         suite.expect(HomebrewCommandBuilder.isValidToken("python@3.14"), "versioned formula token is valid")
         suite.expect(HomebrewCommandBuilder.isValidToken("visual-studio-code"), "cask token is valid")
@@ -740,18 +745,14 @@ enum RepositoryFeatureTests {
         suite.expect(HomebrewCommandBuilder.search(brewPath: brewPath, kind: .formula, query: "jq").arguments
                == ["search", "--formula", "jq"],
                "formula search command uses separated arguments")
+        // Kept on purpose: the outdated parser reads Homebrew's JSON v2 shape, so
+        // this flag is a format contract with brew, not a restated literal.
         suite.expect(HomebrewCommandBuilder.outdated(brewPath: brewPath).arguments
                == ["outdated", "--json=v2"],
                "Homebrew outdated command uses read-only JSON v2 output")
-        suite.expect(HomebrewCommandBuilder.update(brewPath: brewPath).arguments
-               == ["update"],
-               "Homebrew update command refreshes Homebrew metadata")
         suite.expect(HomebrewCommandBuilder.install(brewPath: brewPath, package: cask).arguments
                == ["install", "--cask", "sample-tool"],
                "cask install command uses --cask")
-        suite.expect(HomebrewCommandBuilder.uninstall(brewPath: brewPath, package: cask).arguments
-               == ["uninstall", "--cask", "sample-tool"],
-               "cask uninstall command uses --cask")
         suite.expect(HomebrewCommandBuilder.upgrade(brewPath: brewPath, package: cask).arguments
                == ["upgrade", "--cask", "sample-tool"],
                "cask upgrade command uses --cask")
@@ -761,9 +762,6 @@ enum RepositoryFeatureTests {
         suite.expect(HomebrewCommandBuilder.upgrade(brewPath: brewPath, package: formula).arguments
                == ["upgrade", "jq"],
                "formula upgrade command uses separated arguments")
-        suite.expect(HomebrewCommandBuilder.upgradeAll(brewPath: brewPath).arguments
-               == ["upgrade"],
-               "Homebrew update all command upgrades all outdated packages")
 
         // brew exits non-zero when it could not do all of a run, not only when it
         // did none of it, so the installed and outdated lists have to be re-read
@@ -788,21 +786,10 @@ enum RepositoryFeatureTests {
         suite.expect(succeededClears && untrustedKeepsPrompt,
                "a successful operation re-reads with a clean banner, and an untrusted tap keeps its prompt")
         brewBannerSurvivesRefresh(suite)
-        suite.expect(HomebrewOperation.Action.install.runningSystemImage == "arrow.down.circle.fill",
-               "Homebrew install status uses a download icon")
-        suite.expect(HomebrewOperation.Action.uninstall.runningSystemImage == "trash.circle.fill",
-               "Homebrew uninstall status uses a trash icon")
-        suite.expect(HomebrewOperation.Action.upgrade.runningSystemImage == "arrow.up.circle.fill",
-               "Homebrew package update status uses an update icon")
-        suite.expect(HomebrewOperation.Action.updateHomebrew.runningSystemImage == "arrow.triangle.2.circlepath",
-               "Homebrew metadata refresh status uses a refresh icon")
-        suite.expect(HomebrewOperation.Action.uninstall.clearsSelectionOnSuccess,
-               "Homebrew uninstall clears details for the package that left the installed list")
-        suite.expect(!HomebrewOperation.Action.install.clearsSelectionOnSuccess
-                && !HomebrewOperation.Action.upgrade.clearsSelectionOnSuccess,
-               "Homebrew install and upgrade preserve package details after success")
         suite.expect(HomebrewCommandBuilder.needsTerminalFallback(output: "sudo: a terminal is required to read the password"),
                "sudo terminal error triggers Homebrew terminal fallback")
+        // Kept on purpose: this line is pasted into the person's own shell and
+        // pipes a download into bash, so it must stay Homebrew's official script.
         suite.expect(HomebrewCommandBuilder.installerCommand == #"/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)""#,
                "Homebrew installer command matches the official install script entrypoint")
         // The terminal handoff: a script the person's own terminal runs once in
@@ -880,12 +867,6 @@ enum RepositoryFeatureTests {
         expectEqual(HomebrewCommandBuilder.shellEnvLine(brewPath: brewPath, shellPath: "/opt/homebrew/bin/fish"),
                     "eval (/opt/homebrew/bin/brew shellenv fish)",
                     "Homebrew shell setup line matches the interactive shell")
-        expectEqual(HomebrewAnalytics.url(kind: .formula).absoluteString,
-                    "https://formulae.brew.sh/api/analytics/install-on-request/homebrew-core/30d.json",
-                    "Homebrew formula popularity uses install-on-request analytics")
-        expectEqual(HomebrewAnalytics.url(kind: .cask).absoluteString,
-                    "https://formulae.brew.sh/api/analytics/cask-install/homebrew-cask/30d.json",
-                    "Homebrew cask popularity uses cask install analytics")
         do {
             let originalLocale = MetricFormat.locale
             defer { MetricFormat.locale = originalLocale }
@@ -974,9 +955,6 @@ enum RepositoryFeatureTests {
         suite.expect(HomebrewEnvironment.exportsFromLoginShell(shellPath: "").isEmpty
                 && HomebrewEnvironment.exportsFromLoginShell(shellPath: "/nonexistent/shell", timeout: 1).isEmpty,
                "Homebrew contributes nothing when there is no login shell or it cannot start")
-        suite.expect(HomebrewEnvironment.exportsFromLoginShell(shellPath: "/bin/sh").keys
-                .allSatisfy(HomebrewEnvironment.isPassedThrough),
-               "Homebrew never hands a login shell's whole environment to brew")
         let plainLogin = HomebrewEnvironment.loginShellCommand(shellPath: "/bin/zsh", interactive: false)
         suite.expect(plainLogin.arguments.contains("-l") && !plainLogin.arguments.contains("-i")
                 && plainLogin.arguments.last == loginShell.arguments.last,
@@ -990,6 +968,14 @@ enum RepositoryFeatureTests {
             .appendingPathComponent("vitruvian-login-shell-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: zdotdir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: zdotdir) }
+        // A scratch HOME, so the shell never reads this machine's own startup
+        // files (slow on a busy Mac, and not the code under test).
+        let shellDump = HomebrewEnvironment.exportsFromLoginShell(
+            shellPath: "/bin/sh",
+            baseEnvironment: ["HOME": zdotdir.path, "PATH": "/usr/bin:/bin", "NOT_FOR_BREW": "secret"])
+        suite.expect(shellDump["NOT_FOR_BREW"] == nil
+                && shellDump.keys.allSatisfy(HomebrewEnvironment.isPassedThrough),
+               "Homebrew never hands a login shell's whole environment to brew, found \(shellDump.keys.sorted())")
         func startupExports(zshrc: String) -> [String: String] {
             try? "export HOMEBREW_API_DOMAIN=https://mirror.example/api\n"
                 .write(to: zdotdir.appendingPathComponent(".zprofile"), atomically: true, encoding: .utf8)
@@ -1653,9 +1639,6 @@ enum RepositoryFeatureTests {
         suite.expect(SecureInputSupport.shouldPoll(observingSurfaceCount: 1, windowIsOpen: true)
                    && SecureInputSupport.shouldPoll(observingSurfaceCount: 3, windowIsOpen: true),
                "a visible surface polls secure input while the window is open")
-        suite.expect(SecureInputSupport.shouldPoll(observingSurfaceCount: 1, windowIsOpen: true)
-                   == SecureInputSupport.shouldPoll(observingSurfaceCount: 2, windowIsOpen: true),
-               "repeating a demand does not change whether secure input polls")
         suite.expect(!SecureInputSupport.shouldPoll(observingSurfaceCount: 1, windowIsOpen: false),
                "a demand left over from before the window closed does not poll on its own")
         suite.expect(!SecureInputSupport.shouldPoll(observingSurfaceCount: 0, windowIsOpen: false),

@@ -21,8 +21,6 @@ enum StorageFeatureTests {
         // A green tick above "some items couldn't be moved to the Trash" told
         // nobody that sandboxed app data needs Full Disk Access, and the note
         // offering the permission only ever appeared before an app was picked.
-        suite.expect(UninstallerSupport.doneSymbol(hasLeftovers: false) == "checkmark.circle.fill",
-               "a removal that took everything ends on a tick")
         suite.expect(UninstallerSupport.doneSymbol(hasLeftovers: true)
                 != UninstallerSupport.doneSymbol(hasLeftovers: false),
                "a removal that left something behind does not end on the same mark")

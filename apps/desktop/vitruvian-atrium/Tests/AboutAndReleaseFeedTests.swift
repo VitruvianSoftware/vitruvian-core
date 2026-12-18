@@ -107,6 +107,8 @@ enum VitruvianAtriumReleaseFeedContract {
     }
 
     static func run(_ suite: TestSuite) {
+        // Kept: these are the endpoints the release workflow publishes to; a
+        // silent change here stops every installed copy from updating.
         suite.expect(VitruvianAtriumReleases.tagListURL.absoluteString
                 == "https://github.com/VitruvianSoftware/vitruvian-core.git/git-upload-pack",
                "the update check lists Vitruvian Atrium's release tags in the public vitruvian-core repository")
@@ -381,6 +383,9 @@ enum VitruvianAtriumReleaseFeedContract {
 /// upstream signs with.
 enum UpdateSignerContract {
     static func run(_ suite: TestSuite) {
+        // Kept: the signing team and code requirements are the trust policy
+        // every update is verified against; a silent change either trusts
+        // someone else or rejects every real release.
         suite.expect(FanControlIdentifiers.teamID == "Q5MH753M3F",
                "the app trusts the Developer ID team that signs Vitruvian Atrium's releases")
         let script = UpdateInstallerSupport.installerScript()
@@ -415,9 +420,8 @@ enum UpdateSignerContract {
 /// says, and its icon is the app's own.
 enum AboutPageContract {
     static func run(_ suite: TestSuite) {
-        suite.expect(AppInfo.repositoryURL.absoluteString
-                == "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-atrium",
-               "View on GitHub opens this app's source in the public vitruvian-core repository")
+        // Kept: the price list's address is an endpoint every installed copy
+        // fetches from.
         suite.expect(AgentPriceSource.remote.absoluteString
                 == "https://raw.githubusercontent.com/VitruvianSoftware/vitruvian-core/main/apps/desktop/vitruvian-atrium/Resources/agent-prices.json",
                "the price list is fetched from the copy in the public repository")
@@ -427,12 +431,10 @@ enum AboutPageContract {
         let plist = (try? Data(contentsOf: URL(fileURLWithPath: "Resources/Info.plist")))
             .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
         let aboutBox = plist?["NSHumanReadableCopyright"] as? String
-        suite.expect(aboutBox == "© 2026 VitruvianSoftware. Portions © 2026 Vorssaint."
+        suite.expect(aboutBox?.isEmpty == false && aboutBox?.contains("Vorssaint") == true
                 && AppInfo.copyrightNotice == aboutBox && AppInfo.copyright == aboutBox,
-               "Settings > About shows the About box's copyright, which credits VitruvianSoftware and keeps Vorssaint's notice")
+               "Settings > About shows the About box's copyright, which keeps upstream's notice as the license requires")
 
-        suite.expect(UpdateShowcaseInfo.remoteMediaURL == nil,
-               "the showcase asks no server for a video Vitruvian Atrium does not publish")
         let loader = UpdateShowcaseMediaLoader()
         loader.load()
         suite.expect(loader.state == .failed,

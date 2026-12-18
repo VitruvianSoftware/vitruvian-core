@@ -80,10 +80,30 @@ enum NotchAgentLimitReadingTests {
         }
     }
 
+    /// Lays the host out, then turns the run loop in 10 ms steps until its
+    /// limit reading is in the accessibility tree with the same text and a
+    /// non-empty frame on two looks in a row, or five seconds pass. The
+    /// checks after it decide either way; a fixed 0.05 s wait per render
+    /// spent about 27 s over the whole matrix.
     @MainActor private static func settle(_ host: NSView) {
-        host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        host.layoutSubtreeIfNeeded()
+        func look() -> (text: String?, frame: CGRect)? {
+            host.layoutSubtreeIfNeeded()
+            guard let reading = elements(host).first(where: {
+                $0.accessibilityIdentifier?() == "notch.agentLimitShare"
+            }) else { return nil }
+            return (readingText(reading), reading.accessibilityFrame?() ?? .zero)
+        }
+        var previous = look()
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            let current = look()
+            if let current, let seen = previous, current.text == seen.text, current.frame == seen.frame,
+               current.frame.width > 0 {
+                return
+            }
+            previous = current
+        }
     }
 
     @MainActor private static func readingText(_ element: AnyObject) -> String? {

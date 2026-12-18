@@ -67,10 +67,24 @@ enum NotchCompactTests {
         }
     }
 
-    static func settle(_ view: NSView? = nil) {
-        for _ in 0..<30 {
+    /// Turns the run loop in 10 ms passes until the hosted views stop
+    /// moving (three passes in a row leave every frame where it was, after at
+    /// least three passes) and `done` holds. Without a condition it gives up
+    /// after the 0.3 s it used to spend every time; with one, after 5 s, and
+    /// the check that follows then fails on its own.
+    static func settle(_ view: NSView? = nil, until done: (() -> Bool)? = nil) {
+        let deadline = Date().addingTimeInterval(done == nil ? 0.3 : 5)
+        var last: [CGRect]?
+        var steady = 0
+        var passes = 0
+        while Date() < deadline {
             view?.layoutSubtreeIfNeeded()
             RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            passes += 1
+            let frames = view.map { root in descendants(root).map { $0.convert($0.bounds, to: root) } } ?? []
+            steady = frames == last ? steady + 1 : 0
+            last = frames
+            if passes >= 3 && steady >= 3 && (done?() ?? true) { return }
         }
     }
     static func descendants(_ view: NSView) -> [NSView] {
@@ -138,7 +152,7 @@ enum NotchCompactTests {
         host.frame = NSRect(x: 0, y: 0, width: 424, height: 180)
         settle(host)
         service.showEmbedded()
-        settle(host)
+        settle(host) { preview.last != nil }
         suite.expect(service.isEmbeddedPresented && service.stops == 0,
                      "starting the embedded camera does not dismiss it when the start card disappears")
         suite.expect(preview.last == CGSize(width: 424, height: 180),
@@ -162,7 +176,7 @@ enum NotchCompactTests {
         suite.expect(service.isEmbeddedPresented && service.stops == 1,
                      "stopping from the top row brings back the start card, and the camera starts again within the same page")
         host.rootView = AnyView(EmptyView())
-        settle(host)
+        settle(host) { !service.isEmbeddedPresented }
         suite.expect(!service.isEmbeddedPresented && service.stops == 2,
                      "leaving the camera page still stops capture")
     }
@@ -175,7 +189,7 @@ enum NotchCompactTests {
         window.contentView = host
         defer { window.contentView = nil }
         host.frame = NSRect(x: 0, y: 0, width: 424, height: 152)
-        settle(host)
+        settle(host) { !state.realized.isEmpty }
         suite.expect(state.realized.count > 0 && state.realized.count < 40,
                      "a thousand history entries create only the visible rail neighborhood")
         let firstTiles = (0..<3).compactMap { id in
@@ -193,7 +207,11 @@ enum NotchCompactTests {
         for (target, rows) in [(12, 2), (900, 2), (901, 2), (901, 1), (0, 1)] {
             state.rows = rows
             state.selected = target
-            settle(host)
+            settle(host) {
+                descendants(host).contains {
+                    $0.identifier?.rawValue == "rail-\(target)" && host.bounds.intersects($0.convert($0.bounds, to: host))
+                }
+            }
             let marker = descendants(host).first { $0.identifier?.rawValue == "rail-\(target)" }
             suite.expect(marker.map { host.bounds.intersects($0.convert($0.bounds, to: host)) } == true,
                          "selection \(target) remains visible after navigating or changing to \(rows) rail rows")
@@ -205,7 +223,9 @@ enum NotchCompactTests {
         state.count = 5
         state.rows = 2
         state.selected = nil
-        settle(host)
+        settle(host) {
+            (0..<5).allSatisfy { id in descendants(host).contains { $0.identifier?.rawValue == "rail-\(id)" } }
+        }
         let frames = (0..<5).compactMap { id in
             descendants(host).first { $0.identifier?.rawValue == "rail-\(id)" }.map { $0.convert($0.bounds, to: host) }
         }
@@ -269,7 +289,9 @@ enum NotchCompactTests {
         host.frame = NSRect(x: 0, y: 0, width: 424, height: 180)
         settle(host)
         pad.text = "original note"
-        settle(host)
+        settle(host) {
+            descendants(host).contains { ($0 as? NSTextView)?.string == "original note" }
+        }
         guard let editor = descendants(host).compactMap({ $0 as? NSTextView }).first else {
             suite.expect(false, "the embedded scratchpad creates its native editor")
             return
@@ -284,7 +306,7 @@ enum NotchCompactTests {
             suite.expect(descendants(host).contains { $0 === editor },
                          "preview preserves the same editor and undo history")
             pad.clear(through: editor)
-            settle(host)
+            settle(host) { pad.text.isEmpty }
             suite.expect(pad.text.isEmpty && editor.undoManager?.canUndo == true,
                          "clearing from preview or editing records an undoable text edit")
             window.makeFirstResponder(editor)
@@ -293,7 +315,7 @@ enum NotchCompactTests {
             // This window never becomes key. Commit the restored text explicitly
             // to exercise the editor's delegate independently of AppKit's event loop.
             editor.didChangeText()
-            settle(host)
+            settle(host) { pad.text == "original note" }
             suite.expect(pad.text == "original note", "committing the restored text updates the shared document")
         }
         preview(true)
@@ -616,8 +638,6 @@ enum NotchCompactTests {
             for module in [NotchModule.controls, .timer, .calendar, .files, .music, .clipboard, .camera, .mixer] {
                 let content = geometry.contentSize(for: geometry.expandedSize(module: module))
                 let layout = pageSize(content, module)
-                suite.expect(layout.width == content.width && layout.height >= content.height,
-                             "\(module) keeps the chosen width and exposes any vertically overflowing content")
                 if module == .controls {
                     // Playback keeps the card row; the levels sit in the top row.
                     let required = NotchLayout.controls(hasCards: true, shortcutCount: 1,
@@ -659,6 +679,12 @@ enum NotchCompactTests {
                 }
             }
         }
+        // A page too short for the player or for one shelf tile grows, so
+        // they scroll into view instead of clipping.
+        let tooShort = CGSize(width: 424, height: 40)
+        suite.expect(pageSize(tooShort, .music).height >= NotchLayout.musicPlayerHeight(band: 0, playing: true)
+                     && pageSize(tooShort, .files).height >= ShelfTileLayout.tileSize.height + ShelfTileLayout.inset * 2,
+                     "a short music or files page grows to keep the player and a shelf tile reachable")
         let card = CGSize(width: 424, height: 96)
         suite.expect(pageSize(card, .controls, controls: [.volume]) == card,
                      "a single home level does not introduce unnecessary scrolling")

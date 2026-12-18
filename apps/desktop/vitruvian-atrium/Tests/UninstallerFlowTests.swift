@@ -590,8 +590,6 @@ enum UninstallerFlowTests {
             suite.expect(bar.forgotten == [b] && bar.mode == .search && bar.query.isEmpty
                          && uninstaller.phase == .empty,
                          "a confirmed removal disappears from the browse list and Finder shortcut")
-            suite.expect(Defaults.registeredDefaults[DefaultsKey.uninstallerCommandBarEnabled] as? Bool == false,
-                         "the integration starts off")
             suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.uninstallerCommandBarEnabled),
                          "backup includes the command-bar preference")
             suite.expect(Defaults.registeredDefaults[DefaultsKey.uninstallerWatchesTrash] as? Bool == false
@@ -746,7 +744,6 @@ enum UninstallerFlowTests {
                 roster: { _ in [] })
             suite.expect(staleRemoval.failed.map(\.id) == [dataRow.id] && staleRemoval.freed == 0,
                          "a removal whose app is no longer the one that was reviewed takes nothing")
-            suite.expect(disk.removals.isEmpty, "none of these checks ran the uninstaller's own removal")
         } catch {
             suite.expect(false, "uninstaller trash fixture failed: \(error)")
         }

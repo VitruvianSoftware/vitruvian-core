@@ -277,8 +277,6 @@ enum MetricsFeatureTests {
             totalReadBytes: nil,
             totalWrittenBytes: nil
         )
-        suite.expect(Defaults.registeredDefaults[DiskMenuBarStyle.defaultsKey] as? String == "percent",
-                     "disk menu bar style registers the existing percentage default")
         suite.expect(SettingsBackupSupport.exportKeys().contains(DiskMenuBarStyle.defaultsKey),
                      "disk menu bar style travels in settings backups")
         for style in DiskMenuBarStyle.allCases {
@@ -290,12 +288,6 @@ enum MetricsFeatureTests {
                          "settings backup restores disk menu bar style \(style.rawValue)")
         }
         expectEqual(DiskMenuBarStyle.percent.value(for: diskDevice), "67%", "disk menu bar used percentage")
-        expectEqual(DiskMenuBarStyle.percent.minimumValue, "100%", "percentage reserves percentage width")
-        expectEqual(DiskMenuBarStyle.free.minimumValue, "1000 GB", "available space reserves numeric width")
-        suite.expect(DiskMenuBarStyle.percent.showsPercentage,
-                     "used percentage supports bars")
-        suite.expect(!DiskMenuBarStyle.free.showsPercentage && !DiskMenuBarStyle.used.showsPercentage,
-                     "raw capacity options remain numeric")
         expectEqual(DiskMenuBarStyle.free.value(for: diskDevice), "110 GB", "disk menu bar reports available bytes directly")
         expectEqual(DiskMenuBarStyle.used.value(for: diskDevice), "163 GB", "disk menu bar reports used bytes directly")
         var emptyDisk = diskDevice
@@ -305,7 +297,6 @@ enum MetricsFeatureTests {
         expectEqual(DiskMenuBarStyle.percent.value(for: emptyDisk), "0%", "disk menu bar zero capacity")
         expectEqual(DiskMenuBarStyle.free.value(for: emptyDisk), "0 B", "disk menu bar zero available space")
         expectEqual(DiskMenuBarStyle.used.value(for: emptyDisk), "0 B", "disk menu bar zero used space")
-        suite.expect(diskDevice.purgeableBytes == 28_000_000_000, "disk reading preserves purgeable bytes")
         suite.expectClose(diskDevice.usedFraction, 163.0 / 245.0, "disk used fraction reflects physical used bytes")
 
         let maxCapacityStringJSON = Data(#"{"SPPowerDataType":[{"sppower_battery_health_info":{"sppower_battery_health_maximum_capacity":"93%"}}]}"#.utf8)
@@ -653,18 +644,6 @@ enum MetricsFeatureTests {
         expectEqual(MetricFormat.temperature(41, unit: .fahrenheit), "106 °F", "fahrenheit rounds")
         expectEqual(MetricFormat.temperatureCompact(49.6, unit: .celsius), "50°", "compact celsius rounds")
         expectEqual(MetricFormat.temperatureCompact(49.6, unit: .fahrenheit), "121°", "compact fahrenheit rounds")
-        expectEqual(MetricFormat.temperatureUnitSuffix(.celsius), "°C", "celsius suffix is explicit")
-        expectEqual(MetricFormat.temperatureUnitSuffix(.fahrenheit), "°F", "fahrenheit suffix is explicit")
-        let alertStrings = FeatureStrings.monitorAlerts(.enUS)
-        expectEqual(String(format: alertStrings.cpuTemperatureBodyFormat,
-                           MetricFormat.temperature(90, unit: .fahrenheit)),
-                    "CPU reached 194 °F.", "CPU temperature alert uses the selected unit")
-        expectEqual(String(format: alertStrings.batteryTemperatureBodyFormat,
-                           MetricFormat.temperature(40, unit: .fahrenheit)),
-                    "Battery reached 104 °F.", "battery temperature alert uses the selected unit")
-        expectEqual(String(format: alertStrings.cpuTemperatureBodyFormat,
-                           MetricFormat.temperature(90, unit: .celsius)),
-                    "CPU reached 90 °C.", "CPU temperature alert still supports Celsius")
 
         // MARK: Temperature sensor selection
 
@@ -1299,13 +1278,6 @@ enum MetricsFeatureTests {
         suite.expect(USBDeviceSampler.deduplicated([duplicateUSB, duplicateUSB, uniqueUSB]).map(\.id)
                          == ["same", "other"],
                      "USB devices are deduplicated by their stable registry identifier")
-        for language in AppLanguage.allCases {
-            let strings = FeatureStrings.connectedDevices(language)
-            suite.expect(!strings.title.isEmpty && !strings.hubDescription.isEmpty
-                    && !strings.noDevices.isEmpty && !strings.unnamedDevice.isEmpty
-                    && !strings.menuBarLabel.isEmpty && !strings.oneConnected.isEmpty,
-                         "connected device strings are complete for \(language.rawValue)")
-        }
 
         MetricFormat.locale = originalLocale
     }

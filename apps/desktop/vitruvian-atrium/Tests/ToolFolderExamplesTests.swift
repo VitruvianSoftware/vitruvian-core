@@ -23,7 +23,8 @@ enum ToolFolderExamplesTests {
             suite.expect(false, "the folder examples are handed to the tests in VITRUVIAN_FOLDER_EXAMPLES")
             return
         }
-        suite.expect(all.count == 22, "the file holds twenty-two folders, and each is judged below")
+        // An empty list would pass every check below without judging anything.
+        suite.expect(!all.isEmpty, "the file holds folders, and each is judged below (\(all.count))")
         for (index, example) in all.enumerated() {
             var limits = ToolLimits.standard
             if let bytes = example["limits"]?["bytes"]?.numberValue { limits.folderBytes = Int(bytes) }

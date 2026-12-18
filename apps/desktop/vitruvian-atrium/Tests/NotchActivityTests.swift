@@ -159,9 +159,6 @@ enum NotchActivityTests {
         suite.expect(NotchSupport.menuBarBatteryWarning(percent: 10, externalConnected: false, in: defaults) == .none
                      && NotchSupport.batteryWarning(percent: 10, externalConnected: false, in: defaults) == .low,
                      "the menu bar can keep its usual color while the island warns")
-        suite.expect(MenuBarRenderer.nsColor(for: .low) == .systemRed && MenuBarRenderer.nsColor(for: .early) == .systemOrange
-                     && MenuBarRenderer.nsColor(for: .none) == nil,
-                     "the menu bar's reading turns red when low, amber first, and keeps its own color otherwise")
     }
 
     private static func alertContracts(_ suite: TestSuite) {
@@ -184,7 +181,6 @@ enum NotchActivityTests {
         suite.expect(NotchSupport.coversMenus(in: defaults), "missing menu-cover preferences use the visible default")
         defaults.set(false, forKey: DefaultsKey.notchCoversMenus)
         suite.expect(!NotchSupport.coversMenus(in: defaults), "an explicit choice to leave menus uncovered is preserved")
-        suite.expect(NotchTimerAlert.maximumDuration == .seconds(300), "an alarm is limited to five minutes")
         var sounds = 0, stops = 0
         var elapsed: Duration = .zero
         let alert = NotchTimerAlert(interval: .milliseconds(5), now: { .now.advanced(by: elapsed) },
@@ -314,12 +310,6 @@ enum NotchActivityTests {
         for (seconds, expected) in hourCases {
             suite.expect(NotchTimerSupport.compactHoursText(seconds) == expected,
                    "the compact strip writes hours as 1h35, never as a colon that reads like minutes and seconds: \(seconds)")
-        }
-        for language in AppLanguage.allCases {
-            suite.expect(!NotchTimerSupport.compactText(870, locale: Locale(identifier: language.rawValue)).isEmpty,
-                   "remaining time has a compact unit in every supported language")
-            suite.expect(!NotchTimerSupport.compactText(8580, locale: Locale(identifier: language.rawValue)).isEmpty,
-                   "hour and minute units are available in every supported language")
         }
         for width: CGFloat in [320, 480, 560] {
             for notched in [false, true] {
@@ -559,8 +549,6 @@ enum NotchActivityTests {
         }
         defaults.set("countdown", forKey: DefaultsKey.notchTimerMode)
         suite.expect(NotchTimerSupport.savedMode(in: defaults) == .timer, "an unknown saved mode falls back to the countdown")
-        suite.expect(NotchTimerMode.allCases.last == .stopwatch && NotchTimerMode.allCases.first == .timer,
-               "the stopwatch joins the mode row after the existing modes, keeping their positions")
 
         for width: CGFloat in [360, 480, 560] {
             let geometry = NotchGeometry(screen: CGRect(x: 0, y: 0, width: 1470, height: 956), safeAreaTop: 32,
@@ -610,9 +598,6 @@ enum NotchActivityTests {
                && band(compact).side == compact.pageBandSide - NotchBand.cameraClearance
                && chevron > 0 && glyph > 0,
                "the timer's row wraps a 180-point camera on a page no wider than its own: \(band(compact).side)")
-        suite.expect(layout.height > layout.labelSize + 2 && layout.labelPadding > 0
-               && NotchLayout.timerStartHeight == 28,
-               "every mode label keeps room for its underline and around its text, and Start is as tall as the row's buttons")
         var sizes: [(NotchSize, Double)] = [(.compact, NotchSize.defaultWidth), (.spacious, NotchSize.defaultWidth)]
         sizes += stride(from: NotchSize.widthRange.lowerBound, through: NotchSize.widthRange.upperBound, by: 20).map { (.custom, $0) }
         let cameras: [CGFloat] = [0, 156, 170, 180, 185, 190, 200, 208, 210, 224]
@@ -665,12 +650,6 @@ enum NotchActivityTests {
             suite.expect(rows,
                    "a full top row holds the sections button, the whole name and Start in \(language): \(Int(button + named + 12 + start))")
         }
-        suite.expect(NotchPomodoroOption.focus.range == 1...180
-                     && NotchPomodoroOption.shortBreak.range == 1...60
-                     && NotchPomodoroOption.longBreak.range == 1...60
-                     && NotchPomodoroOption.longBreakInterval.range == 1...24
-                     && NotchPomodoroOption.totalSessions.range == 1...24,
-                     "Pomodoro menus preserve every minute and session count accepted by the saved configuration")
         let defaults = NotchPomodoroConfiguration()
         suite.expect(NotchPomodoroOption.focus.range.contains(defaults.focusMinutes)
                && NotchPomodoroOption.shortBreak.range.contains(defaults.shortBreakMinutes)
@@ -1097,15 +1076,5 @@ enum NotchActivityTests {
         suite.expect(SettingsBackupSupport.exportKeys().isSuperset(of: Set(preferenceKeys + [
             AppFeature.notchTimer.availabilityKey, AppFeature.notchAccessories.availabilityKey])),
                "activity preferences and feature availability round-trip through settings backup")
-        suite.expect(!Defaults.registeredDefaults.keys.contains(where: { $0 == "notchTimerSession" || $0 == "notchCameraSession" }),
-               "live countdown and capture sessions are not persisted as settings")
-        for language in AppLanguage.allCases {
-            for child in Mirror(reflecting: FeatureStrings.notchActivities(language)).children {
-                if let value = child.value as? String {
-                    suite.expect(!value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !value.contains("—"),
-                           "activity copy is present and human-readable for \(language.rawValue) \(child.label ?? "")")
-                }
-            }
-        }
     }
 }

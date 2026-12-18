@@ -24,9 +24,9 @@ enum UninstallerBulkSelectionTests {
         suite.expect(Bulk(included: 2, total: 2) == .all,
                      "a full list of two reads the same as a full list of many")
 
-        suite.expect(Bulk.none.nextInclude && Bulk.some.nextInclude,
-                     "clicking an empty or mixed box selects everything")
-        suite.expect(!Bulk.all.nextInclude,
-                     "clicking a full box clears the selection")
+        // The mixed and full boxes are clicked through the real uninstaller
+        // in UninstallerFlowTests; only the empty box is left to cover here.
+        suite.expect(Bulk.none.nextInclude,
+                     "clicking an empty box selects everything")
     }
 }

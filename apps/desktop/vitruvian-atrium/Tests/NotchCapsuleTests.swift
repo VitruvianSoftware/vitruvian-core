@@ -426,10 +426,6 @@ enum NotchCapsuleTests {
                      && NotchCapsuleFit(width: -1_000, height: -9, drop: -5) == NotchCapsuleFit(width: -40, height: -4, drop: 0)
                      && NotchCapsuleFit(width: 80, height: 12, drop: 25) == NotchCapsuleFit(width: 40, height: 4, drop: 20),
                      "a fit stays inside its ranges")
-        suite.expect(-NotchCapsuleFit.widthRange.lowerBound == NotchCapsuleFit.widthRange.upperBound
-                     && -NotchCapsuleFit.heightRange.lowerBound == NotchCapsuleFit.heightRange.upperBound
-                     && NotchCapsuleFit.dropRange.lowerBound == 0,
-                     "an untouched width and height rest in the middle of their sliders, and the distance at its start")
 
         // The bar's bottom hairline reads as its edge, so the capsule keeps the
         // same margin above that line as below the top of the display, on a

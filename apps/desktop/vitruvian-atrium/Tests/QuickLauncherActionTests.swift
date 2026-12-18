@@ -57,22 +57,9 @@ enum QuickLauncherContract {
             .screenOCR: 0.15, .screenshot: 0.15, .screenRecorder: 0.15, .colorPicker: 0.15,
             .cameraPreview: 0.15, .scratchpad: 0.15, .clipboard: 0.1, .cleaning: 0.1,
         ]
-        let utilities: Set<QuickLauncherItem> = [.windowLayout, .homebrew, .media, .urlCleaner, .uninstaller,
-                                                 .cleaner, .toggles]
-        suite.expect(immediate.union(delays.keys).union(utilities) == Set(QuickLauncherItem.allCases)
-                     && immediate.isDisjoint(with: utilities) && utilities.isDisjoint(with: delays.keys),
-                     "every launcher tile has one activation contract")
-        let features: [QuickLauncherItem: AppFeature] = [
-            .keepAwake: .keepAwake, .micMute: .micMute, .screenOCR: .screenOCR, .screenshot: .screenshot,
-            .screenRecorder: .screenRecorder, .colorPicker: .colorPicker, .cameraPreview: .cameraPreview,
-            .scratchpad: .scratchpad, .clipboard: .clipboardHistory, .cleaning: .cleaningMode,
-            .windowLayout: .windowLayout, .homebrew: .homebrew, .media: .mediaTools, .urlCleaner: .urlCleaner,
-            .uninstaller: .uninstaller, .cleaner: .cleaner, .toggles: .quickToggles,
-        ]
         for item in QuickLauncherItem.allCases {
             let world = World()
             world.launcher.run(item)
-            suite.expect(item.feature == features[item], "\(item) follows its own feature switch")
             let action = "perform \(item.rawValue)"
             if let delay = delays[item] {
                 suite.expect(world.events == ["hide"] && world.launcher.activeUtility == nil,

@@ -116,13 +116,15 @@ nonisolated enum RecorderFastGIFExportTests {
         let gaps: [Int64] = [66, 223, 14, 175, 31, 247, 9, 128]
         var times: [Int64] = []
         var raw: Int64 = 0
-        while raw < 3_400 {
+        // Long enough for more than two 16-frame GPU batches at 640x480, and
+        // no longer: every extra source frame is a real encode and decode.
+        while raw < 1_700 {
             // GIF frames at 15 fps sit on multiples of 40/600 s. No source
             // frame begins exactly there, so the expected picture is unambiguous.
             times.append(raw > 0 && raw % 40 == 0 ? raw + 3 : raw)
             raw += gaps[times.count % gaps.count]
         }
-        let end: Int64 = 3_730
+        let end: Int64 = 2_030
         try await writeMovie(to: take.videoURL, times: times.map { CMTime(value: $0, timescale: 600) },
                              end: CMTime(value: end, timescale: 600)) { context, index in
             context.setFillColor(gray: 0.2, alpha: 1)
@@ -151,8 +153,8 @@ nonisolated enum RecorderFastGIFExportTests {
         }
         let count = RecorderSupport.gifFrameCount(duration: document.exportDuration(duration: duration),
                                                   fps: 15)
-        suite.expect(count == 93 && animation.frames.count == count,
-                     "every GIF timestamp becomes a frame across six batches, got \(animation.frames.count) of \(count)")
+        suite.expect(count > 2 * 16 && animation.frames.count == count,
+                     "every GIF timestamp becomes a frame across more than two batches, got \(animation.frames.count) of \(count)")
         suite.expectClose(animation.duration, Double(count) / 15,
                           "variable-rate GIF keeps the 15 fps clock", tol: 0.011)
         suite.expect(animation.frames.allSatisfy { $0.size == (width, height) },
@@ -360,7 +362,11 @@ nonisolated enum RecorderFastGIFExportTests {
                     && formats.first.map { CMFormatDescriptionGetMediaSubType($0) } == kCMVideoCodecType_HEVC,
                     "the transparent HEVC fixture carries alpha under the regular HEVC subtype")
             }
-            for (percent, cut) in [(100, false), (75, false), (75, true)] {
+            // Every format at full size and scaled with a cut; the plain scaled
+            // export adds nothing the scaled cut does not already check, so
+            // only the regular recording keeps it.
+            let exports: [(Int, Bool)] = name == "sdr" ? [(100, false), (75, false), (75, true)] : [(100, false), (75, true)]
+            for (percent, cut) in exports {
                 var document = plainDocument()
                 document.gifScalePercent = percent
                 if cut { document.cuts = [.init(start: 0.25, end: 0.5)] }
@@ -449,6 +455,13 @@ nonisolated enum RecorderFastGIFExportTests {
         let siblingsAfter = Set(try FileManager.default.contentsOfDirectory(atPath: take.folder.path))
         suite.expect(siblingsAfter == siblingsBefore,
                      "a cancelled GIF leaves no staged file beside the destination, \(siblingsAfter.subtracting(siblingsBefore))")
+        // The scratch root is shared by every export this process name runs, so
+        // another test's export may be mid-flight here. Its workspace goes when
+        // it finishes; a leaked one from this export never does.
+        let scratchDeadline = Date().addingTimeInterval(10)
+        while !leftovers().subtracting(scratchBefore).isEmpty, Date() < scratchDeadline {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
         suite.expect(leftovers().subtracting(scratchBefore).isEmpty,
                      "a cancelled GIF removes its scratch workspace, \(leftovers().subtracting(scratchBefore))")
     }

@@ -96,9 +96,5 @@ enum ToolWebPanelTests {
         suite.expect(ToolPanelWindowLook(key: key("deploys"), store: bench.store, language: .enUS) == nil
                          && ToolPanelWindowLook(key: key("nothing"), store: bench.store, language: .enUS) == nil,
                      "only a window panel the tool declares is a window")
-        suite.expect(ToolPanelWindowLook.blocksWidth == 380 && ToolPanelWindowLook.blocksHeight == 120...560
-                         && ToolPanelWindowLook.webSize == CGSize(width: 640, height: 480)
-                         && ToolPanelWindowLook.webSmallest == CGSize(width: 320, height: 240),
-                     "a page of blocks is 380 points wide and 120 to 560 high; a web page starts at 640 by 480")
     }
 }

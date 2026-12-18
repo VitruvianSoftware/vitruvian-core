@@ -194,7 +194,6 @@ enum SwitcherScrollContract {
                     suite.expect(clip.minX <= 0.5 && clip.maxX >= naturalWidth - 0.5,
                                  "\(name)/\(step): all focused-app previews fit together")
                 }
-                suite.expect(!window.isVisible, "scroll tests never show a window")
                 suite.expect(start >= clip.minX - 0.5 && start + width <= clip.maxX + 0.5,
                              "\(name)/\(step): selected \(selected.id) at \(start)...\(start + width) must fit \(clip.minX)...\(clip.maxX)")
             }

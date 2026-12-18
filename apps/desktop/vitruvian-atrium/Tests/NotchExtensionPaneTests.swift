@@ -54,7 +54,19 @@ enum NotchExtensionPaneTests {
         static let height: CGFloat = 420
     }
 
-    static func settle() { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+    /// Without a condition, a fixed 50 ms turn of the run loop: the checks
+    /// after those calls are that something did not happen, which only time
+    /// can show. With one, 10 ms turns until it holds, at most 5 s.
+    static func settle(until done: (() -> Bool)? = nil) {
+        guard let done else {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            return
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while !done() && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+    }
 
     /// Draws `content` in a window off screen, hands `check` the view's
     /// state, the window and the hosting view, then takes it all down.
@@ -207,24 +219,24 @@ enum NotchExtensionPaneTests {
                 suite.expect(bench.host.shown[key(panel)] == nil && bench.runs.isEmpty,
                              "a \(name) drawn in a Settings window that cannot be seen asks for nothing")
                 window.set(true)
-                settle()
+                settle { bench.host.shown[key(panel)] == .waiting }
                 suite.expect(bench.host.shown[key(panel)] == .waiting && bench.host.viewers[key(panel)]?.count == 1,
                              "the \(name) asks for its page when the window can be seen")
                 guard !bench.runs.isEmpty else { return }
                 ToolPanelHostTests.answered(bench)
-                settle()
+                settle { ToolPanelHostTests.text(bench.host.shown[key(panel)]) == "first" }
                 window.set(false)
-                settle()
+                settle { bench.host.viewers.isEmpty && ToolPanelHostTests.closes(bench, panel) >= 1 }
                 suite.expect(bench.host.shown[key(panel)] == nil && bench.host.viewers.isEmpty
                                  && ToolPanelHostTests.closes(bench, panel) == 1,
                              "Settings closing lets go of the \(name)'s page though the view stays, and the tool is "
                                  + "told once (\(ToolPanelHostTests.closes(bench, panel)))")
                 window.set(true)
-                settle()
+                settle { ToolPanelHostTests.opens(bench, panel) == 2 }
                 if let asked = bench.current.lastRequest {
                     bench.current.answers(asked, #"{"tree":\#(ToolPanelHostTests.page("again"))}"#)
                 }
-                settle()
+                settle { ToolPanelHostTests.text(bench.host.shown[key(panel)]) == "again" }
                 suite.expect(ToolPanelHostTests.text(bench.host.shown[key(panel)]) == "again"
                                  && ToolPanelHostTests.opens(bench, panel) == 2
                                  && ToolPanelHostTests.closes(bench, panel) == 1

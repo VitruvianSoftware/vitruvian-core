@@ -109,17 +109,23 @@ extension QuitProtectionHUD {
                 }
             }
         }
+        // Each shortcut's prompts are its own: the two never share a text in
+        // any language, and in English each names only its own action.
+        for language in AppLanguage.allCases {
+            let localized = FeatureStrings.quitProtection(language)
+            let kinds: [(QuitProtectionShortcut) -> String] = [localized.holdHUDFormat(for:),
+                                                               localized.doubleHUDFormat(for:),
+                                                               localized.extraHUDFormat(for:)]
+            suite.expect(kinds.allSatisfy { $0(.quit) != $0(.close) },
+                         "\(language.rawValue) quit and close prompts are told apart")
+        }
         for shortcut in QuitProtectionShortcut.allCases {
             let action = shortcut == .quit ? "quit" : "close"
-            suite.expect(String(format: strings.holdHUDFormat(for: shortcut), shortcut.symbol)
-                            == "Hold \(shortcut.symbol) to \(action)", "hold prompt names only its action")
-            suite.expect(String(format: strings.doubleHUDFormat(for: shortcut), shortcut.symbol)
-                            == "Press \(shortcut.symbol) again to \(action)", "double press names only its action")
-            suite.expect(String(format: strings.extraHUDFormat(for: shortcut), "⇧" + shortcut.symbol)
-                            == "Use ⇧\(shortcut.symbol) to \(action)", "modifier prompt names only its action")
-            suite.expect(String(format: strings.doubleHUDFormat(for: shortcut), shortcut.character.uppercased())
-                            == "Press \(shortcut.character.uppercased()) again to \(action)",
-                         "switcher prompt names only its selected action")
+            let other = shortcut == .quit ? "close" : "quit"
+            let prompts = [strings.holdHUDFormat(for: shortcut), strings.doubleHUDFormat(for: shortcut),
+                           strings.extraHUDFormat(for: shortcut)]
+            suite.expect(prompts.allSatisfy { $0.contains(action) && !$0.contains(other) },
+                         "the \(shortcut.rawValue) prompts name only their own action")
         }
     }
 }

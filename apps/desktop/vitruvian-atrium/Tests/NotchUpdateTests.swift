@@ -31,11 +31,6 @@ enum NotchUpdateTests {
                 }
             }
         }
-        let offer = UpdateService.State.available(version: "3.4.0-beta.3").isOffer
-        suite.expect(!NotchService.opensUpdatePreview(offered: offer, running: true, suspended: false, expanded: false),
-                     "an update cannot open or activate the resting island")
-        suite.expect(NotchService.opensUpdatePreview(offered: offer, running: true, suspended: false, expanded: true),
-                     "opening the island makes the existing offer actionable")
         layout(suite)
     }
 

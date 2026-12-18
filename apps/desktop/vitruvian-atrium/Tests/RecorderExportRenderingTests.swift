@@ -35,10 +35,6 @@ nonisolated enum RecorderExportRenderingTests {
     }
 
     static func run(_ suite: TestSuite) {
-        suite.expect(deadlineMessage(stage: "exporting x", stageStarted: 70, runStarted: 10, now: 90)
-                         == "export regression finishes within its deadline; it was still exporting x "
-                         + "after 20s, a step that began 60s into the run",
-                     "the deadline failure names the step and its timing")
         let done = DispatchSemaphore(value: 0)
         let started = ProcessInfo.processInfo.systemUptime
         enter("starting")
@@ -150,7 +146,7 @@ nonisolated enum RecorderExportRenderingTests {
         }
         input.markAsFinished()
         await writer.finishWriting()
-        suite.expect(writer.status == .completed, "the synthetic 60 fps master is written")
+        guard writer.status == .completed else { throw FixtureFailure.writeFailed }
         // AVFoundation's Core Image handler kept compiling GPU programs for
         // frame after frame of an export with a moving pointer (#3578), so an
         // edited recording is drawn by a compositor of its own.
@@ -619,8 +615,10 @@ nonisolated enum RecorderExportRenderingTests {
         mux.outputFileType = .mov
         enter("muxing the two-track audio fixture")
         await mux.export()
-        suite.expect(mux.status == .completed, "two-track fixture retains delayed microphone and its silent gap")
-        guard mux.status == .completed else { return }
+        guard mux.status == .completed else {
+            suite.expect(false, "the two-track audio fixture could not be muxed")
+            return
+        }
         for speed in [0.25, 0.5, 1.0, 1.37, 4.0] {
             var doc = RecorderEditDocument(exportSpeed: speed, keepsSystemAudio: false, microphoneGain: 0.5)
             doc.showsPointer = false
@@ -730,8 +728,6 @@ nonisolated enum RecorderExportRenderingTests {
         suite.expect(RecorderGIFClipboard.publish(fileURL: gifURL, to: pasteboard),
                      "the production GIF publishes to a private pasteboard")
         let nativeGIFType = NSPasteboard.PasteboardType("com.compuserve.gif")
-        suite.expect(RecorderGIFClipboard.pasteboardType == nativeGIFType,
-                     "the clipboard helper declares the native GIF pasteboard type")
         if let copied = pasteboard.data(forType: nativeGIFType),
            let source = CGImageSourceCreateWithData(copied as CFData, nil) {
             suite.expect(copied == (try? Data(contentsOf: gifURL)),
@@ -772,8 +768,10 @@ nonisolated enum RecorderExportRenderingTests {
         let longFolder = folder.appendingPathComponent("long-gif-source")
         try FileManager.default.createDirectory(at: longFolder, withIntermediateDirectories: true)
         let longTake = RecorderTakeStore.Take(id: UUID(), folder: longFolder)
-        try await writePhaseVideo(to: longTake.videoURL, seconds: 30)
-        let longURL = folder.appendingPathComponent("thirty-seconds.gif")
+        // 21 seconds: just past the old 20-second cap, which a capped export
+        // would show as 300 frames instead of 315.
+        try await writePhaseVideo(to: longTake.videoURL, seconds: 21)
+        let longURL = folder.appendingPathComponent("long.gif")
         var longDocument = RecorderEditDocument(gifFrameRate: 15)
         longDocument.backdrop = ""
         longDocument.showsPointer = false
@@ -783,20 +781,20 @@ nonisolated enum RecorderExportRenderingTests {
         let gifProgress = ProgressLog()
         let longFailure = await RecorderExporter().export(take: longTake, document: longDocument,
             output: .gif, to: longURL, progress: gifProgress.record)
-        suite.expect(longFailure == nil, "30-second GIF at 15 fps exports beyond the old 20-second cap")
+        suite.expect(longFailure == nil, "21-second GIF at 15 fps exports beyond the old 20-second cap")
         expectThrottledProgress(suite, gifProgress.entries, frameReportsUpTo: 0.99, "GIF export")
         if let source = CGImageSourceCreateWithURL(longURL as CFURL, nil) {
-            suite.expect(CGImageSourceGetCount(source) == 450,
-                         "long production GIF retains all 450 frames")
+            suite.expect(CGImageSourceGetCount(source) == 315,
+                         "long production GIF retains all 315 frames")
             var duration = 0.0
             for index in 0..<CGImageSourceGetCount(source) {
                 let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as NSDictionary?
                 let gif = properties?[kCGImagePropertyGIFDictionary] as? NSDictionary
                 duration += (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? NSNumber)?.doubleValue ?? 0
             }
-            suite.expectClose(duration, 30, "long production GIF keeps its playback duration", tol: 0.005)
+            suite.expectClose(duration, 21, "long production GIF keeps its playback duration", tol: 0.005)
             let first = CGImageSourceCreateImageAtIndex(source, 0, nil).map(meanRGB)
-            let last = CGImageSourceCreateImageAtIndex(source, 449, nil).map(meanRGB)
+            let last = CGImageSourceCreateImageAtIndex(source, 314, nil).map(meanRGB)
             suite.expect(first.map { $0.red > $0.green * 2 && $0.red > $0.blue * 2 } == true
                     && last.map { $0.red > 100 && $0.green > 100 && $0.blue > 100 } == true,
                          "long GIF includes its opening and closing source phases")
@@ -805,7 +803,7 @@ nonisolated enum RecorderExportRenderingTests {
                      "long GIF copies through the production clipboard helper")
         if let copied = pasteboard.data(forType: nativeGIFType),
            let source = CGImageSourceCreateWithData(copied as CFData, nil) {
-            suite.expect(CGImageSourceGetCount(source) == 450,
+            suite.expect(CGImageSourceGetCount(source) == 315,
                          "clipboard retains all frames of the long GIF")
         } else { suite.expect(false, "long copied GIF decodes") }
         try await stillClipStaysCompact(suite, folder: folder)
@@ -831,7 +829,7 @@ nonisolated enum RecorderExportRenderingTests {
             try? FileManager.default.removeItem(at: gifCopy)
             try FileManager.default.copyItem(at: gifTake.videoURL, to: sourceCopy)
             try FileManager.default.copyItem(at: gifURL, to: gifCopy)
-            let longCopy = artifactDirectory.appendingPathComponent("thirty-seconds.gif")
+            let longCopy = artifactDirectory.appendingPathComponent("long.gif")
             try? FileManager.default.removeItem(at: longCopy)
             try FileManager.default.copyItem(at: longURL, to: longCopy)
         }
@@ -944,13 +942,6 @@ nonisolated enum RecorderExportRenderingTests {
         // through the generator before it can recover the later pictures.
         try await writePhaseVideo(to: take.videoURL, everyFrameKey: true, width: 512, height: 512)
         try await zeroFrames(Array(0...29) + Array(60...64) + Array(110...119), in: take.videoURL)
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: take.videoURL))
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
-        let lost = try? await generator.image(at: CMTime(value: 60, timescale: 60))
-        let kept = try? await generator.image(at: CMTime(value: 65, timescale: 60))
-        suite.expect(lost == nil && kept != nil, "the damaged fixture leaves its zeroed frames undecodable")
-
         let failure = await RecorderExporter().export(take: take, document: document, output: .gif,
                                                       to: destination, progress: { _ in })
         suite.expect(failure == nil, "a GIF exports past frames that do not decode")

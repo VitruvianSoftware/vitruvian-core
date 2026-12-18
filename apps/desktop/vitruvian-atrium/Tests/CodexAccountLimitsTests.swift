@@ -319,7 +319,16 @@ enum CodexAccountLimitsTests {
     private static func wait(until condition: () -> Bool) {
         let end = Date().addingTimeInterval(3)
         while !condition() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        drainMain()
+    }
+
+    /// Runs the main loop until every block already queued on the main queue
+    /// has run: a marker queued behind them runs last.
+    private static func drainMain() {
+        nonisolated(unsafe) var drained = false // Only touched on the main thread.
+        DispatchQueue.main.async { drained = true }
+        let end = Date().addingTimeInterval(3)
+        while !drained && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
     }
 
     private static func lifecycle(_ suite: TestSuite, profiles: [CodexAccountProfile]) {
@@ -356,8 +365,11 @@ enum CodexAccountLimitsTests {
         suite.expect(probe.calls.isEmpty && service.states.count == 2 && service.timer == nil,
                      "adding accounts checks none until the page shows them")
         service.pageDidAppear(preview: true)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        suite.expect(probe.calls.isEmpty && service.timer == nil,
+        drainMain()
+        // A check is marked as tried the moment it starts, on this thread, so
+        // an empty mark is proof none started, not just none reported yet.
+        suite.expect(probe.calls.isEmpty && service.timer == nil
+                     && service.states.allSatisfy { $0.attempted == nil && !$0.checking },
                      "the Settings preview of the page shows account cards without checking them")
         service.refresh(force: true); service.refresh(force: true)
         settled()
@@ -387,8 +399,11 @@ enum CodexAccountLimitsTests {
         let afterClose = probe.calls.count
         let finished = state(first)?.attempted != nil && state(first)?.limits != nil
         service.pageDidAppear()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        suite.expect(dropped && finished && afterClose == 5 && probe.calls.count == 5,
+        drainMain()
+        // Starting a check marks its card on this thread, so no card checking
+        // means none started, not just none reported yet.
+        suite.expect(dropped && finished && afterClose == 5 && probe.calls.count == 5
+                     && service.states.allSatisfy { !$0.checking },
                      "closing the page lets a check under way finish, and opening it again does not start it over")
 
         probe.fail(first, .unavailable); probe.fail(second, .missingCLI)
@@ -446,7 +461,7 @@ enum CodexAccountLimitsTests {
         service.pause()
         let paused = state(first)?.checking == false && state(first)?.attempted == nil && service.timer == nil
         probe.hold(false)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        wait { probe.cancelled.last == first }
         let beforeOpen = probe.calls.count
         service.pageDidAppear()
         wait { probe.calls.count > beforeOpen }
@@ -457,14 +472,15 @@ enum CodexAccountLimitsTests {
         let hidden = defaults.string(forKey: DefaultsKey.notchAgentsHiddenCards) ?? ""
         defaults.set(NotchAgentCard.limits.rawValue, forKey: DefaultsKey.notchAgentsHiddenCards)
         service.synchronize(); service.pageDidAppear(); service.refresh(force: true)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        suite.expect(!service.isEnabled && probe.calls.count == beforeOpen + 1 && service.timer == nil,
+        drainMain()
+        suite.expect(!service.isEnabled && probe.calls.count == beforeOpen + 1 && service.timer == nil
+                     && service.states.allSatisfy { !$0.checking },
                      "with the Limits card hidden no account is checked, even when asked")
         defaults.set(hidden, forKey: DefaultsKey.notchAgentsHiddenCards)
 
         defaults.set(false, forKey: DefaultsKey.notchAgentsCodex)
         service.synchronize(); service.pageDidAppear(); service.refresh(force: true)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        drainMain()
         suite.expect(probe.calls.count == beforeOpen + 1 && service.timer == nil && service.states.allSatisfy { !$0.checking },
                      "with Codex turned off no account is checked, even when asked")
     }

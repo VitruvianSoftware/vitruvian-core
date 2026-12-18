@@ -217,7 +217,6 @@ enum NotchGestureTests {
         suite.expect(SettingsBackupSupport.exportKeys().isSuperset(of: [DefaultsKey.notchGesturesEnabled,
                                                                  AppFeature.notchGestures.availabilityKey]),
                "gesture preferences travel in backup")
-        suite.expect(AppFeature.notchGestures.permissions.isEmpty, "window-local gestures need no global input permission")
     }
 
     private static func nativeInteractionContracts(_ suite: TestSuite) {

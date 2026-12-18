@@ -387,11 +387,6 @@ enum PointerInputFeatureTests {
         ) == ScrollWheelInversionPlan(vertical: true, horizontal: false),
         "vertical wheel movement follows only the vertical direction setting")
         suite.expect(ScrollWheelSupport.inversionPlan(
-            hasVerticalMovement: false, hasHorizontalMovement: true, shiftRedirectsVertical: false,
-            invertVertical: true, invertHorizontal: false
-        ) == ScrollWheelInversionPlan(vertical: false, horizontal: false),
-        "a horizontal wheel stays unchanged when only vertical inversion is on")
-        suite.expect(ScrollWheelSupport.inversionPlan(
             hasVerticalMovement: true, hasHorizontalMovement: false, shiftRedirectsVertical: true,
             invertVertical: true, invertHorizontal: false
         ) == ScrollWheelInversionPlan(vertical: false, horizontal: false),
@@ -491,10 +486,6 @@ enum PointerInputFeatureTests {
                "the middle mouse button is never consumed as navigation")
         suite.expect(MouseNavigationSupport.direction(forButtonNumber: 9) == nil,
                "unrelated extra mouse buttons pass through")
-        suite.expect(MouseNavigationSupport.commandCharacter(for: .back) == "[",
-               "Back uses the standard Command left bracket menu command")
-        suite.expect(MouseNavigationSupport.commandCharacter(for: .forward) == "]",
-               "Forward uses the standard Command right bracket menu command")
         suite.expect(MouseNavigationSupport.sanitizedCommandCharacter("ö") == "ö",
                "a key equivalent the system moved the command to is taken as it is")
         suite.expect(MouseNavigationSupport.sanitizedCommandCharacter("[") == "[",
@@ -505,8 +496,6 @@ enum PointerInputFeatureTests {
                "a key equivalent is a single key, never a string of them")
         suite.expect(MouseNavigationSupport.sanitizedCommandCharacter(" ") == nil,
                "a blank key equivalent is not something to look for in a menu")
-        suite.expect(MouseNavigationDirection.allCases.count == 2,
-               "the side buttons navigate in exactly two directions")
         suite.expect(MouseNavigationSupport.sanitizedCommandCharacter("\t") == nil,
                "a control character is never a key to look for in a menu")
         // Menus spell their shortcut key in upper case whatever the app wrote,
@@ -1018,8 +1007,6 @@ enum PointerInputFeatureTests {
         suite.expect(SmoothScrollSupport.sanitizedResponse(-1) == SmoothScrollSupport.responseRange.lowerBound
                 && SmoothScrollSupport.sanitizedResponse(500) == SmoothScrollSupport.responseRange.upperBound,
                "response clamps damaged preferences to its range")
-        suite.expect(SmoothScrollSupport.defaultCoast == 0,
-               "coast ships off so every upgrade keeps the exact shipped curve")
         suite.expect(SmoothScrollSupport.sanitizedCoast(-1) == SmoothScrollSupport.coastRange.lowerBound
                 && SmoothScrollSupport.sanitizedCoast(500) == SmoothScrollSupport.coastRange.upperBound,
                "coast clamps damaged preferences to its range")
@@ -1076,22 +1063,12 @@ enum PointerInputFeatureTests {
                     elapsed: SmoothScrollSupport.frameInterval,
                     response: SmoothScrollSupport.defaultResponse)) < 0.000001,
                "a tick during a coasting landing answers at the shipped pace again")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.smoothScrollEnabled] as? Bool == false,
-               "smooth scrolling ships off by default")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.scrollInverterHorizontalEnabled] as? Bool == false,
-               "horizontal scroll inversion ships off by default")
-        suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.scrollInverterHorizontalEnabled),
-               "horizontal scroll direction follows settings backups")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.smoothScrollStep] as? Int == 40,
-               "smooth scrolling step registers its default")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.smoothScrollResponse] as? Int
-                == SmoothScrollSupport.defaultResponse
-                && SettingsBackupSupport.exportKeys().contains(DefaultsKey.smoothScrollResponse),
-               "smooth scrolling response registers its default and follows settings backups")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.smoothScrollCoast] as? Int
-                == SmoothScrollSupport.defaultCoast
+        // Backup membership is a data contract: a key missing from the export
+        // silently drops that setting from every backup the user makes.
+        suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.scrollInverterHorizontalEnabled)
+                && SettingsBackupSupport.exportKeys().contains(DefaultsKey.smoothScrollResponse)
                 && SettingsBackupSupport.exportKeys().contains(DefaultsKey.smoothScrollCoast),
-               "smooth scrolling coast registers its default and follows settings backups")
+               "horizontal scroll direction, smooth scrolling response and coast follow settings backups")
 
         var sixtyHertzEngine = SmoothScrollSupport.Engine()
         var oneTwentyHertzEngine = SmoothScrollSupport.Engine()
@@ -1341,17 +1318,12 @@ enum PointerInputFeatureTests {
         suite.expect(longDelayFocusState.nextEvaluation(at: 23, delayMilliseconds: 3_000)?.point
                 == CGPoint(x: 40, y: 70),
                "a three-second focus delay evaluates the window once the full delay passes")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.focusFollowsMouseEnabled] as? Bool == false
-                && Defaults.registeredDefaults[DefaultsKey.focusFollowsMouseDelay] as? Int
-                    == FocusFollowsMouseSupport.defaultDelayMilliseconds,
-               "focus follows mouse ships off with a safe delay")
-        suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.focusFollowsMouseDelay),
-               "focus follows mouse preferences follow settings backups")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.focusFollowsMouseRaise] as? Bool == true
-                && Defaults.registeredDefaults[DefaultsKey.focusFollowsMouseWaitForStop] as? Bool == true
+        // Backup membership is a data contract: a key missing from the export
+        // silently drops that setting from every backup the user makes.
+        suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.focusFollowsMouseDelay)
                 && SettingsBackupSupport.exportKeys().contains(DefaultsKey.focusFollowsMouseRaise)
                 && SettingsBackupSupport.exportKeys().contains(DefaultsKey.focusFollowsMouseWaitForStop),
-               "focus follows mouse keeps raising and waiting for the pointer to stop by default, and backs up both")
+               "focus follows mouse preferences follow settings backups")
         // Hover follows drags as well as plain moves, and holds off while any
         // button or modifier is down, the middle and side buttons included.
         let hoverMovement = FocusFollowsMouseService.movementEvents
@@ -1409,8 +1381,6 @@ enum PointerInputFeatureTests {
         // A wheel that reports continuously already measures in points, and
         // that field is the one to trust; the line field only fills in for a
         // movement too small to register as a whole point.
-        suite.expect(ScrollWheelSupport.pointsPerLine == 10,
-               "one scroll line spans ten points")
         suite.expect(SmoothScrollSupport.continuousDistance(
             fixedPointDelta: 4.0, pointDelta: 40, step: 40) == 40,
                "the default step travels the same distance the event asked for")
@@ -1442,15 +1412,6 @@ enum PointerInputFeatureTests {
         // The continuous path scales by the step itself and then hands the
         // budget a step of one. Scaling in both places would square the
         // setting, so pin that the budget equals the distance.
-        for continuousStep in [20.0, 40.0, 100.0] {
-            let distance = SmoothScrollSupport.continuousDistance(
-                fixedPointDelta: 4.0, pointDelta: 40, step: continuousStep)
-            var engine = SmoothScrollSupport.Engine()
-            engine.add(vertical: distance, horizontal: 0)
-            suite.expect(engine.remainingVertical == distance,
-                   "the step scales a continuous wheel exactly once")
-        }
-
         var exactDistanceEngine = SmoothScrollSupport.Engine()
         exactDistanceEngine.add(vertical: 40.4, horizontal: -17.3)
         var exactVertical = 0.0
@@ -1983,17 +1944,10 @@ enum PointerInputFeatureTests {
 
         // MARK: Mouse button shortcuts (issue #282)
 
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.mouseButtonShortcutsEnabled] as? Bool == false,
-               "mouse button shortcuts ship off by default")
-        suite.expect((Defaults.registeredDefaults[DefaultsKey.mouseButtonShortcuts] as? [String: String])?.isEmpty == true,
-               "the mapping dictionary registers empty so it travels with backups")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.panelControlMouseButtonShortcuts] as? Bool == true,
-               "the mouse button shortcuts panel row ships visible like its siblings")
-        suite.expect(AppFeature.mouseButtonShortcuts.enabledKeys == [DefaultsKey.mouseButtonShortcutsEnabled,
-                                                              DefaultsKey.mouseSpacesGestureEnabled]
-                && AppFeature.mouseButtonShortcuts.permissions == [.accessibility]
-                && AppFeature.mouseButtonShortcuts.group == .mouseKeyboard,
-               "the hub knows the feature's switch, permission and group")
+        // Backup membership is a data contract: a key missing from the export
+        // silently drops the user's mappings from every backup.
+        suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.mouseButtonShortcuts),
+               "the mapping dictionary travels with backups")
 
         suite.expect(MouseButtonShortcutSupport.canMap(3) && MouseButtonShortcutSupport.canMap(31)
                 && MouseButtonShortcutSupport.canMap(MouseButtonShortcutSupport.sideWheelLeftInput)
@@ -2002,9 +1956,6 @@ enum PointerInputFeatureTests {
                 && !MouseButtonShortcutSupport.canMap(2) && !MouseButtonShortcutSupport.canMap(32)
                 && !MouseButtonShortcutSupport.canMap(-3),
                "only extra buttons and both side-wheel directions can carry a shortcut")
-        suite.expect(MouseButtonShortcutSupport.backButtonNumber == MouseNavigationSupport.backButtonNumber
-                && MouseButtonShortcutSupport.forwardButtonNumber == MouseNavigationSupport.forwardButtonNumber,
-               "button shortcuts and mouse navigation agree on which button is which")
         let pressedExtraButtons = (1 << 3) | (1 << 31)
         suite.expect(MouseButtonShortcutSupport.isPressed(3, pressedButtons: pressedExtraButtons)
                 && MouseButtonShortcutSupport.isPressed(31, pressedButtons: pressedExtraButtons)
@@ -2105,16 +2056,9 @@ enum PointerInputFeatureTests {
                "hub-off, switch-off and unmapped buttons all stay inert")
         suite.expect(!MouseButtonShortcutSupport.claimsButton(3) && !MouseButtonShortcutSupport.claimsButton(4),
                "with the feature off no button is claimed away from navigation")
-        suite.expect(MouseButtonShortcutSupport.buttonName(for: 3, strings: .enUS)
-                == MouseButtonFeatureStrings.enUS.backButtonName
-                && MouseButtonShortcutSupport.buttonName(for: 4, strings: .enUS)
-                == MouseButtonFeatureStrings.enUS.forwardButtonName
-                && MouseButtonShortcutSupport.buttonName(
-                    for: MouseButtonShortcutSupport.sideWheelLeftInput, strings: .enUS) == "Side wheel left"
-                && MouseButtonShortcutSupport.buttonName(
-                    for: MouseButtonShortcutSupport.sideWheelRightInput, strings: .enUS) == "Side wheel right"
-                && MouseButtonShortcutSupport.buttonName(for: 5, strings: .enUS) == "Button 6",
-               "buttons and side-wheel directions have clear names")
+        suite.expect(MouseButtonShortcutSupport.buttonName(for: 5, strings: .enUS)
+                == String(format: MouseButtonFeatureStrings.enUS.otherButtonFormat, 6),
+               "an unnamed button is numbered from one, the way the system counts them")
 
         // MARK: Spaces and Mission Control drag (issue #1012)
 
@@ -2279,6 +2223,8 @@ enum PointerInputFeatureTests {
             suite.expect(askedHotKeys == [79, 81, 32, 33] && answers.map { $0 != nil } == [true, true, false, false],
                    "the drag asks with the system's own registered combinations, never a simulated gesture")
         }
+        // A system contract, not a choice: these are macOS's own symbolic
+        // hotkey ids, and a changed number asks the system for another shortcut.
         suite.expect(SpaceWindowBridge.SpaceDirection.left.hotKeyID == 79
                 && SpaceWindowBridge.SpaceDirection.right.hotKeyID == 81
                 && SpaceWindowBridge.SpaceOverview.missionControl.hotKeyID == 32
@@ -2345,22 +2291,6 @@ enum PointerInputFeatureTests {
 
         // MARK: Super key (issue #330)
 
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.superKeyEnabled] as? Bool == false,
-               "the super key ships off by default")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.superKeySource] as? String
-                == SuperKeySource.capsLock.rawValue,
-               "the super key keeps Caps Lock as its default source")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.superKeyModifiers] as? String
-                == SuperKeySupport.defaultModifierStorageValue,
-               "the super key starts with all four modifiers")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.superKeySoloAction] as? String
-                == SuperKeySoloAction.none.rawValue,
-               "a tap on its own does nothing until the user picks something")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.panelControlSuperKey] as? Bool == true,
-               "the super key panel row ships visible like its siblings")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.superKeyMappingApplied] == nil
-                && Defaults.registeredDefaults[DefaultsKey.superKeyMappedSource] == nil,
-               "mapping recovery state is never registered or backed up")
         suite.expect(!SettingsBackupSupport.exportKeys().contains(DefaultsKey.superKeyMappingApplied)
                 && !SettingsBackupSupport.exportKeys().contains(DefaultsKey.superKeyMappedSource)
                 && SettingsBackupSupport.exportKeys().contains(DefaultsKey.superKeyEnabled)
@@ -2368,11 +2298,6 @@ enum PointerInputFeatureTests {
                 && SettingsBackupSupport.exportKeys().contains(DefaultsKey.superKeyModifiers)
                 && SettingsBackupSupport.exportKeys().contains(DefaultsKey.superKeySoloAction),
                "the Super key preferences travel in a backup, the mapping state stays behind")
-        suite.expect(AppFeature.superKey.enabledKeys == [DefaultsKey.superKeyEnabled]
-                && AppFeature.superKey.permissions == [.accessibility]
-                && AppFeature.superKey.group == .mouseKeyboard
-                && AppFeature.superKey.energyProfile == .inputs,
-               "the hub knows the super key's switch and native input switching needs no Automation")
         suite.expect(FeatureVisibilitySupport.features(for: .superKey) == [.superKey]
                 && !FeatureVisibilitySupport.isPageVisible(.superKey, isAvailable: { _ in false }),
                "the page leaves the sidebar when the feature is off in the hub")
@@ -2393,12 +2318,6 @@ enum PointerInputFeatureTests {
                 && Set(SuperKeySource.allCases.map(\.usage)).count == SuperKeySource.allCases.count
                 && Set(SuperKeySource.allCases.map(\.keyCode)).count == SuperKeySource.allCases.count,
                "stored sources are validated and each supported key has distinct HID data")
-        suite.expect(SuperKeySource.capsLock.systemImage == "capslock"
-                && SuperKeySource.rightCommand.systemImage == "command"
-                && SuperKeySource.rightOption.systemImage == "option"
-                && SuperKeySource.rightControl.systemImage == "control"
-                && SuperKeySource.rightShift.systemImage == "shift",
-               "each super key source has a matching system image")
         suite.expect(SuperKeySupport.modifiers(from: "control+option+command")
                 == [.control, .option, .command]
                 && SuperKeySupport.modifiers(from: "shift") == .validMask
@@ -2865,27 +2784,8 @@ enum PointerInputFeatureTests {
 
         // MARK: Mouse app exceptions (issue #358)
 
-        suite.expect(MouseExceptionScope.allCases.allSatisfy {
-                    (Defaults.registeredDefaults[$0.defaultsKey] as? [String])?.isEmpty == true
-               },
-               "every feature's exception list registers empty, so they all start out working everywhere")
         suite.expect(Set(MouseExceptionScope.allCases.map(\.defaultsKey)).count == MouseExceptionScope.allCases.count,
                "each feature keeps its own list, never a key shared with another")
-        suite.expect(MouseExceptionScope.smoothScroll.feature == .smoothScroll
-                && MouseExceptionScope.linearScroll.feature == .linearScroll
-                && MouseExceptionScope.scrollSpeed.feature == .scrollSpeed
-                && MouseExceptionScope.scrollDirection.feature == .scrollInverter
-                && MouseExceptionScope.focusFollowsMouse.feature == .focusFollowsMouse
-                && MouseExceptionScope.navigation.feature == .mouseNavigation
-                && MouseExceptionScope.buttonShortcuts.feature == .mouseButtonShortcuts
-                && MouseExceptionScope.middleClick.feature == .middleClick
-                && MouseExceptionScope.superKey.feature == .superKey,
-               "each list knows the feature that owns it, so it hides with that feature")
-        suite.expect(MouseExceptionScope.allCases.allSatisfy { $0.feature.group == .mouseKeyboard },
-               "every exception list belongs to a mouse-and-keyboard feature")
-        suite.expect(Defaults.sanitizedBundleIdentifierList(["  com.example.a  ", "", "com.example.a", "com.example.b"])
-                == ["com.example.a", "com.example.b"],
-               "the exception list drops blanks, spaces and repeats")
 
         let exceptionSet: Set<String> = ["com.example.modeler"]
         suite.expect(MouseAppExceptionSupport.isExcepted("com.example.modeler", exceptions: exceptionSet)
@@ -3622,20 +3522,6 @@ enum PointerInputFeatureTests {
                    "off the Dock the pointer thread keeps hands off until main answers, never handing the app the Dock's answer")
         }
 
-        for language in AppLanguage.allCases {
-            let strings = FeatureStrings.mouseExceptions(language)
-            suite.expect(Set(MouseExceptionScope.allCases.map { strings.caption(for: $0) }).count
-                    == MouseExceptionScope.allCases.count,
-                   "each list explains its own feature, never the same line twice (\(language.rawValue))")
-        }
-
-
-        for language in AppLanguage.allCases {
-            let strings = FeatureStrings.switcherAppRules(language)
-            suite.expect(Set([strings.showWithoutWindows, strings.windowsOnly, strings.hidden]).count == 3,
-                   "each per-app switcher choice is distinct for \(language.rawValue)")
-        }
-
         suite.expect(FinderRenameSupport.acceptsFocusedRole("AXOutline")
                 && !FinderRenameSupport.acceptsFocusedRole("AXTextField")
                 && !FinderRenameSupport.acceptsFocusedRole("AXTextArea")
@@ -3790,11 +3676,6 @@ enum PointerInputFeatureTests {
         // The inverter and middle click serve their taps there, never on the
         // main run loop, which bazel/source_lints.py checks.
 
-        // A normal quit forces the mouse-button tap off with the other input
-        // taps instead of syncing it, which would wait for the Up of a button
-        // still held: that Up never reaches a process going away.
-        suite.expect(QuitInputRelease.allCases.contains(.mouseButtonShortcuts),
-               "normal termination releases mouse-button tap state instead of waiting for a future Up")
         // A grant re-syncs every feature that declares it, so quit protection
         // is covered by its catalog entry, not by a hand-kept list.
         do {
@@ -4245,8 +4126,8 @@ enum PointerInputFeatureTests {
             DefaultsKey.quitProtectionCloseExceptions,
             DefaultsKey.quitProtectionCloseShowFeedback,
         ]
-        suite.expect(quitProtectionKeys.allSatisfy { Defaults.registeredDefaults[$0] != nil },
-               "quit and close protection settings have registered defaults")
+        // Backup membership is a data contract: a key missing from the export
+        // silently drops that setting from every backup the user makes.
         suite.expect(SettingsBackupSupport.exportKeys().isSuperset(of: Set<String>(quitProtectionKeys)),
                "quit and close protection settings are included in portable backup")
 

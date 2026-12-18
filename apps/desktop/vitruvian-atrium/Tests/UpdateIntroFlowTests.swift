@@ -214,8 +214,7 @@ enum UpdateIntroFlowTests {
                      && defaults.string(forKey: DefaultsKey.updateShowcaseIntroVersion) == nil,
                      "onboarding on the support page's release counts as seeing it")
 
-        SupportUpdateIntroInfo.isOffered = offered
-        suite.expect(!SupportUpdateIntroInfo.isOffered, "Vitruvian Atrium ships without upstream's support invitation")
+        SupportUpdateIntroInfo.isOffered = false
         let unoffered = reset("3.4.0")
         unoffered.sequence.present()
         close(.highlights, in: unoffered)

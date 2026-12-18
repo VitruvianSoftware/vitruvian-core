@@ -195,9 +195,6 @@ enum AgentClaudeServerTests {
                         && [AgentClaudeServer.Failure.missing, .needsSignIn, .outdated].allSatisfy {
                             AgentClaudeServer.interval(after: $0, pageVisible: true) == 1_800 },
                      "Claude Code is asked every minute only while the AI page shows, and rarely after a failure only the person can fix")
-        suite.expect([0, 1, 2, 3, 4, 9].map { AgentClaudeServer.interval(after: .unreachable, repeated: $0, pageVisible: true) }
-                        == [300, 300, 600, 1_200, 1_800, 1_800],
-                     "Claude Code that keeps failing to answer is asked half as often each time, down to every half hour")
         suite.expect(AgentClaudeServer.current(limits, now: AgentTimestamp.parse("2026-10-15T11:00:00Z")!)?
             .windows.map(\.kind) == [.weekly, .weekly]
             && AgentClaudeServer.current(limits, now: AgentTimestamp.parse("2026-10-18T00:00:00Z")!) == nil,

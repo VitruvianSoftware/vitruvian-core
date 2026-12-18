@@ -223,15 +223,6 @@ enum KeyboardFeatureTests {
                "the list of features to silence has no repeats")
         suite.expect(GlobalShortcutRole.allCases.allSatisfy { silenced.contains($0.feature) },
                "every configurable shortcut's feature is silenced while recording")
-        suite.expect(silenced.contains(.windowLayout),
-               "the window layout keys are silenced too, though they have no role")
-        suite.expect(silenced.contains(.finderRename),
-               "the scoped Finder key steps aside while its recorder is listening")
-        suite.expect(silenced.contains(.switcher) && silenced.contains(.radialMenu)
-               && silenced.contains(.keepAwake) && silenced.contains(.clipboardHistory),
-               "the features that hold a global key are all in the silenced list")
-        suite.expect(silenced.allSatisfy { AppFeature.allCases.contains($0) },
-               "the silenced list only names real features, so re-syncing them restores the keys")
         GlobalShortcut.refreshLayoutLabels()
     }
 }

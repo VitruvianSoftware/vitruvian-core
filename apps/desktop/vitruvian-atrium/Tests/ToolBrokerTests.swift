@@ -790,10 +790,6 @@ enum ToolBrokerTests {
         let unstable = PortManagerEntry(port: 3001, protocolName: "TCP", address: "*", pid: 43,
                                         processName: "node", startedAt: nil)
 
-        suite.expect(Set(PortManagerService.manifest.capabilities.map(\.capability))
-                         == [.processes, .clipboardWrite, .open, .notify],
-                     "the Port manager asks for exactly what it uses")
-
         // A tool the hub does not hold is refused its scan. Nothing runs, so
         // the fake listing can be read here; `refused` is touched nowhere else.
         let refused = PortManagerRefreshTests.Processes()
@@ -1059,8 +1055,6 @@ enum ToolBrokerTests {
                          && rig.started.count == 1 && rig.started[0].interval == ClipboardWatcher.interval
                          && rig.started[0].tolerance == ClipboardWatcher.tolerance && rig.lane.count == 1,
                      "the first watch starts the one timer and takes one look, to know where the clipboard stands")
-        suite.expect(ClipboardWatcher.interval == 0.8 && ClipboardWatcher.tolerance == 0.25,
-                     "the clipboard is looked at every 0.8 seconds, give or take a quarter")
         tool.rewriteLinks(rule: mark) { heard.append($0.text) }
         other.rewriteLinks(rule: never) { _ in heard.append("other") }
         suite.expect(rig.started.count == 1 && rig.ticks.count == 1,

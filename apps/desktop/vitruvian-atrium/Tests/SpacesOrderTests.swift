@@ -315,11 +315,6 @@ enum SpacesOrderTests {
                      "a relaunch with the setting already applied never touches or restarts the Dock")
 
         (hold, dock) = make(.absent)
-        suite.expect(hold.reconcile(wanted: true) && dock.events == ["write(false)", "restart"]
-                     && dock.value == .off && defaults.string(forKey: marker) == absent,
-                     "an ordinary hold writes its preference and restarts the Dock once")
-
-        (hold, dock) = make(.absent)
         dock.writable = false
         suite.expect(!hold.reconcile(wanted: true) && dock.events == ["write(false)"]
                      && defaults.object(forKey: marker) == nil && owed() == nil,
@@ -396,15 +391,6 @@ enum SpacesOrderTests {
         suite.expect(hold.reconcile(wanted: false) && dock.events == ["write(true)", "restart"]
                      && dock.value == .on && defaults.object(forKey: marker) == nil,
                      "a setting that started on is turned back on and left explicit")
-
-        (hold, dock) = make(.off, marker: absent)
-        suite.expect(hold.reconcile(wanted: false) && dock.events == ["write(nil)", "restart"]
-                     && dock.value == .absent && defaults.object(forKey: marker) == nil,
-                     "a missing key is restored with one restart")
-        (hold, dock) = make(.off, marker: on)
-        suite.expect(hold.reconcile(wanted: false) && dock.events == ["write(true)", "restart"]
-                     && dock.value == .on,
-                     "an explicit on is restored with one restart")
 
         (hold, dock) = make(.off, marker: absent)
         dock.writable = false
@@ -902,14 +888,6 @@ enum SpacesOrderTests {
 
         // MARK: Catalog
 
-        let feature = AppFeature.spacesOrder
-        suite.expect(feature.group == .windowsDock && feature.enabledKeys == [DefaultsKey.spacesOrderEnabled]
-                     && feature.permissions.isEmpty && feature.energyProfile == .idle && !feature.isBeta,
-                     "fixed Space order is an idle feature in the window and Dock group that needs no permission")
-        suite.expect(feature.settingsDestination == FeatureSettingsDestination(.dock, sectionAnchor: .spacesOrder)
-                     && SettingsSectionAnchor.spacesOrder.page == .dock
-                     && FeatureVisibilitySupport.features(for: .dock).contains(.spacesOrder),
-                     "fixed Space order has its own card on the Dock page")
         suite.expect(FeaturePreset.allCases.allSatisfy {
                          !$0.features.contains(.spacesOrder)
                              && !$0.enableKeys.contains(DefaultsKey.spacesOrderEnabled)

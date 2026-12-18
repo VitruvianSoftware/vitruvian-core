@@ -10,11 +10,14 @@ import Foundation
 /// Live exports in other processes are protected by their own locks.
 package final class RecorderGIFWorkspace {
     /// A process without a bundle, such as the test binary, keeps its scratch
-    /// under its own name instead of in the app's folder.
+    /// under its own name and process id instead of in the app's folder: two
+    /// copies of the test binary running at once would otherwise share one
+    /// folder and see each other's exports.
     package static var root: URL {
-        FileManager.default.temporaryDirectory
-            .appendingPathComponent(Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName,
-                                    isDirectory: true)
+        let owner = Bundle.main.bundleIdentifier
+            ?? "\(ProcessInfo.processInfo.processName)-\(ProcessInfo.processInfo.processIdentifier)"
+        return FileManager.default.temporaryDirectory
+            .appendingPathComponent(owner, isDirectory: true)
             .appendingPathComponent("GIF Exports", isDirectory: true)
     }
 

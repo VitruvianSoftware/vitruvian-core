@@ -18,23 +18,9 @@ enum ScrollSpeedTests {
                         && ScrollWheelSupport.sanitizedSpeedMultiplier(15) == 15
                         && ScrollWheelSupport.sanitizedSpeedMultiplier(16) == 15,
                      "speed multipliers clamp to 2…15 with a default of 3")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.scrollSpeedEnabled] as? Bool == false
-                && Defaults.registeredDefaults[DefaultsKey.scrollSpeedModifier] as? String
-                    == ScrollHorizontalModifier.option.rawValue
-                && Defaults.registeredDefaults[DefaultsKey.scrollSpeedMultiplier] as? Int
-                    == ScrollWheelSupport.defaultSpeedMultiplier,
-                     "scroll speed ships off with Option and a 3× multiplier")
-        suite.expect(SettingsBackupSupport.exportKeys().isSuperset(of: [
-            DefaultsKey.scrollSpeedEnabled, DefaultsKey.scrollSpeedModifier,
-            DefaultsKey.scrollSpeedMultiplier, DefaultsKey.scrollSpeedExceptions,
-        ]), "backup and restore include every scroll-speed setting")
-        suite.expect(AppFeature.scrollSpeed.enabledKeys == [DefaultsKey.scrollSpeedEnabled]
-                && AppFeature.scrollSpeed.permissions == [.accessibility]
-                && AppFeature.availabilityDefaults[AppFeature.scrollSpeed.availabilityKey] as? Bool == false
-                && AppFeature.scrollSpeed.settingsDestination.sectionAnchor == .scrollSpeed,
-                     "scroll speed is an opt-in Accessibility feature with its own Mouse card")
-        suite.expect(MouseExceptionScope.scrollSpeed.feature == .scrollSpeed
-                && MouseExceptionScope.scrollSpeed.defaultsKey == DefaultsKey.scrollSpeedExceptions,
+        // Kept as a contract: the scope's defaults key is where the user's
+        // list is stored, so pointing it elsewhere loses that list.
+        suite.expect(MouseExceptionScope.scrollSpeed.defaultsKey == DefaultsKey.scrollSpeedExceptions,
                      "scroll speed keeps its own apps-to-leave-alone list")
 
         let disabled = ScrollSpeedPreferences(

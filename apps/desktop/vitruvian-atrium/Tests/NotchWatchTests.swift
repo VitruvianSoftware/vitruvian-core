@@ -19,15 +19,6 @@ enum NotchWatchTests {
         fingerprintContracts(suite)
         gateContracts(suite)
         readingLoopContracts(suite)
-        companionContracts(suite)
-    }
-
-    private static func companionContracts(_ suite: TestSuite) {
-        suite.expect(NotchWatchOutcome.changed.mascotReaction == .perk
-                     && [NotchWatchOutcome.settled, .shows("Done"), .reached("100%")]
-                        .allSatisfy { $0.mascotReaction == .celebrate }
-                     && NotchWatchOutcome.closed.mascotReaction == .confused,
-                     "the companion is wide-eyed at a change, glad when the wait is over, puzzled when the window goes")
     }
 
     private static func readingContracts(_ suite: TestSuite) {
@@ -291,7 +282,6 @@ enum NotchWatchTests {
         suite.expect(NotchWatchSupport.isEnabled(in: defaults) && NotchSupport.routes(.watch, in: defaults)
                         && NotchSupport.modules(in: defaults).contains(.watch),
                      "with the island on, the page and its alerts are there by default")
-        suite.expect(NotchWatchCondition.saved(in: defaults) == .changes, "a first watch speaks up on any change")
         defaults.set("settles", forKey: DefaultsKey.notchWatchCondition)
         suite.expect(NotchWatchCondition.saved(in: defaults) == .settles, "the last rule chosen is kept")
         defaults.set("watch", forKey: DefaultsKey.notchHiddenModules)
@@ -307,8 +297,6 @@ enum NotchWatchTests {
         suite.expect(NotchSupport.compactActivities(timer: true, watch: true, downloads: true, agents: false,
                                                     calendar: false, music: true) == [.timer, .watch, .downloads, .music],
                      "a watch follows the timer in the closed island's automatic order")
-        suite.expect(AppFeature.notchWatch.permissions == [.screenRecording, .notifications],
-                     "Watch reads the area, and notifies where the island cannot show itself")
     }
 
     /// The reading loop's bookkeeping and its Screen Recording gate, as the

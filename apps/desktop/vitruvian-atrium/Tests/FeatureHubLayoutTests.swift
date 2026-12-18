@@ -75,11 +75,25 @@ enum FeatureHubLayoutTests {
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }
-        func settle() {
-            let deadline = Date().addingTimeInterval(0.3)
+        // Turns the run loop in 10 ms passes until every view under the host
+        // has stayed put for five passes in a row (longer than a display frame,
+        // so a running animation cannot pass for still) and `done` holds.
+        // Without a condition it stops at the 0.3 s it used to spend every
+        // time; with one it waits up to 5 s, and the check after it fails if
+        // the change never came.
+        func settle(until done: (() -> Bool)? = nil) {
+            let deadline = Date().addingTimeInterval(done == nil ? 0.3 : 5)
+            var last: [NSRect]?
+            var steady = 0
+            var passes = 0
             while Date() < deadline {
                 host.layoutSubtreeIfNeeded()
                 RunLoop.current.run(until: min(deadline, Date().addingTimeInterval(0.01)))
+                passes += 1
+                let frames = allViews(in: host).map { $0.convert($0.bounds, to: host) }
+                steady = frames == last ? steady + 1 : 0
+                last = frames
+                if passes >= 3 && steady >= 5 && (done?() ?? true) { return }
             }
         }
         settle()
@@ -90,6 +104,19 @@ enum FeatureHubLayoutTests {
         guard let document = scroll.documentView else {
             suite.expect(false, "the Features page has a scroll document")
             return
+        }
+        // Every change below adds or removes a notice, so the document's
+        // height moves; waiting for that, then for stillness, replaces the
+        // fixed 0.3 s each change used to sleep.
+        func change(offers: Bool? = nil, restart: Bool) {
+            let before = document.frame.height
+            let changes = (offers.map { $0 != runtime.offersNeverUsed } ?? false)
+                || restart != runtime.needsRestartToUnload
+            withAnimation(.easeOut(duration: 0.22)) {
+                if let offers { runtime.offersNeverUsed = offers }
+                runtime.needsRestartToUnload = restart
+            }
+            settle { !changes || abs(document.frame.height - before) > 2 }
         }
         func scrollToOffset(_ y: CGFloat) {
             let bottom = max(0, document.frame.height - scroll.contentView.bounds.height)
@@ -126,11 +153,7 @@ enum FeatureHubLayoutTests {
             scrollToOffset(offset)
             settle()
             for (offers, restart) in [(true, false), (true, true), (false, true), (false, false)] {
-                withAnimation(.easeOut(duration: 0.22)) {
-                    runtime.offersNeverUsed = offers
-                    runtime.needsRestartToUnload = restart
-                }
-                settle()
+                change(offers: offers, restart: restart)
                 suite.expect(abs(scroll.contentView.bounds.minY - offset) < 2,
                              "a visible notice leaves the viewport at \(offset)pt")
             }
@@ -186,10 +209,7 @@ enum FeatureHubLayoutTests {
             // Uninstall adds the restart notice above the viewport; reinstall
             // removes it. Repeat without scrolling, as in the reported failure.
             for restart in [true, false, true, false] {
-                withAnimation(.easeOut(duration: 0.22)) {
-                    runtime.needsRestartToUnload = restart
-                }
-                settle()
+                change(restart: restart)
                 let current = rowFrame(feature)
                 suite.expect(current.map { host.bounds.contains($0) } == true,
                              "\(feature.rawValue) stays visible when the offscreen restart notice is \(restart ? "added" : "removed")")
@@ -202,11 +222,7 @@ enum FeatureHubLayoutTests {
             // Uninstalling the last of three never-used features takes that
             // offer away above the viewport too, with or without a notice.
             for (offers, restart) in [(false, true), (true, false), (false, true), (true, true), (false, true)] {
-                withAnimation(.easeOut(duration: 0.22)) {
-                    runtime.offersNeverUsed = offers
-                    runtime.needsRestartToUnload = restart
-                }
-                settle()
+                change(offers: offers, restart: restart)
                 let current = rowFrame(feature)
                 suite.expect(current.map { host.bounds.contains($0) } == true,
                              "\(feature.rawValue) stays visible when the offscreen never-used offer is \(offers ? "added" : "removed")")
@@ -222,6 +238,10 @@ enum FeatureHubLayoutTests {
     private static func row(_ feature: AppFeature, in view: NSView) -> FeatureRowView? {
         if let match = view as? FeatureRowView, match.feature == feature { return match }
         return view.subviews.lazy.compactMap { row(feature, in: $0) }.first
+    }
+
+    private static func allViews(in view: NSView) -> [NSView] {
+        [view] + view.subviews.flatMap { allViews(in: $0) }
     }
 
     private static func descendant<T: NSView>(_ type: T.Type, in view: NSView) -> T? {

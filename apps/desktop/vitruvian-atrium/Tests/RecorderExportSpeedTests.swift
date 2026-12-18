@@ -28,13 +28,11 @@ enum RecorderExportSpeedTests {
                                           microphoneGain: 0.5)
         suite.expect(RecorderEditDocument.decoded(custom.encoded()) == custom,
                      "custom speeds round-trip with cuts and audio settings")
-        suite.expect(RecorderExportTiming.presets.contains(1)
-                && RecorderExportTiming.presets.contains(1.25)
-                && RecorderExportTiming.presets.contains(1.5)
-                && RecorderExportTiming.presets.contains(2)
+        suite.expect(!RecorderExportTiming.presets.isEmpty
+                && RecorderExportTiming.presets.contains(1)
                 && RecorderExportTiming.presets.allSatisfy {
-                    RecorderExportTiming.speedRange.contains($0)
-                }, "the requested speeds and safe preset bounds are available")
+                    RecorderExportTiming.speedRange.contains($0) && RecorderExportTiming(speed: $0).speed == $0
+                }, "every preset speed, normal speed among them, is kept as offered rather than bounded")
         suite.expect(RecorderExportTiming(speed: 1.37).speed == 1.37,
                      "custom speeds are not snapped to presets")
         for invalid in [Double.nan, .infinity, -.infinity, 0, -1] {

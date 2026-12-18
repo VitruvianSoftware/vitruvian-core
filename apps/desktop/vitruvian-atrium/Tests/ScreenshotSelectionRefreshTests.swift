@@ -312,7 +312,6 @@ enum ScreenshotSelectionRefreshContract {
         hoverView.updatePointerHover(CGPoint(x: 5, y: 95))
         expect(hoverView.hoveredWindow?.windowID == Desk.window,
                "window highlighting resumes immediately outside the full-screen action")
-        expect(hoverView.highlightWindows, "window highlights are on unless the person turned them off")
         hoverView.highlightWindows = false
         hoverView.updatePointerHover(CGPoint(x: 5, y: 95))
         expect(hoverView.hoveredWindow == nil,

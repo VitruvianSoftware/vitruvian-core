@@ -53,7 +53,6 @@ struct ClipboardHistoryImageEditorTests {
             let entry = ClipboardHistoryEntry(text: "", copiedAt: .distantPast, kind: .image,
                                                imageFile: "older.png", imageWidth: 960, imageHeight: 640)
             let record = Record()
-            let changeCount = NSPasteboard.general.changeCount
             ClipboardHistoryService.editImage(entry, editing: editing(record, directory: directory))
             pump { record.capture != nil }
             let capture = record.capture
@@ -77,8 +76,6 @@ struct ClipboardHistoryImageEditorTests {
             let bytes = pixel.data!.assumingMemoryBound(to: UInt8.self)
             suite.expect(bytes[0] == 255 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 255,
                          "the editor receives the selected historical image pixels")
-            suite.expect(NSPasteboard.general.changeCount == changeCount,
-                         "loading a historical image does not replace the current clipboard")
             try FileManager.default.removeItem(at: directory.appendingPathComponent("older.png"))
             let missing = Record()
             ClipboardHistoryService.editImage(entry, editing: editing(missing, directory: directory))

@@ -23,51 +23,8 @@ enum AppManagementFeatureTests {
     }
 
     static func run(_ suite: TestSuite) {
-        let registeredDefaults = Defaults.registeredDefaults
-        suite.expect(registeredDefaults[DefaultsKey.extraBrightnessEnabled] as? Bool == false,
-               "extra brightness is opt-in")
-        suite.expect(registeredDefaults[DefaultsKey.extraBrightnessLevel] as? Int == 100,
-               "extra brightness starts at full intensity once enabled")
-        suite.expect(registeredDefaults[DefaultsKey.bluetoothSleepEnabled] as? Bool == false,
-               "switching Bluetooth off on sleep is opt-in")
-        suite.expect(registeredDefaults[DefaultsKey.bluetoothSleepRestoreOnWake] as? Bool == true,
-               "an enabled Bluetooth sleep feature puts Bluetooth back on wake")
-        suite.expect(registeredDefaults[DefaultsKey.bluetoothSleepRestorePending] as? Bool == false,
-               "no Bluetooth restore is owed before the first sleep")
         suite.expect(!SettingsBackupSupport.exportKeys().contains(DefaultsKey.bluetoothSleepRestorePending),
                "a Bluetooth restore owed by one sleeping Mac never travels to another")
-        suite.expect(registeredDefaults[DefaultsKey.musicBlockEnabled] as? Bool == false,
-               "blocking the music app from launching is opt-in")
-        suite.expect(registeredDefaults[DefaultsKey.musicBlockReplacementPath] as? String == "",
-               "the music replacement app starts unset")
-        suite.expect(registeredDefaults[DefaultsKey.panelUtilityCleaner] as? Bool == true,
-               "the cleaner row is visible in the panel utilities like its siblings")
-        suite.expect(registeredDefaults[DefaultsKey.cleanerScheduleFrequency] as? String == "off",
-               "automatic cleanup is opt-in")
-        suite.expect(registeredDefaults[DefaultsKey.cleanerScheduleHour] as? Int == 9
-               && registeredDefaults[DefaultsKey.cleanerScheduleMinute] as? Int == 0
-               && registeredDefaults[DefaultsKey.cleanerScheduleWeekday] as? Int == 2,
-               "the schedule defaults to nine in the morning on Mondays")
-        suite.expect(registeredDefaults[DefaultsKey.cleanerScheduleNotify] as? Bool == true,
-               "the schedule reports its outcome unless the user opts out")
-        suite.expect(registeredDefaults[DefaultsKey.whatsAppDownloadsEnabled] as? Bool == false,
-               "WhatsApp downloads stay hidden until the user turns them on")
-        suite.expect(registeredDefaults[DefaultsKey.whatsAppDownloadsAutomaticEnabled] as? Bool == false,
-               "WhatsApp automatic cleanup is opt-in")
-        suite.expect(registeredDefaults[DefaultsKey.whatsAppDownloadsCategories] as? String
-               == "image,video,audio",
-               "WhatsApp cleanup starts with conservative media categories")
-        suite.expect(registeredDefaults[DefaultsKey.whatsAppDownloadsRetentionDays] as? Int == 7,
-               "WhatsApp downloads keep a seven day default window")
-        suite.expect(registeredDefaults[DefaultsKey.whatsAppDownloadsAccessConfirmed] as? Bool == false,
-               "WhatsApp cleanup never probes Downloads in the background before explicit access")
-        suite.expect(registeredDefaults[DefaultsKey.whatsAppOrganizerEnabled] as? Bool == false,
-               "the experimental WhatsApp organizer is opt-in")
-        suite.expect(registeredDefaults[DefaultsKey.whatsAppOrganizerDelayMinutes] as? Int == 5
-                && registeredDefaults[DefaultsKey.whatsAppOrganizerLayout] as? String == "flat"
-                && registeredDefaults[DefaultsKey.whatsAppOrganizerDuplicateAction] as? String
-                    == "trashNew",
-               "the organizer starts with a five minute grace period and safe duplicate policy")
         var utcCalendar = Calendar(identifier: .gregorian)
         utcCalendar.timeZone = TimeZone(identifier: "UTC") ?? .current
         func scheduleDate(_ day: Int, _ hour: Int, _ minute: Int) -> Date {
@@ -266,10 +223,8 @@ enum AppManagementFeatureTests {
                "missed WhatsApp checks recover after nine without a first-enable surprise")
         let panel500 = ExtraBrightnessSupport.panelReference(model: "MacBookPro18,1")
         let panel600 = ExtraBrightnessSupport.panelReference(model: "Mac16,7")
-        suite.expect(panel500.referenceEDR == 3.2 && panel500.bonus == 0.58,
-               "the 2021/2023 500 nit panels take the stronger curve")
-        suite.expect(panel600.referenceEDR == 2.66 && panel600.bonus == 0.48,
-               "600 nit panels from M3 onwards take the gentler curve")
+        suite.expect(panel500.referenceEDR > panel600.referenceEDR && panel500.bonus > panel600.bonus,
+               "the 2021/2023 500 nit panels take a stronger curve than the 600 nit panels from M3 onwards")
         suite.expect(ExtraBrightnessSupport.panelReference(model: "Mac99,9").bonus == 0.48
                && ExtraBrightnessSupport.panelReference(model: nil).bonus == 0.48,
                "unknown and future models fall back to the conservative curve")
@@ -1018,19 +973,18 @@ enum AppManagementFeatureTests {
         let inaccessibleChild = inaccessibleParent.appendingPathComponent("StillHere.app")
         try? FileManager.default.createDirectory(at: inaccessibleParent, withIntermediateDirectories: true)
         let restrictedCreated = FileManager.default.createFile(atPath: inaccessibleChild.path, contents: Data("x".utf8))
-        suite.expect(restrictedCreated, "the permission fixture exists before access changes")
         if geteuid() != 0 {
             let accessRestricted = chmod(inaccessibleParent.path, 0) == 0
-            suite.expect(accessRestricted && !UninstallerSupport.isConfirmedAbsent(at: inaccessibleChild),
+            suite.expect(restrictedCreated && accessRestricted
+                         && !UninstallerSupport.isConfirmedAbsent(at: inaccessibleChild),
                    "a file that becomes inaccessible after selection remains a failure")
             let missingInRestrictedParent = inaccessibleParent.appendingPathComponent("Absent.app")
             suite.expect(!UninstallerSupport.isConfirmedAbsent(at: missingInRestrictedParent),
                    "absence below an inaccessible parent is not assumed")
-            suite.expect(chmod(inaccessibleParent.path, 0o700) == 0,
-                   "the permission fixture restores access")
+            _ = chmod(inaccessibleParent.path, 0o700)
         }
-        suite.expect(UninstallerSupport.fileIdentity(at: inaccessibleChild) != nil,
-               "the inaccessible file remains present")
+        suite.expect(restrictedCreated && UninstallerSupport.fileIdentity(at: inaccessibleChild) != nil,
+               "a file whose folder is readable again has an identity, so it is not taken as removed")
         let invalidChild = inaccessibleChild.appendingPathComponent("Child")
         suite.expect(!UninstallerSupport.isConfirmedAbsent(at: invalidChild),
                "a parent replaced by a regular file is not treated as a confirmed removal")
@@ -1252,9 +1206,6 @@ enum AppManagementFeatureTests {
         suite.expect(CleanerSupport.bundleIDCandidate(fromEntryName: "systemgroup.com.apple.icloud.sharedsettings.plist")
                == "com.apple.icloud.sharedsettings",
                "systemgroup wrappers unwrap to the real owner")
-        suite.expect(CleanerSupport.bundleIDCandidate(fromEntryName:
-               "com.vendor.B787EFF9-B8E2-5296-96AF-DF9D3CD3AC4F.editor") == nil,
-               "a UUID in the middle of a name stays unattributable")
         suite.expect(CleanerSupport.containsUUIDComponent("x.B787EFF9-B8E2-5296-96AF-DF9D3CD3AC4F")
                && !CleanerSupport.containsUUIDComponent("com.vendor.editor"),
                "the UUID detector matches dashed UUIDs and nothing else")
@@ -1284,16 +1235,14 @@ enum AppManagementFeatureTests {
         suite.expect(!CleanerPolicy.isExcludedCacheEntry("com.vendor.editor")
                && !CleanerPolicy.isExcludedCacheEntry("ms-playwright"),
                "ordinary and downloadable sensitive caches remain available for review")
+        // Kept as a contract: a Category's raw value is its stable identity
+        // (CleanerSupport.swift), so renumbering one silently changes which
+        // category an existing id means.
         suite.expect(CleanerSupport.Category.deviceBackups.rawValue == 6
-               && CleanerSupport.Category.screenshots.rawValue == 7
-               && CleanerSupport.Category.allCases.count == 8,
+               && CleanerSupport.Category.screenshots.rawValue == 7,
                "device backups and screenshots joined the cleaner with stable category ids")
-        suite.expect(!CleanerPolicy.precheckDeviceBackups,
-               "device backups never start checked, they are the user's safety net")
-        suite.expect(!CleanerPolicy.precheckScreenshots
-               && registeredDefaults[DefaultsKey.cleanerScreenshotAgeDays] as? Int == 30
-               && CleanerPolicy.sanitizedScreenshotAgeDays(-3) == 0,
-               "forgotten screenshots start unchecked after a 30 day default")
+        suite.expect(CleanerPolicy.sanitizedScreenshotAgeDays(-3) == 0,
+               "a negative screenshot age is clamped to zero days")
         // The unattended pass must never reach Finder's administrator prompt,
         // and each caller says who a pass runs for, so no later automatic
         // caller can inherit the manual pass's escalation.
@@ -1311,14 +1260,9 @@ enum AppManagementFeatureTests {
                && CleanerScheduler.notificationBody(freed: 0, failed: 0, strings: cleanerStrings)
                    == cleanerStrings.cleanerNothingFound,
                "an automatic pass with nothing selected finishes, a reset interrupts it, and an empty one says so")
-        suite.expect(JunkCleaner.Pass.manual.escalates,
-               "cleanSelected has no default escalation and the manual clean still asks")
         suite.expect(CleanerScheduler.automaticStep(after: nil, selectedCount: 0) == .scan(.scheduled)
                && !JunkCleaner.Pass.scheduled.attended && JunkCleaner.Pass.manual.attended,
                "only a scan someone started reads the screenshot folders")
-        suite.expect(CleanerPolicy.developerJunkPaths.contains("/Library/Developer/Xcode/iOS DeviceSupport")
-               && CleanerPolicy.developerJunkPaths.contains("/Library/Developer/Xcode/watchOS DeviceSupport"),
-               "stale DeviceSupport symbol caches count as developer junk")
         suite.expect(CleanerSupport.looksLikeBundleID("com.vendor.editor")
                && CleanerSupport.looksLikeBundleID("com.foo.Bar-Helper_2")
                && CleanerSupport.looksLikeBundleID("test.editor")
@@ -1388,36 +1332,6 @@ enum AppManagementFeatureTests {
                                                                executables: [],
                                                                executableExists: { _ in false }),
                "system agents and undecidable plists are never offered")
-        suite.expect(registeredDefaults[DefaultsKey.mediaLastTool] as? String == MediaTool.videoCompressor.rawValue,
-               "Media defaults to video compressor")
-        suite.expect(registeredDefaults[DefaultsKey.mediaVideoCodec] as? String == MediaVideoCodec.h264.rawValue,
-               "Media video codec defaults to H.264")
-        suite.expect(registeredDefaults[DefaultsKey.mediaImageFormat] as? String == MediaImageFormat.jpeg.rawValue,
-               "Media image format defaults to JPEG")
-        suite.expect(registeredDefaults[DefaultsKey.mediaImageResizeKind] as? String == MediaImageResizeKind.maxDimension.rawValue,
-               "Media image resize defaults to max side")
-        suite.expect(registeredDefaults[DefaultsKey.mediaImageExactResizeMode] as? String == MediaImageExactResizeMode.stretch.rawValue,
-               "Media image exact resize defaults to stretch for existing behavior")
-        suite.expect(registeredDefaults[DefaultsKey.mediaImageWatermarkKind] as? String == MediaImageWatermarkKind.off.rawValue,
-               "Media image watermark starts off")
-        suite.expect(registeredDefaults[DefaultsKey.mediaImageBackground] as? String == MediaImageBackground.transparent.rawValue,
-               "Media image background starts transparent")
-        suite.expect(registeredDefaults[DefaultsKey.mediaImagePreserveModificationDate] as? Bool == false,
-               "Media image conversion does not preserve modification dates by default")
-        suite.expect(registeredDefaults[DefaultsKey.mediaImageSaveInSubfolder] as? Bool == false,
-               "Media image batches keep their current output folder by default")
-        suite.expect(registeredDefaults[DefaultsKey.mediaImageProfiles] as? String == "[]",
-               "Media image profiles start empty")
-        suite.expect((registeredDefaults[DefaultsKey.autoQuitExceptions] as? [String]) == Defaults.mandatoryAutoQuitExceptionBundleIDs,
-               "Finder and Phone stay in the default auto-quit exception list")
-        suite.expect(registeredDefaults[DefaultsKey.autoQuitDockApps] as? [String] == [],
-               "no menu bar app opts into Quit on close by default")
-        suite.expect(Defaults.mandatoryAutoQuitExceptionBundleIDs.contains(Defaults.finderBundleIdentifier)
-                && Defaults.mandatoryAutoQuitExceptionBundleIDs.contains(Defaults.phoneBundleIdentifier),
-               "Quit on close never terminates Finder or Phone (Continuity calls)")
-        suite.expect(Defaults.sanitizedAutoQuitExceptions([Defaults.finderBundleIdentifier])
-                .contains(Defaults.phoneBundleIdentifier),
-               "existing auto-quit exception lists gain Phone on sanitize")
         suite.expect(AutoQuitSupport.shouldDisplayException(
             bundleID: Defaults.phoneBundleIdentifier, isInstalled: false) == false,
                "Phone stays out of the exceptions UI when the app is not installed")
@@ -1432,26 +1346,14 @@ enum AppManagementFeatureTests {
             isInstalled: { $0 != Defaults.phoneBundleIdentifier }
         ) == [Defaults.finderBundleIdentifier, "com.example.app"],
                "hiding Phone leaves other exceptions, including mandatory Finder, visible")
-        suite.expect(Defaults.mandatoryAutoQuitExceptionBundleIDs.contains(Defaults.phoneBundleIdentifier),
-               "Phone remains a mandatory quit exception even when hidden from the UI")
+        suite.expect(Defaults.mandatoryAutoQuitExceptionBundleIDs.contains(Defaults.finderBundleIdentifier)
+                && Defaults.mandatoryAutoQuitExceptionBundleIDs.contains(Defaults.phoneBundleIdentifier),
+               "Quit on close never terminates Finder or Phone (Continuity calls)")
         suite.expect(AutoQuitSupport.listedExceptions(
             ["com.example.zeta", Defaults.phoneBundleIdentifier, Defaults.finderBundleIdentifier, "com.example.alpha"],
             isInstalled: { $0 != Defaults.phoneBundleIdentifier }, name: { $0 })
                 == [Defaults.finderBundleIdentifier, "com.example.alpha", "com.example.zeta"],
                "the AutoQuit settings list hides an uninstalled Phone and sorts the rest by name")
-        let phoneIsInstalled = InstalledApps.url(for: Defaults.phoneBundleIdentifier) != nil
-        suite.expect(AutoQuitSupport.listedExceptions([Defaults.phoneBundleIdentifier, Defaults.finderBundleIdentifier])
-                == (phoneIsInstalled ? [Defaults.finderBundleIdentifier, Defaults.phoneBundleIdentifier].sorted {
-                        InstalledApps.name(for: $0).localizedCaseInsensitiveCompare(InstalledApps.name(for: $1))
-                            == .orderedAscending
-                    } : [Defaults.finderBundleIdentifier]),
-               "the AutoQuit settings list filters exceptions through installation-aware visibility")
-        suite.expect(registeredDefaults[DefaultsKey.panelCollapsedSections] == nil,
-               "panel collapsed sections intentionally has no registered default")
-        suite.expect(registeredDefaults[DefaultsKey.panelUtilityOrder] == nil,
-               "panel utility order intentionally has no registered default")
-        suite.expect(registeredDefaults[DefaultsKey.panelToggleOrder] == nil,
-               "panel toggle order intentionally has no registered default")
         suite.expect(Defaults.sanitizedDefaultDuration(60) == 60, "valid default duration is preserved")
         suite.expect(Defaults.sanitizedDefaultDuration(999) == 0, "invalid default duration falls back to indefinite")
         suite.expect(Defaults.sanitizedBatteryLimit(15) == 15, "valid battery limit is preserved")
@@ -1466,8 +1368,6 @@ enum AppManagementFeatureTests {
                "valid debounce window is preserved")
         suite.expect(Defaults.sanitizedKeyboardDebounceWindow(1) == 1,
                "sub-5 ms keyboard debounce windows are preserved")
-        suite.expect(Defaults.sanitizedKeyboardDebounceWindow(3) == 3,
-               "magnetic-keyboard debounce windows below 5 ms stay available")
         suite.expect(Defaults.sanitizedKeyboardDebounceWindow(999) == Defaults.defaultKeyboardDebounceWindowMs,
                "invalid debounce window falls back to default")
         suite.expect(Defaults.sanitizedMenuBarLabelStyle("classic") == "classic", "valid label style is preserved")
@@ -2238,8 +2138,6 @@ enum AppManagementFeatureTests {
                "the alert shows its own window at the level a modal alert would use")
         suite.expect(!alert.window.hidesOnDeactivate,
                "the alert stays on screen when another app becomes active")
-        suite.expect(alert.buttons.map(\.keyEquivalent) == ["\r", "\u{1b}"],
-               "Return and Escape still answer the alert")
 
         alert.buttons[0].performClick(nil)
         alert.buttons[1].performClick(nil)

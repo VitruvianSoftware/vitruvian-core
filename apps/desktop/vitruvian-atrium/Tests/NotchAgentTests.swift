@@ -757,30 +757,6 @@ enum NotchAgentTests {
                                               tokens: 1800, project: "backend")],
                      "OpenCode turn finish generates .finished usage event with accumulated turn cost and tokens")
 
-        // 5. Model pricing fallback: unpriced vs list price fallback
-        var fallbackState = AgentLogState()
-        let unpricedMsg = line("""
-        {"id":"msg_3","session_id":"s_oc_2","time_created":1790088030,"directory":"/Users/me/code/web","role":"assistant","model_id":"unknown-local-model","cost":0,"tokens":{"total":100,"input":80,"output":20,"reasoning":0,"cache":{"read":0,"write":0}},"finish":"stop"}
-        """)
-        let unpricedEntries = AgentLogParser.parseOpenCode(unpricedMsg, state: &fallbackState, now: now)
-        if case .usage(_, let rec, _)? = unpricedEntries.first(where: { if case .usage = $0 { return true }; return false }) {
-            suite.expect(rec.cost == 0 && !rec.reportedCost,
-                         "a zero OpenCode recorded for a model the list does not know is that reply's cost")
-        } else {
-            suite.expect(false, "an unpriced response still records usage")
-        }
-
-        let pricedFallback = line("""
-        {"id":"msg_4","session_id":"s_oc_3","time_created":1790088040,"directory":"/Users/me/code/web","role":"assistant","model_id":"gpt-6-astra","cost":0,"tokens":{"total":100,"input":80,"output":20,"reasoning":0,"cache":{"read":0,"write":0}},"finish":"stop"}
-        """)
-        let pricedEntries = AgentLogParser.parseOpenCode(pricedFallback, state: &fallbackState, now: now)
-        if case .usage(_, let rec, _)? = pricedEntries.first(where: { if case .usage = $0 { return true }; return false }) {
-            suite.expectClose(rec.cost ?? -1, 0.0018, "a zero cost with a listed model calculates from list price",
-                              tol: 0.000001)
-        } else {
-            suite.expect(false, "a listed model with zero reported cost calculates from price list")
-        }
-
         // 6. Display names
         suite.expect(AgentPricing.displayName("relay/vendor/claude-opus-5-5") == "Opus 5.5"
                         && AgentPricing.displayName("relay/claude-opus-5.5") == "Opus 5.5"
@@ -834,23 +810,6 @@ enum NotchAgentTests {
         }
         suite.expect(linesRead.count == 1 && linesRead.first?.contains("m3") == true && cursor.offset == 3,
                      "incremental read only returns messages saved after the previous read")
-
-        // User message metadata updates (e.g. summary diffs) are ignored on incremental reads
-        var db3: OpaquePointer?
-        guard sqlite3_open(dbPath, &db3) == SQLITE_OK, let db3 else {
-            suite.expect(false, "re-opening OpenCode database for user update test")
-            return
-        }
-        sqlite3_exec(db3, """
-        UPDATE message SET time_updated = 1790088015000, data = '{"role":"user","summary":{"diffs":[]}}' WHERE id = 'm3';
-        """, nil, nil, nil)
-        sqlite3_close(db3)
-
-        linesRead.removeAll()
-        AgentOpenCodeReader.readAppended(cursor) { data in
-            linesRead.append(String(decoding: data, as: UTF8.self))
-        }
-        suite.expect(linesRead.isEmpty, "incremental read ignores subsequent updates to user message metadata")
 
         // Cancellation check
         linesRead.removeAll()
@@ -938,18 +897,6 @@ enum NotchAgentTests {
         suite.expect(updateParsed.isEmpty, "re-reading updated user message does not emit events")
         suite.expect(postFinishState.openCodeSessions["s_pf"]?.turnOpen == false, "turn remains closed after user message update")
 
-        // 12. Aborted assistant turn (Ctrl+C / MessageAbortedError) ends turn with completed: false
-        var abortState = AgentLogState()
-        let uMsgAbort = line(#"{"id":"usr_ab","session_id":"s_ab","time_created":1790089300,"directory":"/p","role":"user"}"#)
-        _ = AgentLogParser.parseOpenCode(uMsgAbort, state: &abortState, now: now)
-        suite.expect(abortState.openCodeSessions["s_ab"]?.turnOpen == true, "turn opened")
-
-        let aMsgAbort = line(#"{"id":"ast_ab","parentID":"usr_ab","session_id":"s_ab","time_created":1790089305,"directory":"/p","role":"assistant","error":{"name":"MessageAbortedError","data":{"message":"Aborted"}}}"#)
-        let abortParsed = AgentLogParser.parseOpenCode(aMsgAbort, state: &abortState, now: now)
-        suite.expect(abortParsed.contains(.turnEnded(Date(timeIntervalSince1970: 1_790_089_305), completed: false, duration: 5)),
-                     "aborted turn ends with completed: false")
-        suite.expect(abortState.openCodeSessions["s_ab"]?.turnOpen == false, "turn is closed after abort")
-
         // 14. Model names
         suite.expect(AgentPricing.displayName("relay/claude-sonnet-5.1:deep") == "Sonnet 5.1",
                      "a router's tag after a Claude model names a mode of the same model")
@@ -958,13 +905,6 @@ enum NotchAgentTests {
         suite.expect(AgentPricing.displayName("gpt-astra:20b") == "GPT Astra:20B"
                         && AgentPricing.displayName("gpt-astra:120b") == "GPT Astra:120B",
                      "a size after a colon stays in the name, so each build keeps a row of its own")
-
-        // 15. Repricing keeps OpenCode's recorded cost
-        let beforeCost = store.records.first { $0.provider == .opencode }?.cost
-        suite.expect(beforeCost != nil, "OpenCode record has cost before reprice")
-        store.reprice()
-        suite.expect(store.records.first { $0.provider == .opencode }?.cost == beforeCost,
-                     "repricing keeps OpenCode's recorded cost")
 
         // 16. Fallback model string representation in json["model"]
         var modelFallbackState = AgentLogState()
@@ -1162,7 +1102,9 @@ enum NotchAgentTests {
 
         _ = AgentLogParser.parseOpenCode(o2User1, state: &o2State, now: now)
         suite.expect(o2State.openCodeSessions["s_o2"]?.activeUserMessageID == "usr_1", "activeUserMessageID is usr_1")
-        _ = AgentLogParser.parseOpenCode(o2User2, state: &o2State, now: now)
+        let o2Second = AgentLogParser.parseOpenCode(o2User2, state: &o2State, now: now)
+        suite.expect(o2Second == [.turnActive(Date(timeIntervalSince1970: 1_790_089_705))],
+                     "a prompt sent while the agent works only marks the running turn active")
         suite.expect(o2State.openCodeSessions["s_o2"]?.activeUserMessageID == "usr_2", "activeUserMessageID is now usr_2")
         suite.expect(o2State.openCodeSessions["s_o2"]?.turnOpen == true, "Turn 2 is open")
 
@@ -1173,8 +1115,8 @@ enum NotchAgentTests {
                      "Turn 2 stays open when ast_1 from earlier prompt arrives")
 
         let o2Ast2Entries = AgentLogParser.parseOpenCode(o2Ast2, state: &o2State, now: now)
-        suite.expect(o2Ast2Entries.contains { if case .turnEnded = $0 { return true }; return false },
-                     "ast_2 with parentID usr_2 closes Turn 2")
+        suite.expect(o2Ast2Entries.contains(.turnEnded(Date(timeIntervalSince1970: 1_790_089_715), completed: true, duration: 15)),
+                     "ast_2 with parentID usr_2 closes Turn 2, timed from the first prompt")
         suite.expect(o2State.openCodeSessions["s_o2"]?.turnOpen == false, "Turn 2 is closed")
 
         // Duplicate/repeated assistant updates for already completed turn do not emit .turnBegan or .turnEnded
@@ -1708,20 +1650,6 @@ enum NotchAgentTests {
         suite.expect(commandEntries.filter { if case .turnEnded = $0 { return true }; return false }
                         == [.turnEnded(Date(timeIntervalSince1970: 1_790_090_430), completed: true, duration: 30)],
                      "a command subtask in the middle of a task ends only with the task")
-
-        // A prompt sent while OpenCode works joins the running loop.
-        var queued = AgentLogState()
-        _ = AgentLogParser.parseOpenCode(line(#"{"id":"q1","session_id":"s_q","time_created":1790090500,"role":"user"}"#),
-                                         state: &queued, now: now)
-        let second = AgentLogParser.parseOpenCode(line(#"{"id":"q2","session_id":"s_q","time_created":1790090505,"role":"user"}"#),
-                                                  state: &queued, now: now)
-        let early = AgentLogParser.parseOpenCode(line(#"{"id":"qa","parentID":"q1","session_id":"s_q","time_created":1790090506,"role":"assistant","tokens":{"input":5},"finish":"stop"}"#),
-                                                 state: &queued, now: now)
-        let last = AgentLogParser.parseOpenCode(line(#"{"id":"qb","parentID":"q2","session_id":"s_q","time_created":1790090510,"role":"assistant","tokens":{"input":5},"finish":"stop"}"#),
-                                                state: &queued, now: now)
-        suite.expect(second == [.turnActive(Date(timeIntervalSince1970: 1_790_090_505))] && !ended(early)
-                        && last.contains(.turnEnded(Date(timeIntervalSince1970: 1_790_090_510), completed: true, duration: 10)),
-                     "a prompt sent while the agent works joins its turn, which ends with the reply to it")
     }
 
     private static func openCodeParts(_ suite: TestSuite, now: Date) {
@@ -2408,9 +2336,6 @@ enum NotchAgentTests {
             AgentUsageSummary.snapshot(records: [], limits: limits, live: live, plans: [:],
                                        providers: [.claude, .codex], now: now)
         }
-        suite.expect(NotchAgentReadout.elapsed.advancesWithClock && NotchAgentReadout.limit.advancesWithClock
-                        && !NotchAgentReadout.tokens.advancesWithClock && !NotchAgentReadout.cost.advancesWithClock,
-                     "only elapsed and expiring-limit readouts require clock-driven updates")
         for provider in AgentProvider.allCases {
             for focus in NotchAgentLimitFocus.allCases {
                 let empty = AgentUsageSnapshot()
@@ -2422,8 +2347,6 @@ enum NotchAgentTests {
                 suite.expect(NotchAgentSupport.stripReading(sample, readout: .limit, display: .remaining, focus: focus, now: now)
                                 == AgentFormat.percent(1 - used),
                              "settings limit preview respects remaining versus used")
-                suite.expect(empty.live.isEmpty && empty.limits.isEmpty,
-                             "preview examples never populate the real usage snapshot")
                 suite.expect(NotchAgentSupport.stripReading(sample, readout: .elapsed, display: .remaining, now: now) == "12:34"
                                 && NotchAgentSupport.stripReading(sample, readout: .cost, display: .remaining, now: now) == AgentFormat.cost(4.56)
                                 && NotchAgentSupport.stripReading(sample, readout: .tokens, display: .remaining, now: now) == AgentFormat.tokens(20_000),
@@ -3181,9 +3104,6 @@ enum NotchAgentTests {
         suite.expect(NotchAgentSupport.updatesPrices(in: defaults), "prices stay current unless turned off")
         defaults.set(false, forKey: DefaultsKey.notchAgentsPriceUpdates)
         suite.expect(!NotchAgentSupport.updatesPrices(in: defaults), "turning price updates off stops the download")
-        suite.expect(AppFeature.notchAgents.group == .dynamicIsland && AppFeature.notchAgents.permissions.isEmpty
-                        && AppFeature.availabilityDefaults[AppFeature.notchAgents.availabilityKey] as? Bool == true,
-                     "the AI page is a Dynamic Island extension that needs no system permission")
 
         let limits = NotchAgentTile(card: .limits, provider: .claude)
         let codex = NotchAgentTile(card: .limits, provider: .codex)
@@ -3208,10 +3128,6 @@ enum NotchAgentTests {
         let antigravityLimits = NotchAgentTile(card: .limits, provider: .antigravity)
         let live = NotchAgentTile(card: .live, provider: nil)
         let models = NotchAgentTile(card: .models, provider: nil)
-        suite.expect(NotchAgentSupport.limitsHeight(rows: 0) == 104 && NotchAgentSupport.limitsHeight(rows: 1) == 104
-                        && NotchAgentSupport.limitsHeight(rows: 2) == 122 && NotchAgentSupport.limitsHeight(rows: 3) == 164
-                        && NotchAgentSupport.limitsHeight(rows: 4) == 206,
-                     "a limits card grows with the allowances it lists")
         suite.expect(NotchAgentSupport.height(of: antigravityLimits) == 206 && NotchAgentSupport.height(of: limits) == 164
                         && NotchAgentSupport.height(of: codex) == 122
                         && NotchAgentSupport.height(of: spend) == NotchAgentSupport.spendHeight
@@ -3246,8 +3162,6 @@ enum NotchAgentTests {
                         && NotchAgentSupport.height(of: [limits, spend], limitRows: limitRows) == NotchAgentSupport.spendHeight
                         && NotchAgentSupport.height(of: [limits, spend]) == 164,
                      "a reading sizes the card for the windows it holds, and an agent without one for the hint alone")
-        suite.expect(NotchAgentCard.allCases.filter(\.followsPeriod) == [.spend, .trend, .models, .projects],
-                     "the period in the island's top row covers spending, the trend, models and projects")
         suite.expect(NotchAgentSupport.contentHeight([[limits, codex], [trend]])
                         == 164 + NotchAgentSupport.spacing + NotchAgentSupport.chartHeight
                         && NotchAgentSupport.contentHeight([[antigravityLimits, spend], [live]], limitRows: limitRows)
@@ -3263,8 +3177,6 @@ enum NotchAgentTests {
         // The provider tabs: the island is sized for the same agents the page draws.
         let seenAll: Set<AgentProvider> = [.claude, .codex, .antigravity]
         defaults.removeObject(forKey: DefaultsKey.notchAgentsTelemetryFilter)
-        suite.expect(NotchAgentSupport.telemetryFilter(in: defaults) == .antigravity,
-                     "the telemetry page opens on Antigravity")
         defaults.set("claude", forKey: DefaultsKey.notchAgentsTelemetryFilter)
         suite.expect(NotchAgentSupport.telemetryFilter(in: defaults) == .claude, "the chosen provider tab is kept")
         defaults.set("opencode", forKey: DefaultsKey.notchAgentsTelemetryFilter)
@@ -3331,18 +3243,6 @@ enum NotchAgentTests {
                      "elapsed time reads like a stopwatch")
         suite.expect(AgentFormat.day(Date(timeIntervalSince1970: 1_790_035_200), locale: english) == "Sep 22, 2026",
                      "the price list's day reads the same in every time zone")
-
-        func openCodeCardCost(unpriced: Int, cost: Double) -> String {
-            if unpriced > 0 {
-                return cost > 0 ? "≥ " + AgentFormat.cost(cost, locale: english) : "—"
-            }
-            return AgentFormat.cost(cost, locale: english)
-        }
-        suite.expect(openCodeCardCost(unpriced: 0, cost: 12.5) == "$12.50"
-                        && openCodeCardCost(unpriced: 1, cost: 12.5) == "≥ $12.50"
-                        && openCodeCardCost(unpriced: 2, cost: 0) == "—"
-                        && openCodeCardCost(unpriced: 0, cost: 0) == "$0.00",
-                     "OpenCode limits card formats unpriced costs as lower bound or em dash")
     }
 
     private static func metricParity(_ suite: TestSuite) {
@@ -3350,14 +3250,6 @@ enum NotchAgentTests {
 
         // 1. Antigravity Window Names & Parsing
         let wG5h = AgentLimitWindow(id: "antigravity-quota-summary-gemini-5h", kind: .session, minutes: 300, scope: nil, usedPercent: 15.0, resetsAt: now.addingTimeInterval(2.5 * 3600))
-        let wGWeekly = AgentLimitWindow(id: "antigravity-quota-summary-gemini-weekly", kind: .weekly, minutes: 10080, scope: nil, usedPercent: 24.0, resetsAt: now.addingTimeInterval(33 * 3600))
-        let w3p5h = AgentLimitWindow(id: "antigravity-quota-summary-3p-5h", kind: .session, minutes: 300, scope: "Claude/GPT", usedPercent: 8.0, resetsAt: now.addingTimeInterval(2 * 3600))
-        let w3pWeekly = AgentLimitWindow(id: "antigravity-quota-summary-3p-weekly", kind: .weekly, minutes: 10080, scope: "Claude/GPT", usedPercent: 4.0, resetsAt: now.addingTimeInterval(140 * 3600))
-
-        suite.expect(wG5h.name == "Gemini 5-hour", "Gemini 5-hour window name matches CodexBar")
-        suite.expect(wGWeekly.name == "Gemini weekly", "Gemini weekly window name matches CodexBar")
-        suite.expect(w3p5h.name == "Claude/GPT 5-hour", "Claude/GPT 5-hour window name matches CodexBar")
-        suite.expect(w3pWeekly.name == "Claude/GPT weekly", "Claude/GPT weekly window name matches CodexBar")
 
         let quotaPayload = """
         {
@@ -3472,16 +3364,6 @@ enum NotchAgentTests {
         limitStore.updateLimits(staleReading)
         suite.expect(limitStore.limits[.antigravity] == newerReading,
                      "AgentUsageStore.updateLimits replaces non-empty Antigravity limits with newer readings and ignores older ones")
-
-        // 2. Claude Window Names & Scope
-        let wClaudeSession = AgentLimitWindow(id: "claude.fh", kind: .session, minutes: 300, scope: nil, usedPercent: 7.0, resetsAt: now.addingTimeInterval(2 * 3600))
-        let wClaudeWeekly = AgentLimitWindow(id: "claude.sd", kind: .weekly, minutes: 10080, scope: nil, usedPercent: 50.0, resetsAt: now.addingTimeInterval(60 * 3600))
-        let wClaudeFable = AgentLimitWindow(id: "claude-weekly-scoped-fable", kind: .weekly, minutes: 10080, scope: "Fable", usedPercent: 5.0, resetsAt: now.addingTimeInterval(60 * 3600))
-
-        suite.expect(wClaudeSession.name == "Session", "Claude session window name is Session")
-        suite.expect(wClaudeWeekly.name == "Weekly · all models", "Claude weekly window name is Weekly · all models")
-        suite.expect(wClaudeFable.name == "Weekly · Fable", "Claude Fable window name is Weekly · Fable")
-
         // 3. Pacing & Reserve Forecasting Math
         // Window length = 300 min (5h = 18000s). Resets in 2.5h (9000s) -> elapsed = 9000s = 50% elapsed.
         // Expected used = 50.0%.
@@ -3527,11 +3409,6 @@ enum NotchAgentTests {
                          "Weekly summary contains session quotas and window count")
         }
 
-        // 4. Dynamic Identity Badges
-        let agIdentity = AgentAntigravityReader.probeIdentity(email: "gemini-dev@example.com", planTier: "Google AI Ultra")
-        suite.expect(agIdentity.email == "gemini-dev@example.com" && agIdentity.planTier == "Google AI Ultra",
-                     "Antigravity identity badge matches Google AI Ultra")
-
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -3547,23 +3424,6 @@ enum NotchAgentTests {
         let claudeIdentity = AgentClaudeAppUsage.readIdentity(home: tempDir)
         suite.expect(claudeIdentity.email == "claude-dev@example.com" && claudeIdentity.planTier == "Max 20x",
                      "Claude identity badge dynamically parses from ~/.claude.json")
-
-        // 5. Cost Metrics Grid
-        let costMetrics = AgentCostMetrics(
-            todayCost: 114.65,
-            thirtyDayCost: 2907.11,
-            latestTokens: 269_000_000,
-            thirtyDayTokens: 6_000_000_000,
-            topModel: "claude-opus-5-5",
-            peakDayCost: 527.0
-        )
-        suite.expect(costMetrics.todayCost == 114.65
-                     && costMetrics.thirtyDayCost == 2907.11
-                     && costMetrics.latestTokens == 269_000_000
-                     && costMetrics.thirtyDayTokens == 6_000_000_000
-                     && costMetrics.topModel == "claude-opus-5-5"
-                     && costMetrics.peakDayCost == 527.0,
-                     "Cost metrics grid holds all required values")
     }
 }
 

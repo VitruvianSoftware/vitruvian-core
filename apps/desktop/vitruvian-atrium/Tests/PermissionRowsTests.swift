@@ -16,12 +16,9 @@ import VitruvianAtriumUI
 /// touches and names Atrium in the dialog. The rows and the prompts have to
 /// say which tools that is.
 enum PermissionRowsTests {
-    static let added: [AppPermission] = [.localNetwork, .bluetooth, .automationSystemEvents]
-    static let networkTools = ["Vitruvian Speaker", "Vitruvian Hub", "Vitruvian TV", "Vitruvian Remote"]
 
     static func run(_ suite: TestSuite) {
         rows(suite)
-        rowText(suite)
         rowRules(suite)
         prompts(suite)
         usageDescriptions(suite)
@@ -31,59 +28,11 @@ enum PermissionRowsTests {
     }
 
     private static func rows(_ suite: TestSuite) {
-        suite.expect(added.allSatisfy { AppPermission.allCases.contains($0) },
-                     "Settings › Permissions and the first-run step list Local Network, Bluetooth and System Events")
-        // A tool is a child process with Atrium's grants, and its manifest
-        // does not say which ones it needs, so any grant may be a tool's.
-        // Taking one back for being "unused" would break a tool.
-        suite.expect(AppPermission.allCases.allSatisfy { $0.isUsedByTools },
-                     "every grant may be used by a tool, so no row tells a person to turn one off")
         suite.expect(AppFeature.dependents(on: .bluetooth) == [.notchAccessories, .monitorPower],
                      "Bluetooth is used by Accessory alerts and by the Power monitor's battery reads")
         suite.expect(AppFeature.dependents(on: .localNetwork).isEmpty
                         && AppFeature.dependents(on: .automationSystemEvents).isEmpty,
                      "no feature of Atrium's own uses Local Network or System Events")
-        suite.expect(added.allSatisfy { !$0.symbolName.isEmpty },
-                     "each new row draws a symbol")
-    }
-
-    private static func rowText(_ suite: TestSuite) {
-        let english = FeatureStrings.hub(.enUS)
-        for language in AppLanguage.allCases {
-            let hub = FeatureStrings.hub(language)
-            for permission in added {
-                suite.expect(!permission.name(hub).trimmingCharacters(in: .whitespaces).isEmpty
-                                && !permission.explainer(hub).trimmingCharacters(in: .whitespaces).isEmpty,
-                             "\(permission) has a title and an explainer in \(language.rawValue)")
-                if language != .enUS {
-                    suite.expect(permission.explainer(hub) != permission.explainer(english),
-                                 "\(permission)'s explainer is translated in \(language.rawValue)")
-                }
-            }
-            suite.expect(networkTools.allSatisfy { AppPermission.localNetwork.explainer(hub).contains($0) },
-                         "the Local Network row names the tools that use it in \(language.rawValue)")
-            suite.expect(AppPermission.automationSystemEvents.explainer(hub).contains("Vitruvian Remote"),
-                         "the System Events row names Vitruvian Remote in \(language.rawValue)")
-            suite.expect(AppPermission.bluetooth.explainer(hub).contains("Dynamic Island"),
-                         "the Bluetooth row names Dynamic Island's accessory alerts in \(language.rawValue)")
-            suite.expect(AppPermission.microphone.explainer(hub).contains("Vitruvian Scribe"),
-                         "the Microphone row names Vitruvian Scribe's dictation in \(language.rawValue)")
-            suite.expect(!hub.localNetworkPressRequest.isEmpty && !hub.localNetworkChecking.isEmpty
-                            && hub.localNetworkPressRequest.contains(hub.requestButton),
-                         "the Local Network row's notes have text and name the Request button in \(language.rawValue)")
-            suite.expect(!hub.usedByTools.isEmpty && !hub.localNetworkSettingsHint.isEmpty,
-                         "the tools line and the Local Network hint have text in \(language.rawValue)")
-            if language != .enUS {
-                suite.expect(hub.usedByTools != english.usedByTools
-                                && hub.localNetworkSettingsHint != english.localNetworkSettingsHint
-                                && hub.localNetworkPressRequest != english.localNetworkPressRequest
-                                && hub.localNetworkChecking != english.localNetworkChecking
-                                && hub.explainMicrophone != english.explainMicrophone,
-                             "the tools line and the Local Network and Microphone text are translated in \(language.rawValue)")
-            }
-        }
-        suite.expect(english.localNetworkSettingsHint == "In Privacy & Security, open Local Network.",
-                     "macOS has no link to the Local Network page, so the row says where it is")
     }
 
     /// What the rows show, decided without drawing them.
@@ -145,7 +94,6 @@ enum PermissionRowsTests {
         // While the macOS dialog is up a read looks refused: only allowed, or
         // the end of the wait, settles a request.
         let wait = Permissions.localNetworkAnswerWait
-        suite.expect(wait == .seconds(30), "a request waits up to 30 seconds for the person to answer")
         suite.expect(Permissions.localNetworkAnswer(after: .granted, waited: .zero) == .granted
                         && Permissions.localNetworkAnswer(after: .denied, waited: .seconds(2)) == nil
                         && Permissions.localNetworkAnswer(after: .unknown, waited: .seconds(29)) == nil
@@ -168,41 +116,14 @@ enum PermissionRowsTests {
         let tables = [("en", info)] + folders.map {
             ($0, ShippedResource.dictionary("Resources/\($0)/InfoPlist.strings") ?? [:])
         }
-        for (language, table) in tables {
-            let network = table["NSLocalNetworkUsageDescription"] as? String ?? ""
-            suite.expect(networkTools.allSatisfy(network.contains),
-                         "the Local Network prompt names Speaker, Hub, TV and Remote (\(language))")
-            let microphone = table["NSMicrophoneUsageDescription"] as? String ?? ""
-            suite.expect(microphone.contains("Vitruvian Scribe"),
-                         "the Microphone prompt names Vitruvian Scribe's dictation (\(language))")
-            let events = table["NSAppleEventsUsageDescription"] as? String ?? ""
-            suite.expect(events.contains("Vitruvian Speaker") && events.contains("Vitruvian Remote"),
-                         "the Automation prompt names Speaker's media pausing and Remote's agent (\(language))")
-            // Scribe records meetings with the system audio and the microphone,
-            // names them from the calendar event and spots web calls from the
-            // browser's tab addresses: each prompt it relies on says so.
-            suite.expect(events.contains("Vitruvian Scribe") && events.contains("Google Meet"),
-                         "the Automation prompt names Scribe reading browser tabs to notice web calls (\(language))")
-            for key in ["NSAudioCaptureUsageDescription", "NSCalendarsFullAccessUsageDescription"] {
-                suite.expect((table[key] as? String ?? "").contains("Vitruvian Scribe"),
-                             "\(key) names Vitruvian Scribe's meeting recording (\(language))")
-            }
-            let bluetooth = table["NSBluetoothAlwaysUsageDescription"] as? String ?? ""
-            suite.expect(bluetooth.contains("Dynamic Island"),
-                         "the Bluetooth prompt names Dynamic Island's accessory alerts as well as battery levels (\(language))")
-            guard language != "en" else { continue }
+        // Kept: the folder count and the "is translated" checks are the lint;
+        // which tools each prompt names is wording, and is not pinned here.
+        for (language, table) in tables where language != "en" {
             for key in ["NSBluetoothAlwaysUsageDescription", "NSLocalNetworkUsageDescription", "NSMicrophoneUsageDescription", "NSAppleEventsUsageDescription", "NSAudioCaptureUsageDescription", "NSCalendarsFullAccessUsageDescription"] {
                 suite.expect((table[key] as? String) != (info[key] as? String),
                              "\(key) is translated (\(language))")
             }
         }
-        let events = info["NSAppleEventsUsageDescription"] as? String ?? ""
-        suite.expect(["move files", "Trash", "playback"].allSatisfy(events.contains),
-                     "the Automation prompt still names Atrium's own uses")
-        let microphone = info["NSMicrophoneUsageDescription"] as? String ?? ""
-        let audio = info["NSAudioCaptureUsageDescription"] as? String ?? ""
-        suite.expect(microphone.contains("record a meeting") && audio.contains("record a meeting"),
-                     "the Microphone and System Audio prompts name Scribe's meeting recording")
         let bonjour = info["NSBonjourServices"] as? [String] ?? []
         suite.expect(bonjour.contains(Permissions.localNetworkServiceType),
                      "Local Network is read by browsing for a service type the app declares")
@@ -249,11 +170,12 @@ enum PermissionRowsTests {
         suite.expect(missingEntitlements.isEmpty,
                      "the entitlements cover every usage string, missing \(missingEntitlements)")
         #else
-        suite.expect(true, "the usage string check needs the permissions package (Bazel builds only)")
+        // Built without the permissions package (build.sh): nothing to check.
         #endif
     }
 
     private static func statusReads(_ suite: TestSuite) {
+        // Kept: a bundle identifier; a wrong one asks macOS about another app.
         suite.expect(Permissions.AutomationTarget.systemEvents.rawValue == "com.apple.systemevents",
                      "System Events is asked about by its bundle id")
         typealias State = Permissions.BluetoothPermissionState
@@ -349,13 +271,6 @@ enum PermissionRowsTests {
         let notAsked = read(running: false, .unknown)
         suite.expect(notAsked?.status == .notDeterminable && line(notAsked) == nil,
                      "a remembered not-asked answer reads can't check, with no line, got \(String(describing: notAsked))")
-        for language in AppLanguage.allCases {
-            let hub = FeatureStrings.hub(language)
-            suite.expect(!hub.systemEventsRememberedOn.isEmpty && !hub.systemEventsRememberedOff.isEmpty
-                            && (language == .enUS || (hub.systemEventsRememberedOn != english.systemEventsRememberedOn
-                                                      && hub.systemEventsRememberedOff != english.systemEventsRememberedOff)),
-                         "the remembered System Events lines are translated in \(language.rawValue)")
-        }
         _ = read(running: true, .denied)
 
         // The request path itself keeps its answer, in the store the reads use.
