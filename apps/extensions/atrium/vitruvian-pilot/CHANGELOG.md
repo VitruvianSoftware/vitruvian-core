@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.8](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.7...vitruvian-pilot-v0.1.8) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-pilot:** ask Pilot from Atrium, with the rest of the Rust brain (notes, routines, pointer lane, owner token, streaming, done check, Background and Drive) ([#6903](https://github.com/VitruvianSoftware/vitruvian-core/issues/6903)) ([30b4ca1](https://github.com/VitruvianSoftware/vitruvian-core/commit/30b4ca1daf81a66a24d151fc1be461c7c3dcf685))
+* **vitruvian-pilot:** Vitruvian Pilot preview, tracking upstream Freefall ([#6916](https://github.com/VitruvianSoftware/vitruvian-core/issues/6916)) ([6abc68c](https://github.com/VitruvianSoftware/vitruvian-core/commit/6abc68c4ca58b942323bf8a5e3ab8aaff31667fc))
+
 ## [0.1.7](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.6...vitruvian-pilot-v0.1.7) (2026-12-18)
 
 
