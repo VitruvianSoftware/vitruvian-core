@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.4...vitruvian-pilot-v0.1.5) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-pilot:** accessibility elements, and the gate's element checks, as Freefall does ([#6757](https://github.com/VitruvianSoftware/vitruvian-core/issues/6757)) ([60f946e](https://github.com/VitruvianSoftware/vitruvian-core/commit/60f946ef3235693d0e1c18c8a5933a3de466743c))
+
 ## [0.1.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.3...vitruvian-pilot-v0.1.4) (2026-12-18)
 
 
