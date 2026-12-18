@@ -1,0 +1,153 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# The one definition of the Bazel repository and Go module cache keys that
+# bazel-repo-cache-warm looks up and saves.
+#
+# bazel-repo-cache.yaml's warm-macos-gate job (ubuntu) runs this same action
+# with the darwin platform to ask the Actions caches API whether the entries
+# warm-macos-save would save already exist, so the Mac job claims a runner
+# only on a miss. Both jobs read the keys from here, so they cannot drift.
+# hashFiles() gives the same digest on Linux and macOS for the same checkout
+# (the linux-x64 and darwin-arm64 entries of one run share their hash).
+#
+# An Actions cache entry matches on its key AND its version, and actions/cache
+# computes the version as sha256("<paths joined by |>|<compression>|1.0").
+# This action also defines the paths warm saves under and that version, so the
+# gate can require the exact version warm-macos-save would save. If the
+# runner's home or actions/cache's compression ever differs from what is
+# assumed here, the gate computes a version no entry has: a miss, so the Mac
+# runs (fail safe). The four live darwin and linux entry versions on
+# 2026-12-18 match these values (bazel_repo_cache_workflow_test pins them).
+#
+# setup-bazel/action.yml restores with its own copy of these prefixes,
+# hashFiles(...) lists and paths; //tools/conformance:check (CACHESAVE) keeps
+# them identical.
+
+name: Bazel repository cache keys
+description: Compute the Bazel repository and Go module Actions cache keys for one platform.
+
+inputs:
+  platform-os:
+    description: "Target OS segment in cache key ('linux' or 'darwin')."
+    required: true
+  platform-arch:
+    description: "Target arch segment in cache key ('x64' or 'arm64')."
+    required: true
+  home:
+    description: "Home directory of the runner that saves the cache (the cache paths and versions depend on it). Empty: this runner's $HOME."
+    required: false
+    default: ""
+
+outputs:
+  platform:
+    description: "<os>-<arch>, as used in the keys."
+    value: ${{ steps.keys.outputs.platform }}
+  lock-hash:
+    description: "hashFiles of MODULE.bazel, MODULE.bazel.lock and .bazelversion."
+    value: ${{ steps.keys.outputs.lock-hash }}
+  gomod-hash:
+    description: "hashFiles of go.work, go.work.sum and every go.sum in go.work."
+    value: ${{ steps.keys.outputs.gomod-hash }}
+  repo-key:
+    description: "Actions cache key of the complete Bazel repository cache."
+    value: ${{ steps.keys.outputs.repo-key }}
+  gomod-key:
+    description: "Actions cache key of the Go module download cache."
+    value: ${{ steps.keys.outputs.gomod-key }}
+  repo-path:
+    description: "Absolute path the repository cache is saved from and restored to."
+    value: ${{ steps.keys.outputs.repo-path }}
+  gomod-path:
+    description: "Absolute path the Go module cache is saved from and restored to."
+    value: ${{ steps.keys.outputs.gomod-path }}
+  repo-version:
+    description: "Actions cache version of the repository cache entry (actions/cache getCacheVersion)."
+    value: ${{ steps.keys.outputs.repo-version }}
+  gomod-version:
+    description: "Actions cache version of the Go module cache entry (actions/cache getCacheVersion)."
+    value: ${{ steps.keys.outputs.gomod-version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Compute repository and Go module cache keys
+      id: keys
+      shell: bash
+      env:
+        PLATFORM_OS_INPUT: ${{ inputs.platform-os }}
+        PLATFORM_ARCH_INPUT: ${{ inputs.platform-arch }}
+        HOME_INPUT: ${{ inputs.home }}
+        # actions/cache v6 (@actions/cache getCacheVersion): the compression
+        # it picks with zstd installed, and its version salt.
+        CACHE_COMPRESSION: zstd-without-long
+        CACHE_VERSION_SALT: "1.0"
+        LOCK_HASH_INPUT: ${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.bazelversion') }}
+        GOMOD_HASH_INPUT: ${{ hashFiles('go.work', 'go.work.sum', 'go.sum', 'apps/cli/vitruvian-devx/go.sum', 'apps/desktop/vitruvian-courier/engine/go.sum', 'apps/mcp/vitruvian-tesla-mcp/go.sum', 'packages/vitruvian-sdk/go/go.sum', 'packages/pulumi/library/go/go.sum', 'packages/pulumi/library/go/pkg/app/go.sum', 'packages/pulumi/library/go/pkg/bootstrap/go.sum', 'packages/pulumi/library/go/pkg/cai_monitoring/go.sum', 'packages/pulumi/library/go/pkg/centralized_logging/go.sum', 'packages/pulumi/library/go/pkg/cicd/go.sum', 'packages/pulumi/library/go/pkg/cloud_dns/go.sum', 'packages/pulumi/library/go/pkg/cloud_functions/go.sum', 'packages/pulumi/library/go/pkg/cloud_router/go.sum', 'packages/pulumi/library/go/pkg/cloud_storage/go.sum', 'packages/pulumi/library/go/pkg/compute_instance/go.sum', 'packages/pulumi/library/go/pkg/data/go.sum', 'packages/pulumi/library/go/pkg/gcloud/go.sum', 'packages/pulumi/library/go/pkg/google_group/go.sum', 'packages/pulumi/library/go/pkg/iam/go.sum', 'packages/pulumi/library/go/pkg/instance_template/go.sum', 'packages/pulumi/library/go/pkg/kms/go.sum', 'packages/pulumi/library/go/pkg/log_export/go.sum', 'packages/pulumi/library/go/pkg/neon/go.sum', 'packages/pulumi/library/go/pkg/network/go.sum', 'packages/pulumi/library/go/pkg/network_firewall_policy/go.sum', 'packages/pulumi/library/go/pkg/network_peering/go.sum', 'packages/pulumi/library/go/pkg/org_policy/go.sum', 'packages/pulumi/library/go/pkg/private_service_connect/go.sum', 'packages/pulumi/library/go/pkg/project_factory/go.sum', 'packages/pulumi/library/go/pkg/pubsub/go.sum', 'packages/pulumi/library/go/pkg/upstash/go.sum', 'packages/pulumi/library/go/pkg/vpc_service_controls/go.sum') }}
+      run: |
+        set -euo pipefail
+        case "$PLATFORM_OS_INPUT" in
+          linux|darwin) ;;
+          *)
+            echo "::error::invalid platform-os '$PLATFORM_OS_INPUT' (expected linux or darwin)"
+            exit 1
+            ;;
+        esac
+        case "$PLATFORM_ARCH_INPUT" in
+          x64|arm64) ;;
+          *)
+            echo "::error::invalid platform-arch '$PLATFORM_ARCH_INPUT' (expected x64 or arm64)"
+            exit 1
+            ;;
+        esac
+        # hashFiles() returns '' when nothing matches (no checkout); a key
+        # without its hash would match the wrong entry.
+        if [ -z "$LOCK_HASH_INPUT" ] || [ -z "$GOMOD_HASH_INPUT" ]; then
+          echo "::error::empty cache key hash (is the repository checked out?)"
+          exit 1
+        fi
+        home="${HOME_INPUT:-$HOME}"
+        case "$home" in
+          /*) ;;
+          *)
+            echo "::error::home '$home' is not an absolute path"
+            exit 1
+            ;;
+        esac
+        platform="${PLATFORM_OS_INPUT}-${PLATFORM_ARCH_INPUT}"
+        repo_path="${home}/.cache/bazel-repo"
+        gomod_path="${home}/.cache/bazel-gomod"
+        cache_version() {
+          python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest())' \
+            "$1|${CACHE_COMPRESSION}|${CACHE_VERSION_SALT}"
+        }
+        repo_version="$(cache_version "$repo_path")"
+        gomod_version="$(cache_version "$gomod_path")"
+        {
+          echo "platform=${platform}"
+          echo "lock-hash=${LOCK_HASH_INPUT}"
+          echo "gomod-hash=${GOMOD_HASH_INPUT}"
+          echo "repo-key=setup-bazel-1-${platform}-repository-full-${LOCK_HASH_INPUT}"
+          echo "gomod-key=bazel-gomod-1-${platform}-${GOMOD_HASH_INPUT}"
+          echo "repo-path=${repo_path}"
+          echo "gomod-path=${gomod_path}"
+          echo "repo-version=${repo_version}"
+          echo "gomod-version=${gomod_version}"
+        } >> "$GITHUB_OUTPUT"

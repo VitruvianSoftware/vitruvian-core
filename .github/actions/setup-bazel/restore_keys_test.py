@@ -178,8 +178,9 @@ def test_warm_composite_action_lookup_has_no_restore_keys():
         f"{path}: expected 3 lookup-only actions/cache/restore steps, got {len(restore_steps)}"
     )
     keys = [str((s.get("with") or {}).get("key") or "") for s in restore_steps]
-    assert any("-repository-full-" in k for k in keys), keys
-    assert any(k.startswith("bazel-gomod-1-") for k in keys), keys
+    # The repository and gomod keys come from bazel-repo-cache-keys (below).
+    assert "${{ env.REPO_KEY }}" in keys, keys
+    assert "${{ env.GOMOD_KEY }}" in keys, keys
     assert any(k.startswith("ci-debs-1-linux-x64-") for k in keys), keys
     for step in restore_steps:
         with_cfg = step.get("with") or {}
@@ -188,4 +189,65 @@ def test_warm_composite_action_lookup_has_no_restore_keys():
         )
         assert not with_cfg.get("restore-keys"), (
             f"{path}: lookup-only step must not define restore-keys"
+        )
+
+
+def test_keys_action_saves_under_the_keys_setup_bazel_restores():
+    """bazel-repo-cache-keys (save side) == setup-bazel (restore side), per platform."""
+    keys_path = _resolve_path(
+        "KEYS_ACTION_PATH", ".github/actions/bazel-repo-cache-keys/action.yml"
+    )
+    (keys_step,) = _load_steps(keys_path)
+    env = keys_step["env"]
+    run = keys_step["run"]
+    repo_tpl = next(
+        line.strip().removeprefix('echo "repo-key=').removesuffix('"')
+        for line in run.splitlines()
+        if 'echo "repo-key=' in line
+    )
+    gomod_tpl = next(
+        line.strip().removeprefix('echo "gomod-key=').removesuffix('"')
+        for line in run.splitlines()
+        if 'echo "gomod-key=' in line
+    )
+
+    setup_path = _resolve_path(
+        "SETUP_BAZEL_ACTION_PATH", ".github/actions/setup-bazel/action.yml"
+    )
+    setup_keys = [
+        str((s.get("with") or {}).get("key") or "").strip()
+        for s in _find_restore_steps(setup_path)
+    ]
+    setup_repo = next(k for k in setup_keys if "-repository-full-" in k)
+    setup_gomod = next(k for k in setup_keys if k.startswith("bazel-gomod-1-"))
+    lock_expr = env["LOCK_HASH_INPUT"]
+    gomod_expr = env["GOMOD_HASH_INPUT"]
+    assert lock_expr in setup_repo, (lock_expr, setup_repo)
+    assert gomod_expr in setup_gomod, (gomod_expr, setup_gomod)
+
+    for pos, arch in (("linux", "x64"), ("darwin", "arm64")):
+
+        def save(tpl):
+            return (
+                tpl.replace("${platform}", f"{pos}-{arch}")
+                .replace("${LOCK_HASH_INPUT}", "LOCK")
+                .replace("${GOMOD_HASH_INPUT}", "GOMOD")
+            )
+
+        def restore(key):
+            return (
+                _render_platform_exprs(key, pos, arch)
+                .replace("deadbeef", "LOCK")
+                .replace(gomod_expr, "GOMOD")
+            )
+
+        assert (
+            save(repo_tpl)
+            == restore(setup_repo)
+            == (f"setup-bazel-1-{pos}-{arch}-repository-full-LOCK")
+        )
+        assert (
+            save(gomod_tpl)
+            == restore(setup_gomod)
+            == (f"bazel-gomod-1-{pos}-{arch}-GOMOD")
         )
