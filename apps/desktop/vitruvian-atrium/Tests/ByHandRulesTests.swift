@@ -39,6 +39,19 @@ enum ByHandRulesTests {
         suite.expect(ByHandRules.typed("", shows: "", buttonBeside: (name: "Run", isEnabled: false)) == .taken
                          && ByHandRules.typed("  ", shows: "  ", buttonBeside: (name: "Run", isEnabled: false)) == .taken,
                      "an empty field, or one of spaces, is expected to leave its Run button disabled")
+        let run = (name: "Run", isEnabled: true)
+        suite.expect(ByHandRules.sent(task, shows: "", buttonBeside: (name: "Run", isEnabled: false), mayPress: true) == .sent
+                         && ByHandRules.sent(task, shows: "something else", buttonBeside: run, mayPress: true) == .sent,
+                     "a submit sent the text when the field no longer holds it")
+        suite.expect(ByHandRules.sent(task, shows: task, buttonBeside: run, mayPress: true) == .press("Run")
+                         && ByHandRules.sent(task, shows: task, buttonBeside: run, mayPress: false) == .stuck,
+                     "Return that left the text in Pilot's box after a redraw gets Run pressed, once; the text "
+                         + "still there after that was not sent, whatever else on screen changed")
+        suite.expect(ByHandRules.sent(task, shows: task, buttonBeside: (name: "Run", isEnabled: false), mayPress: true) == .stuck
+                         && ByHandRules.sent(task, shows: task, buttonBeside: nil, mayPress: true) == .stuck,
+                     "with the text still there and no enabled button beside it, nothing was sent")
+        suite.expect(ByHandRules.sent(task, shows: nil, buttonBeside: run, mayPress: true) == .gone,
+                     "a field that is gone after Return says nothing about the text: not counted as sent")
         suite.expect(ByHandRules.appeared(before: ["20 AXTextField v=x FOCUSED", "21 AXButton d=Run", "22 Ready"],
                                           after: ["20 AXTextField FOCUSED", "21 AXButton d=Run DISABLED",
                                                   "22 Working", "22 Working"])
