@@ -16,6 +16,7 @@ import aiohttp
 from aiohttp import web
 
 from dashhub.api import Plugin, action, button, control, field, preset, slider
+from dashhub.net import client_session
 
 LOCAL = {"127.0.0.1", "localhost", "::1"}
 EVENTS = 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 1024
@@ -295,7 +296,7 @@ class Obs(Plugin):
             wait = min(wait * 2, 30)
 
     async def _session(self):
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=5)) as session, \
+        async with client_session(timeout=aiohttp.ClientTimeout(total=None, connect=5)) as session, \
                 session.ws_connect(self._url(), protocols=("obswebsocket.json",), heartbeat=20) as ws:
             hello = (await ws.receive_json(timeout=5))["d"]
             identify = {"rpcVersion": 1, "eventSubscriptions": EVENTS}

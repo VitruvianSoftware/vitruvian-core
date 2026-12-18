@@ -675,17 +675,23 @@ fn pause_changes_the_paused_line_and_nothing_else_and_only_the_terminal_undoes_i
 }
 
 /// A pretend `vrelay run` for `vrelay resume` to signal: a child process
-/// whose pid is in `status.json` (a SIGHUP to it is harmless to the test, it
-/// only ends the child), and a thread that answers each "reload" by writing
-/// the next reload count into `status.json`, with `paused` as the agent
-/// holds it. Returns the child to clean up and the thread.
+/// whose pid is in `status.json`, and a thread that answers the "reload"
+/// with the next reload count in `status.json`, with `paused` as the agent
+/// holds it. It answers when the signal comes, as the real agent does: the
+/// child is a `sleep` that the `SIGHUP` ends, and the thread is waiting on
+/// it. (Answering on a timer instead raced the command: on a busy machine
+/// the answer could land before the command read its starting count, or
+/// before it wrote rules.toml, and the command then never saw its reload.)
+/// Returns the thread; it reaps the child, and writes nothing if no
+/// `SIGHUP` ever came.
 fn pretend_agent(
     dir: &std::path::Path,
     paused_after_reload: bool,
     held: bool,
-) -> (std::process::Child, std::thread::JoinHandle<()>) {
+) -> std::thread::JoinHandle<()> {
     use crate::state::{now_unix, status_path, write_private};
-    let child = std::process::Command::new("sleep")
+    use std::os::unix::process::ExitStatusExt;
+    let mut child = std::process::Command::new("sleep")
         .arg("60")
         .spawn()
         .unwrap();
@@ -708,11 +714,12 @@ fn pretend_agent(
         }
     };
     write(1, true);
-    let t = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        write(2, paused_after_reload);
-    });
-    (child, t)
+    std::thread::spawn(move || {
+        let ended = child.wait().unwrap();
+        if ended.signal() == Some(libc::SIGHUP) {
+            write(2, paused_after_reload);
+        }
+    })
 }
 
 /// `vrelay resume` leaves the agent a request beside its signal, which the
@@ -723,11 +730,9 @@ fn resume_says_plainly_when_the_running_vrelay_still_has_access_off() {
     let mac = signed_in_mac("mcp-resume-held");
     let path = rules::rules_path(&mac.cfg.dir);
     std::fs::write(&path, RULES.replace("paused = false", "paused = true")).unwrap();
-    let (mut child, t) = pretend_agent(&mac.cfg.dir, true, true);
+    let t = pretend_agent(&mac.cfg.dir, true, true);
     let err = crate::control::set_paused(&mac.cfg, false).unwrap_err();
     t.join().unwrap();
-    child.kill().ok();
-    child.wait().ok();
     assert!(err.contains("still has remote access off"), "{err}");
     assert_eq!(err, crate::control::RESUME_REFUSED);
     for want in [
@@ -750,13 +755,16 @@ fn resume_is_resumed_when_the_running_vrelay_says_access_is_on() {
     let mac = signed_in_mac("mcp-resume-on");
     let path = rules::rules_path(&mac.cfg.dir);
     std::fs::write(&path, RULES.replace("paused = false", "paused = true")).unwrap();
-    let (mut child, t) = pretend_agent(&mac.cfg.dir, false, false);
+    let t = pretend_agent(&mac.cfg.dir, false, false);
     let said = crate::control::set_paused(&mac.cfg, false);
     t.join().unwrap();
-    child.kill().ok();
-    child.wait().ok();
     let said = said.unwrap();
     assert!(said.starts_with("Resumed:"), "{said}");
+    // Confirmed by the running vrelay, not "not running".
+    assert!(
+        said.ends_with("The running vrelay is using the rules now."),
+        "{said}"
+    );
     assert!(!mac.cfg.dir.join(crate::status::RESUME_REQUEST).exists());
 }
 
@@ -767,11 +775,9 @@ fn resume_is_resumed_when_the_running_vrelay_says_access_is_on() {
 fn reload_says_so_when_the_running_vrelay_holds_a_pause_in_memory() {
     let mac = signed_in_mac("mcp-reload-held");
     std::fs::write(rules::rules_path(&mac.cfg.dir), RULES).unwrap();
-    let (mut child, t) = pretend_agent(&mac.cfg.dir, true, true);
+    let t = pretend_agent(&mac.cfg.dir, true, true);
     let said = crate::control::reload_agent(&mac.cfg, "Reloaded rules.toml.");
     t.join().unwrap();
-    child.kill().ok();
-    child.wait().ok();
     let said = said.unwrap();
     assert!(said.contains("remote access is still off"), "{said}");
     assert!(
@@ -779,11 +785,9 @@ fn reload_says_so_when_the_running_vrelay_holds_a_pause_in_memory() {
         "{said}"
     );
     // And an ordinary reload of an agent that holds nothing does not.
-    let (mut child, t) = pretend_agent(&mac.cfg.dir, false, false);
+    let t = pretend_agent(&mac.cfg.dir, false, false);
     let said = crate::control::reload_agent(&mac.cfg, "Reloaded rules.toml.");
     t.join().unwrap();
-    child.kill().ok();
-    child.wait().ok();
     assert!(!said.unwrap().contains("still off"));
 }
 

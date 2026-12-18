@@ -10,13 +10,13 @@ import ipaddress
 import json
 import math
 import socket
-import ssl
 import time
 from urllib.parse import quote, urlsplit
 
 import aiohttp
 
 from dashhub.api import Plugin, field, preset
+from dashhub.net import ssl_context
 
 from .mqtt import MqttClient
 
@@ -320,10 +320,7 @@ def insecure_tls():
     """TLS for a Bambu printer: it presents a certificate of its own, made for its serial number and signed by Bambu, that
     no system trusts and that does not match its address. The traffic stays encrypted, but the certificate is not checked,
     which is why DashHub only makes this connection to an address on the local network."""
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
-    return ctx
+    return ssl_context(insecure=True)
 
 
 class Printer:

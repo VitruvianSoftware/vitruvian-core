@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import Foundation
+import FreefallCore
 
 /// The two macOS permissions Pilot needs. A tool started by Vitruvian Atrium
 /// has exactly Atrium's permissions, so these read Atrium's grants.
@@ -81,6 +82,65 @@ public struct CheckState: Equatable, Sendable {
     public init() {}
 }
 
+/// Connection state between `bin/tool` and the active Pilot brain.
+public enum PilotConnectionState: Equatable, Sendable {
+    case disconnected
+    case startingBrain
+    case connecting
+    case connected(brain: String, provider: String)
+    case failed(String)
+
+    public var isConnected: Bool {
+        if case .connected = self { return true }
+        return false
+    }
+
+    public var isConnecting: Bool {
+        switch self {
+        case .startingBrain, .connecting: return true
+        default: return false
+        }
+    }
+}
+
+/// Live snapshot of the most recent Pilot task.
+public struct PilotTaskSnapshot: Equatable, Sendable {
+    public static let maxSteps = 6
+    private static let terminalStates: Set<String> = ["done", "stopped", "failed", "error", "cancelled"]
+
+    public var id: String
+    public var title: String
+    public var state: String
+    public var label: String
+    public var detail: String?
+    public var steps: [String]
+    public var isActive: Bool
+
+    public init(
+        id: String,
+        title: String,
+        state: String,
+        label: String = "Thinking",
+        detail: String? = nil,
+        steps: [String] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.state = state
+        self.label = label
+        self.detail = detail
+        self.steps = Array(steps.suffix(Self.maxSteps))
+        self.isActive = !Self.terminalStates.contains(state.lowercased())
+    }
+
+    public mutating func appendStep(_ line: String) {
+        steps.append(line)
+        if steps.count > Self.maxSteps {
+            steps.removeFirst(steps.count - Self.maxSteps)
+        }
+    }
+}
+
 /// What runs the checks. The live one uses upstream's Swift client; tests
 /// and conformance runs use a stand-in that never touches the screen.
 public protocol PilotChecks: AnyObject {
@@ -98,16 +158,220 @@ public final class PilotTool {
 
     public private(set) var readiness: Readiness
     public private(set) var checks = CheckState()
-    private let runner: PilotChecks
+    public private(set) var settings = PilotSettings()
+    public private(set) var connection: PilotConnectionState = .disconnected
+    public private(set) var task: PilotTaskSnapshot?
+    public private(set) var queuedPrompt: String?
+    public private(set) var lastReply: String?
+    public private(set) var lastError: String?
 
-    public init(runner: PilotChecks) {
+    private let runner: PilotChecks
+    private let transport: PilotSessionTransport
+    private var eventForwarder: (@Sendable (PilotSessionEvent) -> Void)?
+
+    public init(runner: PilotChecks, transport: PilotSessionTransport = DryRunPilotSessionTransport()) {
         self.runner = runner
+        self.transport = transport
         self.readiness = runner.readiness()
     }
 
     /// Reads the permissions again: the person may have changed them.
     public func refresh() {
         readiness = runner.readiness()
+    }
+
+    /// Updates preferences and restarts the session/brain when needed.
+    public func updateSettings(
+        _ newSettings: PilotSettings,
+        onEvent: (@Sendable (PilotSessionEvent) -> Void)? = nil
+    ) {
+        let previous = settings
+        settings = newSettings
+        if (connection.isConnected || connection.isConnecting),
+           newSettings.requiresSessionRestart(comparedTo: previous)
+        {
+            reconnect(onEvent: onEvent)
+        }
+    }
+
+    /// Connects lazily if idle, or dispatches the prompt straight to the active brain.
+    @discardableResult
+    public func submitPrompt(
+        _ rawText: String,
+        onEvent: (@Sendable (PilotSessionEvent) -> Void)? = nil
+    ) -> Bool {
+        let prompt = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return false }
+
+        refresh()
+        guard readiness.screenRecording else {
+            lastError = "Vitruvian Atrium needs Screen Recording before Pilot can see your screen."
+            return false
+        }
+
+        lastError = nil
+        lastReply = nil
+
+        if connection.isConnected {
+            queuedPrompt = nil
+            task = PilotTaskSnapshot(id: task?.id ?? "pending", title: prompt, state: "running", label: "Thinking")
+            transport.sendText(prompt)
+            return true
+        }
+
+        queuedPrompt = prompt
+        task = PilotTaskSnapshot(id: "pending", title: prompt, state: "queued", label: "Starting")
+        if !connection.isConnecting {
+            connect(onEvent: onEvent)
+        } else if let onEvent {
+            eventForwarder = onEvent
+        }
+        return true
+    }
+
+    /// Starts the brain (or connects to `settings.brainURL`) if not already active.
+    public func connect(onEvent: (@Sendable (PilotSessionEvent) -> Void)? = nil) {
+        if let onEvent {
+            eventForwarder = onEvent
+        }
+        lastError = nil
+        let sink: @Sendable (PilotSessionEvent) -> Void = eventForwarder ?? { [weak self] event in
+            self?.handle(event)
+        }
+        transport.connect(settings: settings, onEvent: sink)
+    }
+
+    /// Restarts the brain and session cleanly with current settings.
+    public func reconnect(onEvent: (@Sendable (PilotSessionEvent) -> Void)? = nil) {
+        queuedPrompt = nil
+        if var active = task, active.isActive {
+            active.state = "stopped"
+            active.isActive = false
+            task = active
+        }
+        connect(onEvent: onEvent)
+    }
+
+    /// Stops any active task without tearing down the brain connection.
+    public func stopTask() {
+        queuedPrompt = nil
+        if var active = task, active.isActive {
+            active.state = "stopped"
+            active.label = "Stopped"
+            active.isActive = false
+            task = active
+        }
+        transport.stopTask()
+    }
+
+    /// Disconnects the client session and terminates any bundled `pilot-brain`.
+    public func disconnect() {
+        queuedPrompt = nil
+        if var active = task, active.isActive {
+            active.state = "stopped"
+            active.isActive = false
+            task = active
+        }
+        connection = .disconnected
+        transport.disconnect()
+    }
+
+    /// Applies an event emitted by `PilotSessionTransport`.
+    public func handle(_ event: PilotSessionEvent) {
+        switch event {
+        case .startingBrain:
+            connection = .startingBrain
+
+        case .connecting:
+            connection = .connecting
+
+        case .connected(let brain, let provider):
+            connection = .connected(brain: brain, provider: provider)
+            lastError = nil
+            if let prompt = queuedPrompt {
+                queuedPrompt = nil
+                task = PilotTaskSnapshot(id: "pending", title: prompt, state: "running", label: "Thinking")
+                transport.sendText(prompt)
+            }
+
+        case .disconnected(let reason):
+            queuedPrompt = nil
+            if var current = task, current.isActive {
+                current.state = "stopped"
+                current.label = "Disconnected"
+                current.isActive = false
+                task = current
+            }
+            if !reason.isEmpty && reason != "stopped" {
+                connection = .failed(reason)
+                lastError = reason
+            } else {
+                connection = .disconnected
+            }
+
+        case .label(let label, let detail):
+            if var current = task {
+                current.label = label
+                current.detail = detail
+                task = current
+            }
+
+        case .taskUpdated(let id, let state, let title, let notes):
+            var snapshot = task ?? PilotTaskSnapshot(id: id, title: title, state: state)
+            let sameTask = snapshot.id == id || snapshot.id == "pending"
+            if !sameTask {
+                snapshot = PilotTaskSnapshot(id: id, title: title, state: state)
+            } else {
+                snapshot.id = id
+                if !title.isEmpty { snapshot.title = title }
+                snapshot.state = state
+                snapshot.isActive = !["done", "stopped", "failed", "error", "cancelled"].contains(state.lowercased())
+            }
+            if let lastNote = notes.last, !lastNote.isEmpty {
+                snapshot.detail = lastNote
+            }
+            task = snapshot
+
+        case .say(let message):
+            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                lastReply = trimmed
+            }
+
+        case .commandDone(let verb, let ok, let via, let error):
+            let step = ok
+                ? "\(verb) (\(via))"
+                : "\(verb) failed: \(error ?? "refused")"
+            if var current = task {
+                current.appendStep(step)
+                task = current
+            } else {
+                task = PilotTaskSnapshot(id: "live", title: verb, state: ok ? "running" : "failed", steps: [step])
+            }
+
+        case .error(let code, let message):
+            let readable = Self.readableError(code: code, message: message)
+            lastError = readable
+            if code == "brain_start" || code == "invalid_brain_url" {
+                queuedPrompt = nil
+                connection = .failed(readable)
+            }
+            if var current = task, current.isActive {
+                current.state = "failed"
+                current.label = "Error"
+                current.detail = readable
+                current.isActive = false
+                task = current
+            }
+        }
+    }
+
+    public static func readableError(code: String, message: String) -> String {
+        if code == "dry_run_only" {
+            return "This brain currently runs in dry-run mode only. Switch Action mode to Dry-run in Settings."
+        }
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Pilot hit an unexpected error (\(code))." : trimmed
     }
 
     /// Starts the screen check unless one is running. False when it was

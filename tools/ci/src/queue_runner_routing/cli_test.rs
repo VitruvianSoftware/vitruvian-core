@@ -251,6 +251,9 @@ fn non_bazel_gate_and_lint_workflows_stay_on_hosted_runners() {
         "detect-macos:",
         "build-macos:",
         "changes:",
+        // Bazel-free checks that must stay on hosted runners.
+        "license-check:",
+        "lint-naming:",
         // The lint checks that moved here from their own workflows.
         "gitops-validate:",
         "migration-safety:",
@@ -270,6 +273,48 @@ fn non_bazel_gate_and_lint_workflows_stay_on_hosted_runners() {
                 && !active.contains("vitruvian-queue")
                 && !active.contains("QUEUE_RUNNER"),
             "ci.yaml job {job} has no Bazel and must stay on ubuntu-26.04 to avoid merge-queue priority inversion"
+        );
+    }
+}
+
+#[test]
+fn queue_runner_watch_dedup_and_watch_stay_on_hosted_runners_and_fail_safe() {
+    let all = std::env::var("WORKFLOW_FILES").expect("set by Bazel");
+    let first = std::env::current_dir()
+        .unwrap()
+        .join(all.split_whitespace().next().unwrap());
+    let dir = first.parent().unwrap();
+    let wf = std::fs::read_to_string(dir.join("queue-runner-watch.yaml")).unwrap();
+
+    for job in ["dedup:", "watch:"] {
+        let start = wf.find(&format!("  {job}\n")).expect(job);
+        let active: String = wf[start..]
+            .lines()
+            .skip(1)
+            .take_while(|l| l.is_empty() || l.starts_with("    "))
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            active.contains("runs-on: ubuntu-26.04") && !active.contains("vitruvian-queue"),
+            "queue-runner-watch.yaml job {job} must stay on ubuntu-26.04: {active}"
+        );
+    }
+
+    for job in ["canary:", "watch:"] {
+        let start = wf.find(&format!("  {job}\n")).expect(job);
+        let block: String = wf[start..]
+            .lines()
+            .skip(1)
+            .take_while(|l| l.is_empty() || l.starts_with("    "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            block.contains("needs: dedup")
+                && block.contains("github.event_name == 'workflow_dispatch'")
+                && block.contains("needs.dedup.result != 'success'")
+                && block.contains("needs.dedup.outputs.run == 'true'"),
+            "queue-runner-watch.yaml job {job} must depend on dedup, fail-safe on dedup errors, and always run on workflow_dispatch: {block}"
         );
     }
 }

@@ -29,9 +29,11 @@ use std::path::PathBuf;
 /// continuation lines included).
 const WINDOW: usize = 8;
 
-/// `NAME="$(... gcp_secret_or_fail ...` -> NAME.
+/// `NAME="$(... gcp_secret_or_fail ...` -> NAME. Case-insensitive, so the
+/// build-ci-tool shape (`NAME="$("$GCP_SECRET_OR_FAIL" ...`, the binary's
+/// path in an env var) is caught as well as a bazel-bin path.
 fn captured_var(line: &str) -> Option<&str> {
-    if !line.contains("gcp_secret_or_fail") {
+    if !line.to_ascii_lowercase().contains("gcp_secret_or_fail") {
         return None;
     }
     let (lhs, _) = line.split_once("=\"$(")?;
@@ -96,4 +98,14 @@ fn detector_flags_an_unmasked_capture_and_accepts_a_masked_one() {
     assert!(unmasked(good).is_empty());
     let braces = "  value=\"$(\"$PWD/bazel-bin/tools/ci/gcp_secret_or_fail\" \\\n  echo \"::add-mask::${value}\"\n";
     assert!(unmasked(braces).is_empty());
+    // The build-ci-tool shape: the binary's path comes from an env var.
+    let env_bad = "  CF_TOKEN=\"$(\"$GCP_SECRET_OR_FAIL\" \\\n    A b c)\"\n  echo \"T=$CF_TOKEN\" >> \"$GITHUB_ENV\"\n";
+    assert_eq!(unmasked(env_bad), vec!["line 1: CF_TOKEN".to_string()]);
+    let env_good = "  CF_TOKEN=\"$(\"$GCP_SECRET_OR_FAIL\" \\\n    A b c)\"\n  echo \"::add-mask::$CF_TOKEN\"\n";
+    assert!(unmasked(env_good).is_empty());
+    // Wiring the path into the env is not a capture.
+    assert_eq!(
+        captured_var("  GCP_SECRET_OR_FAIL: ${{ steps.gcp-secret-bin.outputs.path }}"),
+        None
+    );
 }

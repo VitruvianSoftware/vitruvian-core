@@ -156,6 +156,8 @@ impl Diagnostics {
                 content: json!([{"type": "text", "text": cap(redact(&t, &self.saved_secrets()))}]),
                 is_error: false,
                 truncated: false,
+                structured_content: None,
+                meta: None,
             },
             Err(e) => BridgeOutput::error(e),
         }

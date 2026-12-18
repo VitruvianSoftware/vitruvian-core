@@ -36,7 +36,10 @@ rust_test(
 filegroup(
     name = "srcs",
     srcs = glob(["src/**/*.rs"]) + ["rustc-build.sh"],
-    visibility = ["//tools/ci:__pkg__"],
+    visibility = [
+        "//tools/ci:__pkg__",
+        "//tools/preview:__pkg__",
+    ],
 )
 
 # rustc-build.sh is the out-of-Bazel build the scheduled workflows,

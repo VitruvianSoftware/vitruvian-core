@@ -44,6 +44,9 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 pub const DEFAULT_ANTIGRAVITY_MODEL: &str = "gemini-3.8-flash";
 const LEGACY_DEFAULT_MODEL: &str = "gemini-3.7-flash";
 const CLAUDE_DEFAULT_MODEL: &str = "claude-opus-5";
+pub const DEFAULT_ACTIVE_SCAN_SECS: f64 = 2.0;
+pub const DEFAULT_IDLE_SCAN_SECS: f64 = 20.0;
+pub const DEFAULT_ACTIVE_GRACE_SECS: f64 = 30.0;
 pub const HISTOGRAM_BOUNDS: [f64; 9] = [
     10.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0, 10000.0,
 ];
@@ -198,6 +201,22 @@ fn is_hidden(name: &str) -> bool {
     name.starts_with('.')
 }
 
+fn is_dir_entry(entry: &std::fs::DirEntry) -> bool {
+    match entry.file_type() {
+        Ok(ft) if ft.is_dir() => true,
+        Ok(ft) if ft.is_symlink() => entry.path().is_dir(),
+        _ => false,
+    }
+}
+
+fn metadata_mtime_secs(meta: &std::fs::Metadata) -> Option<f64> {
+    meta.modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs() as f64 + d.subsec_nanos() as f64 * 1e-9)
+}
+
 /// Directory entries in `readdir` order, as `glob` sees them (hidden names
 /// excluded).
 fn list_dir(dir: &str) -> Vec<String> {
@@ -225,17 +244,70 @@ pub fn glob_brain_transcripts(brain_dir: &str) -> Vec<String> {
         .collect()
 }
 
-/// `glob(claude_dir/*/*.jsonl)`.
-pub fn glob_claude_transcripts(claude_dir: &str) -> Vec<String> {
+/// Brain transcripts with their already-fetched `Metadata` so `scan_antigravity`
+/// performs a single `stat()` per transcript instead of `symlink_metadata` +
+/// `metadata` + `sys::mtime`.
+fn brain_transcripts_with_meta(brain_dir: &str) -> Vec<(String, std::fs::Metadata)> {
+    let Ok(entries) = std::fs::read_dir(brain_dir) else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
-    for project in list_dir(claude_dir) {
-        let pdir = sys::join(claude_dir, &project);
-        if !std::path::Path::new(&pdir).is_dir() {
+    for entry in entries.filter_map(|e| e.ok()) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_hidden(&name) || !is_dir_entry(&entry) {
             continue;
         }
+        let path = sys::join(
+            &sys::join(brain_dir, &name),
+            ".system_generated/logs/transcript.jsonl",
+        );
+        if let Ok(meta) = std::fs::metadata(&path) {
+            out.push((path, meta));
+        }
+    }
+    out
+}
+
+/// `glob(claude_dir/*/*.jsonl)`.
+pub fn glob_claude_transcripts(claude_dir: &str) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(claude_dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.filter_map(|e| e.ok()) {
+        let project = entry.file_name().to_string_lossy().into_owned();
+        if is_hidden(&project) || !is_dir_entry(&entry) {
+            continue;
+        }
+        let pdir = sys::join(claude_dir, &project);
         for name in list_dir(&pdir) {
             if name.ends_with(".jsonl") {
                 out.push(sys::join(&pdir, &name));
+            }
+        }
+    }
+    out
+}
+
+/// Claude Code transcripts with their already-fetched `Metadata` so
+/// `scan_claude` avoids redundant `stat()` calls.
+fn claude_transcripts_with_meta(claude_dir: &str) -> Vec<(String, std::fs::Metadata)> {
+    let Ok(entries) = std::fs::read_dir(claude_dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.filter_map(|e| e.ok()) {
+        let project = entry.file_name().to_string_lossy().into_owned();
+        if is_hidden(&project) || !is_dir_entry(&entry) {
+            continue;
+        }
+        let pdir = sys::join(claude_dir, &project);
+        for name in list_dir(&pdir) {
+            if name.ends_with(".jsonl") {
+                let path = sys::join(&pdir, &name);
+                if let Ok(meta) = std::fs::metadata(&path) {
+                    out.push((path, meta));
+                }
             }
         }
     }
@@ -401,6 +473,8 @@ pub struct TranscriptScanner {
     pub subagent_models: Vec<(String, J)>,
     /// Transcript path -> cumulative session state (a dict per path).
     pub sessions: J,
+    state_dirty: bool,
+    last_saved_json: Option<String>,
 }
 
 fn sm_get<'a>(map: &'a [(String, J)], key: &str) -> Option<&'a J> {
@@ -649,8 +723,13 @@ impl TranscriptScanner {
             latest_model: DEFAULT_ANTIGRAVITY_MODEL.to_string(),
             subagent_models: Vec::new(),
             sessions: J::empty_obj(),
+            state_dirty: false,
+            last_saved_json: None,
         };
-        s.sessions = s.load_state();
+        let (sessions, dirty, saved_json) = s.load_state_with_meta();
+        s.sessions = sessions;
+        s.state_dirty = dirty;
+        s.last_saved_json = saved_json;
         s
     }
 
@@ -665,46 +744,87 @@ impl TranscriptScanner {
         }
     }
 
-    fn load_state(&self) -> J {
-        let Ok(text) = std::fs::read(&self.state_file) else {
-            return J::empty_obj();
+    pub fn is_state_dirty(&self) -> bool {
+        self.state_dirty
+    }
+
+    fn load_state_with_meta(&self) -> (J, bool, Option<String>) {
+        let Ok(bytes) = std::fs::read(&self.state_file) else {
+            return (J::empty_obj(), false, None);
         };
-        let Ok(text) = String::from_utf8(text) else {
-            return J::empty_obj();
+        let Ok(text) = String::from_utf8(bytes) else {
+            return (J::empty_obj(), false, None);
         };
         let Ok(mut parsed) = J::parse(&text) else {
-            return J::empty_obj();
+            return (J::empty_obj(), false, None);
         };
         let J::Obj(pairs) = &mut parsed else {
-            return J::empty_obj();
+            return (J::empty_obj(), false, None);
         };
         let raw = std::mem::take(pairs);
         let mut migrated = J::empty_obj();
+        let mut changed = false;
         for (k, v) in raw {
             match v {
                 J::Obj(_) => migrated.set(&k, v),
                 // Legacy format: path -> offset.
-                J::Int(_) | J::Bool(_) => migrated.set(&k, J::obj(vec![("offset", v)])),
-                _ => {}
+                J::Int(_) | J::Bool(_) => {
+                    migrated.set(&k, J::obj(vec![("offset", v)]));
+                    changed = true;
+                }
+                _ => {
+                    changed = true;
+                }
             }
         }
-        migrated
+        let saved_json = if changed { None } else { Some(text) };
+        (migrated, changed, saved_json)
+    }
+
+    fn write_state_json(&self, json: &str) -> bool {
+        let dir = sys::dirname(&self.state_file);
+        if std::fs::create_dir_all(if dir.is_empty() { "." } else { &dir }).is_err() {
+            return false;
+        }
+        let tmp = format!("{}.tmp.{}", self.state_file, std::process::id());
+        if std::fs::write(&tmp, json).is_ok() {
+            std::fs::rename(&tmp, &self.state_file).is_ok()
+        } else {
+            false
+        }
     }
 
     pub fn save_state(&self) {
-        let dir = sys::dirname(&self.state_file);
-        if std::fs::create_dir_all(if dir.is_empty() { "." } else { &dir }).is_err() {
-            return;
+        let _ = self.write_state_json(&dumps(&self.sessions, Some(2), true));
+    }
+
+    /// Persist `.telemetry_state.json` only when in-memory state was dirtied
+    /// and its serialized JSON differs from what is already on disk.
+    pub fn save_state_if_dirty(&mut self) -> bool {
+        if !self.state_dirty {
+            return false;
         }
-        let tmp = format!("{}.tmp.{}", self.state_file, std::process::id());
-        if std::fs::write(&tmp, dumps(&self.sessions, Some(2), true)).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.state_file);
+        let serialized = dumps(&self.sessions, Some(2), true);
+        if self.last_saved_json.as_deref() == Some(serialized.as_str()) {
+            self.state_dirty = false;
+            return false;
+        }
+        if self.write_state_json(&serialized) {
+            self.last_saved_json = Some(serialized);
+            self.state_dirty = false;
+            true
+        } else {
+            false
         }
     }
 
-    fn ensure_session(&mut self, path: &str, make: impl FnOnce() -> J) {
+    fn ensure_session(&mut self, path: &str, make: impl FnOnce() -> J) -> bool {
         if !self.sessions.contains_key(path) {
             self.sessions.set(path, make());
+            self.state_dirty = true;
+            true
+        } else {
+            false
         }
     }
 
@@ -716,40 +836,53 @@ impl TranscriptScanner {
             if !std::path::Path::new(brain_dir).exists() {
                 continue;
             }
-            transcripts.extend(glob_brain_transcripts(brain_dir));
+            transcripts.extend(brain_transcripts_with_meta(brain_dir));
         }
         if transcripts.is_empty() {
             return 0;
         }
         let mut new_events = 0i64;
         let mut spans: Vec<PendingSpan> = Vec::new();
+        let mut dirty = false;
+        let now_secs = sys::now_secs();
 
-        for path in transcripts {
-            let Ok(meta) = std::fs::metadata(&path) else {
-                continue;
-            };
+        for (path, meta) in transcripts {
             let file_size = meta.len();
+            let file_mtime = metadata_mtime_secs(&meta);
             let convo_id = sys::basename(&sys::dirname(&sys::dirname(&sys::dirname(&path))));
             let initial_model = sm_get(&self.subagent_models, &convo_id)
                 .cloned()
                 .unwrap_or_else(|| J::str(self.latest_model.clone()));
             let service = service_for_transcript(&path);
-            self.ensure_session(&path, || new_session(service, initial_model));
+            if self.ensure_session(&path, || new_session(service, initial_model)) {
+                dirty = true;
+            }
 
             let latest_model = &mut self.latest_model;
             let subagent_models = &mut self.subagent_models;
             let st = self.sessions.get_mut(&path).expect("ensured above");
-            st.set("service", J::str(service));
+            let srv_val = J::str(service);
+            if st.get("service") != Some(&srv_val) {
+                st.set("service", srv_val);
+                dirty = true;
+            }
 
             let model = st.get("model").cloned().unwrap_or(J::Null);
             if model.is_null() || model == J::str(LEGACY_DEFAULT_MODEL) {
                 if let Some(m) = sm_get(subagent_models, &convo_id).cloned() {
-                    st.set("model", m);
+                    if st.get("model") != Some(&m) {
+                        st.set("model", m);
+                        dirty = true;
+                    }
                 } else if let Ok(lines) = head_lines(&path, 15) {
                     for hline in lines {
                         if hline.contains("<USER_SETTINGS_CHANGE>") {
                             if let Some(det) = parse_model_selection(&hline) {
-                                st.set("model", J::str(det.clone()));
+                                let det_val = J::str(det.clone());
+                                if st.get("model") != Some(&det_val) {
+                                    st.set("model", det_val);
+                                    dirty = true;
+                                }
                                 *latest_model = det.clone();
                                 sm_set(subagent_models, &convo_id, J::str(det));
                                 break;
@@ -757,26 +890,30 @@ impl TranscriptScanner {
                         }
                     }
                 }
-                let recent = sys::mtime(&path)
-                    .map(|m| m > sys::now_secs() - 86400.0)
-                    .unwrap_or(false);
+                let recent = file_mtime.map(|m| m > now_secs - 86400.0).unwrap_or(false);
                 if st.get("model") == Some(&J::str(LEGACY_DEFAULT_MODEL)) && recent {
-                    st.set("model", J::str(latest_model.clone()));
+                    let latest_val = J::str(latest_model.clone());
+                    if st.get("model") != Some(&latest_val) {
+                        st.set("model", latest_val);
+                        dirty = true;
+                    }
                 }
             }
 
             let last_offset = if backfill_all { 0 } else { offset_of(st) };
             if backfill_all {
                 reset_counts(st);
+                dirty = true;
             }
             if file_size <= last_offset && !backfill_all {
                 continue;
             }
 
-            st.set(
-                "mtime",
-                sys::mtime(&path).map(J::Float).unwrap_or(J::int(0)),
-            );
+            let mtime_val = file_mtime.map(J::Float).unwrap_or(J::int(0));
+            if st.get("mtime") != Some(&mtime_val) {
+                st.set("mtime", mtime_val);
+                dirty = true;
+            }
             match read_from(&path, last_offset) {
                 Ok((lines, end)) => {
                     let mut ctx = AgCtx {
@@ -795,7 +932,11 @@ impl TranscriptScanner {
                             let _ = process_antigravity_step(&step, st, &mut ctx);
                         }
                     }
-                    st.set("offset", J::int(end as i128));
+                    let end_val = J::int(end as i128);
+                    if st.get("offset") != Some(&end_val) {
+                        st.set("offset", end_val);
+                        dirty = true;
+                    }
                 }
                 Err(e) => {
                     eprintln!(
@@ -806,6 +947,9 @@ impl TranscriptScanner {
             }
         }
 
+        if dirty {
+            self.state_dirty = true;
+        }
         if !spans.is_empty() {
             spans.truncate(20);
             self.dispatch_traces("antigravity", &spans);
@@ -818,32 +962,35 @@ impl TranscriptScanner {
         if !std::path::Path::new(&self.claude_dir).exists() {
             return 0;
         }
-        let transcripts = glob_claude_transcripts(&self.claude_dir);
+        let transcripts = claude_transcripts_with_meta(&self.claude_dir);
         let mut new_events = 0i64;
         let mut spans: Vec<PendingSpan> = Vec::new();
+        let mut dirty = false;
 
-        for path in transcripts {
-            let Ok(meta) = std::fs::metadata(&path) else {
-                continue;
-            };
+        for (path, meta) in transcripts {
             let file_size = meta.len();
-            self.ensure_session(&path, || {
+            let file_mtime = metadata_mtime_secs(&meta);
+            if self.ensure_session(&path, || {
                 new_session("claude-code", J::str(CLAUDE_DEFAULT_MODEL))
-            });
+            }) {
+                dirty = true;
+            }
             let st = self.sessions.get_mut(&path).expect("ensured above");
 
             let last_offset = if backfill_all { 0 } else { offset_of(st) };
             if backfill_all {
                 reset_counts(st);
+                dirty = true;
             }
             if file_size <= last_offset && !backfill_all {
                 continue;
             }
 
-            st.set(
-                "mtime",
-                sys::mtime(&path).map(J::Float).unwrap_or(J::int(0)),
-            );
+            let mtime_val = file_mtime.map(J::Float).unwrap_or(J::int(0));
+            if st.get("mtime") != Some(&mtime_val) {
+                st.set("mtime", mtime_val);
+                dirty = true;
+            }
             match read_from(&path, last_offset) {
                 Ok((lines, end)) => {
                     let mut ctx = CcCtx {
@@ -859,7 +1006,11 @@ impl TranscriptScanner {
                             let _ = process_claude_line(&obj, st, &mut ctx);
                         }
                     }
-                    st.set("offset", J::int(end as i128));
+                    let end_val = J::int(end as i128);
+                    if st.get("offset") != Some(&end_val) {
+                        st.set("offset", end_val);
+                        dirty = true;
+                    }
                 }
                 Err(e) => {
                     eprintln!(
@@ -870,6 +1021,9 @@ impl TranscriptScanner {
             }
         }
 
+        if dirty {
+            self.state_dirty = true;
+        }
         if !spans.is_empty() {
             spans.truncate(20);
             self.dispatch_traces("claude-code", &spans);
@@ -877,18 +1031,17 @@ impl TranscriptScanner {
         new_events
     }
 
-    /// Scan everything, post the cumulative state, persist offsets.
+    /// Scan everything, post the cumulative state, persist offsets if changed.
     pub fn scan_once(&mut self, backfill_all: bool) -> i64 {
         let ag = self.scan_antigravity(backfill_all);
         let cc = self.scan_claude(backfill_all);
         self.dispatch_cumulative_state();
-        self.save_state();
+        self.save_state_if_dirty();
         ag + cc
     }
 
-    /// The cumulative OTLP metrics for each service, one export request per
-    /// service, in sorted service order.
-    pub fn build_cumulative_payloads(&mut self) -> Vec<(String, J)> {
+    /// One `resourceMetrics` entry per observed service, in sorted service order.
+    fn build_cumulative_resource_metrics(&mut self) -> Vec<(String, J)> {
         let now = sys::now_secs();
         let t = J::Str(sys::now_ns().to_string());
         let host = J::str(self.host.clone());
@@ -902,6 +1055,7 @@ impl TranscriptScanner {
         let mut tokens_by_key: Tally<(String, J, String)> = Tally::new();
         let mut tools_by_key: Tally<(String, String)> = Tally::new();
 
+        let mut dirty = false;
         if let J::Obj(pairs) = &mut self.sessions {
             for (path, st) in pairs.iter_mut() {
                 let (srv, mdl) = if path.contains(".claude") {
@@ -919,8 +1073,15 @@ impl TranscriptScanner {
                         .unwrap_or(J::str(self.latest_model.clone()));
                     (service_for_transcript(path).to_string(), m)
                 };
-                st.set("service", J::str(srv.clone()));
-                st.set("model", mdl.clone());
+                let srv_val = J::str(srv.clone());
+                if st.get("service") != Some(&srv_val) {
+                    st.set("service", srv_val);
+                    dirty = true;
+                }
+                if st.get("model") != Some(&mdl) {
+                    st.set("model", mdl.clone());
+                    dirty = true;
+                }
                 if !services_seen.contains(&srv) {
                     services_seen.push(srv.clone());
                 }
@@ -1201,37 +1362,57 @@ impl TranscriptScanner {
                 ));
             }
 
-            let payload = J::obj(vec![(
-                "resourceMetrics",
-                J::Arr(vec![J::obj(vec![
-                    (
-                        "resource",
-                        J::obj(vec![(
-                            "attributes",
-                            J::Arr(vec![
-                                sattr("service.name", srv_j.clone()),
-                                sattr("host.name", host.clone()),
+            let rm = J::obj(vec![
+                (
+                    "resource",
+                    J::obj(vec![(
+                        "attributes",
+                        J::Arr(vec![
+                            sattr("service.name", srv_j.clone()),
+                            sattr("host.name", host.clone()),
+                        ]),
+                    )]),
+                ),
+                (
+                    "scopeMetrics",
+                    J::Arr(vec![J::obj(vec![
+                        (
+                            "scope",
+                            J::obj(vec![
+                                ("name", J::str(format!("{}-session-exporter", srv))),
+                                ("version", J::str("1.0.0")),
                             ]),
-                        )]),
-                    ),
-                    (
-                        "scopeMetrics",
-                        J::Arr(vec![J::obj(vec![
-                            (
-                                "scope",
-                                J::obj(vec![
-                                    ("name", J::str(format!("{}-session-exporter", srv))),
-                                    ("version", J::str("1.0.0")),
-                                ]),
-                            ),
-                            ("metrics", J::Arr(metrics)),
-                        ])]),
-                    ),
-                ])]),
-            )]);
-            payloads.push((srv, payload));
+                        ),
+                        ("metrics", J::Arr(metrics)),
+                    ])]),
+                ),
+            ]);
+            payloads.push((srv, rm));
+        }
+        if dirty {
+            self.state_dirty = true;
         }
         payloads
+    }
+
+    /// The cumulative OTLP metrics for all observed services batched into a
+    /// single `{"resourceMetrics": [...]}` payload.
+    pub fn build_cumulative_payload(&mut self) -> J {
+        let entries: Vec<J> = self
+            .build_cumulative_resource_metrics()
+            .into_iter()
+            .map(|(_, rm)| rm)
+            .collect();
+        J::obj(vec![("resourceMetrics", J::Arr(entries))])
+    }
+
+    /// The cumulative OTLP metrics for each service, one export request per
+    /// service, in sorted service order.
+    pub fn build_cumulative_payloads(&mut self) -> Vec<(String, J)> {
+        self.build_cumulative_resource_metrics()
+            .into_iter()
+            .map(|(srv, rm)| (srv, J::obj(vec![("resourceMetrics", J::Arr(vec![rm]))])))
+            .collect()
     }
 }
 
@@ -1467,28 +1648,28 @@ impl TranscriptScanner {
         }
     }
 
-    /// Post cumulative metrics for every service and return the aggregate
-    /// result without spamming stderr on repeated failures.
+    /// Post cumulative metrics for every service in a single batched OTLP
+    /// request and return the aggregate result without spamming stderr on
+    /// repeated failures.
     pub fn dispatch_cumulative_state_checked(&mut self) -> DispatchResult {
         let mut res = DispatchResult::default();
         let url = format!("{}/v1/metrics", self.endpoint);
-        for (_, payload) in self.build_cumulative_payloads() {
-            match send_exporter_payload_result(&url, &payload) {
-                Ok(()) => res.sent += 1,
-                Err(err) => {
-                    res.failed += 1;
-                    res.last_error = Some(err);
-                }
+        let payload = self.build_cumulative_payload();
+        match send_exporter_payload_result(&url, &payload) {
+            Ok(()) => res.sent = 1,
+            Err(err) => {
+                res.failed = 1;
+                res.last_error = Some(err);
             }
         }
         res
     }
 
-    /// Post the cumulative metrics for every service.
+    /// Post the cumulative metrics for every service in a single batched OTLP
+    /// request.
     pub fn dispatch_cumulative_state(&mut self) {
-        for (_, payload) in self.build_cumulative_payloads() {
-            send_exporter_payload(&format!("{}/v1/metrics", self.endpoint), &payload);
-        }
+        let payload = self.build_cumulative_payload();
+        send_exporter_payload(&format!("{}/v1/metrics", self.endpoint), &payload);
     }
 
     /// One trace per tool call, for Tempo.
@@ -1559,10 +1740,51 @@ impl TranscriptScanner {
     }
 }
 
-/// The persistent loop: a full backfill, then incremental scans every
-/// `interval` seconds, posting state on new events or on the heartbeat
-/// cadence (backing off exponentially up to 5 minutes when the collector is
-/// unreachable, with deduplicated error logging).
+/// Adaptive scan cadence: fast polling (`active_secs`) while transcripts are
+/// actively changing (and for `grace_secs` afterward), then backing off to
+/// `idle_secs` to eliminate idle `stat()` churn.
+#[derive(Clone, Debug)]
+pub struct AdaptiveScanSchedule {
+    active_secs: f64,
+    idle_secs: f64,
+    grace_secs: f64,
+    last_activity_at: Option<f64>,
+}
+
+impl AdaptiveScanSchedule {
+    pub fn new(active_secs: f64, idle_secs: f64, grace_secs: f64) -> Self {
+        let active_secs = active_secs.max(0.0);
+        Self {
+            active_secs,
+            idle_secs: idle_secs.max(active_secs),
+            grace_secs: grace_secs.max(0.0),
+            last_activity_at: None,
+        }
+    }
+
+    pub fn note_activity(&mut self, now_secs: f64) {
+        self.last_activity_at = Some(now_secs);
+    }
+
+    pub fn record_scan(&mut self, had_activity: bool, now_secs: f64) {
+        if had_activity {
+            self.note_activity(now_secs);
+        }
+    }
+
+    pub fn next_interval_secs(&self, now_secs: f64) -> f64 {
+        match self.last_activity_at {
+            Some(last) if (now_secs - last) < self.grace_secs => self.active_secs,
+            _ => self.idle_secs,
+        }
+    }
+}
+
+/// The persistent loop: a full backfill, then incremental scans on an adaptive
+/// schedule (`interval` when active, backing off to 20s when idle), posting
+/// state on new events or on the heartbeat cadence (backing off exponentially
+/// up to 5 minutes when the collector is unreachable, with deduplicated error
+/// logging).
 pub fn run_daemon(interval: f64, endpoint: &str, host: Option<&str>) -> ! {
     let mut scanner = TranscriptScanner::new(None, None, None, endpoint, host);
     println!(
@@ -1582,12 +1804,22 @@ pub fn run_daemon(interval: f64, endpoint: &str, host: Option<&str>) -> ! {
             eprintln!("{}", line);
         }
     }
-    scanner.save_state();
+    scanner.save_state_if_dirty();
+
+    let active_secs = interval.max(0.0);
+    let idle_secs = if active_secs == 0.0 {
+        0.0
+    } else {
+        active_secs.max(DEFAULT_IDLE_SCAN_SECS)
+    };
+    let mut schedule = AdaptiveScanSchedule::new(active_secs, idle_secs, DEFAULT_ACTIVE_GRACE_SECS);
+    schedule.note_activity(now);
 
     let mut last_heartbeat = now;
     loop {
         let mut new_events = scanner.scan_antigravity(false);
         new_events += scanner.scan_claude(false);
+        let dirty_before_dispatch = scanner.is_state_dirty();
         let now = sys::now_secs();
         let heartbeat_due = now - last_heartbeat >= backoff.current_interval_secs();
         if new_events > 0 || heartbeat_due {
@@ -1599,10 +1831,15 @@ pub fn run_daemon(interval: f64, endpoint: &str, host: Option<&str>) -> ! {
             } else if let Some(line) = backoff.record_success() {
                 eprintln!("{}", line);
             }
-            scanner.save_state();
+            scanner.save_state_if_dirty();
             last_heartbeat = now;
+        } else if dirty_before_dispatch {
+            scanner.save_state_if_dirty();
         }
-        std::thread::sleep(std::time::Duration::from_secs_f64(interval.max(0.0)));
+        schedule.record_scan(new_events > 0 || dirty_before_dispatch, now);
+        std::thread::sleep(std::time::Duration::from_secs_f64(
+            schedule.next_interval_secs(now),
+        ));
     }
 }
 
@@ -1898,6 +2135,240 @@ mod tests {
         assert_eq!(snap.total_tokens, 4500 + 350 + 32000);
         assert_eq!(snap.services.len(), 1);
         assert_eq!(snap.services[0].service, "agy");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn batched_cumulative_payload_and_single_http_post() {
+        let root = tmpdir("batch");
+        let brain_ag = format!("{}/antigravity/brain", root);
+        let brain_agy = format!("{}/antigravity-cli/brain", root);
+        let brain_ide = format!("{}/antigravity-ide/brain", root);
+        let claude = format!("{}/claude", root);
+        for (b, name) in [(&brain_ag, "c1"), (&brain_agy, "c2"), (&brain_ide, "c3")] {
+            let logs = format!("{}/{}/.system_generated/logs", b, name);
+            std::fs::create_dir_all(&logs).unwrap();
+            std::fs::write(
+                format!("{}/transcript.jsonl", logs),
+                "{\"type\": \"PLANNER_RESPONSE\", \"tool_calls\": [{\"name\": \"run_command\"}]}\n",
+            )
+            .unwrap();
+        }
+        let cc_proj = format!("{}/proj-a", claude);
+        std::fs::create_dir_all(&cc_proj).unwrap();
+        std::fs::write(
+            format!("{}/s1.jsonl", cc_proj),
+            "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"model\": \"claude-opus-5\", \"content\": []}}\n",
+        )
+        .unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = s.read(&mut chunk).unwrap();
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&buf[..pos]);
+                    let cl: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.trim()
+                                .eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    if buf.len() >= pos + 4 + cl {
+                        break;
+                    }
+                }
+            }
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                .unwrap();
+            let _ = tx.send(buf);
+        });
+
+        let state = format!("{}/state.json", root);
+        let mut s = TranscriptScanner::new(
+            Some(vec![brain_ag, brain_agy, brain_ide]),
+            Some(&claude),
+            Some(&state),
+            &format!("http://127.0.0.1:{}", port),
+            Some("h"),
+        );
+        s.scan_antigravity(true);
+        s.scan_claude(true);
+
+        let batched = s.build_cumulative_payload();
+        let rms = batched.get("resourceMetrics").unwrap().as_arr().unwrap();
+        assert_eq!(rms.len(), 4);
+        let services: Vec<&str> = rms
+            .iter()
+            .map(|rm| {
+                let attrs = rm
+                    .get("resource")
+                    .unwrap()
+                    .get("attributes")
+                    .unwrap()
+                    .as_arr()
+                    .unwrap();
+                attrs
+                    .iter()
+                    .find(|a| a.get("key").and_then(J::as_str) == Some("service.name"))
+                    .unwrap()
+                    .get("value")
+                    .unwrap()
+                    .get("stringValue")
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(
+            services,
+            vec!["agy", "antigravity", "antigravity-ide", "claude-code"]
+        );
+
+        let res = s.dispatch_cumulative_state_checked();
+        assert_eq!(res.sent, 1);
+        assert_eq!(res.failed, 0);
+        assert!(res.last_error.is_none());
+
+        server.join().unwrap();
+        let raw_req = rx.recv().unwrap();
+        let head_end = raw_req.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        let headers = String::from_utf8_lossy(&raw_req[..head_end]).to_ascii_lowercase();
+        let body = if headers.contains("content-encoding: gzip") {
+            sys::run(&["gzip", "-dc"], Some(&raw_req[head_end..]), Some(2.0))
+                .ok()
+                .expect("gzip -dc")
+                .stdout
+        } else {
+            raw_req[head_end..].to_vec()
+        };
+        let parsed = J::parse(&String::from_utf8(body).unwrap()).unwrap();
+        assert_eq!(
+            parsed
+                .get("resourceMetrics")
+                .unwrap()
+                .as_arr()
+                .unwrap()
+                .len(),
+            4
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn save_state_if_dirty_skips_unchanged_and_identical_backfill() {
+        let root = tmpdir("dirty");
+        let brain = format!("{}/brain", root);
+        let logs = format!("{}/convo-1/.system_generated/logs", brain);
+        std::fs::create_dir_all(&logs).unwrap();
+        let path = format!("{}/transcript.jsonl", logs);
+        std::fs::write(
+            &path,
+            "{\"type\": \"PLANNER_RESPONSE\", \"tool_calls\": []}\n",
+        )
+        .unwrap();
+        let state = format!("{}/state.json", root);
+
+        let mut s = TranscriptScanner::new(
+            Some(vec![brain.clone()]),
+            Some(&format!("{}/claude", root)),
+            Some(&state),
+            "http://127.0.0.1:9",
+            Some("h"),
+        );
+        assert_eq!(s.scan_antigravity(true), 1);
+        assert!(s.is_state_dirty());
+        assert!(s.save_state_if_dirty());
+        assert!(!s.is_state_dirty());
+
+        // Subsequent idle scan and cumulative payload build do not dirty state.
+        assert_eq!(s.scan_antigravity(false), 0);
+        assert!(!s.is_state_dirty());
+        let _ = s.build_cumulative_payload();
+        assert!(!s.is_state_dirty());
+        assert!(!s.save_state_if_dirty());
+
+        // Removing the state file lets us prove no disk write occurred on reload + identical backfill.
+        let saved_bytes = std::fs::read(&state).unwrap();
+        let mut reloaded = TranscriptScanner::new(
+            Some(vec![brain.clone()]),
+            Some(&format!("{}/claude", root)),
+            Some(&state),
+            "http://127.0.0.1:9",
+            Some("h"),
+        );
+        assert!(!reloaded.is_state_dirty());
+        assert_eq!(reloaded.scan_antigravity(true), 1);
+        assert!(reloaded.is_state_dirty());
+        // Remove file on disk: if save_state_if_dirty wrote, the file would reappear.
+        std::fs::remove_file(&state).unwrap();
+        assert!(!reloaded.save_state_if_dirty());
+        assert!(!std::path::Path::new(&state).exists());
+        std::fs::write(&state, saved_bytes).unwrap();
+
+        // Appending a USER_INPUT line with 0 events still updates offset & persists.
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .and_then(|mut f| {
+                use std::io::Write;
+                f.write_all(b"{\"type\": \"USER_INPUT\", \"content\": \"Hi\"}\n")
+            })
+            .unwrap();
+        assert_eq!(reloaded.scan_antigravity(false), 0);
+        assert!(reloaded.is_state_dirty());
+        assert!(reloaded.save_state_if_dirty());
+        assert!(!reloaded.is_state_dirty());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn adaptive_scan_schedule_transitions_active_to_idle() {
+        let mut sched = AdaptiveScanSchedule::new(2.0, 20.0, 30.0);
+        assert_eq!(sched.next_interval_secs(100.0), 20.0);
+        sched.note_activity(100.0);
+        assert_eq!(sched.next_interval_secs(100.0), 2.0);
+        assert_eq!(sched.next_interval_secs(129.9), 2.0);
+        assert_eq!(sched.next_interval_secs(130.0), 20.0);
+
+        sched.record_scan(false, 131.0);
+        assert_eq!(sched.next_interval_secs(131.0), 20.0);
+        sched.record_scan(true, 135.0);
+        assert_eq!(sched.next_interval_secs(136.0), 2.0);
+    }
+
+    #[test]
+    fn claude_glob_follows_symlinked_project_dir() {
+        let root = tmpdir("cc-sym");
+        let real_proj = format!("{}/real_proj", root);
+        let claude = format!("{}/claude", root);
+        std::fs::create_dir_all(&real_proj).unwrap();
+        std::fs::create_dir_all(&claude).unwrap();
+        let tpath = format!("{}/sess.jsonl", real_proj);
+        std::fs::write(&tpath, "{}\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real_proj, format!("{}/linked_proj", claude)).unwrap();
+
+        let found = glob_claude_transcripts(&claude);
+        assert_eq!(found, vec![format!("{}/linked_proj/sess.jsonl", claude)]);
+        let with_meta = claude_transcripts_with_meta(&claude);
+        assert_eq!(with_meta.len(), 1);
+        assert_eq!(with_meta[0].0, found[0]);
         let _ = std::fs::remove_dir_all(root);
     }
 }
