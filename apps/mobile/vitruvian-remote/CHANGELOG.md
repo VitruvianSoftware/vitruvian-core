@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.92](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.91...vitruvian-remote-v0.1.92) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-remote:** add phone pointer/navigation, vCard contacts export, and text sharing UI ([#6895](https://github.com/VitruvianSoftware/vitruvian-core/issues/6895)) ([a08b65f](https://github.com/VitruvianSoftware/vitruvian-core/commit/a08b65f43474f4e52113c4843db3c5f9626f3994))
+
 ## [0.1.91](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.90...vitruvian-remote-v0.1.91) (2026-12-18)
 
 
