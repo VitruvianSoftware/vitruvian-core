@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.54](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.53...vitruvian-courier-v0.3.54) (2026-12-18)
+
+
+### Bug Fixes
+
+* **vitruvian-courier:** align Discord gateway TLS, fix QR headers, and prefer QR login ([#6883](https://github.com/VitruvianSoftware/vitruvian-core/issues/6883)) ([adcd88a](https://github.com/VitruvianSoftware/vitruvian-core/commit/adcd88aea42ce79916186fafaaa756073dfe0b14))
+
 ## [0.3.53](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.52...vitruvian-courier-v0.3.53) (2026-12-18)
 
 
