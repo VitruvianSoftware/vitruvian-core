@@ -32,6 +32,9 @@ pub const END_MARKER: &str = "# END generated: macos-paths";
 pub const FIX_COMMAND: &str =
     "bazel build //tools/ci:macos_paths && bazel-bin/tools/ci/macos_paths --write";
 
+/// Files outside `tools/` that every macos-build run reads and no Bazel
+/// dependency edge names: the Xcode pin and the action that selects it, the
+/// Bazel version and configuration, the module graph, and the job itself.
 pub const FIXED_ENTRIES: &[&str] = &[
     ".xcode-version",
     ".github/actions/select-xcode/**",
@@ -41,6 +44,72 @@ pub const FIXED_ENTRIES: &[&str] = &[
     "MODULE.bazel.lock",
     ".github/workflows/ci.yaml",
 ];
+
+/// The `tools/` paths every macos-build run reads that `bazel query` cannot
+/// see, so they cannot be derived from the targets' graph:
+///
+/// - `tools/bazel`: the Bazelisk wrapper that starts every `bazel` command in
+///   the job (the presubmit planner calls it a runtime wrapper and relies on
+///   this job to run it on macOS).
+/// - `tools/{preset,java17,remote}.bazelrc`: imported by `.bazelrc`; the job
+///   builds with `--config=remotecache-ci` from `tools/remote.bazelrc`.
+/// - `tools/downloader.cfg`, `tools/workspace-status.sh`: named by `.bazelrc`
+///   flags every build uses.
+/// - `tools/toolchains/**`, `tools/platforms/**`: registered toolchains and
+///   platforms. Toolchain resolution is in no dependency edge. A scoped
+///   toolchain inside (Kotlin) is carved out with a `!` entry while the
+///   targets do not load its rules (see `build_excludes`).
+/// - `tools/crates/**`, `tools/rules_rs/**`: the `@crates` hub and the
+///   `rules_rust` patches MODULE.bazel applies; the Mac targets compile Rust
+///   (the publish tools, tools/desktop-package) through external repos.
+/// - `tools/pnpm/**`: the pnpm workspace behind the `@npm` hub vitruvian-code's
+///   Node bridge builds from.
+///
+/// Every other `tools/` entry in the filter comes from the graph: the
+/// packages the targets depend on (`<package>/**`) and the exact BUILD and
+/// .bzl files their BUILD files load. `--check` fails if any of those is not
+/// covered, so a new load cannot fall outside the filter.
+pub const FIXED_TOOLS_ENTRIES: &[&str] = &[
+    "tools/bazel",
+    "tools/preset.bazelrc",
+    "tools/java17.bazelrc",
+    "tools/remote.bazelrc",
+    "tools/downloader.cfg",
+    "tools/workspace-status.sh",
+    "tools/toolchains/**",
+    "tools/platforms/**",
+    "tools/crates/**",
+    "tools/rules_rs/**",
+    "tools/pnpm/**",
+];
+
+/// A macos-build target whose own code a presubmit `pipeline_unit` already
+/// builds and tests on a Mac runner whenever the planner finds it affected.
+/// Its graph adds only its `tools/` paths (toolchain and build-rule
+/// surface) to the filter, not its app or package folders: a change to
+/// those starts the unit, and compiling it a second time in macos-build per
+/// pull request buys nothing. macos-build still builds it on an Xcode or
+/// toolchain change (FIXED_ENTRIES, FIXED_TOOLS_ENTRIES, its `tools/`
+/// paths), which the planner does not map to the unit, and on every push to
+/// main, which warms the remote cache the unit reads.
+pub struct UnitCovered {
+    /// The label as macos-build names it.
+    pub target: &'static str,
+    /// The `pipeline_unit` in the target's package that lists it.
+    pub unit: &'static str,
+}
+
+/// Checked on every run: the unit must exist in the target's package, run
+/// on a macOS runner and list the target, or the tool refuses to drop the
+/// target's folders from the filter.
+pub const UNIT_COVERED_TARGETS: &[UnitCovered] = &[UnitCovered {
+    target: "//apps/desktop/vitruvian-atrium:VitruvianAtrium",
+    unit: "vitruvian-atrium-macos",
+}];
+
+fn unit_covered(target: &str) -> Option<&'static UnitCovered> {
+    UNIT_COVERED_TARGETS.iter().find(|u| u.target == target)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -153,56 +222,159 @@ pub fn parse_macos_build_targets(ci_yaml: &str) -> Result<Vec<String>, String> {
     Ok(targets)
 }
 
-/// Collapses a main-repo Bazel package into a `dorny/paths-filter` glob.
-/// Each package maps to its own path (`<package>/**`), never to its app or
-/// package root: a package's `/**` already covers its own files and its
-/// non-package subdirectories, and a sibling package under the same app must
-/// not start a Mac build (the Android remote is `apps/mobile/vitruvian-remote`,
-/// its Mac app is `.../macmenu`). `tools/**` stays whole: it is the fixed
-/// toolchain surface. Returns `None` for empty strings and external repo
-/// labels (`@repo//...`).
-pub fn collapse_package(pkg: &str) -> Option<String> {
+fn clean_package(pkg: &str) -> Option<&str> {
     let trimmed = pkg.trim();
     if trimmed.is_empty() || trimmed.starts_with('@') {
         return None;
     }
     let clean = trimmed.strip_prefix("//").unwrap_or(trimmed);
-    if clean.is_empty() {
+    (!clean.is_empty()).then_some(clean)
+}
+
+fn is_tools_path(p: &str) -> bool {
+    p == "tools" || p.starts_with("tools/")
+}
+
+/// Collapses a main-repo Bazel package into a `dorny/paths-filter` glob.
+/// Each package maps to its own path (`<package>/**`), never to its app or
+/// package root: a package's `/**` already covers its own files and its
+/// non-package subdirectories, and a sibling package under the same app must
+/// not start a Mac build (the Android remote is `apps/mobile/vitruvian-remote`,
+/// its Mac app is `.../macmenu`). `tools/` packages are no exception: the
+/// filter lists the ones the targets reach, not all of `tools/`. Returns
+/// `None` for empty strings and external repo labels (`@repo//...`).
+pub fn collapse_package(pkg: &str) -> Option<String> {
+    clean_package(pkg).map(|clean| format!("{clean}/**"))
+}
+
+/// The workspace path of a main-repository file label
+/// (`//tools/apple:defs.bzl` -> `tools/apple/defs.bzl`), or None for an
+/// external one.
+pub fn label_path(label: &str) -> Option<String> {
+    let l = label.trim();
+    let rest = l.strip_prefix("//")?;
+    let (pkg, name) = rest.split_once(':')?;
+    if name.is_empty() {
         return None;
     }
-    let segs: Vec<&str> = clean.split('/').collect();
-    let glob = match segs.first() {
-        Some(&"tools") => "tools/**".to_string(),
-        _ => format!("{clean}/**"),
-    };
-    Some(glob)
+    Some(if pkg.is_empty() {
+        name.to_string()
+    } else {
+        format!("{pkg}/{name}")
+    })
 }
 
-/// True when `narrow` is a `<dir>/**` glob strictly inside another `<dir>/**`
-/// glob (for example `packages/swift/SentryLite/**` inside `packages/swift/**`).
-fn is_covered_by(narrow: &str, broad: &str) -> bool {
-    match (narrow.strip_suffix("/**"), broad.strip_suffix("/**")) {
-        (Some(n), Some(b)) => n != b && n.starts_with(&format!("{b}/")),
-        _ => false,
+/// Whether one filter entry (without its `!`) names `path`: a `<dir>/**`
+/// entry everything under `<dir>/`, any other entry exactly that file. The
+/// only two shapes this tool writes.
+pub fn entry_matches(entry: &str, path: &str) -> bool {
+    match entry.strip_suffix("/**") {
+        Some(dir) => path.starts_with(&format!("{dir}/")),
+        None => path == entry,
     }
 }
 
-/// Builds the sorted, deduplicated list of globs from queried packages and `FIXED_ENTRIES`.
-pub fn build_globs<I, S>(packages: I) -> Vec<String>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
+/// Whether the filter `entries` matches `path` under `some-with-excludes`:
+/// some entry names it and no `!` entry does.
+pub fn filter_matches(entries: &[String], path: &str) -> bool {
+    let included = entries
+        .iter()
+        .filter(|e| !e.starts_with('!'))
+        .any(|e| entry_matches(e, path));
+    let excluded = entries
+        .iter()
+        .filter_map(|e| e.strip_prefix('!'))
+        .any(|e| entry_matches(e, path));
+    included && !excluded
+}
+
+/// True when `narrow` names nothing `broad` (a `<dir>/**` glob) does not
+/// already cover, and is not `broad` itself.
+fn is_covered_by(narrow: &str, broad: &str) -> bool {
+    if narrow == broad || !broad.ends_with("/**") {
+        return false;
+    }
+    let probe = narrow.strip_suffix("/**").unwrap_or(narrow);
+    entry_matches(broad, probe)
+}
+
+/// What the Bazel queries found for the macos-build targets.
+#[derive(Debug, Clone, Default)]
+pub struct Graph {
+    /// Packages the targets that are not unit-covered reach: their
+    /// dependencies and the packages of the files their BUILD files load.
+    pub packages: Vec<String>,
+    /// Packages every macos-build target depends on, unit-covered ones
+    /// included.
+    pub all_dep_packages: Vec<String>,
+    /// Labels of the BUILD and .bzl files every macos-build target's graph
+    /// loads (`buildfiles(deps(...))`).
+    pub build_files: Vec<String>,
+}
+
+impl Graph {
+    fn main_repo_packages(&self) -> impl Iterator<Item = &str> {
+        self.packages
+            .iter()
+            .chain(&self.all_dep_packages)
+            .filter_map(|p| clean_package(p))
+    }
+
+    /// The main-repository `tools/` files the targets' BUILD files load.
+    fn tools_build_files(&self) -> Vec<String> {
+        self.build_files
+            .iter()
+            .filter_map(|l| label_path(l))
+            .filter(|p| is_tools_path(p))
+            .collect()
+    }
+
+    /// The `tools/` packages any macos-build target depends on.
+    fn tools_dep_packages(&self) -> Vec<String> {
+        self.all_dep_packages
+            .iter()
+            .filter_map(|p| clean_package(p))
+            .filter(|p| is_tools_path(p))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Every `tools/` path the macos-build targets read that the filter
+    /// must match: each loaded BUILD/.bzl file, and the BUILD file of each
+    /// package they depend on (standing for the package).
+    pub fn required_tools_paths(&self) -> Vec<String> {
+        let mut out: BTreeSet<String> = self.tools_build_files().into_iter().collect();
+        for p in self.tools_dep_packages() {
+            out.insert(format!("{p}/BUILD"));
+        }
+        out.into_iter().collect()
+    }
+}
+
+/// Builds the sorted, deduplicated include globs: FIXED_ENTRIES,
+/// FIXED_TOOLS_ENTRIES, the packages of the targets that are not
+/// unit-covered (`<package>/**`, `tools/` ones excepted), the `tools/`
+/// packages any target depends on (`<package>/**`), and the exact `tools/`
+/// BUILD and .bzl files any target's graph loads.
+pub fn build_globs(graph: &Graph) -> Vec<String> {
     let mut set = BTreeSet::new();
-    for entry in FIXED_ENTRIES {
+    for entry in FIXED_ENTRIES.iter().chain(FIXED_TOOLS_ENTRIES) {
         set.insert((*entry).to_string());
     }
-    for pkg in packages {
-        if let Some(glob) = collapse_package(pkg.as_ref()) {
-            set.insert(glob);
+    for pkg in &graph.packages {
+        if let Some(clean) = clean_package(pkg) {
+            if !is_tools_path(clean) {
+                set.insert(format!("{clean}/**"));
+            }
         }
     }
-    // Drop any glob a broader glob in the list already covers.
+    for pkg in graph.tools_dep_packages() {
+        set.insert(format!("{pkg}/**"));
+    }
+    for file in graph.tools_build_files() {
+        set.insert(file);
+    }
+    // Drop any entry a broader glob in the list already covers.
     let all: Vec<String> = set.iter().cloned().collect();
     set.into_iter()
         .filter(|g| !all.iter().any(|other| is_covered_by(g, other)))
@@ -214,7 +386,7 @@ where
 /// default (`some`) a `!` entry matches every file it does not name.
 pub const EXCLUDE_QUANTIFIER: &str = "predicate-quantifier: 'some-with-excludes'";
 
-/// The tools/ paths that may be carved out of `tools/**`: each of the
+/// The tools/ paths that may be carved out of an included glob: each of the
 /// presubmit planner's inert tools, and each scoped toolchain with the
 /// repository its rules load from. Paths have no trailing slash; `is_dir`
 /// tells `tools/agent-app` (a folder) from `tools/repin` (a file).
@@ -250,10 +422,10 @@ fn exclude_candidates() -> Vec<Candidate> {
     out
 }
 
-/// The `!` entries that carve paths out of `tools/**`: each candidate (an
-/// inert tool, or the Kotlin toolchain) that the macos-build targets do not
-/// reach. `tools/**` itself stays whole, so a new tools/ directory starts Mac
-/// builds until the planner calls it inert.
+/// The `!` entries that carve paths out of an included glob: each candidate
+/// (an inert tool, or a scoped toolchain such as Kotlin inside
+/// `tools/toolchains/**`) that some include covers and the macos-build
+/// targets do not reach. A candidate no include covers needs no `!` entry.
 ///
 /// A candidate is reached when a queried package (a target's dependency, or
 /// the package of a .bzl file one loads) sits in it; a scoped toolchain also
@@ -262,33 +434,48 @@ fn exclude_candidates() -> Vec<Candidate> {
 /// declared as `data` on the target that reads it (tools/desktop-package
 /// declares tools/sync-downloads' sources that way), or this cannot see it.
 /// Sorted.
-pub fn build_excludes<I, S>(packages: I) -> Vec<String>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    let pkgs: Vec<String> = packages
+pub fn build_excludes(graph: &Graph, includes: &[String]) -> Vec<String> {
+    unreached_candidates(graph)
         .into_iter()
-        .map(|p| {
-            let t = p.as_ref().trim();
-            t.strip_prefix("//").unwrap_or(t).to_string()
-        })
-        .filter(|p| !p.is_empty())
+        .filter(|(_, probe)| includes.iter().any(|g| entry_matches(g, probe)))
+        .map(|(entry, _)| entry)
+        .collect()
+}
+
+/// Each candidate the macos-build targets do not reach, as its `!` entry
+/// and a path inside it to test coverage with. Sorted by entry.
+fn unreached_candidates(graph: &Graph) -> Vec<(String, String)> {
+    let pkgs: Vec<String> = graph
+        .main_repo_packages()
+        .map(str::to_string)
+        .chain(graph.tools_build_files().iter().map(|f| {
+            f.rsplit_once('/')
+                .map_or(String::new(), |(d, _)| d.to_string())
+        }))
         .collect();
-    let mut out = BTreeSet::new();
+    let externals: Vec<&String> = graph
+        .packages
+        .iter()
+        .chain(&graph.all_dep_packages)
+        .filter(|p| p.trim().starts_with('@'))
+        .collect();
+    let mut out = std::collections::BTreeMap::new();
     for c in exclude_candidates() {
         let in_graph = pkgs
             .iter()
             .any(|p| p == &c.path || p.starts_with(&format!("{}/", c.path)));
-        let repo_in_graph = c.repo.is_some_and(|r| pkgs.iter().any(|p| p.contains(r)));
+        let repo_in_graph = c
+            .repo
+            .is_some_and(|r| externals.iter().any(|p| p.contains(r)));
         if in_graph || repo_in_graph {
             continue;
         }
-        out.insert(if c.is_dir {
-            format!("!{}/**", c.path)
+        let (entry, probe) = if c.is_dir {
+            (format!("!{}/**", c.path), format!("{}/BUILD", c.path))
         } else {
-            format!("!{}", c.path)
-        });
+            (format!("!{}", c.path), c.path.clone())
+        };
+        out.insert(entry, probe);
     }
     out.into_iter().collect()
 }
@@ -301,14 +488,19 @@ pub fn query_expression(targets: &[String]) -> String {
     format!("deps({set}) + buildfiles(deps({set}))")
 }
 
-/// Runs `bazel query` on `query_expression` with `--output package` and returns stdout lines.
-pub fn query_packages(bazel: &str, targets: &[String]) -> Result<Vec<String>, String> {
-    if targets.is_empty() {
-        return Err("cannot query an empty target list".to_string());
-    }
-    let expr = query_expression(targets);
+/// The query that finds `unit`'s metadata target in `package`.
+pub fn unit_meta_query(package: &str, unit: &str) -> String {
+    format!(
+        "attr(name, \"^{}\\.pipeline_meta$\", //{package}:*)",
+        unit.replace('.', "\\.")
+    )
+}
+
+/// Runs `bazel query --noshow_progress <args>` and returns its stdout lines.
+pub fn bazel_query(bazel: &str, args: &[String]) -> Result<Vec<String>, String> {
     let output = Command::new(bazel)
-        .args(["query", "--noshow_progress", "--output=package", &expr])
+        .args(["query", "--noshow_progress"])
+        .args(args)
         .output()
         .map_err(|e| format!("failed to run `{bazel} query`: {e}"))?;
     if !output.status.success() {
@@ -324,6 +516,78 @@ pub fn query_packages(bazel: &str, targets: &[String]) -> Result<Vec<String>, St
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     Ok(stdout.lines().map(|l| l.trim().to_string()).collect())
+}
+
+/// Splits macos-build's targets into the ones built from the graph and the
+/// unit-covered ones, and runs the queries the filter is built from.
+/// `query` runs `bazel query` with the given arguments.
+pub fn collect_graph(
+    targets: &[String],
+    query: &mut dyn FnMut(&[String]) -> Result<Vec<String>, String>,
+) -> Result<Graph, String> {
+    if targets.is_empty() {
+        return Err("cannot query an empty target list".to_string());
+    }
+    let graph_targets: Vec<String> = targets
+        .iter()
+        .filter(|t| unit_covered(t).is_none())
+        .cloned()
+        .collect();
+    for t in targets {
+        if let Some(u) = unit_covered(t) {
+            verify_unit_covers(u, query)?;
+        }
+    }
+    let all = format!("set({})", targets.join(" "));
+    let packages = if graph_targets.is_empty() {
+        Vec::new()
+    } else {
+        query(&[
+            "--output=package".to_string(),
+            query_expression(&graph_targets),
+        ])?
+    };
+    let all_dep_packages = query(&["--output=package".to_string(), format!("deps({all})")])?;
+    let build_files = query(&[
+        "--output=label".to_string(),
+        format!("buildfiles(deps({all}))"),
+    ])?;
+    Ok(Graph {
+        packages,
+        all_dep_packages,
+        build_files,
+    })
+}
+
+/// Fails unless `u.unit` is a pipeline_unit in the target's package that
+/// runs on a macOS runner and lists the target.
+fn verify_unit_covers(
+    u: &UnitCovered,
+    query: &mut dyn FnMut(&[String]) -> Result<Vec<String>, String>,
+) -> Result<(), String> {
+    let (pkg, name) = u
+        .target
+        .strip_prefix("//")
+        .and_then(|r| r.split_once(':'))
+        .ok_or_else(|| {
+            format!(
+                "unit-covered target `{}` is not a //pkg:name label",
+                u.target
+            )
+        })?;
+    let out = query(&["--output=build".to_string(), unit_meta_query(pkg, u.unit)])?
+        .join("\n")
+        .replace('\\', "");
+    let mac_runner = out.contains("\"runner\": \"xcode-") || out.contains("\"runner\": \"macos");
+    let lists = out.contains(&format!("\":{name}\"")) || out.contains(&format!("\"{}\"", u.target));
+    if out.contains(&format!("\"name\": \"{}\"", u.unit)) && mac_runner && lists {
+        return Ok(());
+    }
+    Err(format!(
+        "`{}` is in UNIT_COVERED_TARGETS, but no pipeline_unit `{}` in //{pkg} runs on a macOS runner and lists it. \
+         Without that unit its folders must stay in the filter: fix the unit or remove the entry.",
+        u.target, u.unit
+    ))
 }
 
 fn find_marker_bounds(lines: &[&str]) -> Result<(usize, usize), String> {
@@ -407,14 +671,16 @@ fn usage() -> &'static str {
     "Usage: macos_paths [--write | --check] [--workflow <path>] [--bazel <bin>]\n"
 }
 
+/// `query` runs `bazel query` with `bazel` as the binary and the given
+/// arguments, returning stdout lines.
 pub fn run_with_query<F>(
     args: &[String],
     out: &mut dyn Write,
     err: &mut dyn Write,
-    query_fn: F,
+    mut query: F,
 ) -> i32
 where
-    F: FnOnce(&str, &[String]) -> Result<Vec<String>, String>,
+    F: FnMut(&str, &[String]) -> Result<Vec<String>, String>,
 {
     let mut mode = Mode::Print;
     let mut workflow = DEFAULT_WORKFLOW.to_string();
@@ -482,18 +748,32 @@ where
         }
     };
 
-    let packages = match query_fn(&bazel, &targets) {
-        Ok(p) => p,
+    let graph = match collect_graph(&targets, &mut |a: &[String]| query(&bazel, a)) {
+        Ok(g) => g,
         Err(e) => {
             let _ = writeln!(err, "macos_paths: {e}");
             return 1;
         }
     };
 
-    let globs = build_globs(&packages);
-    let excludes = build_excludes(&packages);
+    let globs = build_globs(&graph);
+    let excludes = build_excludes(&graph, &globs);
     let mut entries = globs.clone();
     entries.extend(excludes.iter().cloned());
+
+    // The generator's own guarantee, checked rather than assumed: every
+    // tools/ path the targets read is matched by what it writes.
+    let uncovered_generated: Vec<String> = graph
+        .required_tools_paths()
+        .into_iter()
+        .filter(|p| !filter_matches(&entries, p))
+        .collect();
+    if !uncovered_generated.is_empty() {
+        for p in &uncovered_generated {
+            let _ = writeln!(err, "macos_paths: generated filter does not cover {p}");
+        }
+        return 1;
+    }
 
     match mode {
         Mode::Print => {
@@ -544,6 +824,13 @@ where
                 .iter()
                 .filter(|e| e.starts_with('!') && !allowed.contains(e.as_str()))
                 .collect();
+            // Every tools/ file the targets' BUILD files load, and every
+            // tools/ package they depend on, must start macos-build.
+            let uncovered: Vec<String> = graph
+                .required_tools_paths()
+                .into_iter()
+                .filter(|p| !filter_matches(&actual, p))
+                .collect();
             let mut want = globs.clone();
             want.extend(excludes.iter().filter(|e| kept.contains(e)).cloned());
             let expected = match rewrite_marker_block(&content, &want) {
@@ -554,7 +841,11 @@ where
                 }
             };
             let quantifier_missing = !kept.is_empty() && !content.contains(EXCLUDE_QUANTIFIER);
-            if content == expected && unsafe_excludes.is_empty() && !quantifier_missing {
+            if content == expected
+                && unsafe_excludes.is_empty()
+                && uncovered.is_empty()
+                && !quantifier_missing
+            {
                 let skipped = excludes.len() - kept.len();
                 let _ = writeln!(
                     out,
@@ -573,10 +864,27 @@ where
                 err,
                 "macos_paths: `{workflow}` detect-macos filter drifted from the Bazel graph."
             );
+            let unreached: BTreeSet<String> = unreached_candidates(&graph)
+                .into_iter()
+                .map(|(e, _)| e)
+                .collect();
             for e in &unsafe_excludes {
+                if unreached.contains(e.as_str()) {
+                    let _ = writeln!(
+                        err,
+                        "  unneeded exclude: {e} (no included path covers it; drop it)"
+                    );
+                } else {
+                    let _ = writeln!(
+                        err,
+                        "  unsafe exclude: {e} (not an inert tool or an unused scoped toolchain)"
+                    );
+                }
+            }
+            for p in &uncovered {
                 let _ = writeln!(
                     err,
-                    "  unsafe exclude: {e} (not an inert tool or an unused scoped toolchain)"
+                    "  uncovered tools/ path: {p} (the macos-build targets load or depend on it)"
                 );
             }
             if quantifier_missing {
@@ -613,7 +921,7 @@ pub fn run(args: &[String]) -> i32 {
         );
         return 2;
     }
-    run_with_query(args, &mut stdout, &mut stderr, query_packages)
+    run_with_query(args, &mut stdout, &mut stderr, bazel_query)
 }
 
 #[cfg(test)]
@@ -676,7 +984,7 @@ jobs:
           bazel build \"${cache[@]}\" --config=macos-app //apps/desktop/vitruvian-code/... //apps/desktop/vitruvian-code/macos:VitruvianCode
           bazel test \"${cache[@]}\" --config=macos-app //apps/desktop/vitruvian-code/macos:VitruvianCodeTests
           bazel test \"${cache[@]}\" --config=macos-app --test_env=REQUIRE_BASH32=1 //tools/desktop-package:package-desktop_test
-          bazel run \"${cache[@]}\" //apps/desktop/vitruvian-speaker:publish -- --dry-run
+          bazel run \"${cache[@]}\" --config=macos-app //apps/desktop/vitruvian-speaker:publish -- --dry-run
           bazel build \"${cache[@]}\" --config=macos-app \\
             //apps/mobile/vitruvian-remote/macmenu:VitruvianRemote \\
             //apps/desktop/vitruvian-atrium:VitruvianAtrium # trailing comment
@@ -686,6 +994,111 @@ jobs:
     steps:
       - run: bazel build //should/not/be/parsed:target
 ";
+
+    /// The metadata `bazel query --output=build` prints for Atrium's unit.
+    const ATRIUM_UNIT_META: &str = r#"_write_file(
+  name = "vitruvian-atrium-macos.pipeline_meta",
+  content = ["{\n  \"name\": \"vitruvian-atrium-macos\",\n  \"runner\": \"xcode-27\",\n  \"test_targets\": [\n    \":VitruvianAtrium\",\n    \":unit_tests\"\n  ]\n}", ""],
+)"#;
+
+    fn lines(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// A fake `bazel query`: `packages` answers the graph targets' package
+    /// query, `deps` the all-target deps query, `files` the buildfiles
+    /// label query, `meta` the unit metadata query. Records every call.
+    struct Fake {
+        packages: Vec<String>,
+        deps: Vec<String>,
+        files: Vec<String>,
+        meta: String,
+        calls: Vec<Vec<String>>,
+    }
+
+    impl Fake {
+        fn new(packages: &[&str], deps: &[&str], files: &[&str]) -> Self {
+            Self {
+                packages: lines(packages),
+                deps: lines(deps),
+                files: lines(files),
+                meta: ATRIUM_UNIT_META.to_string(),
+                calls: Vec::new(),
+            }
+        }
+
+        fn answer(&mut self, args: &[String]) -> Result<Vec<String>, String> {
+            self.calls.push(args.to_vec());
+            match args[0].as_str() {
+                "--output=build" => Ok(self.meta.lines().map(str::to_string).collect()),
+                "--output=label" => Ok(self.files.clone()),
+                "--output=package" if args[1].contains("buildfiles") => Ok(self.packages.clone()),
+                "--output=package" => Ok(self.deps.clone()),
+                other => Err(format!("unexpected query {other}")),
+            }
+        }
+    }
+
+    fn graph(packages: &[&str], deps: &[&str], files: &[&str]) -> Graph {
+        Graph {
+            packages: lines(packages),
+            all_dep_packages: lines(deps),
+            build_files: lines(files),
+        }
+    }
+
+    /// A Mac graph shaped like the real one: the graph targets reach
+    /// vitruvian-code, a shared package and tools/apple; Atrium alone
+    /// reaches its own folder, a package only it uses, and loads
+    /// tools/delivery:defs.bzl.
+    fn sample_fake() -> Fake {
+        Fake::new(
+            &[
+                "@platforms//os",
+                "apps/desktop/vitruvian-code/macos",
+                "packages/sentry-lite",
+                "tools/apple",
+                "tools/pipeline",
+            ],
+            &[
+                "@platforms//os",
+                "apps/desktop/vitruvian-atrium",
+                "apps/desktop/vitruvian-code/macos",
+                "packages/atrium-only",
+                "packages/sentry-lite",
+                "tools/apple",
+                "tools/desktop-package",
+            ],
+            &[
+                "@bazel_skylib//lib:paths.bzl",
+                "//apps/desktop/vitruvian-atrium:BUILD",
+                "//apps/desktop/vitruvian-atrium:bazel/sources.bzl",
+                "//packages/atrium-only:BUILD",
+                "//tools/apple:BUILD",
+                "//tools/apple:defs.bzl",
+                "//tools/delivery:BUILD",
+                "//tools/delivery:defs.bzl",
+                "//tools/desktop-package:BUILD",
+                "//tools/pipeline:BUILD",
+                "//tools/pipeline:defs.bzl",
+            ],
+        )
+    }
+
+    fn run_mode(wf: &str, mode: &str, fake: &mut Fake) -> (i32, String, String) {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run_with_query(
+            &[mode.into(), "--workflow".into(), wf.to_string()],
+            &mut out,
+            &mut err,
+            |_, a| fake.answer(a),
+        );
+        (
+            code,
+            String::from_utf8_lossy(&out).into_owned(),
+            String::from_utf8_lossy(&err).into_owned(),
+        )
+    }
 
     #[test]
     fn collapses_packages_and_drops_external_repos() {
@@ -698,21 +1111,13 @@ jobs:
             Some("apps/mobile/vitruvian-remote/macmenu/**")
         );
         assert_eq!(
-            collapse_package("packages/swift/SentryLite").as_deref(),
-            Some("packages/swift/SentryLite/**")
-        );
-        assert_eq!(
             collapse_package("packages/vitruvian-sdk/consumers").as_deref(),
             Some("packages/vitruvian-sdk/consumers/**")
         );
+        // A tools/ package is its own folder, never all of tools/.
         assert_eq!(
-            collapse_package("packages/peripherals").as_deref(),
-            Some("packages/peripherals/**")
-        );
-        assert_eq!(collapse_package("tools/apple").as_deref(), Some("tools/**"));
-        assert_eq!(
-            collapse_package("tools/swift-test-preferences").as_deref(),
-            Some("tools/**")
+            collapse_package("tools/apple").as_deref(),
+            Some("tools/apple/**")
         );
         assert_eq!(collapse_package("@rules_swift//swift"), None);
         assert_eq!(collapse_package("@@apple_support+//xcode"), None);
@@ -720,36 +1125,78 @@ jobs:
     }
 
     #[test]
+    fn label_paths_and_entry_matching() {
+        assert_eq!(
+            label_path("//tools/apple:defs.bzl").as_deref(),
+            Some("tools/apple/defs.bzl")
+        );
+        assert_eq!(
+            label_path("//apps/x:bazel/sources.bzl").as_deref(),
+            Some("apps/x/bazel/sources.bzl")
+        );
+        assert_eq!(label_path("//:BUILD").as_deref(), Some("BUILD"));
+        assert_eq!(label_path("@bazel_skylib//lib:paths.bzl"), None);
+
+        assert!(entry_matches("tools/apple/**", "tools/apple/defs.bzl"));
+        assert!(!entry_matches(
+            "tools/apple/**",
+            "tools/apple-signing/BUILD"
+        ));
+        assert!(entry_matches("tools/bazel", "tools/bazel"));
+        assert!(!entry_matches("tools/bazel", "tools/bazel-cache/BUILD"));
+
+        let entries = lines(&["tools/toolchains/**", "!tools/toolchains/kotlin/**"]);
+        assert!(filter_matches(&entries, "tools/toolchains/BUILD"));
+        assert!(!filter_matches(&entries, "tools/toolchains/kotlin/BUILD"));
+        assert!(!filter_matches(&entries, "tools/ci/BUILD"));
+    }
+
+    #[test]
     fn package_under_an_app_never_widens_to_the_app_root() {
         // The Android remote shares an app root with its Mac app. A change to
         // the Android-only side must not match the Mac filter.
-        let globs = build_globs(["apps/mobile/vitruvian-remote/macmenu"]);
+        let globs = build_globs(&graph(&["apps/mobile/vitruvian-remote/macmenu"], &[], &[]));
         assert!(globs.contains(&"apps/mobile/vitruvian-remote/macmenu/**".to_string()));
         assert!(
             !globs.contains(&"apps/mobile/vitruvian-remote/**".to_string()),
             "app root must not appear: {globs:?}"
         );
-        let android_only = "apps/mobile/vitruvian-remote/android/app/build.gradle";
-        assert!(!globs.iter().any(|g| g
-            .strip_suffix("/**")
-            .is_some_and(|d| android_only.starts_with(&format!("{d}/")))));
+        assert!(!filter_matches(
+            &globs,
+            "apps/mobile/vitruvian-remote/android/app/build.gradle"
+        ));
     }
 
     #[test]
-    fn build_globs_drops_packages_covered_by_a_broader_glob() {
-        let globs = build_globs(["packages/swift", "packages/swift/SentryLite"]);
+    fn build_globs_drops_entries_covered_by_a_broader_glob() {
+        let globs = build_globs(&graph(
+            &["packages/swift", "packages/swift/SentryLite"],
+            &[],
+            &[],
+        ));
         assert!(globs.contains(&"packages/swift/**".to_string()));
         assert!(!globs.contains(&"packages/swift/SentryLite/**".to_string()));
 
-        let narrow = build_globs(["packages/swift/SentryLite"]);
+        let narrow = build_globs(&graph(&["packages/swift/SentryLite"], &[], &[]));
         assert!(narrow.contains(&"packages/swift/SentryLite/**".to_string()));
         assert!(!narrow.contains(&"packages/swift/**".to_string()));
+
+        // A loaded file inside a package the targets depend on is not listed
+        // on its own.
+        let g = build_globs(&graph(
+            &[],
+            &["tools/apple"],
+            &["//tools/apple:defs.bzl", "//tools/pipeline:defs.bzl"],
+        ));
+        assert!(g.contains(&"tools/apple/**".to_string()));
+        assert!(!g.contains(&"tools/apple/defs.bzl".to_string()));
+        assert!(g.contains(&"tools/pipeline/defs.bzl".to_string()));
     }
 
     #[test]
-    fn build_globs_includes_fixed_entries_sorted_and_deduped() {
-        let globs = build_globs::<_, &str>([]);
-        for fixed in FIXED_ENTRIES {
+    fn build_globs_lists_the_fixed_entries_and_never_all_of_tools() {
+        let globs = build_globs(&Graph::default());
+        for fixed in FIXED_ENTRIES.iter().chain(FIXED_TOOLS_ENTRIES) {
             assert!(
                 globs.iter().any(|g| g == fixed),
                 "missing fixed entry {fixed}: {globs:?}"
@@ -759,28 +1206,34 @@ jobs:
         sorted.sort();
         sorted.dedup();
         assert_eq!(globs, sorted);
+        assert!(!globs.iter().any(|g| g == "tools/**"), "{globs:?}");
 
-        let with_pkgs = build_globs([
-            "@apple_support//lib",
-            "apps/desktop/vitruvian-code/macos",
-            "apps/desktop/vitruvian-code/src",
-            "packages/swift/SentryLite",
-            "tools/apple",
-            "tools/doctor",
-        ]);
-        assert_eq!(
-            with_pkgs.iter().filter(|g| *g == "tools/**").count(),
-            1,
-            "tools/** should be deduped"
-        );
-        assert_eq!(
-            with_pkgs
-                .iter()
-                .filter(|g| *g == "apps/desktop/vitruvian-code/macos/**")
-                .count(),
-            1
-        );
-        assert!(with_pkgs.contains(&"packages/swift/SentryLite/**".to_string()));
+        // Every fixed tools/ entry is a path this tool can match exactly.
+        for e in FIXED_TOOLS_ENTRIES {
+            assert!(e.starts_with("tools/") && !e.starts_with('!'), "{e}");
+            let inner = e.strip_suffix("/**").unwrap_or(e);
+            assert!(!inner.contains('*'), "{e}: only <dir>/** or a file");
+        }
+    }
+
+    #[test]
+    fn the_fixed_tools_entries_cover_what_the_planner_leaves_to_this_job() {
+        // tools/bazel is not global for the presubmit planner because this
+        // job runs it on macOS: the filter must keep it.
+        assert!(filter_matches(
+            &build_globs(&Graph::default()),
+            "tools/bazel"
+        ));
+        // A toolchain or platform change reaches every Mac build.
+        for p in [
+            "tools/toolchains/BUILD",
+            "tools/platforms/BUILD",
+            "tools/preset.bazelrc",
+            "tools/remote.bazelrc",
+            "tools/downloader.cfg",
+        ] {
+            assert!(filter_matches(&build_globs(&Graph::default()), p), "{p}");
+        }
     }
 
     #[test]
@@ -815,12 +1268,16 @@ jobs:
 
     #[test]
     fn rewrite_marker_block_is_idempotent_and_preserves_surrounding_comments() {
-        let globs = build_globs(["packages/swift/SentryLite", "tools/apple"]);
+        let globs = build_globs(&graph(
+            &["packages/swift/SentryLite"],
+            &["tools/apple"],
+            &[],
+        ));
         let once = rewrite_marker_block(SAMPLE_CI, &globs).unwrap();
         assert!(once.contains("# Explanatory comment kept outside markers."));
         assert!(!once.contains("stale/entry/**"));
         assert!(once.contains("\n              - 'packages/swift/SentryLite/**'\n"));
-        assert!(once.contains("\n              - 'tools/**'\n"));
+        assert!(once.contains("\n              - 'tools/apple/**'\n"));
 
         let twice = rewrite_marker_block(&once, &globs).unwrap();
         assert_eq!(once, twice);
@@ -829,108 +1286,188 @@ jobs:
     }
 
     #[test]
-    fn write_then_check_passes_and_drift_fails_with_fix_command() {
-        let tf = TempFile::new("ci.yaml", SAMPLE_CI);
-        let wf = tf.path.to_string_lossy().into_owned();
-        let fake_pkgs = || {
-            Ok(vec![
-                "@platforms//os".to_string(),
-                "apps/desktop/vitruvian-atrium".to_string(),
-                "packages/swift/SentryLite".to_string(),
-                "packages/vitruvian-sdk".to_string(),
-                "tools/apple".to_string(),
-            ])
-        };
+    fn atrium_adds_only_its_tools_paths() {
+        let mut fake = sample_fake();
+        let targets = parse_macos_build_targets(SAMPLE_CI).unwrap();
+        let g = collect_graph(&targets, &mut |a: &[String]| fake.answer(a)).unwrap();
+        let globs = build_globs(&g);
 
-        // Initial check fails because committed block has stale/entry/**.
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let code = run_with_query(
-            &["--check".into(), "--workflow".into(), wf.clone()],
-            &mut out,
-            &mut err,
-            |_, _| fake_pkgs(),
-        );
-        assert_eq!(code, 1);
-        let err_s = String::from_utf8_lossy(&err);
-        assert!(err_s.contains(FIX_COMMAND), "missing fix command: {err_s}");
+        // The package query leaves Atrium out; the deps and buildfiles
+        // queries keep it, for its tools/ paths.
+        let pkg_q = fake
+            .calls
+            .iter()
+            .find(|c| c[0] == "--output=package" && c[1].contains("buildfiles"))
+            .unwrap();
+        assert!(!pkg_q[1].contains("vitruvian-atrium"), "{pkg_q:?}");
+        let label_q = fake
+            .calls
+            .iter()
+            .find(|c| c[0] == "--output=label")
+            .unwrap();
+        assert!(label_q[1].contains("//apps/desktop/vitruvian-atrium:VitruvianAtrium"));
 
-        // --write updates the file.
-        out.clear();
-        err.clear();
-        let code = run_with_query(
-            &["--write".into(), "--workflow".into(), wf.clone()],
-            &mut out,
-            &mut err,
-            |_, _| fake_pkgs(),
-        );
-        assert_eq!(code, 0, "stderr: {}", String::from_utf8_lossy(&err));
-        let written = fs::read_to_string(&tf.path).unwrap();
-
-        // --write a second time leaves bytes unchanged.
-        out.clear();
-        err.clear();
-        let code = run_with_query(
-            &["--write".into(), "--workflow".into(), wf.clone()],
-            &mut out,
-            &mut err,
-            |_, _| fake_pkgs(),
-        );
-        assert_eq!(code, 0);
-        assert_eq!(written, fs::read_to_string(&tf.path).unwrap());
-
-        // --check now passes.
-        out.clear();
-        err.clear();
-        let code = run_with_query(
-            &["--check".into(), "--workflow".into(), wf.clone()],
-            &mut out,
-            &mut err,
-            |_, _| fake_pkgs(),
-        );
-        assert_eq!(code, 0, "stderr: {}", String::from_utf8_lossy(&err));
-
-        // Removing a generated line causes --check to fail and print FIX_COMMAND.
-        let drifted = written.replace("              - 'packages/swift/SentryLite/**'\n", "");
-        assert_ne!(drifted, written);
-        fs::write(&tf.path, drifted).unwrap();
-
-        out.clear();
-        err.clear();
-        let code = run_with_query(
-            &["--check".into(), "--workflow".into(), wf],
-            &mut out,
-            &mut err,
-            |_, _| fake_pkgs(),
-        );
-        assert_eq!(code, 1);
-        let err_s = String::from_utf8_lossy(&err);
-        assert!(
-            err_s.contains("missing: packages/swift/SentryLite/**"),
-            "{err_s}"
-        );
-        assert!(err_s.contains(FIX_COMMAND), "missing fix command: {err_s}");
-    }
-
-    fn excludes_for(pkgs: &[&str]) -> Vec<String> {
-        build_excludes(pkgs.iter().copied())
+        // An edit to Atrium itself, or to a package only Atrium uses, does
+        // not start macos-build: the vitruvian-atrium-macos unit builds it.
+        for p in [
+            "apps/desktop/vitruvian-atrium/Sources/VitruvianAtrium/App.swift",
+            "apps/desktop/vitruvian-atrium/BUILD",
+            "apps/desktop/vitruvian-atrium/bazel/sources.bzl",
+            "packages/atrium-only/Sources/x.swift",
+        ] {
+            assert!(!filter_matches(&globs, p), "{p}: {globs:?}");
+        }
+        // Its toolchain and build-rule surface does.
+        for p in [
+            ".xcode-version",
+            ".github/actions/select-xcode/action.yaml",
+            "MODULE.bazel",
+            "MODULE.bazel.lock",
+            "tools/toolchains/BUILD",
+            "tools/delivery/defs.bzl",
+            "tools/delivery/BUILD",
+            "tools/apple/defs.bzl",
+        ] {
+            assert!(filter_matches(&globs, p), "{p}: {globs:?}");
+        }
+        // A package the other targets share stays in.
+        assert!(filter_matches(
+            &globs,
+            "packages/sentry-lite/Sources/a.swift"
+        ));
+        // Only the loaded files of a buildfiles-only tools/ package, not the
+        // rest of it (tools/pipeline/plan is the presubmit planner).
+        assert!(filter_matches(&globs, "tools/pipeline/defs.bzl"));
+        assert!(!filter_matches(&globs, "tools/pipeline/plan/src/gates.rs"));
+        // An unrelated tools/ change does not start it.
+        for p in [
+            "tools/ci/src/macos_paths/lib.rs",
+            "tools/agent-app/src/main.rs",
+            "tools/lint/BUILD",
+        ] {
+            assert!(!filter_matches(&globs, p), "{p}");
+        }
     }
 
     #[test]
-    fn inert_tools_and_an_unused_toolchain_are_excluded() {
-        let ex = excludes_for(&["apps/desktop/vitruvian-code/macos", "tools/apple"]);
-        for want in [
-            "!tools/agent-app/**",
-            "!tools/watch-pr/**",
-            "!tools/repin",
-            "!tools/toolchains/kotlin/**",
+    fn a_unit_covered_target_without_its_unit_is_refused() {
+        let tf = TempFile::new("ci.yaml", SAMPLE_CI);
+        let wf = tf.path.to_string_lossy().into_owned();
+        for meta in [
+            // No such unit.
+            "",
+            // A Linux unit does not build a Mac app.
+            ATRIUM_UNIT_META
+                .replace("xcode-27", "ubuntu-26.04")
+                .as_str(),
+            // A unit that no longer lists the app.
+            ATRIUM_UNIT_META
+                .replace(":VitruvianAtrium", ":unit_tests_only")
+                .as_str(),
         ] {
-            assert!(ex.iter().any(|e| e == want), "missing {want}: {ex:?}");
+            let mut fake = sample_fake();
+            fake.meta = meta.to_string();
+            let (code, _, err) = run_mode(&wf, "--write", &mut fake);
+            assert_eq!(code, 1, "{meta}");
+            assert!(err.contains("UNIT_COVERED_TARGETS"), "{err}");
+            assert_eq!(fs::read_to_string(&tf.path).unwrap(), SAMPLE_CI);
         }
-        // Never a tools/ path the planner treats as reaching everything.
-        for never in ["!tools/apple/**", "!tools/toolchains/**", "!tools/**"] {
-            assert!(!ex.iter().any(|e| e == never), "{never}: {ex:?}");
-        }
+    }
+
+    #[test]
+    fn the_real_unit_query_names_the_metadata_target() {
+        assert_eq!(
+            unit_meta_query("apps/desktop/vitruvian-atrium", "vitruvian-atrium-macos"),
+            "attr(name, \"^vitruvian-atrium-macos\\.pipeline_meta$\", //apps/desktop/vitruvian-atrium:*)"
+        );
+    }
+
+    #[test]
+    fn write_then_check_passes_and_drift_fails_with_fix_command() {
+        let tf = TempFile::new("ci.yaml", SAMPLE_CI);
+        let wf = tf.path.to_string_lossy().into_owned();
+
+        // Initial check fails because committed block has stale/entry/**.
+        let (code, _, err) = run_mode(&wf, "--check", &mut sample_fake());
+        assert_eq!(code, 1);
+        assert!(err.contains(FIX_COMMAND), "missing fix command: {err}");
+
+        // --write updates the file.
+        let (code, _, err) = run_mode(&wf, "--write", &mut sample_fake());
+        assert_eq!(code, 0, "stderr: {err}");
+        let written = fs::read_to_string(&tf.path).unwrap();
+
+        // --write a second time leaves bytes unchanged.
+        assert_eq!(run_mode(&wf, "--write", &mut sample_fake()).0, 0);
+        assert_eq!(written, fs::read_to_string(&tf.path).unwrap());
+
+        // --check now passes.
+        let (code, _, err) = run_mode(&wf, "--check", &mut sample_fake());
+        assert_eq!(code, 0, "stderr: {err}");
+
+        // Removing a generated line causes --check to fail and print FIX_COMMAND.
+        let drifted = written.replace("              - 'packages/sentry-lite/**'\n", "");
+        assert_ne!(drifted, written);
+        fs::write(&tf.path, drifted).unwrap();
+        let (code, _, err) = run_mode(&wf, "--check", &mut sample_fake());
+        assert_eq!(code, 1);
+        assert!(err.contains("missing: packages/sentry-lite/**"), "{err}");
+        assert!(err.contains(FIX_COMMAND), "missing fix command: {err}");
+    }
+
+    #[test]
+    fn check_fails_when_a_loaded_tools_file_is_not_covered() {
+        let tf = TempFile::new("ci.yaml", SAMPLE_CI);
+        let wf = tf.path.to_string_lossy().into_owned();
+        assert_eq!(run_mode(&wf, "--write", &mut sample_fake()).0, 0);
+        let written = fs::read_to_string(&tf.path).unwrap();
+        assert_eq!(run_mode(&wf, "--check", &mut sample_fake()).0, 0);
+
+        // A new .bzl load the committed filter does not list: the targets'
+        // BUILD files now load tools/lint/defs.bzl.
+        let mut fake = sample_fake();
+        fake.files.push("//tools/lint:defs.bzl".to_string());
+        let (code, _, err) = run_mode(&wf, "--check", &mut fake);
+        assert_eq!(code, 1);
+        assert!(
+            err.contains("uncovered tools/ path: tools/lint/defs.bzl"),
+            "{err}"
+        );
+
+        // A new tools/ package dependency, likewise.
+        let mut fake = sample_fake();
+        fake.deps.push("tools/sync-downloads".to_string());
+        let (code, _, err) = run_mode(&wf, "--check", &mut fake);
+        assert_eq!(code, 1);
+        assert!(
+            err.contains("uncovered tools/ path: tools/sync-downloads/BUILD"),
+            "{err}"
+        );
+
+        // A hand-removed loaded file fails as uncovered, not just missing.
+        let dropped = written.replace("              - 'tools/pipeline/defs.bzl'\n", "");
+        assert_ne!(dropped, written);
+        fs::write(&tf.path, dropped).unwrap();
+        let (code, _, err) = run_mode(&wf, "--check", &mut sample_fake());
+        assert_eq!(code, 1);
+        assert!(
+            err.contains("uncovered tools/ path: tools/pipeline/defs.bzl"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn only_a_covered_unused_toolchain_is_excluded() {
+        let g = graph(
+            &["apps/desktop/vitruvian-code/macos"],
+            &["tools/apple"],
+            &[],
+        );
+        let ex = build_excludes(&g, &build_globs(&g));
+        // Kotlin sits inside tools/toolchains/** and no target uses it.
+        assert_eq!(ex, vec!["!tools/toolchains/kotlin/**".to_string()]);
+        // An inert tool needs no '!' entry: nothing includes it.
+        assert!(!ex.iter().any(|e| e == "!tools/agent-app/**"), "{ex:?}");
         // Every exclude names a path the planner calls not global.
         for e in &ex {
             let p = e.strip_prefix('!').unwrap();
@@ -944,13 +1481,14 @@ jobs:
 
     #[test]
     fn a_tools_path_the_mac_targets_reach_is_never_excluded() {
-        let ex = excludes_for(&["tools/ci/src/macos_paths", "@@rules_kotlin+//kotlin"]);
-        assert!(!ex.iter().any(|e| e == "!tools/ci/**"), "{ex:?}");
+        let g = graph(&[], &["tools/apple", "@@rules_kotlin+//kotlin"], &[]);
+        let ex = build_excludes(&g, &build_globs(&g));
         assert!(
             !ex.iter().any(|e| e == "!tools/toolchains/kotlin/**"),
             "{ex:?}"
         );
-        let ex = excludes_for(&["tools/toolchains/kotlin"]);
+        let g = graph(&[], &["tools/toolchains/kotlin"], &[]);
+        let ex = build_excludes(&g, &build_globs(&g));
         assert!(
             !ex.iter().any(|e| e == "!tools/toolchains/kotlin/**"),
             "{ex:?}"
@@ -958,67 +1496,69 @@ jobs:
     }
 
     #[test]
-    fn written_block_keeps_tools_whole_and_lists_the_excludes_after_it() {
+    fn written_block_lists_the_excludes_after_the_includes() {
         let tf = TempFile::new("ci.yaml", SAMPLE_CI);
         let wf = tf.path.to_string_lossy().into_owned();
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = run_with_query(
-            &["--write".into(), "--workflow".into(), wf],
-            &mut out,
-            &mut err,
-            |_, _| Ok(vec!["tools/apple".to_string()]),
-        );
-        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+        let (code, _, err) = run_mode(&wf, "--write", &mut sample_fake());
+        assert_eq!(code, 0, "{err}");
         let entries = extract_marker_entries(&fs::read_to_string(&tf.path).unwrap()).unwrap();
-        let tools = entries.iter().position(|e| e == "tools/**").unwrap();
+        assert!(!entries.iter().any(|e| e == "tools/**"), "{entries:?}");
         let first_exclude = entries.iter().position(|e| e.starts_with('!')).unwrap();
-        assert!(tools < first_exclude, "{entries:?}");
         assert!(entries[first_exclude..].iter().all(|e| e.starts_with('!')));
-        assert!(entries.iter().any(|e| e == "!tools/agent-app/**"));
+        assert!(entries[..first_exclude].iter().all(|e| !e.starts_with('!')));
+        assert!(entries.iter().any(|e| e == "!tools/toolchains/kotlin/**"));
     }
 
     #[test]
     fn check_allows_fewer_excludes_but_never_an_unsafe_one() {
         let tf = TempFile::new("ci.yaml", SAMPLE_CI);
         let wf = tf.path.to_string_lossy().into_owned();
-        let pkgs = || Ok(vec!["tools/apple".to_string()]);
-        let run = |mode: &str| {
-            let (mut out, mut err) = (Vec::new(), Vec::new());
-            let code = run_with_query(
-                &[mode.into(), "--workflow".into(), wf.clone()],
-                &mut out,
-                &mut err,
-                |_, _| pkgs(),
-            );
-            (code, String::from_utf8_lossy(&err).into_owned())
-        };
-        assert_eq!(run("--write").0, 0);
+        assert_eq!(run_mode(&wf, "--write", &mut sample_fake()).0, 0);
         let written = fs::read_to_string(&tf.path).unwrap();
+        let kotlin = "              - '!tools/toolchains/kotlin/**'\n";
 
-        // Dropping an exclude only skips less: still valid, so a planner
-        // change that marks a new tool inert does not force a workflow edit.
-        let fewer = written.replace("              - '!tools/agent-app/**'\n", "");
+        // Dropping an exclude only skips less: still valid.
+        let fewer = written.replace(kotlin, "");
         assert_ne!(fewer, written);
         fs::write(&tf.path, &fewer).unwrap();
-        let (code, err) = run("--check");
+        let (code, _, err) = run_mode(&wf, "--check", &mut sample_fake());
         assert_eq!(code, 0, "{err}");
 
-        // Excluding a path the planner calls global is refused.
+        // Excluding a path the targets reach is refused, and reported as
+        // uncovered too.
         let unsafe_ex = written.replace(
-            "              - '!tools/agent-app/**'\n",
-            "              - '!tools/agent-app/**'\n              - '!tools/apple/**'\n",
+            kotlin,
+            &format!("{kotlin}              - '!tools/apple/**'\n"),
         );
         fs::write(&tf.path, &unsafe_ex).unwrap();
-        let (code, err) = run("--check");
+        let (code, _, err) = run_mode(&wf, "--check", &mut sample_fake());
         assert_eq!(code, 1);
         assert!(err.contains("unsafe exclude: !tools/apple/**"), "{err}");
+        assert!(
+            err.contains("uncovered tools/ path: tools/apple/BUILD"),
+            "{err}"
+        );
+
+        // An inert tool's exclude, left over from when the filter held all
+        // of tools/, is harmless but named for removal.
+        let stale = written.replace(
+            kotlin,
+            &format!("              - '!tools/agent-app/**'\n{kotlin}"),
+        );
+        fs::write(&tf.path, &stale).unwrap();
+        let (code, _, err) = run_mode(&wf, "--check", &mut sample_fake());
+        assert_eq!(code, 1);
+        assert!(
+            err.contains("unneeded exclude: !tools/agent-app/**"),
+            "{err}"
+        );
 
         // Excludes without the quantifier that honours them are refused:
         // under the default quantifier a '!' entry matches every other file.
         let no_q = written.replace("          predicate-quantifier: 'some-with-excludes'\n", "");
         assert_ne!(no_q, written);
         fs::write(&tf.path, &no_q).unwrap();
-        let (code, err) = run("--check");
+        let (code, _, err) = run_mode(&wf, "--check", &mut sample_fake());
         assert_eq!(code, 1);
         assert!(
             err.contains("predicate-quantifier: 'some-with-excludes'"),
@@ -1028,8 +1568,8 @@ jobs:
 
     #[test]
     fn the_query_counts_the_macro_files_the_targets_load() {
-        // deps() lists no .bzl loads; a macro in an excluded folder (the
-        // Mac targets load //tools/pipeline:defs.bzl) must keep it in.
+        // deps() lists no .bzl loads; a macro the Mac targets load
+        // (//tools/pipeline:defs.bzl) must be in the filter.
         let expr = query_expression(&["//a:b".to_string(), "//c:d".to_string()]);
         assert_eq!(
             expr,
