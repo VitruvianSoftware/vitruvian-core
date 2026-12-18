@@ -310,7 +310,7 @@ Freefall's safety are ported ahead of the modes that need them:
   server at a loopback address). Pilot has no such caller yet; this is
   ready for the first.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays 121
+**How it is held to Python:** `:pilot_brain_parity_test` replays 122
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
@@ -340,9 +340,10 @@ msgpack values byte for byte, 81 server messages decoded or refused with Python'
 gestures, 11 lanes, 48 URLs, 18 hosts and 26 pointer settings. `:pilot_brain_pointer_lane_parity_test`
 holds the pointer client to Python's: 720 steps of request pacing, 7 run summaries, 87 frames as
 Dexter sees them (cut out, arrow drawn, at every edge) pixel for pixel, the lit area of 14 frames,
-16 privacy checks, and 30 whole runs against a scripted dexter-server (done, pressed, impossible,
-timeouts, refusals, limits, a guard tripping mid-run, a resized window), each recorded five times in
-Python and only what every run agreed on kept. The replayed sessions include 8 with the lane on.
+18 privacy checks, and 33 whole runs against a scripted dexter-server (done, pressed, impossible,
+timeouts, refusals, limits, keepalives, a button exactly at the threshold, a guard tripping mid-run,
+a resized window), each recorded five times in
+Python and only what every run agreed on kept. The replayed sessions include 9 with the lane on.
 `:pilot_brain_egress_parity_test` holds the allow-list to
 Python's on 258 checks and the acting lock to Python's file, permissions
 and refusals, with another process holding it. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
