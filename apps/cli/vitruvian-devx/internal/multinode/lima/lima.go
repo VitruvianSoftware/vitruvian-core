@@ -207,9 +207,21 @@ func (m *Manager) Provision(ctx context.Context, docker config.DockerConfig, mou
 			return err
 		}
 	case VMStatusNotCreated:
+		resolvedVM, hostRAM, err := ResolveVM(ctx, m.runner, m.node.VM)
+		if err != nil {
+			return err
+		}
+		if warn, over := CheckHostMemoryBudget(resolvedVM.Memory, hostRAM); over {
+			slog.Warn(warn, "host", m.runner.Host, "vm", m.vmName)
+			fmt.Printf("  [%s] ⚠️  %s\n", m.runner.Host, warn)
+		}
+		resolvedMgr := *m
+		resolvedMgr.node.VM = resolvedVM
+
 		slog.Info("creating and starting VM", "host", m.runner.Host, "vm", m.vmName,
-			"cpus", m.node.VM.CPUs, "memory", m.node.VM.Memory, "disk", m.node.VM.Disk)
-		fmt.Printf("  [%s] Creating and starting VM...\n", m.runner.Host)
+			"cpus", resolvedVM.CPUs, "memory", resolvedVM.Memory, "disk", resolvedVM.Disk)
+		fmt.Printf("  [%s] Creating and starting VM (cpus=%d, memory=%s, disk=%s)...\n",
+			m.runner.Host, resolvedVM.CPUs, resolvedVM.Memory, resolvedVM.Disk)
 
 		// Detect socket_vmnet socket path on the remote host.
 		socketPath, err := m.detectSocketPath(ctx)
@@ -219,7 +231,7 @@ func (m *Manager) Provision(ctx context.Context, docker config.DockerConfig, mou
 
 		// Write the config file to the remote host via base64 to avoid
 		// shell quoting issues with multiline content.
-		limaConfig := m.GenerateConfig(socketPath, docker, mounts)
+		limaConfig := resolvedMgr.GenerateConfig(socketPath, docker, mounts)
 		configPath := fmt.Sprintf("~/%s.yaml", m.vmName)
 		encoded := util.Base64Encode(limaConfig)
 		_, err = m.runner.Run(ctx, fmt.Sprintf("echo %s | base64 -d > %s", encoded, configPath))

@@ -49,9 +49,12 @@ cluster:
   # cluster. Keep it separate from your default ~/.kube/config so you
   # don't clobber other contexts.
   kubeconfig: "~/.kube/cluster.yaml"
-  # Optional: Enable Docker container runtime and forward docker.sock to host
+  # Container runtime: native k3s containerd (docker.enabled: false) avoids
+  # running both dockerd and containerd (cri-dockerd shim), which doubles
+  # runtime CPU/RAM overhead and disables kubelet log rotation. Set enabled: true
+  # only if you explicitly need /var/run/docker.sock forwarded from inside VMs.
   docker:
-    enabled: true
+    enabled: false
 
   # Host directories shared into every VM. Containers launched by the in-VM
   # Docker daemon (e.g. devcontainers) see these at the same path, so bind
@@ -119,19 +122,20 @@ cluster:
 #   agent   → worker node, runs your application pods.
 #
 # kind:
-#   lima    → (DEFAULT) a macOS host where devx provisions a Lima VM. The `vm:`
-#             block (cpus/memory/disk) is REQUIRED.
+#   lima    → (DEFAULT) a macOS host where devx provisions a Lima VM. Set `vm.auto: true`
+#             (or `memory: auto`) for host-RAM-proportional sizing (3/8 of host RAM,
+#             clamped 4GiB–16GiB, 2–4 CPUs), or set explicit `cpus`/`memory`/`disk`.
 #   native  → a Linux host that runs K3s directly (bare-metal: NUCs, servers,
 #             a Linux desktop). NO `vm:` block — devx skips VM sizing entirely.
 #             Optionally pin its tailnet IP with `nodeIP:` and override SSH
 #             access with `sshUser:` / `sshPort:` / `sshKeyPath:`.
 #   NOTE: kind defaults to `lima`, so a bare-metal Linux node WITHOUT
-#   `kind: native` fails validation demanding vm.cpus/memory/disk.
+#   `kind: native` fails validation demanding vm sizing.
 #
 # pool: an opaque tag for grouping nodes in `devx cluster status` output;
 #       must be UNIQUE per node.
-# vm:   per-node Lima VM resources (kind=lima only). Start small; bump for
-#       heavier workloads.
+# vm:   per-node Lima VM resources (kind=lima only). Prefer `auto: true` (or
+#       `memory: auto`) so the VM never overcommits host RAM into macOS swap.
 # ──────────────────────────────────────────────────────────────────────────────
 
 nodes:
@@ -139,25 +143,23 @@ nodes:
     role: server
     pool: laptop-cp-1
     vm:
-      cpus: 2
-      memory: 4GiB
-      disk: 30GiB
+      auto: true
 
   - host: my-desktop
     role: server
     pool: desktop-cp-1
     vm:
-      cpus: 8
-      memory: 10GiB
-      disk: 80GiB
+      cpus: 4
+      memory: 6GiB
+      disk: 40GiB
 
   - host: my-build-machine
     role: agent
     pool: workers
     vm:
-      cpus: 8
-      memory: 20GiB
-      disk: 100GiB
+      cpus: 4
+      memory: 12GiB
+      disk: 80GiB
 
   # A bare-metal Linux host (e.g. a NUC or a Linux server). K3s runs directly on
   # the host — no Lima VM — so there is NO `vm:` block. Without `kind: native`

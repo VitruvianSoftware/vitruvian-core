@@ -21,6 +21,18 @@ Component package providing implementation for `apps/cli/vitruvian-devx/internal
 - `[mounts.go:ParseSpec]`
 - `[mounts.go:MountsEqual]`
 - `[mounts.go:MountsRewriteScript]`
+- `[sizing.go:DefaultAutoDisk]`
+- `[sizing.go:MinAutoMemoryGiB]`
+- `[sizing.go:MaxAutoMemoryGiB]`
+- `[sizing.go:MinAutoCPUs]`
+- `[sizing.go:MaxAutoCPUs]`
+- `[sizing.go:HostMemoryWarningPercent]`
+- `[sizing.go:ShellRunner]`
+- `[sizing.go:RecommendVM]`
+- `[sizing.go:ParseMemoryBytes]`
+- `[sizing.go:CheckHostMemoryBudget]`
+- `[sizing.go:QueryHostHardware]`
+- `[sizing.go:ResolveVM]`
 
 ## Invariants
 - None
