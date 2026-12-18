@@ -43,7 +43,12 @@ public data class AgentMetrics(
     val load1: Double,
     val memoryUsedBytes: Long,
     val memoryTotalBytes: Long,
-    val memoryFreePercent: Int,
+    /**
+     * The kernel's free-memory figure (`kern.memorystatus_level`), which pressure is read from.
+     * Null when the Mac helper did not send it: helpers 0.1.x before this field returned left it
+     * out, and reading that as 0% free showed every Mac at 100% memory pressure.
+     */
+    val memoryFreePercent: Int?,
     val batteryPresent: Boolean,
     val batteryPercent: Int,
     val onAc: Boolean,
@@ -69,6 +74,10 @@ public data class AgentMetrics(
     val uptimeSeconds: Long,
     val unavailable: Set<String>,
     val sampledAt: String = "",
+    /** Swap in use. Null from a helper that does not send it, rather than a made-up 0. */
+    val swapUsedBytes: Long? = null,
+    /** The interface the rates are for, e.g. `en9`. Empty from a helper that does not say. */
+    val networkInterface: String = "",
 )
 
 /** `GET /v1/host`: the slow-changing identity of the machine. */
@@ -168,6 +177,28 @@ public data class AgentPromql(
 )
 
 public data class AgentSeries(val labels: Map<String, String>, val value: Double?)
+
+/**
+ * The value of the series that belongs to the Mac named [hostname], matched on its `instance` label
+ * the way `tools/ops/macos-power-agent` writes it (lower case, no `.local`).
+ *
+ * One Prometheus holds every Mac's power figures, so "the first series" is whichever Mac sorts
+ * first, not the one on screen. Null when several Macs report and none is this one. A single series
+ * with no `instance` label is taken as this Mac's: that is a Prometheus only it writes to.
+ */
+public fun AgentPromql.valueForHost(hostname: String): Double? {
+  fun norm(name: String): String = name.trim().lowercase().removeSuffix(".local")
+  val want = norm(hostname)
+  if (want.isNotEmpty()) {
+    series
+        .firstOrNull { norm(it.labels["instance"].orEmpty()) == want }
+        ?.let {
+          return it.value
+        }
+  }
+  val only = series.singleOrNull() ?: return null
+  return if (only.labels["instance"].isNullOrBlank()) only.value else null
+}
 
 /** `GET /v1/tools`: which programs the Mac has. */
 public data class AgentTools(val tools: Map<String, AgentTool>)
@@ -1831,40 +1862,56 @@ public class AgentClient(
       return s
     }
 
+    /**
+     * `GET /v1/metrics`. Read with [JsonReader] rather than `org.json`, which is a stub off the
+     * phone, so the contract tests in MockHostWalkTest can run this exact code on the helper's own
+     * reply.
+     */
     public fun parseMetrics(json: String): AgentMetrics {
-      val o = JSONObject(json)
-      val cpu = o.getJSONObject("cpu")
-      val mem = o.getJSONObject("memory")
-      val bat = o.getJSONObject("battery")
-      val disk = o.getJSONObject("disk")
-      val net = o.getJSONObject("network")
-      val th = o.getJSONObject("thermal")
-      val un = o.optJSONObject("unavailable")
+      val o = JsonReader(json).readValue() as? Map<*, *> ?: error("metrics reply is not an object")
+      fun Map<*, *>.obj(key: String): Map<*, *> =
+          this[key] as? Map<*, *> ?: error("metrics reply has no $key")
+      fun Map<*, *>.num(key: String): Double? = (this[key] as? Number)?.toDouble()
+      fun Map<*, *>.dbl(key: String, fallback: Double = 0.0): Double = num(key) ?: fallback
+      fun Map<*, *>.long(key: String, fallback: Long = 0L): Long = num(key)?.toLong() ?: fallback
+      fun Map<*, *>.int(key: String, fallback: Int): Int = num(key)?.toInt() ?: fallback
+      fun Map<*, *>.bool(key: String): Boolean = this[key] as? Boolean ?: false
+      val cpu = o.obj("cpu")
+      val mem = o.obj("memory")
+      val bat = o.obj("battery")
+      val disk = o.obj("disk")
+      val net = o.obj("network")
+      val th = o.obj("thermal")
+      val un = o["unavailable"] as? Map<*, *>
       return AgentMetrics(
-          cpuReady = cpu.optBoolean("ready", false),
-          cpuBusyPercent = cpu.optDouble("busy_percent", 0.0),
-          load1 = cpu.optDouble("load_1", 0.0),
-          memoryUsedBytes = mem.optLong("used_bytes", 0L),
-          memoryTotalBytes = mem.optLong("total_bytes", 0L),
-          memoryFreePercent = mem.optInt("free_percent", 0),
-          batteryPresent = bat.optBoolean("present", false),
-          batteryPercent = bat.optInt("percent", 0),
-          onAc = bat.optBoolean("on_ac", false),
-          charging = bat.optBoolean("charging", false),
-          batteryTemperatureC = bat.optNullableDouble("temperature_c"),
-          drawWatts = bat.optDouble("draw_watts", 0.0),
-          systemWatts = bat.optNullableDouble("system_watts"),
-          diskUsedPercent = disk.optDouble("used_percent", 0.0),
-          diskUsedBytes = disk.optLong("used_bytes", 0L),
-          diskAvailableBytes = disk.optLong("available_bytes", 0L),
-          diskTotalBytes = disk.optLong("total_bytes", 0L),
-          rxBytesPerSec = net.optDouble("rx_bytes_per_sec", 0.0),
-          txBytesPerSec = net.optDouble("tx_bytes_per_sec", 0.0),
-          throttled = th.optBoolean("throttled", false),
-          cpuSpeedLimitPercent = th.optInt("cpu_speed_limit_percent", 100),
-          uptimeSeconds = o.optLong("uptime_seconds", 0L),
-          unavailable = un?.keys()?.asSequence()?.toSet() ?: emptySet(),
-          sampledAt = o.optString("sampled_at"),
+          cpuReady = cpu.bool("ready"),
+          cpuBusyPercent = cpu.dbl("busy_percent"),
+          // The documented name first; `load_avg_1` is what the Rust helper sent from its port
+          // (Oct 2026) until this fix, and reading only `load_1` showed every Mac at load 0.00.
+          load1 = cpu.num("load_1") ?: cpu.dbl("load_avg_1"),
+          memoryUsedBytes = mem.long("used_bytes"),
+          memoryTotalBytes = mem.long("total_bytes"),
+          memoryFreePercent = mem.num("free_percent")?.toInt()?.coerceIn(0, 100),
+          swapUsedBytes = mem.num("swap_used_bytes")?.toLong()?.coerceAtLeast(0L),
+          batteryPresent = bat.bool("present"),
+          batteryPercent = bat.int("percent", 0),
+          onAc = bat.bool("on_ac"),
+          charging = bat.bool("charging"),
+          batteryTemperatureC = bat.num("temperature_c"),
+          drawWatts = bat.dbl("draw_watts"),
+          systemWatts = bat.num("system_watts"),
+          diskUsedPercent = disk.dbl("used_percent"),
+          diskUsedBytes = disk.long("used_bytes"),
+          diskAvailableBytes = disk.num("available_bytes")?.toLong() ?: disk.long("avail_bytes"),
+          diskTotalBytes = disk.long("total_bytes"),
+          networkInterface = net["interface"] as? String ?: "",
+          rxBytesPerSec = net.dbl("rx_bytes_per_sec"),
+          txBytesPerSec = net.dbl("tx_bytes_per_sec"),
+          throttled = th.bool("throttled"),
+          cpuSpeedLimitPercent = th.int("cpu_speed_limit_percent", 100),
+          uptimeSeconds = o.long("uptime_seconds"),
+          unavailable = un?.keys?.mapNotNull { it as? String }?.toSet() ?: emptySet(),
+          sampledAt = o["sampled_at"] as? String ?: "",
       )
     }
 

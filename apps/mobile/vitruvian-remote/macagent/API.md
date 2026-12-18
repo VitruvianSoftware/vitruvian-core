@@ -1475,3 +1475,26 @@ sends none.
   its `/note` binding are left out. Approve and Deny are unchanged.
 - `GET /v1/claude/permissions` entries gain `asker`.
 - An older helper ignores `asker` and shows `Claude wants to: <tool>`, as before.
+
+---
+
+# v1.33: `/v1/metrics` sends its documented fields again
+
+The Rust port of the agent (October 2026) renamed or dropped fields the phone reads, and the phone
+showed 100% memory pressure, load 0.00 and "no battery" on every MacBook. The reply now carries the
+v1.0 / v1.5.1 fields again, alongside the port's own names, which stay for anything that learned
+them:
+
+- `cpu.load_1` / `load_5` / `load_15` and `cpu.system_percent` (also `load_avg_*`, `sys_percent`).
+- `memory.free_percent`: the kernel's own figure (`kern.memorystatus_level`). `memory.swap_used_bytes`
+  is now read (`vm.swapusage`, no root needed); it was always 0.
+- `battery.charging`, `on_ac`, `draw_watts`, `system_watts`, `voltage_mv`, `amperage_ma`,
+  `cycle_count`, `minutes_remaining`. The battery is read from `ioreg -r -c AppleSmartBattery`,
+  which the agent always ran but parsed as `pmset` output, so `present` was always false.
+- `disk.available_bytes` (also `avail_bytes`).
+- `thermal.throttled` and `thermal.cpu_speed_limit_percent` (100 when no limit is in effect).
+  `pressure` now follows the tighter of `CPU_Scheduler_Limit` and `CPU_Speed_Limit`.
+- `hostname` (it was empty) and `unavailable`, the figures that need root, with the reason.
+
+`macagent:golden_metrics` is a reply built by the agent's own parsers; the phone's
+`MockHostWalkTest` reads it, so a renamed field fails a test instead of a screen.

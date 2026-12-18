@@ -266,6 +266,8 @@ java_import(
 kt_jvm_test(
     name = "mock_host_walk_test",
     srcs = ["src/test/kotlin/dev/vitruvian/remote/state/MockHostWalkTest.kt"],
+    # The Mac helper's /v1/metrics reply, as its own parsers write it.
+    data = ["//apps/mobile/vitruvian-remote/macagent:golden_metrics"],
     test_class = "dev.vitruvian.remote.state.MockHostWalkTest",
     runtime_deps = [":android_sdk_stub_jar"],
     deps = [

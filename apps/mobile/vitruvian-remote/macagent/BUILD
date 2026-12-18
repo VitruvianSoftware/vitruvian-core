@@ -228,6 +228,27 @@ genrule(
     visibility = ["//apps/mobile/vitruvian-remote:__subpackages__"],
 )
 
+rust_binary(
+    name = "dump_golden_metrics",
+    srcs = ["rs/src/dump_golden_metrics.rs"],
+    edition = "2021",
+    deps = [
+        ":macagent_lib",
+        "//apps/mobile/vitruvian-remote/macagent/metrics",
+    ],
+)
+
+# A GET /v1/metrics reply built by the helper's own parsers, read by the phone's
+# tests to prove it reads every figure the helper sends under the names it sends.
+genrule(
+    name = "golden_metrics",
+    testonly = True,
+    outs = ["golden_metrics.json"],
+    cmd = "$(location :dump_golden_metrics) > $@",
+    tools = [":dump_golden_metrics"],
+    visibility = ["//apps/mobile/vitruvian-remote:__subpackages__"],
+)
+
 # The A2UI screens the helper sends for each kind of Claude question, read by the
 # phone's tests to prove its renderer accepts exactly what the helper writes.
 filegroup(
