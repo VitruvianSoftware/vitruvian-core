@@ -31,7 +31,9 @@ same events and the same model calls.
 scenarios.json: [{"name": ..., "provider": "fake:demo" | "fake:script", "replies": [...], "text": ...,
                   "escape_at": N (optional: answer the N-th computer.commands with Esc twice instead),
                   "frame": "pattern" (optional: a coloured screen instead of a white one),
-                  "fail": {"N": "error"} (optional: the N-th computer.commands fails with this error)}]
+                  "fail": {"N": "error"} (optional: the N-th computer.commands fails with this error),
+                  "draw_before": [draw.event data] (optional: the client reports these before the task),
+                  "draw_events": {"N": [draw.event data]} (optional: ... before answering the N-th computer.commands)}]
 """
 
 import asyncio
@@ -143,7 +145,7 @@ async def record(sc):
         ws,
     )
 
-    async def say(kind, **data):
+    async def say(kind, /, **data):
         env = {
             "type": kind,
             "id": f"evt_c{len(sent)}",
@@ -195,6 +197,8 @@ async def record(sc):
     )
     for table in sc.get("elements", []):
         await say("ax.elements", **table)
+    for ev in sc.get("draw_before", []):
+        await say("draw.event", **ev)
     await say("input.text.append", text=sc["text"])
     commands_seen = 0
     async with asyncio.timeout(60):
@@ -203,6 +207,8 @@ async def record(sc):
             d = ev["data"]
             if ev["type"] == "computer.commands":
                 commands_seen += 1
+                for de in sc.get("draw_events", {}).get(str(commands_seen), []):
+                    await say("draw.event", **de)
                 if (error := sc.get("fail", {}).get(str(commands_seen))) is not None:
                     await say(
                         "computer.command.results",

@@ -302,12 +302,24 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
     };
     let id = s.id();
     let reactive =
-        |c: &&Value| c["type"] == "computer.command.results" || c["type"] == "computer.input.nack";
-    let mut results = client
-        .iter()
-        .filter(|c| c["type"] == "computer.command.results");
+        |c: &Value| c["type"] == "computer.command.results" || c["type"] == "computer.input.nack";
     let data = f["client_data"].as_array().unwrap();
-    for (c, d) in client.iter().zip(data).filter(|(c, _)| !reactive(c)) {
+    // What the client sent before the task, then, for each command result,
+    // the events it sent just before it (draw reports while a line ran).
+    let task_at = client
+        .iter()
+        .position(|c| c["type"] == "input.text.append")
+        .expect("a recorded task");
+    let mut before: Vec<(&Value, &Value)> = vec![];
+    let mut answers: Vec<(Vec<(&Value, &Value)>, &Value)> = vec![];
+    for (i, (c, d)) in client.iter().zip(data).enumerate() {
+        if c["type"] == "computer.command.results" {
+            answers.push((std::mem::take(&mut before), c));
+        } else if i > task_at && !reactive(c) {
+            before.push((c, d));
+        }
+    }
+    let send = |c: &Value, d: &Value| {
         if let Some(b) = c.get("binary") {
             s.receive_binary(&binary(b)).unwrap();
         } else {
@@ -318,7 +330,13 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
             ))
             .unwrap();
         }
+    };
+    for (c, d) in client.iter().zip(data).take(task_at + 1) {
+        if !reactive(c) {
+            send(c, d);
+        }
     }
+    let mut results = answers.into_iter();
 
     let mut commands = 0;
     for (i, expected) in python.iter().enumerate() {
@@ -337,9 +355,12 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
                 s.receive_text(&envelope("computer.input.nack", &nack, &id))
                     .unwrap();
             } else {
-                let recorded = results
+                let (first, recorded) = results
                     .next()
                     .unwrap_or_else(|| panic!("{name}: Python answered fewer commands"));
+                for (c, d) in first {
+                    send(c, d);
+                }
                 assert_eq!(
                     recorded["data"]["results"][0]["cmd_id"], ev["data"]["cmds"][0]["cmd_id"],
                     "{name}: commands are numbered as in Python"
