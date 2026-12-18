@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.115.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.115.1...vitruvian-atrium-v3.115.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* **vitruvian-atrium:** by-hand submit checks the field let go of the text ([#6930](https://github.com/VitruvianSoftware/vitruvian-core/issues/6930)) ([5a95349](https://github.com/VitruvianSoftware/vitruvian-core/commit/5a95349eb1c672c71c1e613a00304819557a5421))
+
 ## [3.115.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.115.0...vitruvian-atrium-v3.115.1) (2026-12-18)
 
 
