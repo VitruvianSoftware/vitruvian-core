@@ -6,6 +6,24 @@
 # gazelle:ignore
 
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+exports_files([
+    "cleanup-worktree.sh",
+    "init-worktree.sh",
+])
+
+sh_binary(
+    name = "init-worktree",
+    srcs = ["init-worktree.sh"],
+    visibility = ["//visibility:public"],
+)
+
+sh_binary(
+    name = "cleanup-worktree",
+    srcs = ["cleanup-worktree.sh"],
+    visibility = ["//visibility:public"],
+)
 
 rust_library(
     name = "worktree_lib",
@@ -34,6 +52,11 @@ rust_test(
     name = "worktree_lib_test",
     size = "small",
     crate = ":worktree_lib",
+    data = [
+        "cleanup-worktree.sh",
+        "init-worktree.sh",
+        ":worktree",
+    ],
     edition = "2021",
 )
 
