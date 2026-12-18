@@ -1345,7 +1345,7 @@ rust_binary(
 # the lookup. Ported case for case from the former queue-fast-pass_test.sh.
 rust_test(
     name = "queue_fast_pass_test",
-    size = "small",
+    size = "medium",
     srcs = ["src/queue_fast_pass/tests.rs"],
     data = [
         ":queue_fast_pass",

@@ -88,7 +88,7 @@ jobs:
             echo "- why: $(sed -n 's/^reason=//p' "$RUNNER_TEMP/queued.out")"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Has this exact code already passed? (log only)
+      - name: Has this exact code already passed?
         id: fastpass
         if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
         continue-on-error: true
@@ -104,30 +104,30 @@ jobs:
           fi
           "$QUEUE_FAST_PASS_BIN" lookup presubmit | tee "$RUNNER_TEMP/fastpass.out"
           {
-            echo "### Already tested? (log only, nothing is skipped)"
+            echo "### Already passed on a pull request?"
             echo ""
             echo "- verdict: $(sed -n 's/^verdict=//p' "$RUNNER_TEMP/fastpass.out")"
             echo "- why: $(sed -n 's/^reason=//p' "$RUNNER_TEMP/fastpass.out")"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Free up runner disk space
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         uses: ./.github/actions/free-disk-space
 
       - name: Set up Bazel
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         uses: ./.github/actions/setup-bazel
 
       - name: Restore the extracted LLVM toolchain
         id: llvm-contents
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         uses: ./.github/actions/llvm-cache-restore
         with:
           restore-only: "true"
 
       - name: Build rdeps_map_ref (rustc, no Bazel)
         id: rdeps-map-ref-bin
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         continue-on-error: true
         uses: ./.github/actions/build-ci-tool
         with:
@@ -135,7 +135,7 @@ jobs:
 
       - name: Fetch the dependency map kept under a git ref
         id: mapref
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
@@ -150,7 +150,7 @@ jobs:
 
       - name: List recent ancestors of the diff base
         id: mapkeys
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
@@ -165,7 +165,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Restore the dependency map for the diff base
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.mapref.outputs.commit == ''
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit' && steps.mapref.outputs.commit == ''
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -183,6 +183,8 @@ jobs:
           RELEASE_SKIP: ${{ steps.release.outputs.skip }}
           QUEUED: ${{ steps.queued.outputs.verdict }}
           QUEUED_RUN: ${{ steps.queued.outputs.run }}
+          FASTPASS: ${{ steps.fastpass.outputs.verdict }}
+          FASTPASS_RUN: ${{ steps.fastpass.outputs.run }}
           ALL_UNITS: '["antigravity-plugins","backstage-backend","claude-code-vitruvian-orchestrator","design-system","backstage-app","design-system-android","gods-eye-view","mac-packages","mac-tools","mini-party","oauth-user-inspector","opencode-vitruvian-orchestrator","pulumi-gcp-bootstrap","pulumi-pagerduty","pulumi-repo-config","pulumi-sentry","pulumi-sentry-pagerduty","pulumi-stripe","pulumi-zitadel-apps-mcp-slack","pulumi-zitadel-apps-relay","pulumi-zitadel-mcp-viewer","remote","remote-boot","remote-mac-agent","vitruvian-atrium-macos","vitruvian-code-src","vitruvian-code-macos","vitruvian-courier-app-macos","vitruvian-courier-engine-macos","vitruvian-devx","vitruvian-homelab","vitruvian-mcp-auth","vitruvian-relay","vitruvian-relay-protocol","vitruvian-slack-mcp-service","vitruvian-tabs-shared","vitruvian-tabs-api","vitruvian-tabs-cli","vitruvian-tabs-extension","vitruvian-tabs-web","vitruvian-wand-android","vitruvian-wand-android-launch","vitruvian-wand-linux","vitruvian-wand-macos","vitruvian-watch-launch","vrelay","vrelay-dc","vrelay-install"]'
         run: |
           set +e -u -o pipefail
@@ -198,6 +200,13 @@ jobs:
             echo "units=[]" >> "$GITHUB_OUTPUT"
             echo "degraded=false" >> "$GITHUB_OUTPUT"
             printf '### Affected units\n\nNone on main: merge queue run %s already passed this exact code.\n' "$QUEUED_RUN" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$FASTPASS" = "hit" ]; then
+            echo "Pull request run $FASTPASS_RUN already passed Presubmit on this exact tree; skipping units."
+            echo "units=[]" >> "$GITHUB_OUTPUT"
+            echo "degraded=false" >> "$GITHUB_OUTPUT"
+            printf '### Affected units\n\nNone: pull request run %s already passed Presubmit on this exact tree.\n' "$FASTPASS_RUN" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           case "$EVENT_NAME" in
