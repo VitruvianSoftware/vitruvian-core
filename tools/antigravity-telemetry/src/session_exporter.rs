@@ -890,9 +890,7 @@ impl TranscriptScanner {
                         }
                     }
                 }
-                let recent = file_mtime
-                    .map(|m| m > now_secs - 86400.0)
-                    .unwrap_or(false);
+                let recent = file_mtime.map(|m| m > now_secs - 86400.0).unwrap_or(false);
                 if st.get("model") == Some(&J::str(LEGACY_DEFAULT_MODEL)) && recent {
                     let latest_val = J::str(latest_model.clone());
                     if st.get("model") != Some(&latest_val) {
@@ -2147,11 +2145,7 @@ mod tests {
         let brain_agy = format!("{}/antigravity-cli/brain", root);
         let brain_ide = format!("{}/antigravity-ide/brain", root);
         let claude = format!("{}/claude", root);
-        for (b, name) in [
-            (&brain_ag, "c1"),
-            (&brain_agy, "c2"),
-            (&brain_ide, "c3"),
-        ] {
+        for (b, name) in [(&brain_ag, "c1"), (&brain_agy, "c2"), (&brain_ide, "c3")] {
             let logs = format!("{}/{}/.system_generated/logs", b, name);
             std::fs::create_dir_all(&logs).unwrap();
             std::fs::write(
@@ -2264,7 +2258,12 @@ mod tests {
         };
         let parsed = J::parse(&String::from_utf8(body).unwrap()).unwrap();
         assert_eq!(
-            parsed.get("resourceMetrics").unwrap().as_arr().unwrap().len(),
+            parsed
+                .get("resourceMetrics")
+                .unwrap()
+                .as_arr()
+                .unwrap()
+                .len(),
             4
         );
         let _ = std::fs::remove_dir_all(root);

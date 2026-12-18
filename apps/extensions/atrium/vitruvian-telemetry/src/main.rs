@@ -208,7 +208,8 @@ fn run_worker_loop(shared: Arc<(Mutex<WorkerShared>, Condvar)>) {
                 if !g.enabled {
                     g = cvar.wait(g).unwrap_or_else(|e| e.into_inner());
                 } else {
-                    let wait = Duration::from_secs_f64(schedule.next_interval_secs(sys::now_secs()));
+                    let wait =
+                        Duration::from_secs_f64(schedule.next_interval_secs(sys::now_secs()));
                     let (guard, _) = cvar
                         .wait_timeout(g, wait)
                         .unwrap_or_else(|e| e.into_inner());
