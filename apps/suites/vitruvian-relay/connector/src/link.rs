@@ -1743,10 +1743,12 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             .lock()
             .unwrap()
             .decide_at(&tool, &arguments, (self.clock)());
-        let decision = self.check_review_codes(&tool, &arguments, decision);
+        let decision = self.check_review_codes(&call_id, &tool, &arguments, decision);
         if !matches!(decision, Decision::Refuse(_)) {
             if calls.in_flight() >= self.timing.max_in_flight {
                 drop(calls);
+                // A prepare refused here issues no code: its place is free.
+                self.prepared.release(&call_id);
                 return refuse(&call_id, BUSY, "too many calls in flight");
             }
             if decision == Decision::AskFirst && calls.dialogs() >= self.timing.max_dialogs {
@@ -1901,25 +1903,33 @@ impl<T: Tools, A: Asker> Shared<T, A> {
     }
 
     /// The rules' decision, tightened for a reviewed command's codes. A
-    /// `prepare_reviewed_call` is refused while [`MAX_LIVE_CODES`] codes are
-    /// live, so desktop-commander never drops one a person is about to
-    /// spend. A run that would show the Allow dialog is refused when its code
-    /// was not issued here (or has expired): the dialog must show the
-    /// command it runs, and without the record it could show only the code.
+    /// `prepare_reviewed_call` must reserve a place among
+    /// [`MAX_LIVE_CODES`], so desktop-commander never drops a code a person
+    /// is about to spend. A run that would show the Allow dialog is refused
+    /// when its code was not issued here (or has expired, or was tried), or
+    /// when the dialog would cut its command: the dialog must show the
+    /// command it runs, whole, not only the code. (`ask_then_run` checks
+    /// again just before the dialog opens.)
     ///
     /// [`MAX_LIVE_CODES`]: crate::panel_tools::MAX_LIVE_CODES
-    fn check_review_codes(&self, tool: &str, args: &Value, decision: Decision) -> Decision {
+    fn check_review_codes(
+        &self,
+        call_id: &str,
+        tool: &str,
+        args: &Value,
+        decision: Decision,
+    ) -> Decision {
         if matches!(decision, Decision::Refuse(_)) {
             return decision;
         }
         let now = (self.clock)();
-        if tool == crate::panel_tools::PREPARE && !self.prepared.has_room(now) {
+        if tool == crate::panel_tools::PREPARE && !self.prepared.reserve(call_id, now) {
             return Decision::Refuse(crate::panel_tools::TOO_MANY_REVIEWS);
         }
         if decision == Decision::AskFirst {
             if let Some(code) = crate::panel_tools::run_code(tool, args) {
-                if self.prepared.describe(code, now).is_none() {
-                    return Decision::Refuse(crate::panel_tools::UNKNOWN_CODE);
+                if let Some(why) = self.prepared.refusal(code, now) {
+                    return Decision::Refuse(why);
                 }
             }
         }
@@ -1947,15 +1957,23 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             let rules = self.rules.lock().unwrap();
             (rules.session_key(&tool, &args), rules.session_allow_minutes)
         };
-        let waited = if stopped_early {
+        // The run of a reviewed command shows what it runs, whole, or no
+        // dialog opens: the code may have been spent or have lapsed since
+        // `check_review_codes` looked.
+        let mut runs_once = None;
+        let mut no_dialog = None;
+        if let Some(code) = crate::panel_tools::run_code(&tool, &args) {
+            match self.prepared.describe(code, (self.clock)()) {
+                Some(shown) if shown.whole => runs_once = Some(shown.text),
+                Some(_) => no_dialog = Some(crate::panel_tools::COMMAND_CUT_REFUSAL),
+                None => no_dialog = Some(crate::panel_tools::UNKNOWN_CODE_REFUSAL),
+            }
+        }
+        let waited = if stopped_early || no_dialog.is_some() {
             Waited::Dismissed
         } else {
             let mut summary = summarize(&tool, &args);
-            // The run of a reviewed command: say what it runs, not only its
-            // code (`check_review_codes` refused a code with no command).
-            if let Some(shown) = crate::panel_tools::run_code(&tool, &args)
-                .and_then(|c| self.prepared.describe(c, (self.clock)()))
-            {
+            if let Some(shown) = &runs_once {
                 summary.push_str(&format!("\n\nRuns once: {shown}"));
             }
             if let Some(key) = &session_key {
@@ -2023,7 +2041,11 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 {
                     None
                 } else {
-                    let refusal = prompt_refusal(stop, waited, !deadline.passed((self.clock)()));
+                    let in_time = !deadline.passed((self.clock)());
+                    let refusal = match no_dialog {
+                        Some(text) if stop.is_none() => Some(("refused", text, in_time)),
+                        _ => prompt_refusal(stop, waited, in_time),
+                    };
                     match refusal {
                         None => {
                             entry.phase = Phase::Running {
@@ -2274,8 +2296,13 @@ impl<T: Tools, A: Asker> Shared<T, A> {
         // A reviewed command's code: remembered when issued, so the run's
         // dialog can show the command; gone once tried, as in
         // desktop-commander.
-        if tool == crate::panel_tools::PREPARE && !r.is_error {
-            self.prepared.record(&args, r.meta.as_ref(), (self.clock)());
+        if tool == crate::panel_tools::PREPARE {
+            if r.is_error {
+                self.prepared.release(&call_id);
+            } else {
+                self.prepared
+                    .record(&call_id, &args, r.meta.as_ref(), (self.clock)());
+            }
         }
         if let Some(code) = crate::panel_tools::run_code(&tool, &args) {
             self.prepared.forget(code);

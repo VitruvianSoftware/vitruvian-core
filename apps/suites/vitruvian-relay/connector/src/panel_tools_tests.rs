@@ -293,35 +293,123 @@ fn only_run_reviewed_call_is_an_alias() {
 }
 
 /// A recorded code says what it runs until desktop-commander's own 60 s are
-/// up, then is gone; a result whose code is not in the issued format (or has
-/// none) records nothing; spending a code forgets it.
+/// up (plus the second vrelay's whole-second clock can lose), then is gone;
+/// a result whose code is not in the issued format (or has none) records
+/// nothing; spending a code forgets it.
 #[test]
 fn prepared_codes_live_sixty_seconds_and_only_in_the_issued_format() {
     let p = Prepared::default();
     let args = json!({"arguments": {"command": "mount", "shell": "/bin/zsh", "timeout_ms": 1}});
     let code = "A".repeat(43);
-    p.record(&args, Some(&json!({ APPROVAL_META_KEY: code })), 1_000);
+    assert!(p.reserve("c1", 1_000));
+    p.record(
+        "c1",
+        &args,
+        Some(&json!({ APPROVAL_META_KEY: code })),
+        1_000,
+    );
     let shown = p.describe(&code, 1_000).expect("recorded");
-    assert!(shown.starts_with("start_process: command="), "{shown}");
-    assert!(shown.contains("mount"), "{shown}");
-    assert!(p.describe(&code, 1_000 + CODE_LIFE_SECS - 1).is_some());
-    assert!(p.describe(&code, 1_000 + CODE_LIFE_SECS).is_none());
+    assert!(shown.whole);
+    assert!(
+        shown.text.starts_with("start_process: command="),
+        "{}",
+        shown.text
+    );
+    assert!(shown.text.contains("mount"), "{}", shown.text);
+    assert_eq!(p.refusal(&code, 1_000), None);
+    // Never gone while desktop-commander (60 s, in ms) may still run it.
+    assert!(p.describe(&code, 1_000 + CODE_LIFE_SECS).is_some());
+    assert!(p.describe(&code, 1_000 + CODE_LIFE_SECS + 1).is_none());
+    assert_eq!(
+        p.refusal(&code, 1_000 + CODE_LIFE_SECS + 1),
+        Some(UNKNOWN_CODE)
+    );
 
-    for meta in [
+    for (i, meta) in [
         None,
         Some(json!({})),
         Some(json!({ APPROVAL_META_KEY: "short" })),
         Some(json!({ APPROVAL_META_KEY: format!("{}\u{200b}", "B".repeat(42)) })),
         Some(json!({ APPROVAL_META_KEY: 7 })),
-    ] {
-        p.record(&args, meta.as_ref(), 2_000);
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let call = format!("bad{i}");
+        assert!(p.reserve(&call, 2_000));
+        p.record(&call, &args, meta.as_ref(), 2_000);
     }
-    assert!(p.has_room(2_000));
-    assert_eq!(p.live.lock().unwrap().len(), 0);
+    // Nothing recorded, and every reservation given back.
+    let inner = p.inner.lock().unwrap();
+    assert!(inner.live.is_empty() && inner.reserved.is_empty());
+    drop(inner);
 
-    p.record(&args, Some(&json!({ APPROVAL_META_KEY: code })), 3_000);
+    p.record(
+        "c2",
+        &args,
+        Some(&json!({ APPROVAL_META_KEY: code })),
+        3_000,
+    );
     p.forget(&code);
     assert!(p.describe(&code, 3_000).is_none());
+    // A clock at the end of time does not overflow.
+    p.record(
+        "c3",
+        &args,
+        Some(&json!({ APPROVAL_META_KEY: code })),
+        u64::MAX,
+    );
+}
+
+/// Review of #6957: a command the Allow dialog would cut (it shows 200
+/// characters; desktop-commander accepts 240) is recorded as not whole, and
+/// its run is refused: a cut could hide the part that matters, such as a
+/// `; rm -rf ~` after a harmless 200 characters.
+#[test]
+fn a_command_the_dialog_would_cut_is_not_shown_as_whole() {
+    let p = Prepared::default();
+    let long = format!("echo {}; rm -rf ~", "a".repeat(215));
+    let args = json!({"arguments": {"command": long, "shell": "/bin/zsh", "timeout_ms": 1}});
+    let code = "L".repeat(43);
+    p.record("c1", &args, Some(&json!({ APPROVAL_META_KEY: code })), 10);
+    let shown = p.describe(&code, 10).unwrap();
+    assert!(!shown.whole, "{}", shown.text);
+    assert!(!shown.text.contains("rm -rf"), "{}", shown.text);
+    assert_eq!(p.refusal(&code, 10), Some(COMMAND_CUT));
+}
+
+/// Review of #6957: the cap counts prepares not yet answered, so a burst of
+/// them in flight at once cannot pass it together. A reservation becomes
+/// the code, is given back, or lapses; asking again for the same call keeps
+/// its one place.
+#[test]
+fn prepares_in_flight_hold_their_place_under_the_cap() {
+    let p = Prepared::default();
+    for i in 0..MAX_LIVE_CODES {
+        assert!(p.reserve(&format!("c{i}"), 0), "{i}");
+    }
+    assert!(!p.reserve("one-more", 0));
+    // The same call asking again (a repeat) keeps its place.
+    assert!(p.reserve("c0", 0));
+    // Given back: room again.
+    p.release("c0");
+    assert!(p.reserve("one-more", 0));
+    // Lapsed: room again.
+    assert!(!p.reserve("later", 1));
+    assert!(p.reserve("later", CODE_LIFE_SECS + 1));
+}
+
+/// The refusals the link sends read as every other refusal does.
+#[test]
+fn the_refusal_texts_match_the_link_wording() {
+    assert_eq!(
+        UNKNOWN_CODE_REFUSAL,
+        format!("Refused on the computer: {UNKNOWN_CODE}.")
+    );
+    assert_eq!(
+        COMMAND_CUT_REFUSAL,
+        format!("Refused on the computer: {COMMAND_CUT}.")
+    );
 }
 
 /// The code a run carries, by tool; `None` for any other tool.

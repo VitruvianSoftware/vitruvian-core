@@ -5886,6 +5886,11 @@ async fn a_run_with_a_code_never_issued_here_is_refused_without_a_dialog() {
     c.call("u3", "approve_reviewed_call", json!({"approval": code}));
     assert!(!c.result().await.is_error);
     assert_eq!(asker.opened.load(Ordering::SeqCst), 1);
+    let shown = asker.summaries.lock().unwrap()[0].replace(['\u{2066}', '\u{2069}'], "");
+    assert!(
+        shown.contains("Runs once: start_process: command=\"mount\""),
+        "{shown}"
+    );
     c.call("u4", "approve_reviewed_call", json!({"approval": code}));
     let r = c.result().await;
     assert!(
@@ -5893,6 +5898,35 @@ async fn a_run_with_a_code_never_issued_here_is_refused_without_a_dialog() {
         "{r:?}"
     );
     assert_eq!(asker.opened.load(Ordering::SeqCst), 1);
+}
+
+/// Review of #6957: a run whose command the Allow dialog would cut is
+/// refused without a dialog, so a harmless start cannot hide the rest.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_whose_command_the_dialog_would_cut_is_refused() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-cut-command");
+    let mut p = parts();
+    p.tools = FakeTools::with(&["prepare_reviewed_call", "approve_reviewed_call"]);
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    let asker = p.asker.clone();
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::panel_tools::WithPanelTools::new(inner.clone()));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, _) = relay.welcome().await;
+    let code = "T".repeat(43);
+    let long = format!("echo {}; rm -rf ~", "a".repeat(215));
+    prepare_code(&mut c, &inner, "p1", &code, &long).await;
+    c.call("r1", "approve_reviewed_call", json!({"approval": code}));
+    let r = c.result().await;
+    assert!(r.is_error, "{r:?}");
+    assert!(
+        text(&r).contains("too long for the Allow dialog"),
+        "{}",
+        text(&r)
+    );
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 0, "a dialog opened");
+    assert_eq!(inner.count(), 1, "only the prepare ran");
 }
 
 /// Review of #6957: `prepare_reviewed_call` asks nothing, so a burst of them
