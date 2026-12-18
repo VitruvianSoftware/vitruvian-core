@@ -1,7 +1,7 @@
 # Copyright (c) 2026 VitruvianSoftware
 # SPDX-License-Identifier: MIT
 
-"""Verify bazel-repo-cache.yaml main gates, permissions isolation, needs, concurrency, and bazel-repo-cache-warm composite guarantees."""
+"""Verify bazel-repo-cache.yaml main gates, permissions isolation, needs, concurrency, the warm-macos gate, and bazel-repo-cache-warm composite guarantees."""
 
 import os
 import re
@@ -14,6 +14,16 @@ def _resolve_workflow_path():
         return Path(env_path)
     return (
         Path(__file__).resolve().parents[3] / ".github/workflows/bazel-repo-cache.yaml"
+    )
+
+
+def _resolve_keys_action_path():
+    env_path = os.environ.get("KEYS_ACTION_PATH")
+    if env_path and os.path.isfile(env_path):
+        return Path(env_path)
+    return (
+        Path(__file__).resolve().parents[3]
+        / ".github/actions/bazel-repo-cache-keys/action.yml"
     )
 
 
@@ -168,9 +178,21 @@ def test_save_jobs_serialized_via_needs_and_not_cancelled():
         f"warm-linux-save if: must include !cancelled(): {linux_if!r}"
     )
 
+    # warm-macos-save waits only for its ubuntu gate, and runs when the gate
+    # failed (!cancelled() and `!= 'false'`, so an empty output means "run").
     macos_needs = _job_scalar(jobs["warm-macos-save"], "needs")
-    assert not macos_needs and not _job_subblock(jobs["warm-macos-save"], "needs"), (
-        "warm-macos-save must not have needs"
+    assert macos_needs == "warm-macos-gate", (
+        f"warm-macos-save must declare needs: warm-macos-gate only, got {macos_needs!r}"
+    )
+    macos_if = _job_scalar(jobs["warm-macos-save"], "if") or ""
+    assert "!cancelled()" in macos_if, (
+        f"warm-macos-save if: must include !cancelled(): {macos_if!r}"
+    )
+    assert "needs.warm-macos-gate.outputs.run != 'false'" in macos_if, (
+        f"warm-macos-save if: must run unless the gate said exactly 'false': {macos_if!r}"
+    )
+    assert "outputs.run == 'true'" not in macos_if, (
+        "warm-macos-save must not require run == 'true': a failed gate would then skip the save"
     )
 
 
@@ -434,3 +456,177 @@ def test_warm_composite_bazelisk_setup_cache_save_gated_on_save_mode():
         f"setup step '{setup['name']}' (line {setup['start_line']}) cache-save: must be "
         f"'${{{{ inputs.mode == 'save' }}}}', got {cache_save!r}"
     )
+
+
+KEYS_ACTION = "./.github/actions/bazel-repo-cache-keys"
+WARM_ACTION = "./.github/actions/bazel-repo-cache-warm"
+
+
+def _load_yaml(path):
+    import yaml
+
+    return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+
+
+def _workflow_doc():
+    return _load_yaml(_resolve_workflow_path())
+
+
+def _on(doc):
+    # PyYAML reads the bare key `on:` as the boolean True.
+    return doc.get("on", doc.get(True))
+
+
+def _step_using(job, action):
+    steps = [s for s in job.get("steps", []) if s.get("uses") == action]
+    assert len(steps) == 1, f"expected exactly one step using {action}, got {steps!r}"
+    return steps[0]
+
+
+def test_warm_macos_verify_does_not_run_on_pull_request():
+    jobs = _workflow_doc()["jobs"]
+    verify_if = str(jobs["warm-macos-verify"]["if"])
+    assert "pull_request" not in verify_if, (
+        f"warm-macos-verify must not run on pull_request (about 300 Mac-minutes a day): {verify_if!r}"
+    )
+    assert "github.event_name == 'workflow_dispatch'" in verify_if, verify_if
+    assert not _has_top_level_or(verify_if), verify_if
+    # Linux verify still runs on pull_request.
+    assert "pull_request" in str(jobs["warm-linux-verify"]["if"])
+
+
+def test_warm_macos_gate_key_equals_save_key():
+    """The gate checks exactly the keys warm-macos-save would look up and save.
+
+    Both read them from the one keys action with the same platform, and the
+    warm composite's lookup/save keys come only from that action's outputs.
+    """
+    jobs = _workflow_doc()["jobs"]
+    gate = jobs["warm-macos-gate"]
+    save = jobs["warm-macos-save"]
+
+    gate_keys = _step_using(gate, KEYS_ACTION)
+    save_warm = _step_using(save, WARM_ACTION)
+    for field in ("platform-os", "platform-arch"):
+        assert gate_keys["with"][field] == save_warm["with"][field], (
+            f"warm-macos-gate {field}={gate_keys['with'][field]!r} != "
+            f"warm-macos-save {field}={save_warm['with'][field]!r}"
+        )
+    assert save_warm["with"]["mode"] == "save"
+
+    gate_step = next(s for s in gate["steps"] if s.get("id") == "gate")
+    env = gate_step["env"]
+    keys_id = gate_keys["id"]
+    assert env["REPO_KEY"] == f"${{{{ steps.{keys_id}.outputs.repo-key }}}}", env
+    assert env["GOMOD_KEY"] == f"${{{{ steps.{keys_id}.outputs.gomod-key }}}}", env
+    assert '--key "$REPO_KEY"' in gate_step["run"]
+    assert '--key "$GOMOD_KEY"' in gate_step["run"]
+    assert gate["outputs"]["run"] == "${{ steps.gate.outputs.run }}"
+
+    warm = _load_yaml(_resolve_warm_action_path())
+    warm_steps = warm["runs"]["steps"]
+    keys_steps = [s for s in warm_steps if s.get("uses") == KEYS_ACTION]
+    assert len(keys_steps) == 1, keys_steps
+    assert keys_steps[0]["with"] == {
+        "platform-os": "${{ inputs.platform-os }}",
+        "platform-arch": "${{ inputs.platform-arch }}",
+    }, keys_steps[0]
+    wid = keys_steps[0]["id"]
+    validate = next(s for s in warm_steps if s.get("name") == "Validate warm mode")
+    assert (
+        validate["env"]["REPO_KEY_INPUT"] == f"${{{{ steps.{wid}.outputs.repo-key }}}}"
+    )
+    assert (
+        validate["env"]["GOMOD_KEY_INPUT"]
+        == f"${{{{ steps.{wid}.outputs.gomod-key }}}}"
+    )
+    assert 'echo "REPO_KEY=$REPO_KEY_INPUT"' in validate["run"]
+    assert 'echo "GOMOD_KEY=$GOMOD_KEY_INPUT"' in validate["run"]
+
+    cache_steps = [
+        s
+        for s in warm_steps
+        if str(s.get("uses", "")).startswith(
+            ("actions/cache/restore@", "actions/cache/save@")
+        )
+    ]
+    repo_keys = [
+        s["with"]["key"] for s in cache_steps if s["with"]["path"] == "${{ env.REPO }}"
+    ]
+    gomod_keys = [
+        s["with"]["key"] for s in cache_steps if s["with"]["path"] == "${{ env.GOMOD }}"
+    ]
+    assert len(repo_keys) >= 2 and set(repo_keys) == {"${{ env.REPO_KEY }}"}, repo_keys
+    assert len(gomod_keys) >= 2 and set(gomod_keys) == {"${{ env.GOMOD_KEY }}"}, (
+        gomod_keys
+    )
+    warm_text = _resolve_warm_action_path().read_text(encoding="utf-8")
+    assert "hashFiles(" not in warm_text, (
+        "bazel-repo-cache-warm must take its key hashes from bazel-repo-cache-keys, not hashFiles()"
+    )
+
+
+def test_keys_action_renders_the_keys_setup_bazel_restores():
+    import subprocess
+
+    keys = _load_yaml(_resolve_keys_action_path())
+    (step,) = keys["runs"]["steps"]
+    out = Path(os.environ.get("TEST_TMPDIR", "/tmp")) / "keys_output"
+    out.write_text("", encoding="utf-8")
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "GITHUB_OUTPUT": str(out),
+        "PLATFORM_OS_INPUT": "darwin",
+        "PLATFORM_ARCH_INPUT": "arm64",
+        "LOCK_HASH_INPUT": "lockhash",
+        "GOMOD_HASH_INPUT": "gomodhash",
+    }
+    subprocess.run(["bash", "-c", step["run"]], env=env, check=True)
+    got = dict(
+        line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines()
+    )
+    assert got == {
+        "platform": "darwin-arm64",
+        "lock-hash": "lockhash",
+        "gomod-hash": "gomodhash",
+        "repo-key": "setup-bazel-1-darwin-arm64-repository-full-lockhash",
+        "gomod-key": "bazel-gomod-1-darwin-arm64-gomodhash",
+    }, got
+
+    # An empty hash (no checkout) must fail, not produce a key without a hash.
+    out.write_text("", encoding="utf-8")
+    bad = subprocess.run(
+        ["bash", "-c", step["run"]], env={**env, "LOCK_HASH_INPUT": ""}, check=False
+    )
+    assert bad.returncode != 0
+    assert out.read_text(encoding="utf-8") == ""
+
+
+def test_gate_force_paths_cover_every_non_key_trigger_path():
+    """A push the key cannot see (the warm logic itself) still wakes the Mac."""
+    doc = _workflow_doc()
+    push_paths = _on(doc)["push"]["paths"]
+    gate_step = next(
+        s for s in doc["jobs"]["warm-macos-gate"]["steps"] if s.get("id") == "gate"
+    )
+    force = re.findall(r'--force-path "([^"]+)"', gate_step["run"])
+    keys_text = _resolve_keys_action_path().read_text(encoding="utf-8")
+    hashed = set(
+        re.findall(
+            r"'([^']+)'", " ".join(re.findall(r"hashFiles\(([^)]*)\)", keys_text))
+        )
+    )
+
+    def is_key_input(pattern):
+        if pattern in hashed:
+            return True
+        if "*" in pattern:
+            rx = re.compile("^" + re.escape(pattern).replace(r"\*", "[^/]+") + "$")
+            return any(rx.match(h) for h in hashed)
+        return False
+
+    non_key = [p for p in push_paths if not is_key_input(p)]
+    assert sorted(non_key) == sorted(force), (
+        f"--force-path {sorted(force)} must equal the push paths that are not cache-key inputs {sorted(non_key)}"
+    )
+    assert _on(doc)["pull_request"]["paths"] == push_paths
