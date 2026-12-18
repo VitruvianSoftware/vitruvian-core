@@ -39,10 +39,10 @@ use vitruvian_remote_macagent_metrics::{
     parse_gh_search_prs, parse_kubectl_nodes, parse_lima_list, parse_load_avg,
     parse_nested_battery_temperature, parse_netstat, parse_ollama_list, parse_ollama_ps,
     parse_omlx_models, parse_omlx_settings, parse_omlx_stats, parse_podman_ps, parse_processes,
-    parse_therm, parse_transcript_tail, parse_vm_stat, parse_womp, pr_checks_verdict,
-    project_from_dir_name, trim_runes, Antigravity, ArgoApps, Audio, Battery, ClaudeSession,
-    ClaudeSessions, Containers, CpuTicks, Disk, Host, K8s, Memory, Network, Ollama, Omlx, PRRef,
-    PRs, Processes, Session, Sessions, Snapshot, Thermal, Timestamp, Tool, Tools, VMs,
+    parse_swapusage, parse_therm, parse_transcript_tail, parse_vm_stat, parse_womp,
+    pr_checks_verdict, project_from_dir_name, trim_runes, Antigravity, ArgoApps, Audio, Battery,
+    ClaudeSession, ClaudeSessions, Containers, CpuTicks, Disk, Host, K8s, Memory, Network, Ollama,
+    Omlx, PRRef, PRs, Processes, Session, Sessions, Snapshot, Thermal, Timestamp, Tool, Tools, VMs,
     PERMISSION_AFTER, PR, STATE_IDLE, STATE_WAITING_FOR_PERMISSION, STATE_WORKING,
 };
 
@@ -414,12 +414,80 @@ pub fn read_memory_native(total_bytes: i64) -> Option<Memory> {
         free_bytes: free + inactive,
         swap_used_bytes: 0,
         used_percent: 0.0,
+        free_percent: 0,
     };
     if total_bytes > 0 {
         m.free_bytes = (total_bytes - used).max(0);
         m.used_percent = (used as f64 / total_bytes as f64) * 100.0;
     }
     Some(m)
+}
+
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn sysctlbyname(
+        name: *const std::ffi::c_char,
+        oldp: *mut std::ffi::c_void,
+        oldlenp: *mut usize,
+        newp: *const std::ffi::c_void,
+        newlen: usize,
+    ) -> i32;
+}
+
+/// The kernel's free-memory percentage, `kern.memorystatus_level`: the number `memory_pressure`
+/// prints and the one app memory warnings are based on. Readable without root.
+#[cfg(target_os = "macos")]
+pub fn read_memory_free_percent_native() -> Option<i32> {
+    let name = CString::new("kern.memorystatus_level").ok()?;
+    let mut v: i32 = 0;
+    let mut len = std::mem::size_of::<i32>();
+    let rc = unsafe {
+        sysctlbyname(
+            name.as_ptr(),
+            (&mut v as *mut i32).cast::<std::ffi::c_void>(),
+            &mut len,
+            std::ptr::null(),
+            0,
+        )
+    };
+    (rc == 0 && len == std::mem::size_of::<i32>() && (0..=100).contains(&v)).then_some(v)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn read_memory_free_percent_native() -> Option<i32> {
+    None
+}
+
+/// Swap in use, from `vm.swapusage` (`struct xsw_usage`). Readable without root.
+#[cfg(target_os = "macos")]
+pub fn read_swap_used_native() -> Option<i64> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct XswUsage {
+        total: u64,
+        avail: u64,
+        used: u64,
+        pagesize: u32,
+        encrypted: i32,
+    }
+    let name = CString::new("vm.swapusage").ok()?;
+    let mut v = XswUsage::default();
+    let mut len = std::mem::size_of::<XswUsage>();
+    let rc = unsafe {
+        sysctlbyname(
+            name.as_ptr(),
+            (&mut v as *mut XswUsage).cast::<std::ffi::c_void>(),
+            &mut len,
+            std::ptr::null(),
+            0,
+        )
+    };
+    (rc == 0 && len >= 24).then(|| i64::try_from(v.used).unwrap_or(i64::MAX))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn read_swap_used_native() -> Option<i64> {
+    None
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1873,6 +1941,20 @@ impl Sampler {
         } else if let Ok(out) = run_cmd("vm_stat", &[]) {
             next.memory = parse_vm_stat(&out, mem_bytes);
         }
+        if let Some(free) = read_memory_free_percent_native().or_else(|| {
+            run_cmd("sysctl", &["-n", "kern.memorystatus_level"])
+                .ok()
+                .and_then(|out| out.trim().parse::<i32>().ok())
+        }) {
+            next.memory.free_percent = free;
+        }
+        if let Some(swap) = read_swap_used_native().or_else(|| {
+            run_cmd("sysctl", &["-n", "vm.swapusage"])
+                .ok()
+                .and_then(|out| parse_swapusage(&out))
+        }) {
+            next.memory.swap_used_bytes = swap;
+        }
 
         let disk_mount = if Path::new(DATA_VOLUME).exists() {
             DATA_VOLUME
@@ -1991,7 +2073,9 @@ impl Sampler {
                 .ok()
                 .and_then(|out| parse_load_avg(&out))
         });
+        next.unavailable = default_unavailable();
         let mut st = self.state.write().unwrap();
+        next.hostname = st.host.hostname.clone();
         next.cpu = st.snap.cpu.clone();
         if let Some((l1, l5, l15)) = load_avg {
             next.cpu.load_avg_1 = l1;

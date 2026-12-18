@@ -224,11 +224,12 @@ func runProgram(t *testing.T) map[string][]resource.PropertyMap {
 	t.Helper()
 	t.Setenv("PULUMI_CONFIG", stackConfigEnv(t))
 	// Stand-ins for the secrets CI injects (copybara-sync App, CI telemetry
-	// webhook), and the
-	// site-domain switch left off, so the run needs no real secret.
+	// webhook, relay status webhook), and the site-domain switch left off, so
+	// the run needs no real secret.
 	t.Setenv("SYNC_APP_ID", "1")
 	t.Setenv("SYNC_APP_PRIVATE_KEY", "test-only-not-a-key")
 	t.Setenv("OTEL_GITHUB_WEBHOOK_SECRET", "test-only")
+	t.Setenv("RELAY_GITHUB_WEBHOOK_SECRET", "test-only")
 	t.Setenv("SITE_DOMAIN_MANAGED", "")
 	mocks := &programMocks{envMocks{resources: map[string][]resource.PropertyMap{}}}
 	if err := pulumi.RunErr(program, pulumi.WithMocks("vitruvian-core-repo-config", "dev", mocks)); err != nil {

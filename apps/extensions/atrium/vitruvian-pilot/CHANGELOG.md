@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.12](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.11...vitruvian-pilot-v0.1.12) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-pilot:** pick any app, opened when the task starts; say why to pick one ([#6973](https://github.com/VitruvianSoftware/vitruvian-core/issues/6973)) ([3546ec0](https://github.com/VitruvianSoftware/vitruvian-core/commit/3546ec0ee397592136da19920e03e58f25744dfa))
+
+## [0.1.11](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.10...vitruvian-pilot-v0.1.11) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-pilot:** Guide mode: Pilot answers, points and draws, and you do the steps ([#6963](https://github.com/VitruvianSoftware/vitruvian-core/issues/6963)) ([c7dfa0e](https://github.com/VitruvianSoftware/vitruvian-core/commit/c7dfa0ead27e3a678e80caced59fb3cb58ef9f38))
+
 ## [0.1.10](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.9...vitruvian-pilot-v0.1.10) (2026-12-18)
 
 

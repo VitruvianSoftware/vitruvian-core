@@ -35,6 +35,9 @@ pub struct Snapshot {
     pub disk: Disk,
     pub network: Network,
     pub thermal: Thermal,
+    /// Every figure a client might expect that this agent cannot read without root, with the
+    /// reason. Sent so a screen can say "not readable" instead of showing a blank or a zero.
+    pub unavailable: std::collections::BTreeMap<String, String>,
 }
 
 impl Snapshot {
@@ -56,6 +59,11 @@ impl Snapshot {
         m.insert("disk", self.disk.to_json_value());
         m.insert("network", self.network.to_json_value());
         m.insert("thermal", self.thermal.to_json_value());
+        let mut un = JsonMap::new();
+        for (k, v) in &self.unavailable {
+            un.insert(k.as_str(), JsonValue::from_str_val(v));
+        }
+        m.insert("unavailable", JsonValue::Object(un));
         JsonValue::Object(m)
     }
 
@@ -133,6 +141,13 @@ impl CPU {
         m.insert("load_avg_1", JsonValue::from_f64(self.load_avg_1));
         m.insert("load_avg_5", JsonValue::from_f64(self.load_avg_5));
         m.insert("load_avg_15", JsonValue::from_f64(self.load_avg_15));
+        // The documented names (API.md, v1.0), which the phone reads. The `load_avg_*` and
+        // `sys_percent` spellings above came with the Rust port and are kept so nothing that
+        // learned them breaks.
+        m.insert("system_percent", JsonValue::from_f64(self.sys_percent));
+        m.insert("load_1", JsonValue::from_f64(self.load_avg_1));
+        m.insert("load_5", JsonValue::from_f64(self.load_avg_5));
+        m.insert("load_15", JsonValue::from_f64(self.load_avg_15));
         JsonValue::Object(m)
     }
 }
@@ -148,6 +163,9 @@ pub struct Memory {
     pub free_bytes: i64,
     pub swap_used_bytes: i64,
     pub used_percent: f64,
+    /// The kernel's own free figure (`kern.memorystatus_level`), the one Activity Monitor's
+    /// pressure graph and app memory warnings are based on. Not `100 - used_percent`.
+    pub free_percent: i32,
 }
 
 impl Memory {
@@ -169,6 +187,7 @@ impl Memory {
         m.insert("free_bytes", JsonValue::from_i64(self.free_bytes));
         m.insert("swap_used_bytes", JsonValue::from_i64(self.swap_used_bytes));
         m.insert("used_percent", JsonValue::from_f64(self.used_percent));
+        m.insert("free_percent", JsonValue::from_i32(self.free_percent));
         JsonValue::Object(m)
     }
 }
@@ -177,10 +196,25 @@ impl Memory {
 pub struct Battery {
     pub present: bool,
     pub percent: i32,
+    pub charging: bool,
+    pub on_ac: bool,
+    /// "charging", "charged", "AC attached" or "discharging": derived from the flags above.
     pub status: String,
+    /// "AC Power" or "Battery Power", in `pmset`'s words.
     pub source: String,
+    /// `h:mm`, empty when macOS has no estimate (it reports 65535 minutes on AC).
     pub time_remaining: String,
+    pub minutes_remaining: Option<i32>,
     pub temperature_c: Option<f64>,
+    pub voltage_mv: i32,
+    /// Negative while discharging, zero on AC and not charging.
+    pub amperage_ma: i32,
+    pub cycle_count: i32,
+    /// The battery's own discharge rate, |amperage| x voltage. 0 on AC, which is the truth about
+    /// the battery and says nothing about what the Mac draws from the wall.
+    pub draw_watts: f64,
+    /// What the whole Mac draws from the power adapter (`PowerTelemetryData.SystemPowerIn`).
+    pub system_watts: Option<f64>,
 }
 
 impl Battery {
@@ -192,6 +226,8 @@ impl Battery {
         let mut m = JsonMap::new();
         m.insert("present", JsonValue::from_bool(self.present));
         m.insert("percent", JsonValue::from_i32(self.percent));
+        m.insert("charging", JsonValue::from_bool(self.charging));
+        m.insert("on_ac", JsonValue::from_bool(self.on_ac));
         m.insert("status", JsonValue::from_str_val(&self.status));
         m.insert("source", JsonValue::from_str_val(&self.source));
         if !self.time_remaining.is_empty() {
@@ -204,6 +240,20 @@ impl Battery {
             Some(t) => m.insert("temperature_c", JsonValue::from_f64(t)),
             None => m.insert("temperature_c", JsonValue::Null),
         }
+        m.insert(
+            "minutes_remaining",
+            self.minutes_remaining
+                .map_or(JsonValue::Null, JsonValue::from_i32),
+        );
+        m.insert("voltage_mv", JsonValue::from_i32(self.voltage_mv));
+        m.insert("amperage_ma", JsonValue::from_i32(self.amperage_ma));
+        m.insert("cycle_count", JsonValue::from_i32(self.cycle_count));
+        m.insert("draw_watts", JsonValue::from_f64(self.draw_watts));
+        m.insert(
+            "system_watts",
+            self.system_watts
+                .map_or(JsonValue::Null, JsonValue::from_f64),
+        );
         JsonValue::Object(m)
     }
 }
@@ -230,6 +280,7 @@ impl Disk {
         m.insert("total_bytes", JsonValue::from_i64(self.total_bytes));
         m.insert("used_bytes", JsonValue::from_i64(self.used_bytes));
         m.insert("avail_bytes", JsonValue::from_i64(self.avail_bytes));
+        m.insert("available_bytes", JsonValue::from_i64(self.avail_bytes));
         m.insert("used_percent", JsonValue::from_f64(self.used_percent));
         JsonValue::Object(m)
     }
@@ -268,10 +319,26 @@ impl Network {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Thermal {
     pub ready: bool,
     pub pressure: String,
+    /// True when `pmset` reports a CPU speed limit below 100%.
+    pub throttled: bool,
+    /// 100 when not throttling: `pmset` only prints the key while a limit is in effect.
+    pub cpu_speed_limit_percent: i32,
+}
+
+impl Default for Thermal {
+    /// Not read yet: no pressure, and no limit (100%), so a failed `pmset` never reads as throttled.
+    fn default() -> Self {
+        Thermal {
+            ready: false,
+            pressure: String::new(),
+            throttled: false,
+            cpu_speed_limit_percent: 100,
+        }
+    }
 }
 
 impl Thermal {
@@ -283,6 +350,11 @@ impl Thermal {
         let mut m = JsonMap::new();
         m.insert("ready", JsonValue::from_bool(self.ready));
         m.insert("pressure", JsonValue::from_str_val(&self.pressure));
+        m.insert("throttled", JsonValue::from_bool(self.throttled));
+        m.insert(
+            "cpu_speed_limit_percent",
+            JsonValue::from_i32(self.cpu_speed_limit_percent),
+        );
         JsonValue::Object(m)
     }
 }
@@ -387,6 +459,7 @@ pub fn parse_vm_stat(out: &str, total_bytes: i64) -> Memory {
         free_bytes: free + inactive + speculative,
         swap_used_bytes: 0,
         used_percent: 0.0,
+        free_percent: 0,
     };
     if total_bytes > 0 {
         m.free_bytes = (total_bytes - used).max(0);
@@ -395,43 +468,116 @@ pub fn parse_vm_stat(out: &str, total_bytes: i64) -> Memory {
     m
 }
 
-/// Parses `pmset -g batt`.
+/// What `AppleSmartBattery` reports for `TimeRemaining` when it has no estimate (on AC, and for a
+/// while after any change).
+const UNKNOWN_MINUTES: i32 = 65535;
+
+/// Parses `ioreg -r -c AppleSmartBattery -d 1`, which is what the sampler runs.
+///
+/// The registry prints `"Key" = Value`, one per line. The units are the trap: `Voltage` is
+/// millivolts, `Amperage` milliamps and signed, `TimeRemaining` minutes with 65535 meaning
+/// unknown. No `CurrentCapacity` at all means a Mac without a battery (mini, Studio), which is
+/// not an error.
+///
+/// This used to parse `pmset -g batt` output while the sampler handed it `ioreg` output, so every
+/// MacBook reported "no battery".
 pub fn parse_battery(out: &str) -> Battery {
-    let mut b = Battery::default();
+    let mut kv: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
     for line in out.lines() {
-        if let Some(idx) = line.find("Now drawing from '") {
-            let after = &line[idx + "Now drawing from '".len()..];
-            if let Some(end) = after.find('\'') {
-                b.source = after[..end].to_string();
-            }
+        let line = line.trim();
+        if !line.starts_with('"') {
+            continue;
         }
-        if line.contains("InternalBattery") {
-            // Find "<digits>%; <status>; <rest>"
-            if let Some(semi1) = line.find("%;") {
-                let before_pct = &line[..semi1];
-                let digits_start = before_pct
-                    .rfind(|c: char| !c.is_ascii_digit())
-                    .map(|i| i + 1)
-                    .unwrap_or(0);
-                if let Ok(pct) = before_pct[digits_start..].parse::<i32>() {
-                    let after_semi1 = line[semi1 + 2..].trim();
-                    if let Some((status_part, rem_part)) = after_semi1.split_once(';') {
-                        b.present = true;
-                        b.percent = pct;
-                        b.status = status_part.trim().to_string();
-                        let rem = rem_part.trim();
-                        if let Some(rem_idx) = rem.find(" remaining") {
-                            let candidate = rem[..rem_idx].trim();
-                            if !candidate.contains("(no estimate)") {
-                                b.time_remaining = candidate.to_string();
-                            }
-                        }
-                    }
+        if let Some((k, v)) = line.split_once(" = ") {
+            kv.entry(k.trim_matches('"')).or_insert(v.trim());
+        }
+    }
+    let Some(current) = kv
+        .get("CurrentCapacity")
+        .and_then(|v| v.parse::<i32>().ok())
+    else {
+        return Battery::default();
+    };
+    let num = |k: &str| kv.get(k).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+    let yes = |k: &str| kv.get(k).is_some_and(|v| *v == "Yes");
+
+    let mut b = Battery {
+        present: true,
+        percent: current,
+        charging: yes("IsCharging"),
+        on_ac: yes("ExternalConnected"),
+        voltage_mv: num("Voltage"),
+        amperage_ma: num("Amperage"),
+        cycle_count: num("CycleCount"),
+        ..Battery::default()
+    };
+    // MaxCapacity is 100 on Apple Silicon (CurrentCapacity is already a percentage) but a raw mAh
+    // figure on some Intel models.
+    let max = num("MaxCapacity");
+    if max > 0 && max != 100 {
+        b.percent = current * 100 / max;
+    }
+    if let Some(t) = kv.get("Temperature").and_then(|v| v.parse::<i64>().ok()) {
+        if t > 0 {
+            b.temperature_c = Some(t as f64 / 100.0);
+        }
+    }
+    if let Some(telemetry) = kv.get("PowerTelemetryData") {
+        if let Some(idx) = telemetry.find("\"SystemPowerIn\"=") {
+            let rest = &telemetry[idx + "\"SystemPowerIn\"=".len()..];
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(mw) = digits.parse::<i64>() {
+                if mw > 0 {
+                    b.system_watts = Some(mw as f64 / 1000.0);
                 }
             }
         }
     }
+    if b.amperage_ma < 0 {
+        b.draw_watts = f64::from(-b.amperage_ma) * f64::from(b.voltage_mv) / 1e6;
+    }
+    if kv.contains_key("TimeRemaining") {
+        let tr = num("TimeRemaining");
+        if tr != UNKNOWN_MINUTES && tr > 0 {
+            b.minutes_remaining = Some(tr);
+            b.time_remaining = format!("{}:{:02}", tr / 60, tr % 60);
+        }
+    }
+    b.source = if b.on_ac { "AC Power" } else { "Battery Power" }.to_string();
+    b.status = if b.charging {
+        "charging"
+    } else if b.on_ac && yes("FullyCharged") {
+        "charged"
+    } else if b.on_ac {
+        "AC attached"
+    } else {
+        "discharging"
+    }
+    .to_string();
     b
+}
+
+/// Parses `sysctl -n vm.swapusage`: `total = 9216.00M  used = 7894.38M  free = 1321.62M  (encrypted)`.
+/// Returns the bytes in use. Readable without root.
+pub fn parse_swapusage(out: &str) -> Option<i64> {
+    let idx = out.find("used = ")?;
+    let rest = &out[idx + "used = ".len()..];
+    let token = rest.split_whitespace().next()?;
+    let (num, unit) = token.split_at(
+        token
+            .find(|c: char| c.is_ascii_alphabetic())
+            .unwrap_or(token.len()),
+    );
+    let n: f64 = num.parse().ok()?;
+    let mult = match unit.to_ascii_uppercase().as_str() {
+        "" | "B" => 1.0,
+        "K" => 1024.0,
+        "M" => 1024.0 * 1024.0,
+        "G" => 1024.0 * 1024.0 * 1024.0,
+        "T" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some((n * mult).round() as i64)
 }
 
 /// Parses `df -k /`.
@@ -564,6 +710,29 @@ pub fn parse_default_interface(out: &str) -> String {
 
 /// Parses `pmset -g therm`.
 pub fn parse_therm(out: &str) -> Thermal {
+    let limit = cpu_speed_limit(out);
+    let mut t = parse_therm_pressure(out);
+    t.cpu_speed_limit_percent = limit;
+    t.throttled = limit < 100;
+    t
+}
+
+/// `CPU_Speed_Limit = <N>` from `pmset -g therm`; 100 when absent, because `pmset` only prints it
+/// while a limit is in effect.
+fn cpu_speed_limit(out: &str) -> i32 {
+    for line in out.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            if k.trim().eq_ignore_ascii_case("cpu_speed_limit") {
+                if let Ok(n) = v.trim().parse::<i32>() {
+                    return n;
+                }
+            }
+        }
+    }
+    100
+}
+
+fn parse_therm_pressure(out: &str) -> Thermal {
     let lower = out.to_ascii_lowercase();
     if lower.contains("no thermal warning level has been recorded")
         && lower.contains("no performance warning level has been recorded")
@@ -571,33 +740,39 @@ pub fn parse_therm(out: &str) -> Thermal {
         return Thermal {
             ready: true,
             pressure: "nominal".to_string(),
+            ..Thermal::default()
         };
     }
 
-    // Check CPU_Scheduler_Limit / CPU_Speed_Limit = <N>
-    for key in ["cpu_scheduler_limit", "cpu_speed_limit"] {
-        if let Some(idx) = lower.find(key) {
-            let after = lower[idx + key.len()..].trim_start();
-            if let Some(after_eq) = after.strip_prefix('=') {
-                let after_eq = after_eq.trim_start();
-                let digits_len = after_eq.bytes().take_while(|b| b.is_ascii_digit()).count();
-                if digits_len > 0 {
-                    if let Ok(lim) = after_eq[..digits_len].parse::<i32>() {
-                        let pressure = if lim <= 50 {
-                            "critical"
-                        } else if lim < 100 {
-                            "serious"
-                        } else {
-                            "nominal"
-                        };
-                        return Thermal {
-                            ready: true,
-                            pressure: pressure.to_string(),
-                        };
-                    }
+    // CPU_Scheduler_Limit / CPU_Speed_Limit = <N>: the tighter of the two decides. Taking the
+    // first one found read a 72% speed limit as nominal whenever the scheduler limit, which
+    // `pmset` prints first, was still 100.
+    let mut tightest: Option<i32> = None;
+    for line in out.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            let k = k.trim();
+            if k.eq_ignore_ascii_case("cpu_scheduler_limit")
+                || k.eq_ignore_ascii_case("cpu_speed_limit")
+            {
+                if let Ok(lim) = v.trim().parse::<i32>() {
+                    tightest = Some(tightest.map_or(lim, |t| t.min(lim)));
                 }
             }
         }
+    }
+    if let Some(lim) = tightest {
+        let pressure = if lim <= 50 {
+            "critical"
+        } else if lim < 100 {
+            "serious"
+        } else {
+            "nominal"
+        };
+        return Thermal {
+            ready: true,
+            pressure: pressure.to_string(),
+            ..Thermal::default()
+        };
     }
 
     // Check thermal warning level: <word>
@@ -616,18 +791,21 @@ pub fn parse_therm(out: &str) -> Thermal {
             return Thermal {
                 ready: true,
                 pressure: "critical".to_string(),
+                ..Thermal::default()
             };
         }
         if lvl.contains("moderate") || lvl.contains("heavy") || lvl.contains("serious") {
             return Thermal {
                 ready: true,
                 pressure: "serious".to_string(),
+                ..Thermal::default()
             };
         }
         if lvl.contains("nominal") || lvl.contains("normal") || lvl == "0" {
             return Thermal {
                 ready: true,
                 pressure: "nominal".to_string(),
+                ..Thermal::default()
             };
         }
     }
@@ -635,6 +813,7 @@ pub fn parse_therm(out: &str) -> Thermal {
     Thermal {
         ready: false,
         pressure: "unknown".to_string(),
+        ..Thermal::default()
     }
 }
 
@@ -753,35 +932,105 @@ Pages occupied by compressor:             90000.\n";
         assert!(m.used_percent > 30.0 && m.used_percent < 36.0);
     }
 
+    /// Trimmed from `ioreg -r -c AppleSmartBattery -d 1` on a MacBook Pro (macOS 27.3) on AC.
+    const IOREG_ON_AC: &str = "+-o AppleSmartBattery  <class AppleSmartBattery, id 0x100000a1f>\n\
+    {\n\
+      \"TimeRemaining\" = 65535\n\
+      \"ExternalConnected\" = Yes\n\
+      \"Voltage\" = 12590\n\
+      \"MaxCapacity\" = 100\n\
+      \"CurrentCapacity\" = 95\n\
+      \"PowerTelemetryData\" = {\"SystemLoad\"=32140,\"SystemPowerIn\"=32140,\"SystemVoltageIn\"=20000}\n\
+      \"CycleCount\" = 36\n\
+      \"FullyCharged\" = No\n\
+      \"Amperage\" = 0\n\
+      \"IsCharging\" = No\n\
+    }\n";
+
     #[test]
-    fn test_parse_battery_discharging() {
-        let sample = "Now drawing from 'Battery Power'\n\
- -InternalBattery-0 (id=20316259)\t78%; discharging; 4:12 remaining present: true\n";
-        let b = parse_battery(sample);
-        assert!(b.present);
-        assert_eq!(b.percent, 78);
-        assert_eq!(b.status, "discharging");
-        assert_eq!(b.source, "Battery Power");
-        assert_eq!(b.time_remaining, "4:12");
+    fn test_parse_battery_ioreg_on_ac() {
+        let b = parse_battery(IOREG_ON_AC);
+        assert!(b.present, "a MacBook's ioreg output must read as a battery");
+        assert_eq!(b.percent, 95);
+        assert!(b.on_ac);
+        assert!(!b.charging);
+        assert_eq!(b.status, "AC attached");
+        assert_eq!(b.source, "AC Power");
+        assert_eq!(b.cycle_count, 36);
+        assert_eq!(b.draw_watts, 0.0, "the battery draws nothing on AC");
+        assert_eq!(b.system_watts, Some(32.14));
+        assert_eq!(b.minutes_remaining, None, "65535 means no estimate");
+        assert_eq!(b.time_remaining, "");
     }
 
     #[test]
-    fn test_parse_battery_ac_charged_no_estimate() {
-        let sample = "Now drawing from 'AC Power'\n\
- -InternalBattery-0 (id=20316259)\t100%; charged; 0:00 remaining present: true\n";
+    fn test_parse_battery_ioreg_discharging() {
+        let sample = "    {\n\
+      \"TimeRemaining\" = 252\n\
+      \"ExternalConnected\" = No\n\
+      \"Voltage\" = 12000\n\
+      \"MaxCapacity\" = 100\n\
+      \"CurrentCapacity\" = 78\n\
+      \"Amperage\" = -1500\n\
+      \"IsCharging\" = No\n\
+      \"Temperature\" = 3048\n\
+    }\n";
         let b = parse_battery(sample);
         assert!(b.present);
-        assert_eq!(b.percent, 100);
-        assert_eq!(b.status, "charged");
-        assert_eq!(b.source, "AC Power");
+        assert_eq!(b.percent, 78);
+        assert!(!b.on_ac);
+        assert_eq!(b.status, "discharging");
+        assert_eq!(b.source, "Battery Power");
+        assert!((b.draw_watts - 18.0).abs() < 1e-9);
+        assert_eq!(b.minutes_remaining, Some(252));
+        assert_eq!(b.time_remaining, "4:12");
+        assert_eq!(b.temperature_c, Some(30.48));
+        assert_eq!(b.system_watts, None);
+    }
+
+    #[test]
+    fn test_parse_battery_intel_raw_capacity() {
+        let sample = "  \"MaxCapacity\" = 5000\n  \"CurrentCapacity\" = 2500\n  \"ExternalConnected\" = Yes\n  \"IsCharging\" = Yes\n";
+        let b = parse_battery(sample);
+        assert_eq!(b.percent, 50);
+        assert_eq!(b.status, "charging");
     }
 
     #[test]
     fn test_parse_battery_desktop_mac_no_battery() {
-        let sample = "Now drawing from 'AC Power'\n";
-        let b = parse_battery(sample);
-        assert!(!b.present);
-        assert_eq!(b.source, "AC Power");
+        // A Mac mini prints nothing for the class at all.
+        assert!(!parse_battery("").present);
+        assert!(!parse_battery("Now drawing from 'AC Power'\n").present);
+    }
+
+    #[test]
+    fn test_parse_swapusage() {
+        assert_eq!(
+            parse_swapusage("total = 9216.00M  used = 7894.38M  free = 1321.62M  (encrypted)\n"),
+            Some((7894.38f64 * 1024.0 * 1024.0).round() as i64)
+        );
+        assert_eq!(
+            parse_swapusage("total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)"),
+            Some(0)
+        );
+        assert_eq!(parse_swapusage("vm.swapusage: unknown"), None);
+    }
+
+    #[test]
+    fn test_parse_therm_speed_limit() {
+        let idle = parse_therm(
+            "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\n",
+        );
+        assert!(!idle.throttled);
+        assert_eq!(idle.cpu_speed_limit_percent, 100);
+        let hot = parse_therm("\tCPU_Scheduler_Limit \t= 100\n\tCPU_Speed_Limit \t= 72\n");
+        assert!(hot.throttled);
+        assert_eq!(hot.cpu_speed_limit_percent, 72);
+        assert_eq!(hot.pressure, "serious");
+        assert!(
+            !Thermal::default().throttled,
+            "an unread pmset must not look throttled"
+        );
     }
 
     #[test]

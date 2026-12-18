@@ -30,12 +30,12 @@ config:
   # described above. See docs/guides/creating-an-agent-github-app.md step 6.
   vitruvian-core-repo-config:requiredApprovals: "0"
   # The GitHub webhook that tells the relay when a CI run or a release
-  # finishes (internal/relay_status_webhook). OFF until the relay can check
-  # its signature: seal the secret with
-  # `bazel run //tools/gitops:rotate-relay-github-webhook-secret`, enable the
-  # relay's statusHooks, then set this to "true". Once on, keep it on: turning
-  # it off deletes the webhook, and the run fails if the secret goes missing.
-  vitruvian-core-repo-config:relayStatusWebhook: "false"
+  # finishes (internal/relay_status_webhook). Its secret is
+  # RELAY_GITHUB_WEBHOOK_SECRET, sealed for the relay with
+  # `bazel run //tools/gitops:rotate-relay-github-webhook-secret`. Keep it on:
+  # turning it off deletes the webhook, and the run fails if the secret goes
+  # missing.
+  vitruvian-core-repo-config:relayStatusWebhook: "true"
   vitruvian-core-repo-config:tabulaProductionReviewers:
     - ipv1337
   # Stage-5 multi-env on business unit 2. Every environment federates the SHARED
