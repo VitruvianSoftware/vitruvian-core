@@ -81,6 +81,10 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
         withAgent { $0.setMode(mode) }
     case AgentBlocks.stop?:
         withAgent { $0.stopTask() }
+    case AgentBlocks.allow?:
+        withAgent { $0.answerConfirm(true) }
+    case AgentBlocks.deny?:
+        withAgent { $0.answerConfirm(false) }
     case AgentBlocks.model?:
         guard event.kind == .submit, let spec = event.text else { return .keep }
         withAgent { $0.setModel(spec) }

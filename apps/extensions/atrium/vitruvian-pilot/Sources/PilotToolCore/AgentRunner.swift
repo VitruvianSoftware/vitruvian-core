@@ -38,6 +38,7 @@ public final class AgentRunner {
     private var brainInput: Pipe?
     private var session: ClientSession?
     private var overlay: OverlayController?
+    private var confirms: ConfirmBridge?
     private let brainPath: String
     private let logURL: URL
 
@@ -92,6 +93,13 @@ public final class AgentRunner {
             start()
         }
         changed()
+    }
+
+    /// The user's answer to the confirmation the panel shows.
+    public func answerConfirm(_ approved: Bool) {
+        guard let c = state.confirm else { return }
+        note("confirm \(approved ? "allowed" : "denied") by the user: \(c.summary)")
+        confirms?.answer(c.id, approved: approved)
     }
 
     /// Stops the running task (as Esc twice or the app's Stop do).
@@ -249,11 +257,21 @@ public final class AgentRunner {
                                        attributes: [.posixPermissions: 0o600])
         sessionLog = try? FileHandle(forWritingTo: sessionLogURL)
         note("session \(config.mode.rawValue) model \(state.model)\(selfTest ? " (self-test)" : "")")
-        // No companion overlay yet: upstream's names Freefall in its labels,
-        // bubbles, cards and VoiceOver, and UPSTREAM.md ("Branding") keeps
-        // that UI off until a patch takes the name from one place. The steps
-        // list in the panel shows what a dry run would do instead.
-        let overlay: OverlayController? = nil
+        // The companion overlay is never shown: its labels, bubbles and
+        // cards name Freefall, and UPSTREAM.md ("Branding") keeps that UI off
+        // until a patch takes the name from one place. It is still made, so
+        // the brain's confirmations reach the panel's Allow and Deny (without
+        // one the client answers every confirmation no). The steps list shows
+        // what a dry run would do.
+        let overlay: OverlayController? = selfTest ? nil : OverlayController()
+        confirms = overlay.map { o in
+            ConfirmBridge(model: o.model) { [weak self] c in
+                guard let self else { return }
+                self.state.confirm = c
+                self.note(c.map { "confirm asked: \($0.summary)" } ?? "confirm answered or gone")
+                self.changed()
+            }
+        }
         let s = ClientSession(config: config, overlay: overlay)
         s.events.connected = { [weak self] _ in
             guard let self else { return }

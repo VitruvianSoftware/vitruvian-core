@@ -28,6 +28,8 @@ public enum AgentBlocks {
     public static let stop = "stop"
     public static let model = "model"
     public static let key = "apiKey"
+    public static let allow = "allow"
+    public static let deny = "deny"
 }
 
 public extension AgentState {
@@ -49,6 +51,11 @@ public extension AgentState {
                  style: .secondary)
         }
         row(nil, .plain(statusTitle), subtitle: statusDetail.map { .plain($0) }, icon: statusIcon)
+        if let confirm {
+            text(.plain("Pilot wants to: \(confirm.summary)"))
+            button(AgentBlocks.allow, "Allow")
+            button(AgentBlocks.deny, "Deny")
+        }
         if busy {
             button(AgentBlocks.stop, "Stop")
         }

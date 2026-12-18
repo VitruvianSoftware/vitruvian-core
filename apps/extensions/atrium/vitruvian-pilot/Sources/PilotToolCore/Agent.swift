@@ -86,6 +86,8 @@ public struct AgentState: Equatable, Sendable {
     /// the brain planned and what came of it.
     public var steps: [String] = []
     public static let maxSteps = 20
+    /// A line the brain waits for the user to allow (Allow / Deny).
+    public var confirm: AgentConfirm?
     public var model: String = AgentModels.defaultSpec
     /// An API key is saved in the Keychain for the model's vendor.
     public var hasKey = false

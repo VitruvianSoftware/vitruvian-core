@@ -99,6 +99,24 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertEqual(s.steps.last, "Would: move 29 0")
     }
 
+    func testConfirmationsReachThePanelAndItsAnswerGoesBack() {
+        let model = BuddyModel()
+        var shown: [AgentConfirm?] = []
+        let changed = expectation(description: "the panel heard of it")
+        changed.expectedFulfillmentCount = 2
+        let bridge = ConfirmBridge(model: model) { c in shown.append(c); changed.fulfill() }
+        var replies: [(String, Bool)] = []
+        model.onConfirm = { id, ok in replies.append((id, ok)) }
+        model.requestConfirm(id: "cf_1", summary: "Type \"hello\"", countdown: 10)
+        XCTAssertFalse(bridge.answer("cf_other", approved: true), "a stale id must not answer")
+        Thread.sleep(forTimeInterval: BuddyModel.approveSettle + 0.1)
+        XCTAssertTrue(bridge.answer("cf_1", approved: true))
+        wait(for: [changed], timeout: 5)
+        XCTAssertEqual(shown, [AgentConfirm(id: "cf_1", summary: "Type \"hello\""), nil])
+        XCTAssertEqual(replies.map { $0.0 }, ["cf_1"])
+        XCTAssertEqual(replies.map { $0.1 }, [true])
+    }
+
     func testModelsAndTheirKeys() {
         XCTAssertNil(AgentModels.keyName(for: "ollama:gemma4:26b"))
         XCTAssertEqual(AgentModels.keyName(for: "Anthropic:claude-sonnet-5-5"), "ANTHROPIC_API_KEY")
