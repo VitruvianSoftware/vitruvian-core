@@ -89,6 +89,41 @@ public final class AgentRunner {
             changed()
             return
         }
+        // An app picked that is not running: open it first (Pilot can only
+        // see and act in an app with a window), then run the task.
+        if let app = state.targetApp, !AgentApps.isRunning(app) {
+            guard let url = AgentApps.installedNow().apps[app] else {
+                state.error = "\(app) is not open, and Pilot could not find it to open it. Open it, or pick another app."
+                note("refused: \(app) is not running and was not found")
+                changed()
+                return
+            }
+            state.error = nil
+            state.said = nil
+            state.steps = []
+            state.pending = task
+            state.opening = app
+            note("opening \(app)")
+            changed()
+            AgentApps.open(url, activate: state.mode == .drive || state.mode == .guide) { [weak self] ok in
+                guard let self else { return }
+                self.state.opening = nil
+                // Stop while it opened: the task is dropped.
+                guard self.state.pending == task else {
+                    self.changed()
+                    return
+                }
+                self.state.pending = nil
+                if ok, AgentApps.isRunning(app) {
+                    self.run(task)
+                } else {
+                    self.state.error = "Pilot could not open \(app)."
+                    self.note("could not open \(app)")
+                    self.changed()
+                }
+            }
+            return
+        }
         // Drive types into whatever is in front, and the client refuses keys
         // while the picked app is not (target_not_front). A task starts from
         // the island, so bring the picked app forward first; Background

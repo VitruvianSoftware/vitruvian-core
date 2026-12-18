@@ -32,6 +32,12 @@ panel and Pilot plans it with a model and acts:
   stay in it (Freefall's target app). Background needs it to see what it did
   in an app behind your windows; it also lets the model name the app's fields
   from its accessibility list, which the safety gate needs no OK for.
+  The list has the running apps, then installed ones (from /Applications,
+  /System/Applications and ~/Applications) most recently used first,
+  marked "(not open)", 63 in all (Atrium shows at most 64 options). A
+  picked app that is not running is opened when the task starts (in front
+  only for Drive and Guide), and the task waits up to 15 s for its window.
+  On Whole screen the panel says why to pick an app.
 - **Allow or Deny.** A line the safety gate holds back (typing or a key into
   a field it cannot name, a risky-sounding target) waits for you: the panel
   shows "Pilot wants to: …" with Allow and Deny, and a macOS notification

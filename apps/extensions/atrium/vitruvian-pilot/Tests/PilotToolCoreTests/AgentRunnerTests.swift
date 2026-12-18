@@ -80,9 +80,62 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertNil(runner.state.pending)
         XCTAssertTrue(runner.state.history.isEmpty)
         XCTAssertEqual(runner.state.phase, .idle)
-        runner.setTargetApp("TextEdit")
+        // A running app (this test's own process), so nothing is opened.
+        let me = try! XCTUnwrap(NSRunningApplication.current.localizedName)
+        runner.setTargetApp(me)
         runner.run("type hello")
         XCTAssertNotEqual(runner.state.error, AgentRunner.backgroundNeedsApp, "with an app picked it starts")
+        XCTAssertNil(runner.state.opening)
+    }
+
+    func testAPickedAppThatIsNeitherRunningNorInstalledIsNamed() {
+        let runner = AgentRunner(brainPath: "/nonexistent/pilot-brain")
+        let app = "An App That Is Not Installed 7f3a"
+        runner.setTargetApp(app)
+        runner.run("type hello")
+        XCTAssertEqual(runner.state.error,
+                       "\(app) is not open, and Pilot could not find it to open it. Open it, or pick another app.")
+        XCTAssertNil(runner.state.pending)
+        XCTAssertNil(runner.state.opening)
+        XCTAssertEqual(runner.state.phase, .idle, "no brain starts")
+    }
+
+    func testTheAppPickerListsRunningAppsFirstThenOnesItCanOpen() {
+        let c = AgentApps.choices(running: ["notes", "Mail", "Finder"], installed: ["Mail", "TextEdit", "calculator", "Zed"],
+                                  keeping: "Gone App")
+        // The current choice first, running apps by name, then the rest in
+        // the order given (most recently used first).
+        XCTAssertEqual(c.map(\.title), ["Gone App (not open)", "Finder", "Mail", "notes", "TextEdit (not open)",
+                                        "calculator (not open)", "Zed (not open)"])
+        XCTAssertEqual(c.map(\.name).filter { $0 == "Mail" }.count, 1, "a running app is listed once")
+        XCTAssertEqual(AgentApps.choices(running: ["A", "B"], installed: ["C"], keeping: nil, limit: 2).map(\.name), ["A", "B"])
+        XCTAssertEqual(AgentApps.choices(running: ["A"], installed: [], keeping: "A").map(\.title), ["A"])
+        // Atrium shows at most 64 options, Whole screen being one.
+        let many = AgentApps.choices(running: (0..<40).map { "R\($0)" }, installed: (0..<200).map { "I\($0)" }, keeping: "K")
+        XCTAssertEqual(many.count, AgentApps.maxChoices)
+        XCTAssertEqual(AgentApps.maxChoices + 1, 64)
+        XCTAssertEqual(many.first?.name, "K", "the current choice is never cut")
+    }
+
+    func testInstalledAppsAreTheTopLevelBundlesAndTheFirstFolderWins() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("pilot-apps-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let one = root.appendingPathComponent("one"), two = root.appendingPathComponent("two")
+        for dir in ["one/Notes.app", "one/Sub/Deep.app", "one/.Hidden.app", "two/Notes.app", "two/Zed.app"] {
+            try fm.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true)
+        }
+        try Data().write(to: one.appendingPathComponent("readme.txt"))
+        let found = AgentApps.installed(in: [one, two, root.appendingPathComponent("missing")])
+        XCTAssertEqual(Set(found.keys), ["Notes", "Zed"])
+        XCTAssertEqual(found["Notes"]?.deletingLastPathComponent().lastPathComponent, "one")
+    }
+
+    func testWholeScreenSaysWhyToPickAnApp() {
+        XCTAssertEqual(AgentState.wholeScreenHint(.background), "Background needs an app: pick the one Pilot works in.")
+        for mode in [AgentMode.dryRun, .guide, .drive] {
+            XCTAssertTrue(AgentState.wholeScreenHint(mode).hasPrefix("Pick an app:"), "\(mode)")
+        }
     }
 
     func testABrainThatCannotStartIsReported() {
@@ -182,6 +235,7 @@ final class AgentRunnerTests: XCTestCase {
         heard.heard = "open a new note in Notes"
         var guide = AgentState()
         guide.mode = .guide
+        guide.opening = "Notes"
         guide.said = "1. Click **File**\n2. Click **New Note**"
         for (state, composer) in [(AgentState(), true), (s, true), (s, false), (listening, true), (transcribing, true), (heard, true),
                                   (guide, true)] {
