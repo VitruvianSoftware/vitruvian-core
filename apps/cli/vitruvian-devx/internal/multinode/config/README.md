@@ -19,6 +19,7 @@ Component package providing implementation for `apps/cli/vitruvian-devx/internal
 - `[config.go:NodeConfig]`
 - `[config.go:GetKind]`
 - `[config.go:VMConfig]`
+- `[config.go:IsAuto]`
 - `[config.go:GetVMName]`
 - `[config.go:Load]`
 - `[config.go:ServerNodes]`

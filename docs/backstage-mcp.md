@@ -132,7 +132,19 @@ export const catalogModuleMcpActions = createBackendModule({
 
 ### 2. Antigravity IDE
 
-Configure the server in `~/.gemini/config/mcp_config.json` using `mcp-remote`:
+Configure the server natively via Streamable HTTP and OAuth Client ID Metadata Documents (`https://antigravity.google/oauth/client-metadata.json`) in `~/.gemini/config/mcp_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "backstage": {
+      "serverUrl": "https://backstage.vitruviansoftware.dev/api/mcp-actions/v1"
+    }
+  }
+}
+```
+
+Alternatively, for local stdio clients without CIMD support, use `mcp-remote`:
 
 ```json
 {
@@ -149,7 +161,7 @@ Configure the server in `~/.gemini/config/mcp_config.json` using `mcp-remote`:
 }
 ```
 
-*When starting a session, `mcp-remote` opens your browser for a one-time GitHub SSO authentication, caches the token securely in your local keychain, and authenticates all requests.*
+*When authenticating, Antigravity or `mcp-remote` opens your browser for a one-time GitHub SSO login and caches the resulting OAuth token.*
 
 ---
 
@@ -190,6 +202,7 @@ auth:
   clientIdMetadataDocuments:
     enabled: true
     allowedClientIdPatterns:
+      - "https://antigravity.google/*"
       - "https://gemini.google.com/*"
       - "https://*.google.com/*"
       - "https://claude.ai/*"
@@ -197,6 +210,8 @@ auth:
       - "http://localhost:*"
       - "http://127.0.0.1:*"
     allowedRedirectUriPatterns:
+      - "https://antigravity.google/**"
+      - "https://antigravity.google/*"
       - "https://gemini.google.com/**"
       - "https://gemini.google.com/*"
       - "https://*.google.com/**"
@@ -210,6 +225,8 @@ auth:
   experimentalDynamicClientRegistration:
     enabled: true
     allowedRedirectUriPatterns:
+      - "https://antigravity.google/**"
+      - "https://antigravity.google/*"
       - "https://gemini.google.com/**"
       - "https://gemini.google.com/*"
       - "https://*.google.com/**"

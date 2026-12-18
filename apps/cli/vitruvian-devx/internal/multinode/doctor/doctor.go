@@ -67,9 +67,12 @@ func Run(ctx context.Context, cfg *config.Config, fix bool) error {
 		// Check 4: socket_vmnet.
 		results = append(results, checkSocketVmnet(ctx, runner, node.Host, fix))
 
-		// Check 5: VM status.
+		// Check 5: VM status & host-memory budget.
 		limaMgr := lima.NewManager(runner, node)
 		results = append(results, checkVM(ctx, limaMgr, runner, node.GetVMName(), node.Host, fix))
+		if node.GetKind() == "lima" {
+			results = append(results, checkHostMemory(ctx, runner, node))
+		}
 
 		// Check 6: Bridged IP.
 		results = append(results, checkBridgedIP(ctx, limaMgr, runner, node.GetVMName(), node.Host, fix))
@@ -189,6 +192,27 @@ func checkVM(ctx context.Context, mgr *lima.Manager, runner *remote.Runner, vmNa
 		}
 	}
 	return CheckResult{Name: "Lima VM", Host: host, Passed: passed, Message: string(status)}
+}
+
+func checkHostMemory(ctx context.Context, runner *remote.Runner, node config.NodeConfig) CheckResult {
+	resolvedVM, ramBytes, err := lima.ResolveVM(ctx, runner, node.VM)
+	if err != nil || ramBytes == 0 {
+		return CheckResult{Name: "VM Memory Budget", Host: node.Host, Passed: true, Message: "skipped (host RAM unavailable)"}
+	}
+	return hostMemoryCheckResult(node.Host, resolvedVM.Memory, ramBytes)
+}
+
+func hostMemoryCheckResult(host, vmMemory string, hostRAMBytes uint64) CheckResult {
+	if warn, over := lima.CheckHostMemoryBudget(vmMemory, hostRAMBytes); over {
+		return CheckResult{Name: "VM Memory Budget", Host: host, Passed: true, Message: "WARNING: " + warn}
+	}
+	hostGiB := hostRAMBytes / (1024 * 1024 * 1024)
+	return CheckResult{
+		Name:    "VM Memory Budget",
+		Host:    host,
+		Passed:  true,
+		Message: fmt.Sprintf("%s / %dGiB host RAM (ok)", vmMemory, hostGiB),
+	}
 }
 
 func checkBridgedIP(ctx context.Context, mgr *lima.Manager, runner *remote.Runner, vmName, host string, fix bool) CheckResult {

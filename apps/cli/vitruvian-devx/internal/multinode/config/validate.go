@@ -63,15 +63,17 @@ func (c *Config) Validate() error {
 		}
 		switch n.GetKind() {
 		case "lima":
-			// Lima nodes provision a VM, so the VM sizing is required.
-			if n.VM.CPUs < 1 {
-				errs = append(errs, fmt.Sprintf("nodes[%d].vm.cpus must be >= 1", i))
-			}
-			if n.VM.Memory == "" {
-				errs = append(errs, fmt.Sprintf("nodes[%d].vm.memory is required", i))
-			}
-			if n.VM.Disk == "" {
-				errs = append(errs, fmt.Sprintf("nodes[%d].vm.disk is required", i))
+			// Lima nodes provision a VM; sizing is required unless vm.auto / memory: auto is set.
+			if !n.VM.IsAuto() {
+				if n.VM.CPUs < 1 {
+					errs = append(errs, fmt.Sprintf("nodes[%d].vm.cpus must be >= 1", i))
+				}
+				if n.VM.Memory == "" {
+					errs = append(errs, fmt.Sprintf("nodes[%d].vm.memory is required", i))
+				}
+				if n.VM.Disk == "" {
+					errs = append(errs, fmt.Sprintf("nodes[%d].vm.disk is required", i))
+				}
 			}
 		case "native":
 			// Native Linux hosts run K3s directly; no VM to size.

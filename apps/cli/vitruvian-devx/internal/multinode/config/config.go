@@ -25,6 +25,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/VitruvianSoftware/vitruvian-devx/internal/config"
 	"gopkg.in/yaml.v3"
@@ -187,9 +188,16 @@ func (n *NodeConfig) GetKind() string {
 
 // VMConfig describes the resource allocation for a Lima VM.
 type VMConfig struct {
+	Auto   bool   `yaml:"auto,omitempty"`
 	CPUs   int    `yaml:"cpus"`
 	Memory string `yaml:"memory"`
 	Disk   string `yaml:"disk"`
+}
+
+// IsAuto reports whether VM resources should be auto-sized proportionally to
+// the target host's hardware (vm.auto: true or vm.memory: "auto").
+func (v VMConfig) IsAuto() bool {
+	return v.Auto || strings.EqualFold(strings.TrimSpace(v.Memory), "auto")
 }
 
 // GetVMName returns the VM name for this node, defaulting to "k8s-node".

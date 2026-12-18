@@ -200,6 +200,26 @@ fn default_ignore_set_for_the_bazel_build_lanes() {
         "",
         &["catalog-info.yaml", "vitruvian-tabs/api/src/index.ts"],
     );
+    // A pip lock ends in .txt but is a lockfile, never docs.
+    case("pip lock runs", true, "", &["requirements/all.txt"]);
+    case(
+        "root requirements.txt runs",
+        true,
+        "",
+        &["requirements.txt"],
+    );
+    case(
+        "app requirements_lock.txt runs",
+        true,
+        "",
+        &["apps/py/requirements_lock.txt", "docs/guide.md"],
+    );
+    case(
+        "other .txt still skips",
+        false,
+        "",
+        &["docs/notes.txt", "notes.txt"],
+    );
 }
 
 #[test]

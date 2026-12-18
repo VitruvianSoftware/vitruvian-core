@@ -34,14 +34,22 @@ func TestNodeKeeperScript(t *testing.T) {
 		`LIMACTL="/opt/homebrew/bin/limactl"`,
 		`VM="k8s-node"`,
 		`SOCK="/opt/homebrew/var/run/socket_vmnet"`,
-		`[ -S "$SOCK" ] && break`,           // wait for the socket (socket_vmnet KeepAlive heals it)
-		`list "$VM" --format '{{.Status}}'`, // read VM status
-		`!= "Running"`,                      // idempotent: act only if not running
-		`"$LIMACTL" start "$VM"`,            // start the VM
+		`[ -S "$SOCK" ] && break`,                 // wait for the socket (socket_vmnet KeepAlive heals it)
+		`list "$VM" --format '{{.Status}}'`,       // read VM status
+		`!= "Running"`,                            // idempotent: act if not running
+		`"$LIMACTL" start "$VM"`,                  // start the VM
+		`"degraded":true`,                         // local ha.stdout.log degraded check (zero SSH when healthy)
+		`-o ControlMaster=no -o ControlPath=none`, // bypass hung ControlMaster sockets
+		`-o ConnectTimeout=5 -o BatchMode=yes`,    // bounded SSH probe
+		`"$count" -ge 3`,                          // require 3 consecutive failing ticks before restart
+		`"$LIMACTL" stop "$VM" --force`,           // clear wedged hostagent before restart
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("keeper script missing %q in:\n%s", want, s)
 		}
+	}
+	if strings.Contains(s, "%%") {
+		t.Errorf("unexpanded printf %% directive found in keeper script:\n%s", s)
 	}
 }
 

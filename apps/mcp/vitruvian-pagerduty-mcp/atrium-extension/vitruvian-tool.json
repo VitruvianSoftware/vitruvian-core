@@ -84,7 +84,7 @@
     }
   },
   "activation": [
-    "onLaunch"
+    "onCommand"
   ],
   "runtime": {
     "kind": "external",

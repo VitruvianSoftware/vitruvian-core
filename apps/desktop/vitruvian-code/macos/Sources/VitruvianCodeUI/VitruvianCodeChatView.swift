@@ -72,7 +72,6 @@ public struct VitruvianCodeChatView: View {
     @State private var promptAwaitsCaret = true
     /// The pointer is over the pill, which is what brings the action buttons in.
     @State private var isHoveringInput = false
-    @State private var sparklePulse = false
     @State private var hoveringPin = false
     @State private var hoveringDock = false
     @State private var typingDotPhase = 0
@@ -652,33 +651,12 @@ public struct VitruvianCodeChatView: View {
         .transition(.opacity.combined(with: .scale(scale: 0.8)))
     }
 
-    /// The pill's sparkle breathes while the prompt is empty and holds
-    /// still once there is text.
+    /// The pill's sparkle mark. Kept static rather than running an infinite
+    /// repeatForever animation so an open idle pill does not wake DisplayLink.
     private var pulsingSparkles: some View {
         Image(systemName: "sparkles")
             .font(.title2)
             .foregroundStyle(VitruvianCodeTheme.gradient)
-            .opacity(sparklePulse ? 0.5 : 1.0)
-            .onAppear {
-                guard session.draft.isEmpty else { return }
-                withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
-                    sparklePulse = true
-                }
-            }
-            .onChange(of: session.draft.isEmpty) { _, isEmpty in
-                if isEmpty {
-                    withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
-                        sparklePulse = true
-                    }
-                } else {
-                    withAnimation(.easeInOut(duration: 0.3)) {
-                        sparklePulse = false
-                    }
-                }
-            }
-            .onDisappear {
-                sparklePulse = false
-            }
             .background(QuickPromptDragHandle())
             .accessibilityHidden(true)
     }

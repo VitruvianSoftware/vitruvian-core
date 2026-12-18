@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.2...vitruvian-pilot-v0.1.3) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-pilot:** wire Atrium extension to pilot-brain and ClientSession ([#6830](https://github.com/VitruvianSoftware/vitruvian-core/issues/6830)) ([7778ab9](https://github.com/VitruvianSoftware/vitruvian-core/commit/7778ab9412d82fc355ebe97dcf3ecc62b37ae53c))
+
 ## [0.1.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.1...vitruvian-pilot-v0.1.2) (2026-12-17)
 
 

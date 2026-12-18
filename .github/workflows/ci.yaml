@@ -493,6 +493,7 @@ jobs:
               - 'packages/mcp-server/**'
               - 'packages/peripherals/**'
               - 'packages/pycompat/vitruvian-pycompat/**'
+              - 'packages/script-env/**'
               - 'packages/sentry-lite/**'
               - 'packages/syntax-highlight/**'
               - 'packages/vitruvian-sdk/**'

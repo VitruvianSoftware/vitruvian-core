@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-17T08:21:50Z",
+  "generated": "2026-12-18T03:33:44Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -614,14 +614,14 @@
       "summary": {
         "en": "Preview of a voice and screen agent for your Mac, built on the open-source Freefall project: checks that it can see your screen and draw over it through Vitruvian Atrium."
       },
-      "version": "0.1.1",
+      "version": "0.1.2",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-pilot",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.1/VitruvianPilot-0.1.1-tool.zip",
-        "sha256": "012ef48f1cd750e77b4708cb3c949685580b0e8599eab20df4cc52a77bd91850",
-        "size": 2424334
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.2/VitruvianPilot-0.1.2-tool.zip",
+        "sha256": "bfbd06ee497440b4075c528f1e84ee9f5dd5414f1cc275d6c9182bb108b57ddc",
+        "size": 2427089
       },
       "uses": ["notify", "open"],
       "commands": [

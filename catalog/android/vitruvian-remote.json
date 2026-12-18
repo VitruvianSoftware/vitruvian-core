@@ -2,17 +2,17 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.89",
-  "versionCode": 189,
+  "version": "0.1.90",
+  "versionCode": 190,
   "minSdk": 26,
   "published": "2026-12-17",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.89/VitruvianRemote-0.1.89.apk",
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.90/VitruvianRemote-0.1.90.apk",
     "size": 17196929,
-    "sha256": "69d030bcfb54278001155447b2e8d0ae00ed7e5a1225595af1a96c9116f0297c"
+    "sha256": "57c4beabeaf35557f3bc57dc199751ac9f7a733cbab6e66604bade8b475133b3"
   },
   "notes": [
-    "clickable phone notifications open in the mirror",
-    "add Mac remote keyboard UI, URL sharing UI, and multi-phone switcher"
+    "name the app that asks on its Allow card",
+    "use mock host ops in kdeconnect_lan tests"
   ]
 }
