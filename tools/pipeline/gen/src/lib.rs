@@ -697,14 +697,17 @@ mod tests {
                 .to_string()
                 + "\n"
         };
+        const ROUTED_LIGHT: &str = "runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}\n";
         assert_eq!(after("  plan:\n"), format!("    {ROUTED}"));
-        // Fan-in verdict check (1s jq over $NEEDS_JSON) stays hosted so it is
-        // never head-of-line blocked behind later queue entries' unit-* jobs.
-        assert_eq!(after("  gate:\n"), "    runs-on: ubuntu-26.04\n");
+        // Fan-in verdict check (1s jq over $NEEDS_JSON) routes to the
+        // dedicated light pool so it is neither head-of-line blocked behind
+        // vitruvian-queue unit-* jobs nor starved on GitHub-hosted runners.
+        assert_eq!(after("  gate:\n"), format!("    {ROUTED_LIGHT}"));
         // Main-only and slow: stays hosted (spec phase 2).
         assert_eq!(after("  rdeps-map:\n"), "    runs-on: ubuntu-26.04\n");
-        // Never the push-to-main rule, and never a bare label.
-        assert!(!got.contains("refs/heads/main')) && vars.QUEUE_RUNNER"));
+        // Never the push-to-main rule on the heavy vitruvian-queue pool, and
+        // never a bare label.
+        assert!(!got.contains("refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue'"));
         assert!(!got.contains("runs-on: vitruvian-queue"));
     }
 
