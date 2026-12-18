@@ -40,10 +40,49 @@ The rule, decided on 2026-11-13 (the
 - **Never retried away:** a test that guards signing, notarizing, release
   packaging, security or migration safety is fixed, never left to flake.
 
-Not done yet (phase 1 of the CI/CD plan, action 1.3): a non-blocking set
-that a flaky test moves into while it is fixed, a conformance check that keeps
-those five kinds of test out of it, owners assigned from the package, and a
-weekly flake rate with an alert when it rises.
+Not done yet (phase 1 of the CI/CD plan, action 1.3): owners assigned from the
+package, and a weekly flake rate with an alert when it rises.
+
+## Quarantine (Bazel tests)
+
+When a flaky test cannot be fixed at once, quarantine it: it then blocks no
+merge, but still runs every night until it is fixed.
+
+**To quarantine a test,** add the tag `"quarantine"` in its BUILD file, with a
+comment naming its issue (the `Flaky test: <label>` issue the recorder
+opened) on the same line or the line above:
+
+```starlark
+go_test(
+    name = "store_test",
+    ...
+    tags = ["quarantine"],  # #6912: times out under load, see the issue
+)
+```
+
+What that does (`.bazelrc`):
+
+- **Every `bazel test` leaves it out**: local runs, pull requests, the merge
+  queue and the nightly sweep, even where the test is named explicitly (a
+  Presubmit unit). A change whose only test is quarantined runs nothing and
+  passes (build-test and the units still build it).
+- **It runs nightly, on its own**: `periodic-full-sweep.yaml` runs
+  `bazel test --config=quarantine //...` after the sweep, five times per test
+  and never from the cache, and `//tools/ci:flaky_record nightly` posts each
+  result on the test's issue ("passed all 5 runs", "failed 2 of 5 runs"),
+  opening one if there is none. Neither step can fail the sweep or file its
+  breakage issue.
+- **Conformance holds the rules** (`//tools/conformance`, group QUARANTINE):
+  the tag cites an issue; it is never on a test that guards signing,
+  notarizing, release packaging, security or migration safety (by package,
+  such as `tools/agent-guard` or `tools/release`, or by a word in the label,
+  such as `codesign` or `migration`); and it is never on an e2e target, which
+  quarantines a spec instead (below).
+
+**To release it,** remove the tag in the pull request that fixes the test.
+The nightly results on the issue show whether the fix holds: a test that
+passes all five runs night after night is ready. Still flaky by its deadline:
+delete it.
 
 ## Quarantine (Playwright e2e specs)
 

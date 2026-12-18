@@ -126,17 +126,29 @@ try-import %workspace%/user.bazelrc
 # Heavyweight end-to-end suites (//apps/suites/vitruvian-tabs: browser + full service stack) are
 # tagged "e2e" and excluded from the default sweep. Run them explicitly with
 # `bazel test --config=e2e //apps/suites/vitruvian-tabs/...` (dedicated CI lane).
-test --test_tag_filters=-e2e
+test --test_tag_filters=-e2e,-quarantine
 test:e2e --test_tag_filters=e2e
+
+# A flaky test can be quarantined while it is fixed: tag it "quarantine", with
+# a comment naming its tracking issue (docs/engineering/flaky-tests.md;
+# //tools/conformance checks both, and that it guards no signing, notarizing,
+# release packaging, security or migration safety). Every other `bazel test`
+# leaves it out, named targets included, so it blocks no merge. It still runs:
+# periodic-full-sweep.yaml runs `--config=quarantine //...` nightly, five
+# times each and never from the cache, and posts the result on the test's
+# "Flaky test:" issue. The e2e suites keep their own lane.
+test:quarantine --test_tag_filters=quarantine,-e2e
+test:quarantine --nocache_test_results
+test:quarantine --runs_per_test=5
 
 # ci.yaml's build-test (//tools/ci:affected_targets) also leaves out the tests
 # tagged "go-module-cache" (every pulumi_go_test). They run `go test`
 # themselves and download Go modules outside Bazel's caches, so each runs in
 # its own presubmit unit, which restores the warm Go module cache and runs
 # with GOPROXY=off (pipeline_unit's go_module_cache). A test_tag_filters value
-# replaces the default above rather than adding to it, hence "-e2e" again.
-# Locally, `bazel test //...` still runs them.
-test:skip-go-module-cache --test_tag_filters=-e2e,-go-module-cache
+# replaces the default above rather than adding to it, hence "-e2e" and
+# "-quarantine" again. Locally, `bazel test //...` still runs them.
+test:skip-go-module-cache --test_tag_filters=-e2e,-quarantine,-go-module-cache
 
 # Go race detector (`--config=race`).
 #

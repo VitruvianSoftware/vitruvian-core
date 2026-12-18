@@ -286,11 +286,17 @@ pub fn queue_retry() -> Option<&'static str> {
     (env_or_empty("GITHUB_EVENT_NAME") == b"merge_group").then_some(QUEUE_RETRY)
 }
 
-/// Whether `targets` hold at least one test tagged go-module-cache. Asked
-/// only after `bazel test` found no test to run (exit 4), so a yes means the
-/// skip left nothing else. Any query error is a no: the caller then keeps
-/// its old answer for exit 4.
-fn affected_tests_are_all_go_module_cache(targets: &[Vec<u8>]) -> bool {
+/// The tests every run here leaves out on purpose, as a `bazel query`
+/// `attr(tags, ...)` pattern matching the exact tag in the printed list
+/// ("[a, b]"): go-module-cache (each runs in its own presubmit unit) and
+/// quarantine (a flaky test being fixed; it runs nightly, .bazelrc).
+pub const SKIPPED_TAGS: &str = r"[\[ ](go-module-cache|quarantine)[,\]]";
+
+/// Whether `targets` hold at least one test the runs here leave out on
+/// purpose ([`SKIPPED_TAGS`]). Asked only after `bazel test` found no test to
+/// run (exit 4), so a yes means those skips left nothing else. Any query
+/// error is a no: the caller then keeps its old answer for exit 4.
+fn affected_tests_are_all_skipped_on_purpose(targets: &[Vec<u8>]) -> bool {
     if targets.is_empty() {
         return false;
     }
@@ -299,7 +305,7 @@ fn affected_tests_are_all_go_module_cache(targets: &[Vec<u8>]) -> bool {
         .map(|t| String::from_utf8_lossy(t).into_owned())
         .collect::<Vec<_>>()
         .join(" ");
-    let expr = format!("attr(tags, \"go-module-cache\", tests(set({set})))");
+    let expr = format!("attr(tags, \"{SKIPPED_TAGS}\", tests(set({set})))");
     let r = capture(
         0,
         Command::new("bazel")
@@ -780,8 +786,8 @@ md|png|jpg|jpeg|svg|txt)$|(^|/)(catalog-info\\.yaml|OWNERS|CODEOWNERS)$",
     // go-module-cache ones (a change to a Pulumi project alone), that is the
     // skip above doing its job: their presubmit units run them. Not a reason
     // to sweep //..., and not a failure.
-    if rc == 4 && affected_tests_are_all_go_module_cache(&final_targets) {
-        out(b"::notice::affected-targets: the only affected tests are tagged go-module-cache; each runs in its own presubmit unit with the warm Go module cache, so there is nothing to test here\n");
+    if rc == 4 && affected_tests_are_all_skipped_on_purpose(&final_targets) {
+        out(b"::notice::affected-targets: the only affected tests are tagged go-module-cache (each runs in its own presubmit unit with the warm Go module cache) or quarantine (a flaky test being fixed, run nightly), so there is nothing to test here\n");
         return 0;
     }
 
