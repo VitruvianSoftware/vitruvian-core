@@ -1780,12 +1780,30 @@ impl AdaptiveScanSchedule {
     }
 }
 
+const LOG_CAP_INTERVAL_SECS: f64 = 60.0;
+
+fn cap_telemetry_logs_in_dir(dir: &str, max_bytes: u64) {
+    let stdout_log = std::path::Path::new(dir).join("session_exporter.log");
+    let stderr_log = std::path::Path::new(dir).join("session_exporter.err");
+    if let Err(e) = vitruvian_log_cap::cap_stdio_logs(&stdout_log, &stderr_log, max_bytes) {
+        eprintln!("[session_exporter] log cap: {e}");
+    }
+}
+
+fn cap_telemetry_stdio_logs() {
+    cap_telemetry_logs_in_dir(
+        &crate::cli::exporter_log_dir(),
+        vitruvian_log_cap::DEFAULT_MAX_BYTES,
+    );
+}
+
 /// The persistent loop: a full backfill, then incremental scans on an adaptive
 /// schedule (`interval` when active, backing off to 20s when idle), posting
 /// state on new events or on the heartbeat cadence (backing off exponentially
 /// up to 5 minutes when the collector is unreachable, with deduplicated error
 /// logging).
 pub fn run_daemon(interval: f64, endpoint: &str, host: Option<&str>) -> ! {
+    cap_telemetry_stdio_logs();
     let mut scanner = TranscriptScanner::new(None, None, None, endpoint, host);
     println!(
         "[session_exporter] Started daemon on {} -> {}",
@@ -1816,11 +1834,16 @@ pub fn run_daemon(interval: f64, endpoint: &str, host: Option<&str>) -> ! {
     schedule.note_activity(now);
 
     let mut last_heartbeat = now;
+    let mut last_log_cap = now;
     loop {
         let mut new_events = scanner.scan_antigravity(false);
         new_events += scanner.scan_claude(false);
         let dirty_before_dispatch = scanner.is_state_dirty();
         let now = sys::now_secs();
+        if now - last_log_cap >= LOG_CAP_INTERVAL_SECS {
+            cap_telemetry_stdio_logs();
+            last_log_cap = now;
+        }
         let heartbeat_due = now - last_heartbeat >= backoff.current_interval_secs();
         if new_events > 0 || heartbeat_due {
             let res = scanner.dispatch_cumulative_state_checked();
@@ -2369,6 +2392,22 @@ mod tests {
         let with_meta = claude_transcripts_with_meta(&claude);
         assert_eq!(with_meta.len(), 1);
         assert_eq!(with_meta[0].0, found[0]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cap_telemetry_logs_handles_missing_and_non_append_stdio() {
+        let root = tmpdir("logcap");
+        std::fs::write(format!("{}/session_exporter.log", root), vec![b'a'; 32]).unwrap();
+        std::fs::write(format!("{}/session_exporter.err", root), vec![b'b'; 32]).unwrap();
+        // Safe no-op when stdio descriptors do not point at the temp files.
+        cap_telemetry_logs_in_dir(&root, 8);
+        assert_eq!(
+            std::fs::metadata(format!("{}/session_exporter.log", root))
+                .unwrap()
+                .len(),
+            32
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 }
