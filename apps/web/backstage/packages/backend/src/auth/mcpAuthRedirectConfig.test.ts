@@ -133,9 +133,7 @@ describe("MCP auth & redirect URI configuration parity", () => {
   it("has exact parity between app-config and gitops values for allowedClientIdPatterns", () => {
     expect(
       deployedAuthConfig.clientIdMetadataDocuments.allowedClientIdPatterns,
-    ).toEqual(
-      appAuthConfig.clientIdMetadataDocuments.allowedClientIdPatterns,
-    );
+    ).toEqual(appAuthConfig.clientIdMetadataDocuments.allowedClientIdPatterns);
   });
 
   it("has exact parity between app-config and gitops values for allowedRedirectUriPatterns", () => {
