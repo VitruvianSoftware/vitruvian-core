@@ -9,6 +9,7 @@ import aiohttp
 from aiohttp import web
 
 from dashhub.api import Plugin, action, button, control, field, player, preset, slider
+from dashhub.net import client_session
 
 MODES = [["toggle", "homeassistant.toggle"], ["on", "homeassistant.turn_on"], ["off", "homeassistant.turn_off"]]
 DEVICES = ("light", "switch", "fan", "input_boolean", "scene", "script", "automation", "lock", "cover", "valve", "alarm_control_panel",
@@ -449,7 +450,7 @@ class HomeAssistant(Plugin):
         token = str(self.config.get("token") or "")
         if not token:
             raise AuthFailed()
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=5)) as session, \
+        async with client_session(timeout=aiohttp.ClientTimeout(total=None, connect=5)) as session, \
                 session.ws_connect(url, heartbeat=30, max_msg_size=0) as ws:
             first = await ws.receive_json(timeout=10)
             if first.get("type") != "auth_required":
