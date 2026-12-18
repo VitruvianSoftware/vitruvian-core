@@ -195,9 +195,13 @@ rust_test(
 
 # The real `package` target, unsigned: the tarball and checksum it writes (a
 # ~600-package fetch, so it runs with dc/'s unit, like the placement test).
+# Large: each package run copies, seals and packs desktop-commander's ~93,000
+# files (756 MB), twice a run, and the test unpacks and hashes them again.
+# The time goes on the disk, so it grows with whatever else is writing: on a
+# busy Mac it ran past medium's 300 s in 10 of 10 runs.
 rust_test(
     name = "package_tarball_test",
-    size = "medium",
+    size = "large",
     srcs = [
         "src/layout.rs",
         "src/package_tarball_test.rs",

@@ -562,6 +562,10 @@ pub(crate) struct Hooks {
     pub finish_gap: Option<Gate>,
     /// A reload that has read the file, before it replaces the rules in use.
     pub reload_mid: Option<Gate>,
+    /// The reloads started so far, kept as each one starts: the count
+    /// `status.json` reaches once it has caught up, which its own writer
+    /// task gets to a moment later. Tests count from this, not the file.
+    pub reloads: Option<Arc<AtomicU64>>,
 }
 
 /// `reached` is notified when the task gets there; it then waits for `go`.
@@ -2565,6 +2569,10 @@ impl<T: Tools, A: Asker> Shared<T, A> {
         let resume = resumed_at.is_some();
         let current = self.rules.lock().unwrap().clone();
         let n = self.reloads.fetch_add(1, Ordering::SeqCst) + 1;
+        #[cfg(test)]
+        if let Some(r) = &self.hooks.reloads {
+            r.store(n, Ordering::SeqCst);
+        }
         let loaded = rules::reload(&self.dir, &current, &tools);
         #[cfg(test)]
         if let Some(g) = self.hooks.reload_mid.clone() {

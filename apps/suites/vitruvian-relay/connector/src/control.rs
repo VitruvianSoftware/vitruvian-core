@@ -71,6 +71,15 @@ pub const RESUME_REFUSED: &str = "rules.toml says resumed, but the running vrela
     If the clock was set back, a second resume is refused too until the clock passes the \
     shutdown's time, so restart vrelay instead.";
 
+/// How long `vrelay reload`, `pause` and `resume` wait for the running
+/// vrelay to say it has read the rules.
+#[cfg(not(test))]
+const ANSWER_WAIT: Duration = Duration::from_secs(5);
+/// Tests answer from a pretend vrelay, many tests and copies of the suite at
+/// once: on a busy Mac its answer took up to 10 s to be scheduled.
+#[cfg(test)]
+const ANSWER_WAIT: Duration = Duration::from_secs(60);
+
 fn reload_and_wait(cfg: &Config, what: &str, resume: bool) -> Result<String> {
     // Read first: the answer is the reload this signal causes, not one
     // before it.
@@ -80,7 +89,7 @@ fn reload_and_wait(cfg: &Config, what: &str, resume: bool) -> Result<String> {
             "{what} vrelay run is not running; the rules apply when it starts."
         ));
     }
-    match status::wait_for_reload(&cfg.dir, before, Duration::from_secs(5)) {
+    match status::wait_for_reload(&cfg.dir, before, ANSWER_WAIT) {
         // The file says resumed and the agent has read it: if it still has
         // access off, say so, with the likely causes and what to do. (An
         // agent from before this check ignores the request.)
