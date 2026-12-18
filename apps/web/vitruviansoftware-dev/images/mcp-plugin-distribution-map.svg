@@ -50,15 +50,15 @@
   <rect x="24" y="266" width="276" height="330" rx="6" class="box-bg" />
   <text x="42" y="294" class="accent">2. SHIPPED REPOS &amp; PLUGINS</text>
   <text x="42" y="316" class="code">vitruvian-slack-mcp</text>
-  <text x="42" y="332" class="box-body">Rust server · 47 tools · v1.27.0</text>
+  <text x="42" y="332" class="box-body">Rust server · 47 tools · v1.28.0</text>
   <text x="42" y="355" class="code">vitruvian-roborock-mcp</text>
   <text x="42" y="371" class="box-body">Rust rrctl + MCP · v0.2.0</text>
   <text x="42" y="394" class="code">vitruvian-tesla-mcp</text>
   <text x="42" y="410" class="box-body">Go teslactl + MCP · v0.1.0</text>
   <text x="42" y="433" class="code">vitruvian-pagerduty-mcp</text>
-  <text x="42" y="449" class="box-body">Rust pdctl + MCP · v0.1.7</text>
+  <text x="42" y="449" class="box-body">Rust pdctl + MCP · v0.1.9</text>
   <text x="42" y="472" class="code">vitruvian-desktop-relay-mcp</text>
-  <text x="42" y="488" class="box-body">macOS connector · v0.1.2</text>
+  <text x="42" y="488" class="box-body">macOS connector · v0.1.16</text>
   <text x="42" y="511" class="code">vitruvian-orchestrator</text>
   <text x="42" y="527" class="box-body">agy · OpenCode (npm) · Claude</text>
   <text x="42" y="550" class="code">gh-watch</text>
@@ -116,8 +116,8 @@
 
   <rect x="366" y="422" width="328" height="76" rx="5" class="card-bg" />
   <text x="380" y="446" class="box-head">Anthropic Official Claude Directory</text>
-  <text x="380" y="466" class="code">Domain proven · Org request open</text>
-  <text x="380" y="484" class="box-body">Pending verification for Roborock &amp; Tesla</text>
+  <text x="380" y="466" class="code">Domain proven · Plugin-first gate</text>
+  <text x="380" y="484" class="box-body">Org verify re-opens Jan 1, 2027</text>
 
   <rect x="710" y="422" width="328" height="76" rx="5" class="card-bg" />
   <text x="724" y="446" class="box-head">Antigravity Official Marketplace</text>

@@ -1545,6 +1545,57 @@ img.is-expandable:focus-visible {
   border-bottom-color: var(--color-divider);
 }
 
+.article-feedback {
+  margin-top: var(--space-7);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--color-divider);
+}
+
+.article-feedback-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.article-feedback-prompt {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--color-text-dim);
+  letter-spacing: 0.02em;
+}
+
+.article-feedback-actions {
+  display: flex;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.article-feedback-btn {
+  min-width: 72px;
+  justify-content: center;
+}
+
+.article-feedback-btn.is-active {
+  background: var(--color-accent-quiet);
+  border-color: var(--color-accent-text);
+  color: var(--color-text);
+}
+
+.article-feedback-status {
+  margin: var(--space-3) 0 0;
+  min-height: 1.4em;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--color-text-dim);
+}
+
+.article-feedback + .article-foot {
+  margin-top: var(--space-5);
+}
+
 .article-foot {
   margin-top: var(--space-7);
   padding-top: var(--space-6);
@@ -2586,6 +2637,7 @@ html.lightbox-open {
 @media print {
   .site-header,
   .site-footer,
+  .article-feedback,
   .article-foot,
   .lightbox {
     display: none;

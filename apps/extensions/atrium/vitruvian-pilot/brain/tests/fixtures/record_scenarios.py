@@ -31,7 +31,14 @@ same events and the same model calls.
 scenarios.json: [{"name": ..., "provider": "fake:demo" | "fake:script", "replies": [...], "text": ...,
                   "escape_at": N (optional: answer the N-th computer.commands with Esc twice instead),
                   "frame": "pattern" (optional: a coloured screen instead of a white one),
-                  "fail": {"N": "error"} (optional: the N-th computer.commands fails with this error)}]
+                  "fail": {"N": "error"} (optional: the N-th computer.commands fails with this error),
+                  "draw_before": [draw.event data] (optional: the client reports these before the task),
+                  "draw_events": {"N": [draw.event data]} (optional: ... before answering the N-th computer.commands),
+                  "then": [text, ...] (optional: more tasks, each sent when the one before has ended)}]
+
+Every client event sent after the first task's text carries `after_brain`:
+how many brain events had been sent when the client sent it, so a replay
+can send it at the same point.
 """
 
 import asyncio
@@ -129,6 +136,7 @@ async def record(sc):
         os.environ.pop("FREEFALL_FAKE_SCRIPT_FILE", None)
     ws = FakeWS()
     sent = []
+    started = False
     FAIL_AT.clear()
     FAIL_AT.update({int(k): v for k, v in sc.get("provider_error", {}).items()})
     space = sc.get("space", "auto")
@@ -143,7 +151,7 @@ async def record(sc):
         ws,
     )
 
-    async def say(kind, **data):
+    async def say(kind, /, **data):
         env = {
             "type": kind,
             "id": f"evt_c{len(sent)}",
@@ -151,6 +159,8 @@ async def record(sc):
             "ts": 0.1,
             "data": data,
         }
+        if started:
+            env["after_brain"] = len(ws.text)
         sent.append(env)
         try:
             await s.receive(json.dumps(env))
@@ -195,7 +205,14 @@ async def record(sc):
     )
     for table in sc.get("elements", []):
         await say("ax.elements", **table)
+    for ev in sc.get("draw_before", []):
+        await say("draw.event", **ev)
     await say("input.text.append", text=sc["text"])
+    started = True
+    later = list(sc.get("then", []))
+    # The user's task now running: the first one updated with the text sent
+    # (an instant command that fails ends without going active first).
+    want, current = sc["text"], None
     commands_seen = 0
     async with asyncio.timeout(60):
         while True:
@@ -203,6 +220,8 @@ async def record(sc):
             d = ev["data"]
             if ev["type"] == "computer.commands":
                 commands_seen += 1
+                for de in sc.get("draw_events", {}).get(str(commands_seen), []):
+                    await say("draw.event", **de)
                 if (error := sc.get("fail", {}).get(str(commands_seen))) is not None:
                     await say(
                         "computer.command.results",
@@ -233,14 +252,21 @@ async def record(sc):
                 await say("confirm.reply", confirm_id=d["confirm_id"], approved=False)
             elif ev["type"] == "ax.query":
                 await say("ax.result", query_id=d["query_id"], app=None, elements=[])
-            # The run ends when the user's task (the first one) leaves active;
-            # tasks the model adds come and go meanwhile.
+            # A run ends when the user's task leaves active; tasks the model
+            # adds come and go meanwhile. Then the next text, if any.
+            if ev["type"] == "task.updated" and current is None and d["title"] == want:
+                current = d["task_id"]
             if (
                 ev["type"] == "task.updated"
-                and d["task_id"] == 1
+                and d["task_id"] == current
                 and d["state"] in ("done", "stopped")
             ):
-                break
+                if not later:
+                    break
+                want, current = later.pop(0), None
+                # Let the brain finish the task (its label) before the next.
+                await asyncio.sleep(0.3)
+                await say("input.text.append", text=want)
     # Anything the brain sends right after the task ends (the label).
     await asyncio.sleep(0.3)
     while not ws.queue.empty():

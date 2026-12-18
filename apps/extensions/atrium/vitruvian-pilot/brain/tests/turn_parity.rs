@@ -302,12 +302,30 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
     };
     let id = s.id();
     let reactive =
-        |c: &&Value| c["type"] == "computer.command.results" || c["type"] == "computer.input.nack";
-    let mut results = client
-        .iter()
-        .filter(|c| c["type"] == "computer.command.results");
+        |c: &Value| c["type"] == "computer.command.results" || c["type"] == "computer.input.nack";
     let data = f["client_data"].as_array().unwrap();
-    for (c, d) in client.iter().zip(data).filter(|(c, _)| !reactive(c)) {
+    // What the client sent before the task, then, for each command result,
+    // the events it sent just before it (draw reports while a line ran).
+    let task_at = client
+        .iter()
+        .position(|c| c["type"] == "input.text.append")
+        .expect("a recorded task");
+    let mut before: Vec<(&Value, &Value)> = vec![];
+    let mut answers: Vec<(Vec<(&Value, &Value)>, &Value)> = vec![];
+    // Newer recordings say when each later event was sent (`after_brain`:
+    // the brain events sent by then); they are sent at that point.
+    let mut timed: Vec<(u64, &Value, &Value)> = vec![];
+    for (i, (c, d)) in client.iter().zip(data).enumerate() {
+        if c["type"] == "computer.command.results" {
+            answers.push((std::mem::take(&mut before), c));
+        } else if i > task_at && !reactive(c) {
+            match c["after_brain"].as_u64() {
+                Some(n) => timed.push((n, c, d)),
+                None => before.push((c, d)),
+            }
+        }
+    }
+    let send = |c: &Value, d: &Value| {
         if let Some(b) = c.get("binary") {
             s.receive_binary(&binary(b)).unwrap();
         } else {
@@ -318,11 +336,49 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
             ))
             .unwrap();
         }
+    };
+    for (c, d) in client.iter().zip(data).take(task_at + 1) {
+        if !reactive(c) {
+            send(c, d);
+        }
     }
+    let mut results = answers.into_iter();
+    // A later event goes out once the brain has sent as many events as
+    // Python's had (`after_brain`), before the replay answers the last of
+    // them, as the recorder did. A new task waits, as the recorder did, for
+    // the one before it to finish: the brain refuses a second at once.
+    let send_timed = |n: u64| {
+        let due: Vec<_> = timed.iter().filter(|(at, _, _)| *at == n).collect();
+        let (s, send) = (&s, &send);
+        async move {
+            for (_, c, d) in due {
+                if c["type"] == "input.text.append" {
+                    let text = envelope_text("input.text.append", d.as_str().unwrap(), &s.id());
+                    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+                    loop {
+                        match s.receive_text(&text) {
+                            Ok(()) => break,
+                            Err(e)
+                                if format!("{e:?}").contains("already running")
+                                    && tokio::time::Instant::now() < deadline =>
+                            {
+                                tokio::time::sleep(Duration::from_millis(10)).await;
+                            }
+                            Err(e) => panic!("{name}: the next task was refused: {e:?}"),
+                        }
+                    }
+                } else {
+                    send(c, d);
+                }
+            }
+        }
+    };
+    send_timed(0).await;
 
     let mut commands = 0;
     for (i, expected) in python.iter().enumerate() {
         let ev = next(&mut rx, name).await;
+        send_timed(i as u64 + 1).await;
         if ev["type"] == "session.created" {
             assert_eq!(
                 ev["data"]["brain"],
@@ -337,9 +393,12 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
                 s.receive_text(&envelope("computer.input.nack", &nack, &id))
                     .unwrap();
             } else {
-                let recorded = results
+                let (first, recorded) = results
                     .next()
                     .unwrap_or_else(|| panic!("{name}: Python answered fewer commands"));
+                for (c, d) in first {
+                    send(c, d);
+                }
                 assert_eq!(
                     recorded["data"]["results"][0]["cmd_id"], ev["data"]["cmds"][0]["cmd_id"],
                     "{name}: commands are numbered as in Python"

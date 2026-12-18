@@ -106,6 +106,64 @@ public struct ContinuityClient: Sendable {
         postJSON("/v1/phone/share", object: ["kind": "url", "url": url]).map { _ in () }
     }
 
+    public func shareTextToPhone(text: String) -> Result<Void, ContinuityError> {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .failure(.requestFailed("Copy or enter text to send to your phone first."))
+        }
+        return postJSON("/v1/phone/share", object: ["kind": "text", "text": text]).map { _ in () }
+    }
+
+    @discardableResult
+    public func sendPhonePointerKey(_ key: String, deviceId: String? = nil) -> Result<Void, ContinuityError> {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .failure(.requestFailed("Choose a phone navigation key first."))
+        }
+        return sendPhonePointer(["key": trimmed], deviceId: deviceId)
+    }
+
+    @discardableResult
+    public func sendPhonePointerTap(
+        x: Int,
+        y: Int,
+        longPress: Bool = false,
+        deviceId: String? = nil
+    ) -> Result<Void, ContinuityError> {
+        var payload: [String: Any] = ["x": x, "y": y]
+        if longPress {
+            payload["long_press"] = true
+        }
+        return sendPhonePointer(payload, deviceId: deviceId)
+    }
+
+    @discardableResult
+    public func sendPhonePointerSwipe(
+        x1: Int,
+        y1: Int,
+        x2: Int,
+        y2: Int,
+        ms: Int? = nil,
+        deviceId: String? = nil
+    ) -> Result<Void, ContinuityError> {
+        var payload: [String: Any] = ["x1": x1, "y1": y1, "x2": x2, "y2": y2]
+        if let ms {
+            payload["ms"] = ms
+        }
+        return sendPhonePointer(payload, deviceId: deviceId)
+    }
+
+    private func sendPhonePointer(_ payload: [String: Any], deviceId: String?) -> Result<Void, ContinuityError> {
+        var body = payload
+        if let deviceId {
+            let trimmedId = deviceId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedId.isEmpty {
+                body["device_id"] = trimmedId
+            }
+        }
+        return postJSON("/v1/phone/pointer", object: body).map { _ in () }
+    }
+
     public static func extractHTTPURL(from raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,

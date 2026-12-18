@@ -156,7 +156,7 @@ jobs:
     # the repo carries known historical findings (a rotated BuildBuddy key, an
     # old local-dev kubeconfig), and a permanently-red gate is one everybody
     # learns to ignore. See tools/ci/src/secret_scan/lib.rs.
-    runs-on: ubuntu-26.04
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

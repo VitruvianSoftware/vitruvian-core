@@ -32,9 +32,18 @@
 //! that asks for another mode is refused with `dry_run_only` (see safety.rs).
 //! Lines: pointer, keys, typing, say, done, note (to the active task), task
 //! (add, activate, done), wait and open (the client runs them), inspect (a
-//! zoom for the next turn) and copy (a picture for the clipboard). A line
-//! this brain cannot run yet (point, focus, element and drawing lines) ends
-//! the task with an error, rather than running it differently from Python.
+//! zoom for the next turn), copy (a picture for the clipboard), element
+//! lines (`#N`), drawings on the client's overlay and point. Drawings are
+//! checked against the client's capability and the drawing budget before
+//! they get a command id, mouse drawing against the per-turn stroke limit,
+//! and the client's `draw.event` reports become feedback or the next task's
+//! hints (see drawing.rs). `point` with an instruction has no pointer lane
+//! here, as Python without one. A line this brain cannot run yet ends the
+//! task with an error, rather than running it differently from Python.
+//! A task whose text is an instant command (instant.rs: "scroll down",
+//! "next tab", "again") runs its lines without a model, through the same
+//! gate and client (`run_lines`), and ends with Python's message when one
+//! is refused or fails.
 //! A command the client refuses stops the task, unless it is a refusal the
 //! planner can work around (twice in a row at most), as in Python.
 //!
@@ -58,13 +67,16 @@ use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::crop::{crop_png, inspect};
 use crate::decide::Decider;
+use crate::drawing::{self, StrokeLimit};
 use crate::element_gate::{Element, command_element, parser_elements};
 use crate::frame::{Frame, KIND_FRAME, jpeg_size, parse_header};
+use crate::instant::{self, Intent};
 use crate::planner::{Message, ModelCall, Planner};
 use crate::prompt::{Context, Platform, SystemPrompt};
 use crate::pyjson::{Ordered, dumps, envelope_data};
 use crate::safety::{Assessment, Plan, RISK_THRESHOLD, RISK_TIMEOUT, RiskCheck, TypedLine, check};
 use crate::tasks::{Status, TaskStore};
+use freefall_lines::draw::{self as draw_lines, DrawBudget};
 use freefall_lines::elements::{ElementStore, ElementTable, MAX_ELEMENTS};
 
 /// What `session.created` calls this brain.
@@ -78,6 +90,24 @@ const MUTATING: &[&str] = &[
 const SUPPORTED: &[&str] = &[
     "note", "task", "wait", "open", "inspect", "copy", "move", "click", "double", "drag", "scroll",
     "type", "press", "hold", "release", "say", "done", "el_press", "el_type", "el_focus",
+    "point_at", "el_point", "point",
+];
+/// What an instant command's error code means to the user
+/// (session.py `INSTANT_ERRORS`).
+const INSTANT_ERRORS: &[(&str, &str)] = &[
+    (
+        "open_scheme_refused",
+        "only HTTP, HTTPS and mailto drafts are supported",
+    ),
+    ("open_invalid_url", "check the link or mail address"),
+    ("open_not_found", "no app or folder by that name"),
+    ("off_target_app", "this session only acts in its target app"),
+    ("stale_target", "the screen changed; try again"),
+    ("mode_unavailable", "that mode is not available"),
+    (
+        "guide_mode",
+        "Guide mode never acts; switch to Background or Drive to run it",
+    ),
 ];
 /// Frames the session keeps (`ring_size`).
 const RING: usize = 8;
@@ -171,6 +201,19 @@ struct Inner {
     last_note_id: i64,
     serial: u64,
     pending: HashMap<String, oneshot::Sender<CommandResult>>,
+    /// A task is planning (session.py `planning`): draw reports are its
+    /// feedback, not the next task's hints.
+    planning: bool,
+    /// Draw reports that arrived between tasks (`draw_notes`, at most four):
+    /// the next task's hints.
+    draw_notes: Vec<String>,
+    /// Draw reports for the running task, not yet in its feedback.
+    draw_feedback: Vec<String>,
+    /// What the running task may still draw (`draw_budget`).
+    draw_budget: DrawBudget,
+    /// The last scroll the client ran (`last_scroll`: brain clock, dx, dy):
+    /// "again" and "a little more" repeat it.
+    last_scroll: Option<(f64, i64, i64)>,
     job: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -287,6 +330,45 @@ struct RunState {
     /// The bundle id of the app keys go to, until a planned line may have
     /// sent them elsewhere (`_plan_app`; None: unknown).
     plan_app: Option<String>,
+    /// This turn's mouse-drawing limits (`_stroke_limit`).
+    strokes: StrokeLimit,
+}
+
+impl RunState {
+    /// A new brain's state (one per task).
+    fn new(platform: Platform) -> RunState {
+        RunState {
+            confirmed: vec![],
+            feedback: vec![],
+            said: vec![],
+            prev_actions: vec![],
+            repeat_streak: 0,
+            extra_images: vec![],
+            recoveries: 0,
+            interrupted: false,
+            focus: None,
+            pointer_at: None,
+            client_stale: false,
+            client_focus: None,
+            plan_app: None,
+            strokes: StrokeLimit::default(),
+            rules: Rules::new(match platform {
+                Platform::Macos => GatePlatform::Macos,
+                Platform::Windows => GatePlatform::Windows,
+                Platform::Linux => GatePlatform::Linux,
+            }),
+        }
+    }
+}
+
+/// When a turn's model call and its reply happened (session clock), for
+/// each line's `clock.report`.
+#[derive(Clone, Copy)]
+struct LineTimes {
+    request_t: f64,
+    headers_t: f64,
+    line_start_t: f64,
+    line_done_t: f64,
 }
 
 /// What one turn did.
@@ -298,6 +380,9 @@ struct TurnOutcome {
     done: Option<String>,
     /// The run ends now (a denied line, an error).
     end: Option<RunResult>,
+    /// The first line that failed: the client's error, or "" when the gate
+    /// denied it (an instant command's message reads it).
+    failure: Option<String>,
 }
 
 pub struct Session {
@@ -386,6 +471,11 @@ impl Session {
                 last_note_id: 0,
                 serial: 0,
                 pending: HashMap::new(),
+                planning: false,
+                draw_notes: vec![],
+                draw_feedback: vec![],
+                draw_budget: DrawBudget::default(),
+                last_scroll: None,
                 job: None,
             }),
             out,
@@ -440,8 +530,23 @@ impl Session {
 
     /// One text frame from the client.
     pub fn receive_text(self: &Arc<Self>, text: &str) -> Result<(), Rejected> {
-        let incoming = Incoming::parse(text).map_err(Rejected::skipped)?;
         let created = self.inner.lock().unwrap().created;
+        // A draw report is checked as Python checks it (session.py
+        // `draw_event`), on its data as sent, and a bad one is answered.
+        if created
+            && let Ok(env) = serde_json::from_str::<Value>(text)
+            && env.get("type").and_then(Value::as_str) == Some("draw.event")
+        {
+            let data = env.get("data").cloned().unwrap_or(Value::Null);
+            if self.draw_event(&data).is_err() {
+                self.emit(
+                    "error",
+                    json!({ "code": "bad_event", "message": "Invalid event or busy session" }),
+                );
+            }
+            return Ok(());
+        }
+        let incoming = Incoming::parse(text).map_err(Rejected::skipped)?;
         match incoming.event {
             ClientEvent::SessionCreate(data) => self.create(data),
             _ if !created => Err(Rejected::ends("the first event must be session.create")),
@@ -612,7 +717,11 @@ impl Session {
             id
         };
         let me = Arc::clone(self);
-        let job = tokio::spawn(async move { me.plan(task, text).await });
+        // Instant commands ("scroll down", "next tab") run without a model.
+        let job = match self.instant_intent(&text) {
+            Some(intent) => tokio::spawn(async move { me.instant(task, text, intent).await }),
+            None => tokio::spawn(async move { me.plan(task, text).await }),
+        };
         self.inner.lock().unwrap().job = Some(job);
         Ok(())
     }
@@ -852,6 +961,8 @@ impl Session {
             Ok(r) => r,
             Err(_) => RunResult::new("timeout"),
         };
+        // Draw reports from now on are the next task's hints.
+        self.inner.lock().unwrap().planning = false;
         self.finish(task, &result);
     }
 
@@ -864,39 +975,26 @@ impl Session {
         }
         // Built once, when the task starts, as Python's brain hints are.
         let hints = {
-            let s = self.inner.lock().unwrap();
+            let mut s = self.inner.lock().unwrap();
+            // The task's brain starts: draw reports from between tasks are
+            // its hints, and later ones its feedback.
+            let mut hints = std::mem::take(&mut s.draw_notes);
+            s.planning = true;
+            s.draw_feedback.clear();
+            s.draw_budget = DrawBudget::default();
             let state = s.state.without(&["ax_focus", "drive_consent"]);
-            match &state {
-                Ordered::Object(items) if !items.is_empty() => {
-                    vec![format!(
-                        "Client state (untrusted): {}",
-                        dumps(&state).chars().take(1024).collect::<String>()
-                    )]
-                }
-                _ => vec![],
+            if let Ordered::Object(items) = &state
+                && !items.is_empty()
+            {
+                hints.push(format!(
+                    "Client state (untrusted): {}",
+                    dumps(&state).chars().take(1024).collect::<String>()
+                ));
             }
+            hints
         };
         let platform = self.inner.lock().unwrap().platform;
-        let mut st = RunState {
-            confirmed: vec![],
-            feedback: vec![],
-            said: vec![],
-            prev_actions: vec![],
-            repeat_streak: 0,
-            extra_images: vec![],
-            recoveries: 0,
-            interrupted: false,
-            focus: None,
-            pointer_at: None,
-            client_stale: false,
-            client_focus: None,
-            plan_app: None,
-            rules: Rules::new(match platform {
-                Platform::Macos => GatePlatform::Macos,
-                Platform::Windows => GatePlatform::Windows,
-                Platform::Linux => GatePlatform::Linux,
-            }),
-        };
+        let mut st = RunState::new(platform);
         let start = self.now();
         let mut result = RunResult::new("max_turns");
         let mut turn = 0;
@@ -956,6 +1054,9 @@ impl Session {
     ) -> TurnOutcome {
         let space = self.planner.coordinate_space();
         let norm1000 = space == "norm1000";
+        // A new turn's drawing limits (`draw_budget.new_turn`, `_turn_strokes`).
+        self.inner.lock().unwrap().draw_budget.new_turn();
+        st.strokes.new_turn();
         // The element table read for this frame (the client sends it just
         // after the frame); none without a target app, or when the newest
         // table is for another frame size. An empty table counts as none.
@@ -999,6 +1100,7 @@ impl Session {
                 notes,
             )
         };
+        self.take_draw_feedback(st);
         if !st.extra_images.is_empty() {
             // The number of full screenshots (one) is only known on this turn.
             let zooms: Vec<String> = st
@@ -1118,23 +1220,118 @@ impl Session {
             let recent = &st.confirmed[st.confirmed.len().saturating_sub(4)..];
             format!("Task: {title}\nRecent: {}", recent.join("; "))
         };
-        for cmd in &lines {
+        let times = LineTimes {
+            request_t,
+            headers_t,
+            line_start_t,
+            line_done_t,
+        };
+        self.run_lines(
+            &lines,
+            &frame,
+            table.as_ref(),
+            draw,
+            &context,
+            times,
+            st,
+            &mut out,
+        )
+        .await;
+        out
+    }
+
+    /// Each line in order (`_dispatch`), for a model's turn and for an
+    /// instant command alike: the drawing and stroke limits, a command id,
+    /// the safety gate, the client and its answer. Stops at a denied or
+    /// failed line (`out.end`), or after a refusal the planner may work
+    /// around (`st.interrupted`).
+    #[allow(clippy::too_many_arguments)]
+    async fn run_lines(
+        &self,
+        lines: &[Command],
+        frame: &Frame,
+        table: Option<&ElementTable>,
+        draw: bool,
+        context: &str,
+        times: LineTimes,
+        st: &mut RunState,
+        out: &mut TurnOutcome,
+    ) {
+        let LineTimes {
+            request_t,
+            headers_t,
+            line_start_t,
+            line_done_t,
+        } = times;
+        for cmd in lines {
             out.verbs.insert(cmd.verb.clone());
-            if !SUPPORTED.contains(&cmd.verb.as_str()) {
+            let drawing = draw_lines::is_any_draw_verb(&cmd.verb);
+            if !SUPPORTED.contains(&cmd.verb.as_str()) && !drawing {
                 let mut r = RunResult::new("error");
                 r.error = format!(
                     "Vitruvian Pilot's Rust brain cannot run {} lines yet",
                     cmd.verb
                 );
                 out.end = Some(r);
-                return out;
+                return;
+            }
+            if cmd.verb == "point" {
+                // `_point`: an instruction for the pointer lane, which this
+                // brain has none of. No command id; the run goes on.
+                st.confirmed
+                    .push(format!("{} (error: no pointer lane)", cmd.raw));
+                st.feedback.push(drawing::NO_POINTER.into());
+                continue;
+            }
+            if drawing {
+                // `refuses_draw`: the client's capability, then the budget.
+                let why = if !draw && !drawing::is_legacy(cmd) {
+                    Some(drawing::CANNOT_DRAW.to_string())
+                } else {
+                    let now = self.now();
+                    self.inner
+                        .lock()
+                        .unwrap()
+                        .draw_budget
+                        .check(&cmd.verb, &cmd.args, now)
+                };
+                if let Some(why) = why {
+                    let written = cmd.as_written();
+                    st.confirmed.push(format!("{written} (not drawn: {why})"));
+                    st.feedback.push(format!("{written} not drawn: {why}"));
+                    continue;
+                }
+            }
+            // `skips_past_stroke_limit`: a mouse drawing is bounded per turn.
+            let mouse_held = {
+                let held = self.inner.lock().unwrap().held.clone();
+                st.rules.mouse_held(&held)
+            };
+            if let Some(why) = st.strokes.check(cmd, mouse_held) {
+                let first = !st.strokes.capped;
+                st.strokes.capped = true;
+                if moves_focus(cmd) {
+                    st.focus = None;
+                }
+                let written = cmd.as_written();
+                st.confirmed.push(format!("{written} (skipped: {why})"));
+                if first {
+                    st.feedback.push(format!(
+                        "{written} and the rest of that turn were skipped: {why}. One turn draws at most \
+                         {} strokes and {} move points in one stroke; look at the new screenshot and draw \
+                         the rest now.",
+                        drawing::MAX_STROKES_PER_TURN,
+                        drawing::MAX_STROKE_POINTS
+                    ));
+                }
+                continue;
             }
             let cmd_id = {
                 let mut s = self.inner.lock().unwrap();
                 s.serial += 1;
                 format!("c_{:012}", s.serial)
             };
-            let target = target(cmd, &frame);
+            let target = target(cmd, frame);
             let preview =
                 MUTATING.contains(&cmd.verb.as_str()) && cmd.verb != "copy" && target.is_some();
             let mut started = Map::new();
@@ -1156,7 +1353,7 @@ impl Session {
             }
             if cmd.verb == "inspect" {
                 let int = |k: &str| cmd.args.get(k).and_then(Value::as_i64).unwrap_or(0);
-                match inspect(&frame, int("x"), int("y"), int("w"), int("h")) {
+                match inspect(frame, int("x"), int("y"), int("w"), int("h")) {
                     Ok(zoom) => st.extra_images.push(zoom),
                     Err(why) => st.feedback.push(format!("inspect failed: {why}")),
                 }
@@ -1167,7 +1364,7 @@ impl Session {
                 let held = self.inner.lock().unwrap().held.clone();
                 st.rules.held_keys(&held)
             };
-            let plan = plan_line(cmd, table.as_ref(), &planned_held, st);
+            let plan = plan_line(cmd, table, &planned_held, st);
             // The repeat guard: a third attempt at the same actions is skipped.
             let mut blocked = false;
             if MUTATING.contains(&cmd.verb.as_str()) {
@@ -1189,8 +1386,8 @@ impl Session {
                 let mut typed = std::mem::take(&mut self.inner.lock().unwrap().typed);
                 let risk = RiskCheck {
                     decider: Some(self.decider.clone()),
-                    context: &context,
-                    frame: Some(&frame),
+                    context,
+                    frame: Some(frame),
                     timeout: RISK_TIMEOUT,
                     threshold: RISK_THRESHOLD,
                 };
@@ -1223,6 +1420,17 @@ impl Session {
                     "fb": null,
                 })
             };
+            if verdict.denies() && drawing {
+                // Not on screen: its kept slot is free (`draw_budget.release`).
+                self.inner
+                    .lock()
+                    .unwrap()
+                    .draw_budget
+                    .release(&cmd.verb, &cmd.args);
+            }
+            if verdict.denies() && !blocked {
+                out.failure.get_or_insert_with(String::new);
+            }
             if verdict.denies() {
                 // loop.py `_not_run`: a line that did not run drops the focus it planned.
                 if moves_focus(cmd) {
@@ -1248,7 +1456,7 @@ impl Session {
                 let mut r = RunResult::new("stopped");
                 r.summary = "command failed or denied".into();
                 out.end = Some(r);
-                return out;
+                return;
             }
             if cmd.verb == "say" {
                 let text = text_arg(cmd);
@@ -1275,7 +1483,7 @@ impl Session {
             let mut image = None;
             let mut refused = None;
             if cmd.verb == "copy" {
-                match crop_png(&frame, int("x"), int("y"), int("w"), int("h")) {
+                match crop_png(frame, int("x"), int("y"), int("w"), int("h")) {
                     Some(p) => {
                         image =
                             Some(json!({ "png": p.base64, "width": p.width, "height": p.height }))
@@ -1299,7 +1507,7 @@ impl Session {
                     if let Some(t) = target {
                         item["target"] = t;
                     }
-                    if command_element(cmd).is_some() {
+                    if ref_element(cmd).is_some() {
                         // The client resolves #N in this table and re-reads
                         // the element before acting.
                         item["element"] =
@@ -1327,11 +1535,14 @@ impl Session {
                             let mut r = RunResult::new("error");
                             r.error = format!("no acknowledgement for {written}");
                             out.end = Some(r);
-                            return out;
+                            return;
                         }
                     }
                 }
             };
+            // Draw reports that came while the line ran are already in
+            // Python's feedback, before what the line itself adds.
+            self.take_draw_feedback(st);
             self.emit("clock.report", clock(self.now()));
             if moves_focus(cmd) {
                 // loop.py `_note_focus_moved`: older focus reports no longer count.
@@ -1347,6 +1558,15 @@ impl Session {
                         "ok"
                     };
                     st.confirmed.push(format!("{written} ({status})"));
+                    if cmd.verb == "scroll" {
+                        // "again" / "a little more" repeat it (instant.py).
+                        let now = self.now();
+                        let (dx, dy) = (
+                            arg_i64(cmd, "dx").unwrap_or(0),
+                            arg_i64(cmd, "dy").unwrap_or(0),
+                        );
+                        self.inner.lock().unwrap().last_scroll = Some((now, dx, dy));
+                    }
                     if cmd.verb == "note" {
                         self.inner
                             .lock()
@@ -1364,10 +1584,20 @@ impl Session {
                         st.focus = None;
                     }
                     // The line did not run: the model hears why.
+                    out.failure.get_or_insert_with(|| error.clone());
                     st.confirmed.push(format!("{written} (error: {error})"));
                     st.feedback.push(format!("{written} failed: {error}"));
-                    if cmd.verb == "inspect" {
-                        continue; // a failed zoom acted on nothing: the run goes on
+                    if drawing {
+                        self.inner
+                            .lock()
+                            .unwrap()
+                            .draw_budget
+                            .release(&cmd.verb, &cmd.args);
+                    }
+                    if cmd.verb == "inspect" || drawing {
+                        // A failed zoom, or a drawing the client could not
+                        // show, acted on nothing: the run goes on.
+                        continue;
                     }
                     let code = error.split(':').next().unwrap_or("").trim().to_string();
                     if let Some(hint) = recovery_hint(&code)
@@ -1379,12 +1609,12 @@ impl Session {
                         st.feedback
                             .push(format!("{} did not run ({code}): {hint}", cmd.raw));
                         st.interrupted = true;
-                        return out;
+                        return;
                     }
                     let mut r = RunResult::new("stopped");
                     r.summary = "command failed or denied".into();
                     out.end = Some(r);
-                    return out;
+                    return;
                 }
             }
             if cmd.verb == "done" {
@@ -1392,7 +1622,174 @@ impl Session {
                 out.done = Some(if text.is_empty() { "done".into() } else { text });
             }
         }
-        out
+    }
+
+    /// `instant.match` for a new task's text, in this session: browser
+    /// shortcuts need the app input goes to (the target, else the app the
+    /// client reports in front), "again" the last scroll.
+    fn instant_intent(&self, text: &str) -> Option<Intent> {
+        let now = self.now();
+        let s = self.inner.lock().unwrap();
+        let front = s
+            .state
+            .get("frontmost_app")
+            .and_then(Ordered::as_str)
+            .map(str::to_string);
+        let app = s.target_app.clone().or(front);
+        instant::match_intent(
+            text,
+            &instant::Context {
+                last_scroll: s.last_scroll,
+                now: Some(now),
+                platform: s.platform,
+                app: app.as_deref(),
+            },
+        )
+    }
+
+    /// `run_instant`: an instant command's lines go through the same safety
+    /// gate and client as a model's; no model is called. Typed text carries
+    /// no pointer (the pointer comes with speech, which Pilot has not yet),
+    /// so a scroll lands at the frame centre and "click" asks to point.
+    async fn instant(self: Arc<Self>, task: i64, title: String, intent: Intent) {
+        let failed = match self.instant_lines(&intent).await {
+            Err(message) => {
+                self.emit("error", json!({ "code": "instant", "message": message }));
+                Some(message)
+            }
+            Ok((confirmed, failure)) => {
+                let note = format!("instant: {}", confirmed.join("; "));
+                self.inner.lock().unwrap().tasks.note_for(Some(task), &note);
+                failure.map(|why| {
+                    let why = if why.is_empty() {
+                        "blocked by the safety gate".to_string()
+                    } else {
+                        why
+                    };
+                    let code = why.split(':').next().unwrap_or("");
+                    let why = INSTANT_ERRORS
+                        .iter()
+                        .find(|(c, _)| *c == code)
+                        .map_or(why.clone(), |(_, m)| m.to_string());
+                    let title: String = title.chars().take(80).collect();
+                    let message: String = format!("“{title}” did not run: {why}")
+                        .chars()
+                        .take(300)
+                        .collect();
+                    self.emit("error", json!({ "code": "instant", "message": message }));
+                    String::new()
+                })
+            }
+        };
+        {
+            let mut s = self.inner.lock().unwrap();
+            if let Some(note) = failed {
+                if !note.is_empty() {
+                    s.tasks.note_for(Some(task), &note);
+                }
+                s.stopped.insert(task);
+            }
+            s.tasks.done(task);
+            s.current = None;
+        }
+        self.publish_tasks();
+        self.label("Listening");
+    }
+
+    /// The newest frame, the planned lines run in order. Ok: what was
+    /// confirmed and the first failure; Err: the user's message (nothing ran).
+    async fn instant_lines(
+        &self,
+        intent: &Intent,
+    ) -> Result<(Vec<String>, Option<String>), String> {
+        let frame = self
+            .first_frame()
+            .await
+            .ok_or("No screen frame yet: Freefall needs Screen Recording to act.")?;
+        let lines = instant::plan(intent, frame.width.into(), frame.height.into(), None)?;
+        self.publish_tasks();
+        let table = self
+            .table_for(frame.seq, frame.width, frame.height)
+            .await
+            .filter(|t| !t.is_empty());
+        let platform = self.inner.lock().unwrap().platform;
+        let mut parser = LineParser::new(
+            Some(frame.width.into()),
+            Some(frame.height.into()),
+            "pixels",
+            table.as_ref().map(parser_elements),
+            platform == Platform::Windows,
+        )
+        .expect("the frame size is known");
+        let mut commands = vec![];
+        for line in &lines {
+            match parser.feed(&format!("{line}\n")).into_iter().next() {
+                Some(Parsed::Command(c)) => commands.push(c),
+                // instant.plan writes only lines that parse.
+                other => return Err(format!("invalid command batch: {other:?}")),
+            }
+        }
+        let mut st = RunState::new(platform);
+        st.client_focus = self.client_focus();
+        let draw = {
+            let s = self.inner.lock().unwrap();
+            s.capabilities.iter().any(|c| c == "draw")
+        };
+        let now = self.now();
+        let times = LineTimes {
+            request_t: now,
+            headers_t: now,
+            line_start_t: now,
+            line_done_t: now,
+        };
+        let mut out = TurnOutcome::default();
+        // `raw` sets the brain's task to this, for the risk check's context.
+        let context = "Task: Direct commands\nRecent: ";
+        self.run_lines(
+            &commands,
+            &frame,
+            table.as_ref(),
+            draw,
+            context,
+            times,
+            &mut st,
+            &mut out,
+        )
+        .await;
+        Ok((st.confirmed, out.failure))
+    }
+
+    /// Draw reports for the running task join its feedback, each once
+    /// (`Brain.draw_event`: the same news twice tells the model nothing).
+    fn take_draw_feedback(&self, st: &mut RunState) {
+        for line in std::mem::take(&mut self.inner.lock().unwrap().draw_feedback) {
+            if !st.feedback.contains(&line) {
+                st.feedback.push(line);
+            }
+        }
+    }
+
+    /// `draw_event`: the client reports the user cleared or dismissed
+    /// drawings, one moved, or drawing was paused. One feedback line for the
+    /// running task's planner, or a hint for the next task (the last four).
+    fn draw_event(&self, data: &Value) -> Result<(), &'static str> {
+        let ev = drawing::read_event(data)?;
+        let line = drawing::feedback_line(&ev);
+        let mut s = self.inner.lock().unwrap();
+        if s.planning {
+            match ev.kind.as_str() {
+                "cleared" => s.draw_budget.cleared(),
+                "dismissed" => s.draw_budget.dismissed(&ev.ids),
+                _ => {}
+            }
+            // Once per line: take_draw_feedback skips what feedback has.
+            s.draw_feedback.push(line);
+        } else if !s.draw_notes.contains(&line) {
+            s.draw_notes.push(line);
+            let extra = s.draw_notes.len().saturating_sub(4);
+            s.draw_notes.drain(..extra);
+        }
+        Ok(())
     }
 
     /// `_task_cmd`: a `task add|activate|done` line changes the task list;
@@ -1469,8 +1866,20 @@ fn after_repeat(st: &mut RunState, out: &TurnOutcome, moved: bool) -> Option<Run
 }
 
 /// dispatch.py `target`: where a coordinate line points, on which display.
+/// `ELEMENT_REF_VERBS`: lines on an element of the turn's table, sent with
+/// it and aimed at its centre. The acting verbs, `point #N` and the drawings
+/// on an element; the gate reads only the acting ones (`command_element`).
+fn ref_element(cmd: &Command) -> Option<&Map<String, Value>> {
+    let shows = cmd.verb == "el_point"
+        || (cmd.verb.starts_with("el_") && draw_lines::is_any_draw_verb(&cmd.verb));
+    if command_element(cmd).is_none() && !shows {
+        return None;
+    }
+    cmd.args.get("element").and_then(Value::as_object)
+}
+
 fn target(cmd: &Command, frame: &Frame) -> Option<Value> {
-    if let Some(el) = command_element(cmd) {
+    if let Some(el) = ref_element(cmd) {
         let at = |k: &str| el.get(k).and_then(Value::as_i64).unwrap_or(0);
         return Some(json!({
             "x": at("x") + at("w").div_euclid(2),

@@ -66,11 +66,11 @@ genrule(
     visibility = ["//visibility:public"],
 )
 
-rust_test(
-    name = "agent_roster_lib_test",
-    size = "small",
-    crate = ":agent_roster_lib",
-    data = [
+# The repository files the tests read (from the working directory), shared with
+# //packages/pycompat/vitruvian-pycompat:rustc_build_test.
+filegroup(
+    name = "rust_test_data",
+    srcs = [
         "//:.agents/roster/agents.tsv",
         "//:.agents/roster/skills/orchestrate/antigravity.md",
         "//:.agents/roster/skills/orchestrate/claude-code.md",
@@ -86,7 +86,23 @@ rust_test(
         "//apps/claude-code/plugins/vitruvian-orchestrator:generated_generic_files",
         "//apps/opencode/plugins/vitruvian-orchestrator:generated_generic_files",
     ],
+    visibility = ["//packages/pycompat/vitruvian-pycompat:__pkg__"],
+)
+
+rust_test(
+    name = "agent_roster_lib_test",
+    size = "small",
+    crate = ":agent_roster_lib",
+    data = [":rust_test_data"],
     edition = "2021",
+)
+
+# For //packages/pycompat/vitruvian-pycompat:rustc_build_test, which builds
+# and tests this tool with plain rustc as the model-prices workflow does.
+filegroup(
+    name = "rust_sources",
+    srcs = glob(["src/**/*.rs"]),
+    visibility = ["//packages/pycompat/vitruvian-pycompat:__pkg__"],
 )
 
 test_suite(

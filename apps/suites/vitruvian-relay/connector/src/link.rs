@@ -555,7 +555,8 @@ pub(crate) struct Hooks {
     /// While set, a `shutdown` cannot write rules.toml (a full or read-only
     /// disk), though the file loads.
     pub fail_rules_write: Option<Arc<AtomicBool>>,
-    /// While set, a `shutdown` call panics once it has paused the rules.
+    /// While set, the next `shutdown` call panics once it has paused the
+    /// rules, and clears it: cleared says the panic has happened.
     pub panic_in_shutdown: Option<Arc<AtomicBool>>,
     /// A `shutdown` whose answer is with the link and whose reload is done,
     /// before it makes sure the relay was told.
@@ -2314,7 +2315,7 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             .hooks
             .panic_in_shutdown
             .as_ref()
-            .is_some_and(|p| p.load(Ordering::SeqCst))
+            .is_some_and(|p| p.swap(false, Ordering::SeqCst))
         {
             panic!("test: a shutdown call dies after it has paused");
         }

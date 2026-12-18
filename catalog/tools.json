@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-18T07:29:15Z",
+  "generated": "2026-12-18T08:51:57Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -443,14 +443,14 @@
       "summary": {
         "en": "Controls your Sony Google TV over ADB: power, 4K Aerial screensaver, SmartTube, Projectivy Launcher, volume, and clipboard video casting."
       },
-      "version": "0.1.4",
+      "version": "0.1.5",
       "protocol": "2",
       "minimumAppVersion": "3.48.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-tv",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-tv-v0.1.4/VitruvianTV-0.1.4-tool.zip",
-        "sha256": "41b26c0f4dbf4658f82561221a69b9dc3d246bd94fa146de5a8b98db505bc40f",
-        "size": 4202623
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-tv-v0.1.5/VitruvianTV-0.1.5-tool.zip",
+        "sha256": "e1c29ba13882339f48c3981db1522ed5fbf6a95557ba690e9ac6ab998f648f8b",
+        "size": 4393396
       },
       "uses": ["notify", "clipboard.read", "storage"],
       "commands": [

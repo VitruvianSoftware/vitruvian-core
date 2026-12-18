@@ -64,15 +64,16 @@ permissions:
   contents: read
 
 jobs:
-  # Runners (queue-runner spec phase 2): jobs with the merge-queue-only rule run
-  # on the homelab for merge_group when QUEUE_RUNNER is on and the fallback is
-  # off, and on GitHub-hosted runners otherwise, always for pull requests and
-  # pushes to main. Main stays hosted because only GitHub-hosted jobs on main
-  # save the shared Actions caches (setup-bazel). Still hosted everywhere: the
-  # setup-go jobs (their cache saves would upload from the homelab, too slow),
-  # Bazel-free small checks (license-check, lint-naming, gitops-validate,
-  # migration-safety, actionlint, osv-scan), validate-butane (Docker), and the
-  # PR-only and main-only jobs.
+  # Runners (queue-runner spec phase 2): heavy Bazel jobs use the merge-queue-only
+  # rule on `vitruvian-queue` (`build-test`, `go-race`); pushes to main stay
+  # hosted on those because only GitHub-hosted jobs on main save the shared
+  # Actions caches (setup-bazel). Lightweight non-Bazel Linux jobs (`queued`,
+  # `detect-macos`, `build-macos`, `license-check`, `lint-naming`, `dupcheck`,
+  # `gitops-validate`, `migration-safety`, `actionlint`, `osv-scan`, `changes`,
+  # `go-lint-homelab`) route to `vitruvian-queue-light` on `merge_group` and
+  # pushes to `main` so they neither consume `vitruvian-queue` slots nor wait
+  # behind GitHub-hosted PR concurrency. Still hosted everywhere: the setup-go
+  # cache-saving jobs, `validate-butane` (Docker), and PR-only jobs.
   # //tools/ci:queue_runner_routing_test holds each rule's text exact.
   #
   # Push to main only (#3418): did the merge queue already pass this workflow
@@ -91,7 +92,7 @@ jobs:
   queued:
     name: queue-already-passed
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-26.04
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -415,10 +416,10 @@ jobs:
   detect-macos:
     needs: queued
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' }}
-    # Hosted Linux, not vitruvian-queue: path-only filter with no Bazel, and
-    # upstream of build-macos. Keeping it off the bounded 8-runner Bazel pool
-    # stops multi-wave priority inversion in the merge queue.
-    runs-on: ubuntu-26.04
+    # Routed to vitruvian-queue-light on merge_group/main: path-only filter
+    # with no Bazel, kept off the heavy vitruvian-queue Bazel pool and off
+    # contended GitHub-hosted runners.
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 10
     outputs:
       macos: ${{ steps.changes.outputs.macos }}
@@ -683,10 +684,10 @@ jobs:
     # ambiguity this repo avoids -- the required job itself always runs + reports.
     needs: [queued, detect-macos, macos-build]
     if: ${{ always() && needs.queued.outputs.hit != 'true' }}
-    # Hosted Linux, not vitruvian-queue: a 1-second shell check with no checkout
-    # or Bazel that unlocks only after detect-macos/macos-build finish (same
-    # head-of-line blocking rationale as presubmit.yaml's gate job).
-    runs-on: ubuntu-26.04
+    # Routed to vitruvian-queue-light on merge_group/main: 1-second shell check
+    # with no checkout or Bazel, kept off the heavy vitruvian-queue Bazel pool
+    # and off contended GitHub-hosted runners.
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 5
     steps:
       - name: Reflect the macOS build result
@@ -721,12 +722,12 @@ jobs:
     # On a PR this job does not start at all when the `changes` job finds that
     # every changed file is one neither tool reads (`license-check` there says
     # which). The merge queue and main still run it as before.
-    # Hosted Linux, not vitruvian-queue: no Bazel (addlicense + std-only rustc
-    # in a few seconds), so it does not use the vitruvian-queue-cache PVC and
-    # should not contend for the 8 Bazel merge-queue runner slots.
+    # Routed to vitruvian-queue-light on merge_group/main: no Bazel (addlicense
+    # + std-only rustc in a few seconds), so it neither uses the
+    # vitruvian-queue-cache PVC nor contends for vitruvian-queue Bazel slots.
     needs: [queued, changes]
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.license-check != 'false') }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -827,12 +828,12 @@ jobs:
     # On a PR each step runs only when `changes` saw a file it reads, and the
     # job does not start when neither does. The merge queue and main still run
     # both, as before.
-    # Hosted Linux, not vitruvian-queue: no Bazel (plain rustc unit test +
-    # go_test_lanes), so it does not use the vitruvian-queue-cache PVC and
-    # should not contend for the 8 Bazel merge-queue runner slots.
+    # Routed to vitruvian-queue-light on merge_group/main: no Bazel (plain
+    # rustc unit test + go_test_lanes), so it neither uses the
+    # vitruvian-queue-cache PVC nor contends for vitruvian-queue Bazel slots.
     needs: [queued, changes]
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.lint-naming-unit != 'false' || needs.changes.outputs.go-test-lanes != 'false') }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -883,7 +884,7 @@ jobs:
     # the merge. Rename both together.
     needs: queued
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -927,7 +928,7 @@ jobs:
     # unambiguous.
     needs: [queued, changes]
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.gitops-validate != 'false') }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -976,12 +977,12 @@ jobs:
     # tools/ci/src/migration_safety/lib.rs and
     # apps/suites/vitruvian-tabs/api/prisma/.squawk.toml).
     #
-    # Hosted Linux, not vitruvian-queue: no Bazel (std-only rustc + squawk in a
-    # few seconds), so it does not use the vitruvian-queue-cache PVC and should
-    # not contend for the 8 Bazel merge-queue runner slots.
+    # Routed to vitruvian-queue-light on merge_group/main: no Bazel (std-only
+    # rustc + squawk in a few seconds), so it neither uses the
+    # vitruvian-queue-cache PVC nor contends for vitruvian-queue Bazel slots.
     needs: [queued, changes]
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.migration-safety != 'false') }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1016,12 +1017,12 @@ jobs:
           "$MIGRATION_SAFETY" "$BASE"
 
   actionlint:
-    # Hosted Linux, not vitruvian-queue: no Bazel (runs actionlint + std-only
-    # rustc in a few seconds), so it does not use the vitruvian-queue-cache PVC
-    # and should not contend for the 8 Bazel merge-queue runner slots.
+    # Routed to vitruvian-queue-light on merge_group/main: no Bazel (runs
+    # actionlint + std-only rustc in a few seconds), so it neither uses the
+    # vitruvian-queue-cache PVC nor contends for vitruvian-queue Bazel slots.
     needs: [queued, changes]
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.actionlint != 'false') }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 10
     env:
       ACTIONLINT_VERSION: 1.7.12
@@ -1087,7 +1088,7 @@ jobs:
   osv-scan:
     needs: [queued, changes]
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.osv-scan != 'false') }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1158,10 +1159,10 @@ jobs:
     # `bazel test //...` nightly.
     needs: queued
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' }}
-    # Hosted Linux, not vitruvian-queue: path-only filter with no Bazel that
-    # gates downstream jobs (go-race, go-lint-*, go-test-*, license-check,
-    # lint-naming).
-    runs-on: ubuntu-26.04
+    # Routed to vitruvian-queue-light on merge_group/main: path-only filter
+    # with no Bazel that gates downstream jobs (go-race, go-lint-*, go-test-*,
+    # license-check, lint-naming).
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 10
     outputs:
       license-check: ${{ steps.decide.outputs.license-check }}
@@ -1474,7 +1475,7 @@ jobs:
     name: go-lint (homelab)
     needs: [queued, changes]
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.go-lint-homelab == 'true') }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -46,7 +46,7 @@ use crate::hub::{
     extract_cookie, is_hub_proxy_path, HubProxy, HUB_COOKIE_NAME, HUB_SESSION_QUERY_KEY,
 };
 use crate::hubpair::{handle_pair_ask, handle_pair_cancel, handle_pair_status, PairRegistry};
-use crate::input_commands::{handle_phone_keyboard, InputAndCommandsState};
+use crate::input_commands::{handle_phone_keyboard, handle_phone_pointer, InputAndCommandsState};
 use crate::kdeconnect_lan::{KdeConnectLanService, KdeLanBridgeDeps};
 use crate::mcp::{handle_mcp_phone, is_loopback_host};
 use crate::media::MediaAndAudioState;
@@ -753,6 +753,9 @@ impl Server {
             "/v1/phone/contacts" => self.get_only(req, |r| {
                 self.act(r, |r2| self.comms.handle_contacts(&self.phone, r2))
             }),
+            "/v1/phone/contacts/vcard" => self.get_only(req, |r| {
+                self.act(r, |r2| self.comms.handle_contacts_vcard(&self.phone, r2))
+            }),
             "/v1/pausemusic" => match req.method.as_str() {
                 "GET" | "HEAD" => self.comms.handle_pausemusic_get(),
                 "POST" => self.act(req, |r| self.comms.handle_pausemusic_post(r)),
@@ -810,6 +813,9 @@ impl Server {
             }),
             "/v1/phone/keyboard" => self.post_only(req, |r| {
                 self.act(r, |r2| handle_phone_keyboard(&self.phone, r2))
+            }),
+            "/v1/phone/pointer" => self.post_only(req, |r| {
+                self.act(r, |r2| handle_phone_pointer(&self.phone, r2))
             }),
             "/v1/phone/commands" => self.get_only(req, |r| {
                 self.act(r, |r2| handle_phone_commands_get(&self.phone, r2))
@@ -3113,6 +3119,33 @@ mod tests {
                 .with_header("Authorization", &format!("Bearer {tok}")),
         );
         assert_eq!(disc_kbd.status, 503);
+
+        let unauth_ptr = srv.handle(&HttpRequest::new_test(
+            "POST",
+            "/v1/phone/pointer",
+            r#"{"key":"back"}"#,
+        ));
+        assert_eq!(unauth_ptr.status, 401);
+
+        let disc_ptr = srv.handle(
+            &HttpRequest::new_test("POST", "/v1/phone/pointer", r#"{"key":"back"}"#)
+                .with_header("Authorization", &format!("Bearer {tok}")),
+        );
+        assert_eq!(disc_ptr.status, 503);
+
+        let post_vcard = srv.handle(&HttpRequest::new_test(
+            "POST",
+            "/v1/phone/contacts/vcard",
+            "",
+        ));
+        assert_eq!(post_vcard.status, 405);
+
+        let unauth_vcard = srv.handle(&HttpRequest::new_test(
+            "GET",
+            "/v1/phone/contacts/vcard",
+            "",
+        ));
+        assert_eq!(unauth_vcard.status, 401);
 
         let _ = fs::remove_dir_all(&dir);
     }

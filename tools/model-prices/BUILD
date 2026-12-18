@@ -37,10 +37,7 @@ rust_library(
     crate_name = "model_prices",
     crate_root = "src/lib.rs",
     edition = "2021",
-    deps = [
-        "@crates//:serde",
-        "@crates//:serde_json",
-    ],
+    deps = ["//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat"],
 )
 
 rust_binary(
@@ -60,6 +57,18 @@ rust_test(
     ],
     crate = ":model_prices_lib",
     edition = "2021",
+)
+
+# For //packages/pycompat/vitruvian-pycompat:rustc_build_test, which builds
+# and tests this tool with plain rustc as the model-prices workflow does. The
+# tests include_str! models.tsv and the OpenRouter fixture, so they ride along.
+filegroup(
+    name = "rust_sources",
+    srcs = glob(["src/**/*.rs"]) + [
+        "models.tsv",
+        "testdata/openrouter_models.json",
+    ],
+    visibility = ["//packages/pycompat/vitruvian-pycompat:__pkg__"],
 )
 
 test_suite(

@@ -47,10 +47,24 @@ case "$1" in
     esac
     ;;
   api)
-    path="$2"; [ "$2" = --paginate ] && path="$3"
+    path=""; allow=""
+    for a in "$@"; do
+      case "$a" in
+        repos/*) [ -z "$path" ] && path="$a" ;;
+        --allow-escape-sequences) allow=1 ;;
+      esac
+    done
     case "$path" in
       */actions/runs/*/jobs*) answer jobs ;;
-      */actions/jobs/*/logs) id="${path#*/actions/jobs/}"; answer "log.${id%%/*}" ;;
+      */actions/jobs/*/logs)
+        id="${path#*/actions/jobs/}"; id="${id%%/*}"
+        # As the runner's gh does: a response holding a terminal escape (Bazel's
+        # colours) is refused unless the caller allows it.
+        if [ -z "$allow" ] && [ -f "${FX}/log.$id" ] && grep -q $'\x1b' "${FX}/log.$id"; then
+          echo "gh api: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway" >&2
+          exit 1
+        fi
+        answer "log.$id" ;;
       */issues/*/comments*) answer comments ;;
       */issues/*) answer issue ;;
     esac
@@ -166,7 +180,12 @@ fn a_first_flake_files_an_issue_naming_the_test_the_run_and_the_deadline() {
     assert_eq!(r.calls("issue create"), 1, "{}", r.show());
     assert_eq!(r.calls("issue comment"), 0, "{}", r.show());
     // Both job logs were read; only the flaky test is filed.
-    assert_eq!(r.calls("api repos/o/r/actions/jobs/"), 2, "{}", r.show());
+    assert_eq!(
+        r.calls("api --allow-escape-sequences repos/o/r/actions/jobs/"),
+        2,
+        "{}",
+        r.show()
+    );
     assert_lacks(&body, "//a:b", "a test that passed");
     assert_has(
         &read(f.dir.join("summary.md")),
@@ -224,30 +243,83 @@ fn a_run_already_recorded_posts_nothing() {
 }
 
 #[test]
-fn a_run_without_flakes_posts_nothing_and_a_missing_log_is_only_a_warning() {
+fn a_run_without_flakes_posts_nothing() {
     let f = Fr::new();
     f.fx(
         "log.11",
         &log_with(&[
-            "//a:b    PASSED in 1.0s",
+            "//a:b    \u{1b}[32mPASSED\u{1b}[0m in 1.0s",
             "//e:f    FAILED in 2 out of 2 in 1.0s",
         ]),
     );
-    f.fail("log.12");
     let r = f.go();
     assert_eq!(r.o.code, 0, "{}", r.show());
     assert_eq!(r.calls("issue "), 0, "{}", r.show());
+    assert_has(
+        &r.o.stdout,
+        "no test flaked in run 42 (2 job log(s) read, 0 unread)",
+        "the verdict",
+    );
+    assert!(!f.has("created.body"));
+}
+
+/// Every log is read, coloured ones included: the logs are fetched so that
+/// gh prints Bazel's terminal escapes rather than refusing the response.
+/// (The first version did not ask, and read none of the logs with Bazel
+/// output in them while its runs stayed green.)
+#[test]
+fn coloured_logs_are_read() {
+    let f = Fr::new();
+    let r = f.go();
+    assert_eq!(r.o.code, 0, "{}", r.show());
+    let fetches: Vec<&str> = r
+        .log
+        .lines()
+        .filter(|l| l.contains("/actions/jobs/"))
+        .collect();
+    assert_eq!(fetches.len(), 2, "{}", r.show());
+    for l in fetches {
+        assert!(
+            l.starts_with("api --allow-escape-sequences repos/o/r/actions/jobs/"),
+            "{l}"
+        );
+    }
+    assert_lacks(&r.o.stdout, "cannot read", "an unread log");
+    assert_eq!(r.calls("issue create"), 1, "{}", r.show());
+}
+
+/// A log that cannot be read turns the run red, after the other logs are
+/// still read and their flakes recorded: a recording that missed something
+/// never looks like "no test flaked".
+#[test]
+fn an_unread_log_turns_the_run_red_and_the_rest_is_still_recorded() {
+    let f = Fr::new();
+    f.fail("log.12");
+    let r = f.go();
+    assert_eq!(r.o.code, 1, "{}", r.show());
     assert_has(
         &r.o.stdout,
         "::warning title=flaky-record::cannot read the log of job \"build-test\" (12)",
         "the unread log",
     );
     assert_has(
+        &r.o.stderr,
+        "1 job log(s) of run 42 could not be read",
+        "why the run is red",
+    );
+    assert_eq!(r.calls("issue create"), 1, "{}", r.show());
+
+    let f = Fr::new();
+    f.fx("log.11", &log_with(&["//a:b    PASSED in 1.0s"]));
+    f.fail("log.12");
+    let r = f.go();
+    assert_eq!(r.o.code, 1, "{}", r.show());
+    assert_has(
         &r.o.stdout,
-        "no test flaked in run 42 (1 job log(s) read)",
+        "no test flaked in run 42 (1 job log(s) read, 1 unread)",
         "the verdict",
     );
-    assert!(!f.has("created.body"));
+    assert_eq!(r.calls("issue "), 0, "{}", r.show());
 }
 
 #[test]

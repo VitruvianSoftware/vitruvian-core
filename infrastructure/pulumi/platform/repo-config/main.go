@@ -1959,11 +1959,11 @@ const queueRunner = "on"
 // At 60, #5664 was dropped at 63 minutes with every check green. 90 leaves
 // room for that wait; each job still has its own timeout-minutes.
 //
-// MaxEntriesToBuild and MaxEntriesToMerge are set to 5, paired with the
-// 10-runner homelab vitruvian-queue pool (6 on fedora, 4 on nuc9i9 at 8Gi).
-// Keeping the cap moderate (rather than 10) avoids queuing 60+ first-wave
-// Bazel jobs ahead of position 1's second-wave unit-* jobs (priority
-// inversion) and limits discarded speculative runs on a queue eviction.
+// MaxEntriesToBuild and MaxEntriesToMerge are capped at 3. While Linux jobs
+// scale out on homelab runners (vitruvian-queue and vitruvian-queue-light),
+// Mac jobs still share the hosted xcode-27 pool (5 runners). Keeping the cap
+// at 3 avoids saturating hosted xcode-27 runners, prevents multi-wave priority
+// inversion, and limits discarded speculative runs on a single queue eviction.
 func mergeQueueRule() *github.RepositoryRulesetRulesMergeQueueArgs {
 	return &github.RepositoryRulesetRulesMergeQueueArgs{
 		MergeMethod:                  pulumi.String("SQUASH"),
@@ -1971,8 +1971,8 @@ func mergeQueueRule() *github.RepositoryRulesetRulesMergeQueueArgs {
 		CheckResponseTimeoutMinutes:  pulumi.Int(90),
 		MinEntriesToMerge:            pulumi.Int(1),
 		MinEntriesToMergeWaitMinutes: pulumi.Int(5),
-		MaxEntriesToBuild:            pulumi.Int(5),
-		MaxEntriesToMerge:            pulumi.Int(5),
+		MaxEntriesToBuild:            pulumi.Int(3),
+		MaxEntriesToMerge:            pulumi.Int(3),
 	}
 }
 

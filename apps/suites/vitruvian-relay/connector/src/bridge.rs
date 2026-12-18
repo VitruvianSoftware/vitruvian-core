@@ -1778,8 +1778,10 @@ mod tests {
         panic!("no {file}");
     }
 
+    /// Up to 30 s, returned early: a killed process stays a zombie until it
+    /// is reaped, which a busy machine can take seconds to get to.
     fn pid_gone(pid: i32) -> bool {
-        for _ in 0..60 {
+        for _ in 0..600 {
             // SAFETY: signal 0 only checks that the process exists.
             if unsafe { libc::kill(pid, 0) } != 0 {
                 return true;
@@ -2863,17 +2865,41 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
-        // Long enough for a loaded machine to start the script (it writes
-        // the child's pid first), short enough to show the hang is cut off.
-        let t = Instant::now();
-        let err = check_node_with(&node, Duration::from_millis(1500)).unwrap_err();
-        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
-        assert!(
-            err.contains("did not answer") && err.contains("nodejs.org"),
-            "{err}"
-        );
+        // Short enough to show the hang is cut off. A loaded machine can
+        // take longer than that just to start the script, which is then cut
+        // off before it forks, leaving no child to check: each such try
+        // gives it twice as long, and the first that forked is checked in
+        // full. (One fixed 1.5 s try failed 1 run in 200 under 10 copies.)
+        let mut limit = Duration::from_millis(1500);
+        let child = loop {
+            let _ = std::fs::remove_file(dir.join("child"));
+            let t = Instant::now();
+            let err = check_node_with(&node, limit).unwrap_err();
+            assert!(
+                t.elapsed() < limit + Duration::from_millis(3500),
+                "{:?} with a {limit:?} limit",
+                t.elapsed()
+            );
+            assert!(
+                err.contains("did not answer") && err.contains("nodejs.org"),
+                "{err}"
+            );
+            // The check has killed the script, so the file is as complete
+            // as it will get.
+            if let Some(pid) = std::fs::read_to_string(dir.join("child"))
+                .ok()
+                .and_then(|t| t.trim().parse::<i32>().ok())
+            {
+                break pid;
+            }
+            assert!(
+                limit < Duration::from_secs(12),
+                "the script never got as far as its fork"
+            );
+            limit *= 2;
+        };
         // Its child died with it.
-        assert!(pid_gone(read_pid(&dir, "child")));
+        assert!(pid_gone(child));
     }
 
     #[test]
