@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.91](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.90...vitruvian-remote-v0.1.91) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-remote:** native phone mirror window, with dragging files both ways ([#6736](https://github.com/VitruvianSoftware/vitruvian-core/issues/6736)) ([4a1ef80](https://github.com/VitruvianSoftware/vitruvian-core/commit/4a1ef80f420e9052f8ea5bca4c3cda2b4a64611e))
+
+
+### Performance Improvements
+
+* **extensions:** eliminate idle CPU wakeups in code, remote-agent, and scribe ([#6838](https://github.com/VitruvianSoftware/vitruvian-core/issues/6838)) ([93a97e6](https://github.com/VitruvianSoftware/vitruvian-core/commit/93a97e612cebf345f1cd6e24f47ad342efe064c5))
+
 ## [0.1.90](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.89...vitruvian-remote-v0.1.90) (2026-12-17)
 
 
