@@ -36,7 +36,8 @@ use antigravity_telemetry_lib::cli::{
     detect_launch_agent_installed, detect_legacy_python_exporter, retire_launch_agent,
 };
 use antigravity_telemetry_lib::session_exporter::{
-    ExportBackoff, ServiceStats, StatsSnapshot, TranscriptScanner,
+    AdaptiveScanSchedule, ExportBackoff, ServiceStats, StatsSnapshot, TranscriptScanner,
+    DEFAULT_ACTIVE_GRACE_SECS, DEFAULT_ACTIVE_SCAN_SECS, DEFAULT_IDLE_SCAN_SECS,
 };
 use antigravity_telemetry_lib::sys;
 use antigravity_telemetry_lib::telemetry_hook::{get_hostname, DEFAULT_ENDPOINT};
@@ -47,7 +48,6 @@ use vitruvian_tool_kit::{
 };
 
 const VERSION: &str = "0.1.0";
-const SCAN_INTERVAL_SECS: f64 = 2.0;
 const HEARTBEAT_BASE_SECS: f64 = 10.0;
 const HEARTBEAT_MAX_SECS: f64 = 300.0;
 
@@ -180,6 +180,11 @@ fn run_worker_loop(shared: Arc<(Mutex<WorkerShared>, Condvar)>) {
 
     let mut scanner = TranscriptScanner::new(None, None, None, &initial_endpoint, None);
     let mut backoff = ExportBackoff::new(HEARTBEAT_BASE_SECS, HEARTBEAT_MAX_SECS);
+    let mut schedule = AdaptiveScanSchedule::new(
+        DEFAULT_ACTIVE_SCAN_SECS,
+        DEFAULT_IDLE_SCAN_SECS,
+        DEFAULT_ACTIVE_GRACE_SECS,
+    );
     let mut last_heartbeat = 0.0_f64;
 
     // Initial backfill populates cumulative counters immediately.
@@ -189,8 +194,9 @@ fn run_worker_loop(shared: Arc<(Mutex<WorkerShared>, Condvar)>) {
         let snap = scanner.snapshot();
         let res = scanner.dispatch_cumulative_state_checked();
         let now = sys::now_secs();
-        scanner.save_state();
+        scanner.save_state_if_dirty();
         record_dispatch_outcome(&shared, &mut backoff, snap, res, now);
+        schedule.note_activity(now);
         last_heartbeat = now;
     }
 
@@ -199,11 +205,16 @@ fn run_worker_loop(shared: Arc<(Mutex<WorkerShared>, Condvar)>) {
             let (lock, cvar) = &*shared;
             let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
             if !g.stop && !g.force_scan && !g.force_backfill {
-                let wait = Duration::from_secs_f64(SCAN_INTERVAL_SECS);
-                let (guard, _) = cvar
-                    .wait_timeout(g, wait)
-                    .unwrap_or_else(|e| e.into_inner());
-                g = guard;
+                if !g.enabled {
+                    g = cvar.wait(g).unwrap_or_else(|e| e.into_inner());
+                } else {
+                    let wait =
+                        Duration::from_secs_f64(schedule.next_interval_secs(sys::now_secs()));
+                    let (guard, _) = cvar
+                        .wait_timeout(g, wait)
+                        .unwrap_or_else(|e| e.into_inner());
+                    g = guard;
+                }
             }
             let out = (
                 g.stop,
@@ -241,15 +252,22 @@ fn run_worker_loop(shared: Arc<(Mutex<WorkerShared>, Condvar)>) {
             ag + cc
         };
 
+        let dirty_before_dispatch = scanner.is_state_dirty();
         let now = sys::now_secs();
         let heartbeat_due = now - last_heartbeat >= backoff.current_interval_secs();
         if force_backfill || force_scan || new_events > 0 || heartbeat_due {
             let snap = scanner.snapshot();
             let res = scanner.dispatch_cumulative_state_checked();
-            scanner.save_state();
+            scanner.save_state_if_dirty();
             record_dispatch_outcome(&shared, &mut backoff, snap, res, now);
             last_heartbeat = now;
+        } else if dirty_before_dispatch {
+            scanner.save_state_if_dirty();
         }
+        schedule.record_scan(
+            force_backfill || force_scan || new_events > 0 || dirty_before_dispatch,
+            now,
+        );
     }
 }
 
