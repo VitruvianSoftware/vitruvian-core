@@ -53,3 +53,12 @@ if [ "$failed" != "0" ]; then
 	echo "FAIL: expected 0 failed plugin tests, got '${failed:-no summary}'" >&2
 	exit 1
 fi
+
+# Validate the standalone directory-plugin manifest and Markdown assets.
+if "$claude" plugin validate --help 2>&1 | grep -q -- "--profile"; then
+	HOME="$TEST_TMPDIR/home" TMPDIR="$TEST_TMPDIR" DISABLE_AUTOUPDATER=1 \
+		"$claude" plugin validate --profile directory --strict "$work/directory-plugin"
+else
+	HOME="$TEST_TMPDIR/home" TMPDIR="$TEST_TMPDIR" DISABLE_AUTOUPDATER=1 \
+		"$claude" plugin validate --strict "$work/directory-plugin"
+fi

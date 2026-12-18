@@ -28,6 +28,7 @@ load("//tools/pipeline:defs.bzl", "pipeline_unit")
 # The mod (hooks/) runs inside Claude Code, so :plugin_test runs its tests with
 # `claude plugin test`. Keep gazelle from generating js targets for it.
 # gazelle:exclude hooks
+# gazelle:exclude directory-plugin
 # gazelle:exclude tsconfig.json
 
 exports_files(
@@ -88,7 +89,10 @@ sh_test(
         "icon.svg",
         "//apps/claude-code/plugins/vitruvian-orchestrator/types:index.d.ts",
         "@claude_cli//:claude",
-    ] + glob(["hooks/**"]),
+    ] + glob([
+        "hooks/**",
+        "directory-plugin/**",
+    ]),
     tags = ["no-remote-exec"],
 )
 
