@@ -531,7 +531,7 @@ RUN_SCRIPTS = {
         steps=[(rows(0.6, 0.4, right=1), None), (rows(0.6, 0.4), "complete")]
     ),
     "impossible": dict(steps=[(rows(0.5, 0.5), None), (rows(0.5, 0.5), "impossible")]),
-    "timeout": dict(steps=[(rows(0.5, 0.5), None)] * 200, max_seconds=1),
+    "timeout": dict(steps=[(rows(0.5, 0.5), None)] * 200, max_seconds=1, timed=True),
     "view_refused_once": dict(
         steps=[(rows(0.5, 0.5), "complete")], server={"refuse_views": 1}
     ),
@@ -564,7 +564,7 @@ RUN_SCRIPTS = {
     "ack_timeout": dict(
         steps=[(rows(0.5, 0.5, left=C1), None), (rows(0.5, 0.5), "complete")], hang=True
     ),
-    "stopped": dict(steps=[(rows(0.5, 0.5), None)] * 200, stop_after_s=0.3),
+    "stopped": dict(steps=[(rows(0.5, 0.5), None)] * 200, stop_after_s=0.3, timed=True),
     "keepalives": dict(
         steps=[(rows(0.5, 0.5, left=C1), None), (rows(0.5, 0.5), "complete")],
         server={"keepalive": True},
@@ -580,6 +580,9 @@ RUN_SCRIPTS = {
         steps=[(rows(0.5, 0.5), "complete")], server={"capture": [51, 41, 299, 219]}
     ),
 }
+
+
+TIMED = ("steps", "inference_ms", "step_ms_count")
 
 
 def collapse(seen):
@@ -696,6 +699,11 @@ def record_runs():
     for name, script in RUN_SCRIPTS.items():
         runs = [asyncio.run(one_run(name, script)) for _ in range(RUNS)]
         stable = {k: v for k, v in runs[0].items() if all(r[k] == v for r in runs[1:])}
+        if script.get("timed"):
+            # Ended by the clock: how many steps fit in the time is the
+            # machine's speed, however steady it was here.
+            for k in TIMED:
+                stable.pop(k, None)
         out[name] = {
             "script": jsonable_script(script),
             "expect": stable,
