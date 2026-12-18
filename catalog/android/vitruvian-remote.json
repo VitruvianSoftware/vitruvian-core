@@ -2,17 +2,17 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.90",
-  "versionCode": 190,
+  "version": "0.1.91",
+  "versionCode": 191,
   "minSdk": 26,
-  "published": "2026-12-17",
+  "published": "2026-12-18",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.90/VitruvianRemote-0.1.90.apk",
-    "size": 17196929,
-    "sha256": "57c4beabeaf35557f3bc57dc199751ac9f7a733cbab6e66604bade8b475133b3"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.91/VitruvianRemote-0.1.91.apk",
+    "size": 17213313,
+    "sha256": "66b518529c31fea6c18ed1b00fb82f5f4c1aff0698d6f1bad213005bc959b8e7"
   },
   "notes": [
-    "name the app that asks on its Allow card",
-    "use mock host ops in kdeconnect_lan tests"
+    "native phone mirror window, with dragging files both ways",
+    "eliminate idle CPU wakeups in code, remote-agent, and scribe"
   ]
 }

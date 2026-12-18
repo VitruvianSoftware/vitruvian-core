@@ -1,6 +1,6 @@
 # Written by tools/sync-site-tools from catalog/tools.json. Do not edit:
 #   bazel run //tools/sync-site-tools:sync
-generated: "2026-12-18T05:49:11Z"
+generated: "2026-12-18T08:51:57Z"
 public_key: "ysvqcMifelrOyxEx01sOS4B5VN585nBLKkdaaT0xyWY="
 tools:
   - id: "dev.vitruvian.reference"
@@ -81,11 +81,11 @@ tools:
     name: "Vitruvian TV"
     publisher: "VitruvianSoftware"
     summary: "Controls your Sony Google TV over ADB: power, 4K Aerial screensaver, SmartTube, Projectivy Launcher, volume, and clipboard video casting."
-    version: "0.1.4"
+    version: "0.1.5"
     source: "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-tv"
-    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-tv-v0.1.4/VitruvianTV-0.1.4-tool.zip"
-    size: "4.0 MB"
-    sha256: "41b26c0f4dbf4658f82561221a69b9dc3d246bd94fa146de5a8b98db505bc40f"
+    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-tv-v0.1.5/VitruvianTV-0.1.5-tool.zip"
+    size: "4.2 MB"
+    sha256: "e1c29ba13882339f48c3981db1522ed5fbf6a95557ba690e9ac6ab998f648f8b"
     uses:
       - "Show messages and play the alert sound"
       - "Read the clipboard"
@@ -107,11 +107,11 @@ tools:
     name: "Vitruvian Scribe"
     publisher: "VitruvianSoftware"
     summary: "Offline macOS speech-to-text: dictation with live preview and auto-paste, and meeting transcription (your microphone and the call, speakers told apart, notes, Markdown, MCP) powered by transcribe.cpp."
-    version: "0.1.7"
+    version: "0.1.8"
     source: "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-scribe"
-    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-scribe-v0.1.7/VitruvianScribe-0.1.7-tool.zip"
+    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-scribe-v0.1.8/VitruvianScribe-0.1.8-tool.zip"
     size: "2.9 MB"
-    sha256: "21eb8925a8f6e72aa5e6d948661dbcd33e4c09a4225ffcc274d830fe9bc432e9"
+    sha256: "a8f735dbdc5151bc111b28c99fcaecc3576c487b1d10e9fc24f8a6f331b5464f"
     uses:
       - "Write to the clipboard"
       - "Paste and press menu commands in other apps"

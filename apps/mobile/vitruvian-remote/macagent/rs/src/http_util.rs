@@ -1239,6 +1239,32 @@ pub fn log_line(msg: &str) {
     agent_log(msg);
 }
 
+/// Bounds `vitruvian-remote-agent.log` under both `~/Library/Logs` and
+/// `config_dir` (`2 MiB` active + `.1` backup) when launchd/AgentSupervisor
+/// directs stdio to it with `O_APPEND`.
+pub fn cap_agent_logs(config_dir: &std::path::Path) {
+    let mut paths = Vec::with_capacity(2);
+    if let Some(home) = std::env::var_os("HOME") {
+        paths.push(
+            std::path::PathBuf::from(home)
+                .join("Library")
+                .join("Logs")
+                .join("vitruvian-remote-agent.log"),
+        );
+    }
+    let config_log = config_dir.join("vitruvian-remote-agent.log");
+    if !paths.iter().any(|p| p == &config_log) {
+        paths.push(config_log);
+    }
+    for path in paths {
+        if let Err(e) =
+            vitruvian_log_cap::cap_stdio_logs(&path, &path, vitruvian_log_cap::DEFAULT_MAX_BYTES)
+        {
+            agent_log(&format!("log cap {}: {e}", path.display()));
+        }
+    }
+}
+
 pub fn log_act(kind: &str, command: &str) {
     const N: usize = 80;
     let c = command.trim().replace('\n', " ");
@@ -1502,5 +1528,18 @@ mod tests {
             assert!(!is_tailscale_addr(lan), "{lan} should not be tailscale");
             assert!(is_lan_or_external_addr(lan), "{lan} should be LAN/external");
         }
+    }
+
+    #[test]
+    fn test_cap_agent_logs_is_safe_when_stdio_differs() {
+        let dir =
+            std::env::temp_dir().join(format!("vitruvian-macagent-logcap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("vitruvian-remote-agent.log");
+        std::fs::write(&path, vec![b'a'; 64]).unwrap();
+        cap_agent_logs(&dir);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 64);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

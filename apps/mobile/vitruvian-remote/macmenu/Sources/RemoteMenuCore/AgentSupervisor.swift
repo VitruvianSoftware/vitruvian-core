@@ -128,17 +128,7 @@ public final class AgentSupervisor: @unchecked Sendable {
                 withIntermediateDirectories: true,
                 attributes: [.posixPermissions: NSNumber(value: Int16(0o700))]
             )
-            let logDir = profile.logURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
-            if !FileManager.default.fileExists(atPath: profile.logURL.path) {
-                FileManager.default.createFile(
-                    atPath: profile.logURL.path,
-                    contents: nil,
-                    attributes: [.posixPermissions: NSNumber(value: Int16(0o600))]
-                )
-            }
-            let handle = try? FileHandle(forWritingTo: profile.logURL)
-            _ = try? handle?.seekToEnd()
+            let handle = BoundedLogFile.openAppend(at: profile.logURL)
 
             let p = Process()
             p.executableURL = binaryURL

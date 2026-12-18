@@ -248,6 +248,9 @@ fn run_full_sweep(reason: &[u8], class: &[u8], bb_key: &[u8]) -> ! {
             .arg(os(&remote_header));
         if verb == "test" {
             cmd.arg(SKIP_GO_MODULE_CACHE);
+            if let Some(retry) = queue_retry() {
+                cmd.arg(retry);
+            }
         }
         let rc = status(0, cmd.arg("//..."), false);
         if rc != 0 {
@@ -266,6 +269,22 @@ fn run_full_sweep(reason: &[u8], class: &[u8], bb_key: &[u8]) -> ! {
 /// pulumi_go_test without such a unit, so skipping them here drops nothing.
 /// Defined in .bazelrc (`test:skip-go-module-cache`), test command only.
 pub const SKIP_GO_MODULE_CACHE: &str = "--config=skip-go-module-cache";
+
+/// In the merge queue a failing test runs once more. A test that fails and
+/// then passes on the same code passes the run as FLAKY, and
+/// //tools/ci:flaky_record files it from the run's log once the run ends, so
+/// a flake is recorded, never passed silently (docs/engineering/flaky-tests.md).
+/// A test that fails twice fails the run as before.
+///
+/// Queue runs only: on a pull request a failure stays red at once, and the
+/// flag is left out of every other run. It changes no cache key (measured
+/// 2026-12-18: a test passed without it is served from the cache with it).
+pub const QUEUE_RETRY: &str = "--flaky_test_attempts=2";
+
+/// [`QUEUE_RETRY`] when this run is a merge-queue run, else nothing.
+pub fn queue_retry() -> Option<&'static str> {
+    (env_or_empty("GITHUB_EVENT_NAME") == b"merge_group").then_some(QUEUE_RETRY)
+}
 
 /// Whether `targets` hold at least one test tagged go-module-cache. Asked
 /// only after `bazel test` found no test to run (exit 4), so a yes means the
@@ -746,6 +765,9 @@ md|png|jpg|jpeg|svg|txt)$|(^|/)(catalog-info\\.yaml|OWNERS|CODEOWNERS)$",
         .arg(os(&remote_header))
         .arg(SKIP_GO_MODULE_CACHE)
         .arg("--skip_incompatible_explicit_targets");
+    if let Some(retry) = queue_retry() {
+        cmd.arg(retry);
+    }
     for a in &test_args {
         cmd.arg(os(a));
     }

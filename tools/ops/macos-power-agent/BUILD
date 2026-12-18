@@ -33,7 +33,10 @@ rust_library(
     crate_name = "macos_power_agent_lib",
     crate_root = "src/lib.rs",
     edition = "2021",
-    deps = ["@rules_rust//rust/runfiles"],
+    deps = [
+        "//packages/log-cap:vitruvian_log_cap",
+        "@rules_rust//rust/runfiles",
+    ],
 )
 
 rust_binary(

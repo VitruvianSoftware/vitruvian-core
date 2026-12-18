@@ -46,17 +46,24 @@
 //! runs everything as before. A direct push, or a queue run that went red or
 //! never happened, finds nothing.
 //!
-//! It also misses when the push changes a file that GitHub Actions cache keys
-//! are built from (MODULE.bazel, go.sum, ...). Those caches live per branch:
-//! one saved by a queue run sits on the queue's temporary branch, where pull
+//! The tree is checked first. When it matches but the push changed a file an
+//! Actions cache saved by these workflows on main is keyed on (MODULE.bazel,
+//! a keyed go.sum, ...; DEFAULT_CACHE_KEY_REGEX lists each with its key), the
+//! answer is `hit-cache-key`, not `hit`. Those caches live per branch: one
+//! saved by a queue run sits on the queue's temporary branch, where pull
 //! requests cannot read it. Only a run on main saves them where pull requests
-//! look, and they are saved only when the key moves, so that push runs in
-//! full. CACHE_KEY_REGEX overrides the list.
+//! look, and only when the key moves, so the jobs that save them still run.
+//! macOS jobs save none, so `hit-cache-key` also prints `skip_mac=true` and
+//! the workflows skip their macOS jobs (#6734's queue starved behind them).
+//! Anything a workflow does not know reads as "not hit": it runs everything.
+//! CACHE_KEY_REGEX overrides the list.
 //!
 //! Usage:
 //!   queue_fast_pass tree              print tree= and marker= for HEAD
 //!   queue_fast_pass lookup <check>    also print verdict=hit|miss, run=, reason=
-//!   queue_fast_pass queued            the same three, for a push to main
+//!   queue_fast_pass queued            the same three (verdict=hit|hit-cache-key|miss,
+//!                                     and skip_mac=true with hit-cache-key), for a
+//!                                     push to main
 //!
 //! Every line printed to stdout is also appended to $GITHUB_OUTPUT when set.
 //!
@@ -90,6 +97,11 @@ fn emit(line: &[u8]) {
 
 fn finish(verdict: &[u8], reason: &[u8], run_id: &[u8]) -> i32 {
     emit(&cat(&[b"verdict=", verdict]));
+    // Only ever "true", and only with hit-cache-key: every other answer
+    // leaves it unset, and an unset or empty value runs the macOS jobs.
+    if verdict == HIT_CACHE_KEY {
+        emit(b"skip_mac=true");
+    }
     emit(&cat(&[b"run=", run_id]));
     emit(&cat(&[b"reason=", reason]));
     log(&cat(&[verdict, b": ", reason]));
@@ -369,6 +381,53 @@ fn do_lookup(repo: &[u8], marker: &[u8], check: &[u8], workflow_path: &[u8]) -> 
     finish(b"miss", &why, b"")
 }
 
+/// The files a change to which moves the key of an Actions cache that a
+/// Presubmit or CI job saves on main (and nowhere else). Each entry, and the
+/// key that reads it:
+///
+/// - `MODULE.bazel`: the LLVM contents cache, `llvm_cache_key <os>
+///   hashFiles('MODULE.bazel')` (.github/actions/llvm-cache-restore), saved by
+///   GitHub-hosted Linux jobs on main.
+/// - `go.mod` (root): setup-go's default `cache-dependency-path` and the
+///   `go-version-file` most callers pass (.github/actions/setup-go,
+///   cache_key.py), saved on main only. `go.sum` (root) is kept as well.
+/// - `apps/cli/vitruvian-devx/go.{mod,sum}`: ci.yaml go-lint-devx's setup-go
+///   `go-version-file` and `cache-dependency-path`.
+/// - `apps/*/*/infra/**/go.sum`, `infrastructure/pulumi/**/go.sum`,
+///   `packages/pulumi/examples/**/go.sum`: the setup-go
+///   `cache-dependency-path` of ci.yaml's and presubmit.yaml's Pulumi jobs.
+/// - `.golangci.y(a)ml`: kept, as golangci-lint-action keeps a cache of its
+///   own and what feeds its key is not pinned down here.
+///
+/// Left out, each because only `.github/workflows/bazel-repo-cache.yaml`
+/// saves the cache it keys (setup-bazel runs with `cache-save: false`;
+/// conformance's CACHESAVE holds that), and that workflow has its own push
+/// trigger, so skipping Presubmit or CI costs it nothing:
+/// - `MODULE.bazel.lock`, `.bazelversion`: only
+///   `setup-bazel-1-<platform>-repository-full-hashFiles('MODULE.bazel',
+///   'MODULE.bazel.lock', '.bazelversion')`, and for `.bazelversion` also
+///   bazel-contrib/setup-bazel's bazelisk cache, saved only by
+///   bazel-repo-cache-warm in save mode.
+/// - `go.work`, `go.work.sum` and every other `go.mod`/`go.sum` (Courier's
+///   engine, Tesla MCP, the SDK and its samples): only
+///   `bazel-gomod-1-<platform>-hashFiles(...)`, or no key at all.
+/// - `.bazelrc`, `.xcode-version`: no cache key reads either.
+///
+/// CACHE_KEY_REGEX overrides the list (an extended regex, one path a line).
+pub const DEFAULT_CACHE_KEY_REGEX: &str = concat!(
+    "^(MODULE\\.bazel|go\\.(mod|sum)",
+    "|apps/cli/vitruvian-devx/go\\.(mod|sum)",
+    "|apps/[^/]+/[^/]+/infra/(.+/)?go\\.sum",
+    "|infrastructure/pulumi/(.+/)?go\\.sum",
+    "|packages/pulumi/examples/(.+/)?go\\.sum)$",
+    "|(^|/)\\.golangci\\.ya?ml$"
+);
+
+/// What `queued` says when the merge queue passed this exact tree but the
+/// push moved a main-only cache key: the jobs that save those caches still
+/// run, macOS jobs (which save none) do not.
+pub const HIT_CACHE_KEY: &[u8] = b"hit-cache-key";
+
 fn do_queued(repo: &[u8], tree: &[u8]) -> i32 {
     let path = env_or_empty("WORKFLOW_PATH");
     if !is_workflow_path(&path) {
@@ -390,39 +449,8 @@ fn do_queued(repo: &[u8], tree: &[u8]) -> i32 {
         return finish(b"miss", b"could not read HEAD", b"");
     }
 
-    // List changed files
-    let compare_path = cat(&[b"repos/", repo, b"/compare/", &before, b"...", &head]);
-    let files_json = match gh_api(&compare_path) {
-        Some(f) => f,
-        None => return finish(b"miss", b"could not list the files this push changed", b""),
-    };
-
-    let files = match jq_er_with_args(
-        &files_json,
-        &[],
-        "if (.files | length) >= 300 then error(\"too many\") else .files[].filename end",
-    ) {
-        Some(f) => f,
-        None => return finish(b"miss", b"could not list the files this push changed", b""),
-    };
-
-    // Check cache key files
-    let keys = shell_compat::env_or(
-        "CACHE_KEY_REGEX",
-        b"(^|/)(MODULE\\.bazel(\\.lock)?|\\.bazelversion|\\.bazelrc|go\\.(mod|sum|work|work\\.sum)|\\.xcode-version|\\.golangci\\.ya?ml)$",
-    );
-    if let Some(hit_file) = grep_m1_e(&keys, &files) {
-        return finish(
-            b"miss",
-            &cat(&[
-                &hit_file,
-                b" changed, and caches keyed on it are saved only by a full run on main",
-            ]),
-            b"",
-        );
-    }
-
-    // List merge_group runs
+    // First: did a green merge_group run of this workflow test this exact
+    // tree? Without one nothing else matters, and the answer is a miss.
     let wf_basename = basename_of_path(&path);
     let runs_path = cat(&[
         b"repos/",
@@ -465,18 +493,51 @@ fn do_queued(repo: &[u8], tree: &[u8]) -> i32 {
             b"",
         );
     }
-
-    finish(
-        b"hit",
-        &cat(&[
-            b"merge queue run ",
-            &id,
-            b" passed ",
-            &wf_basename,
-            b" on this exact tree",
-        ]),
+    let passed = cat(&[
+        b"merge queue run ",
         &id,
-    )
+        b" passed ",
+        &wf_basename,
+        b" on this exact tree",
+    ]);
+
+    // Then: what did the push change? A doubt here is still a miss.
+    let compare_path = cat(&[b"repos/", repo, b"/compare/", &before, b"...", &head]);
+    let files_json = match gh_api(&compare_path) {
+        Some(f) => f,
+        None => return finish(b"miss", b"could not list the files this push changed", b""),
+    };
+
+    let files = match jq_er_with_args(
+        &files_json,
+        &[],
+        "if (.files | length) >= 300 then error(\"too many\") else .files[].filename end",
+    ) {
+        Some(f) => f,
+        None => return finish(b"miss", b"could not list the files this push changed", b""),
+    };
+
+    // A main-only cache key moved: the jobs that save those caches run, so
+    // this is not a plain hit. macOS jobs save no Actions cache (setup-bazel
+    // runs with cache-save: false; the LLVM cache is saved by Linux jobs
+    // only) and their BuildBuddy results are content-addressed, already
+    // uploaded by the queue run on this tree, so they need not run again.
+    let keys = shell_compat::env_or("CACHE_KEY_REGEX", DEFAULT_CACHE_KEY_REGEX.as_bytes());
+    if let Some(hit_file) = grep_m1_e(&keys, &files) {
+        return finish(
+            HIT_CACHE_KEY,
+            &cat(&[
+                &passed,
+                b"; ",
+                &hit_file,
+                b" changed, and caches keyed on it are saved only by a run on main,",
+                b" so the jobs that save them run (macOS jobs save none and are skipped)",
+            ]),
+            &id,
+        );
+    }
+
+    finish(b"hit", &passed, &id)
 }
 
 pub fn run(args: &[Vec<u8>]) -> i32 {

@@ -459,8 +459,20 @@ fn run_capture_stdout(bin: &str, args: &[&str]) -> String {
     }
 }
 
+const POWER_AGENT_LOG_PATH: &str = "/var/log/vitruvian-power-agent.log";
+
+fn cap_power_agent_log(path: &Path, max_bytes: u64) {
+    if let Err(e) = vitruvian_log_cap::cap_stdio_logs(path, path, max_bytes) {
+        eprintln!("power-agent: log cap: {e}");
+    }
+}
+
 /// Entrypoint for `power-agent`.
 pub fn run_power_agent() -> i32 {
+    cap_power_agent_log(
+        Path::new(POWER_AGENT_LOG_PATH),
+        vitruvian_log_cap::DEFAULT_MAX_BYTES,
+    );
     let mut vars: HashMap<String, String> = HashMap::new();
     let default_url = env_nonempty("PUSHGATEWAY_URL")
         .unwrap_or_else(|| "https://pushgateway.lab.ipv1337.dev".to_string());
@@ -788,5 +800,20 @@ Intel energy model derived package power (CPUs+GT+SA): 12.34W
     }
 ";
         assert_eq!(parse_ioreg(ioreg_charging), "0.00");
+    }
+
+    #[test]
+    fn cap_power_agent_log_noop_for_unrelated_path() {
+        let dir = std::env::temp_dir().join(format!(
+            "vitruvian-power-agent-logcap-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("power-agent.log");
+        std::fs::write(&path, vec![b'x'; 64]).unwrap();
+        cap_power_agent_log(&path, 16);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 64);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

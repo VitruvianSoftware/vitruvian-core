@@ -1,0 +1,376 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+//! Black-box tests: the real flaky_record binary against a fake `gh` that
+//! answers from fixture files and logs every call (never the real GitHub).
+//! Also checks that flaky-record.yaml watches the workflows whose merge-queue
+//! test runs retry a failing test.
+
+use ci_testkit::{assert_has, assert_lacks, bin, read, write, write_exe, Output, Run, TempDir};
+
+const FAKE_GH: &str = r#"#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${FAKE_GH_LOG}"
+answer() {
+  if [ -f "${FX}/$1.rc" ]; then echo "gh: HTTP 502" >&2; exit 1; fi
+  [ -f "${FX}/$1" ] && cat "${FX}/$1"
+  exit 0
+}
+case "$1" in
+  issue)
+    case "$2" in
+      list) answer issues ;;
+      create)
+        # gh issue create -R REPO --title T --body B
+        printf '%s' "$8" > "${FX}/created.body"; printf '%s' "$6" > "${FX}/created.title"
+        answer create ;;
+      comment)
+        # gh issue comment N -R REPO --body B
+        printf '%s' "$7" > "${FX}/commented.body"; printf '%s' "$3" > "${FX}/commented.n"
+        answer comment ;;
+    esac
+    ;;
+  api)
+    path=""; allow=""
+    for a in "$@"; do
+      case "$a" in
+        repos/*) [ -z "$path" ] && path="$a" ;;
+        --allow-escape-sequences) allow=1 ;;
+      esac
+    done
+    case "$path" in
+      */actions/runs/*/jobs*) answer jobs ;;
+      */actions/jobs/*/logs)
+        id="${path#*/actions/jobs/}"; id="${id%%/*}"
+        # As the runner's gh does: a response holding a terminal escape (Bazel's
+        # colours) is refused unless the caller allows it.
+        if [ -z "$allow" ] && [ -f "${FX}/log.$id" ] && grep -q $'\x1b' "${FX}/log.$id"; then
+          echo "gh api: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway" >&2
+          exit 1
+        fi
+        answer "log.$id" ;;
+      */issues/*/comments*) answer comments ;;
+      */issues/*) answer issue ;;
+    esac
+    echo "unexpected fake gh api path: $path" >&2; exit 99
+    ;;
+esac
+echo "unexpected fake gh invocation: $*" >&2; exit 99
+"#;
+
+/// Bazel's summary as a GitHub job log serves it.
+fn log_with(lines: &[&str]) -> String {
+    let mut s = String::from(
+        "2026-12-18T01:08:40.0000000Z \u{1b}[32mINFO: \u{1b}[0mFound 3 test targets...\n",
+    );
+    for l in lines {
+        s.push_str("2026-12-18T01:08:47.2000000Z ");
+        s.push_str(l);
+        s.push('\n');
+    }
+    s
+}
+
+const FLAKY_LINE: &str = "//tools/gitops:prom_query_test                 \u{1b}[35mFLAKY\u{1b}[0m, failed in 1 out of 2 in 0.4s";
+
+struct Fr {
+    dir: TempDir,
+}
+
+struct Ran {
+    o: Output,
+    log: String,
+}
+
+impl Ran {
+    fn show(&self) -> String {
+        format!(
+            "exit {}\n--- stdout\n{}--- stderr\n{}--- gh log\n{}",
+            self.o.code, self.o.stdout, self.o.stderr, self.log
+        )
+    }
+    fn calls(&self, prefix: &str) -> usize {
+        self.log.lines().filter(|l| l.starts_with(prefix)).count()
+    }
+}
+
+impl Fr {
+    /// A run with two jobs: one log shows a flake, the other does not.
+    fn new() -> Fr {
+        let dir = TempDir::new();
+        write_exe(dir.join("bin/gh"), FAKE_GH);
+        let f = Fr { dir };
+        f.fx(
+            "jobs",
+            "11\thttps://github.com/o/r/actions/runs/42/job/11\tunit-gitops\n\
+             12\thttps://github.com/o/r/actions/runs/42/job/12\tbuild-test\n",
+        );
+        f.fx(
+            "log.11",
+            &log_with(&[FLAKY_LINE, "//a:b    \u{1b}[32mPASSED\u{1b}[0m in 1.0s"]),
+        );
+        f.fx("log.12", &log_with(&["//c:d    PASSED in 2.0s"]));
+        f.fx("create", "https://github.com/o/r/issues/900\n");
+        f
+    }
+    fn fx(&self, name: &str, body: &str) {
+        write(self.dir.join(format!("fx/{name}")), body);
+    }
+    fn fail(&self, name: &str) {
+        write(self.dir.join(format!("fx/{name}.rc")), "1");
+    }
+    fn fx_read(&self, name: &str) -> String {
+        read(self.dir.join(format!("fx/{name}")))
+    }
+    fn has(&self, name: &str) -> bool {
+        self.dir.join(format!("fx/{name}")).exists()
+    }
+    fn go(&self) -> Ran {
+        let log = self.dir.join("gh.log");
+        write(&log, "");
+        let summary = self.dir.join("summary.md");
+        let o = Run::new(&bin("BIN"))
+            .path_first(&self.dir.join("bin"))
+            .env("FAKE_GH_LOG", &log)
+            .env("FX", self.dir.join("fx"))
+            .env("REPO", "o/r")
+            .env("RUN_ID", "42")
+            .env("RUN_URL", "https://github.com/o/r/actions/runs/42")
+            .env("WORKFLOW", "Presubmit")
+            .env("HEAD_BRANCH", "gh-readonly-queue/main/pr-6819-0f98bfe54a")
+            .env("FLAKY_RECORD_NOW", "1797573600")
+            .env("GITHUB_STEP_SUMMARY", &summary)
+            .go();
+        Ran { o, log: read(&log) }
+    }
+}
+
+#[test]
+fn a_first_flake_files_an_issue_naming_the_test_the_run_and_the_deadline() {
+    let f = Fr::new();
+    let r = f.go();
+    assert_eq!(r.o.code, 0, "{}", r.show());
+    assert_eq!(
+        f.fx_read("created.title"),
+        "Flaky test: //tools/gitops:prom_query_test",
+        "{}",
+        r.show()
+    );
+    let body = f.fx_read("created.body");
+    assert_has(&body, "<!-- flaky-record run=42 -->", "the marker");
+    assert_has(&body, "[unit-gitops](https://github.com/o/r/actions/runs/42/job/11) in [Presubmit run](https://github.com/o/r/actions/runs/42): failed in 1 out of 2", "where it flaked");
+    assert_has(&body, "Queued pull request: #6819", "the pull request");
+    assert_has(&body, "by **2027-01-01** (14 days)", "the deadline");
+    assert_eq!(r.calls("issue create"), 1, "{}", r.show());
+    assert_eq!(r.calls("issue comment"), 0, "{}", r.show());
+    // Both job logs were read; only the flaky test is filed.
+    assert_eq!(
+        r.calls("api --allow-escape-sequences repos/o/r/actions/jobs/"),
+        2,
+        "{}",
+        r.show()
+    );
+    assert_lacks(&body, "//a:b", "a test that passed");
+    assert_has(
+        &read(f.dir.join("summary.md")),
+        "`//tools/gitops:prom_query_test`: filed https://github.com/o/r/issues/900",
+        "the job summary",
+    );
+}
+
+#[test]
+fn a_test_with_an_open_issue_gets_a_comment_not_a_second_issue() {
+    let f = Fr::new();
+    // The search returns a near miss and the exact title; only the exact one counts.
+    f.fx(
+        "issues",
+        "5\tFlaky test: //tools/gitops:prom_query_test_extra\n7\tFlaky test: //tools/gitops:prom_query_test\n",
+    );
+    f.fx("issue", "<!-- flaky-record run=41 -->\nolder run");
+    f.fx("comments", "<!-- flaky-record run=40 -->\n");
+    let r = f.go();
+    assert_eq!(r.o.code, 0, "{}", r.show());
+    assert_eq!(r.calls("issue create"), 0, "{}", r.show());
+    assert_eq!(f.fx_read("commented.n"), "7", "{}", r.show());
+    let c = f.fx_read("commented.body");
+    assert_has(&c, "<!-- flaky-record run=42 -->", "the marker");
+    assert_has(&c, "flaked again", "the comment");
+}
+
+#[test]
+fn a_run_already_recorded_posts_nothing() {
+    for (issue, comments) in [
+        ("<!-- flaky-record run=42 -->\nfiled from this run", ""),
+        (
+            "filed earlier",
+            "<!-- flaky-record run=41 -->\n<!-- flaky-record run=42 -->\n",
+        ),
+    ] {
+        let f = Fr::new();
+        f.fx("issues", "7\tFlaky test: //tools/gitops:prom_query_test\n");
+        f.fx("issue", issue);
+        f.fx("comments", comments);
+        let r = f.go();
+        assert_eq!(r.o.code, 0, "{}", r.show());
+        assert_eq!(
+            r.calls("issue create") + r.calls("issue comment"),
+            0,
+            "{}",
+            r.show()
+        );
+        assert_has(
+            &r.o.stdout,
+            "already recorded on #7",
+            "why nothing was posted",
+        );
+    }
+}
+
+#[test]
+fn a_run_without_flakes_posts_nothing() {
+    let f = Fr::new();
+    f.fx(
+        "log.11",
+        &log_with(&[
+            "//a:b    \u{1b}[32mPASSED\u{1b}[0m in 1.0s",
+            "//e:f    FAILED in 2 out of 2 in 1.0s",
+        ]),
+    );
+    let r = f.go();
+    assert_eq!(r.o.code, 0, "{}", r.show());
+    assert_eq!(r.calls("issue "), 0, "{}", r.show());
+    assert_has(
+        &r.o.stdout,
+        "no test flaked in run 42 (2 job log(s) read, 0 unread)",
+        "the verdict",
+    );
+    assert!(!f.has("created.body"));
+}
+
+/// Every log is read, coloured ones included: the logs are fetched so that
+/// gh prints Bazel's terminal escapes rather than refusing the response.
+/// (The first version did not ask, and read none of the logs with Bazel
+/// output in them while its runs stayed green.)
+#[test]
+fn coloured_logs_are_read() {
+    let f = Fr::new();
+    let r = f.go();
+    assert_eq!(r.o.code, 0, "{}", r.show());
+    let fetches: Vec<&str> = r
+        .log
+        .lines()
+        .filter(|l| l.contains("/actions/jobs/"))
+        .collect();
+    assert_eq!(fetches.len(), 2, "{}", r.show());
+    for l in fetches {
+        assert!(
+            l.starts_with("api --allow-escape-sequences repos/o/r/actions/jobs/"),
+            "{l}"
+        );
+    }
+    assert_lacks(&r.o.stdout, "cannot read", "an unread log");
+    assert_eq!(r.calls("issue create"), 1, "{}", r.show());
+}
+
+/// A log that cannot be read turns the run red, after the other logs are
+/// still read and their flakes recorded: a recording that missed something
+/// never looks like "no test flaked".
+#[test]
+fn an_unread_log_turns_the_run_red_and_the_rest_is_still_recorded() {
+    let f = Fr::new();
+    f.fail("log.12");
+    let r = f.go();
+    assert_eq!(r.o.code, 1, "{}", r.show());
+    assert_has(
+        &r.o.stdout,
+        "::warning title=flaky-record::cannot read the log of job \"build-test\" (12)",
+        "the unread log",
+    );
+    assert_has(
+        &r.o.stderr,
+        "1 job log(s) of run 42 could not be read",
+        "why the run is red",
+    );
+    assert_eq!(r.calls("issue create"), 1, "{}", r.show());
+
+    let f = Fr::new();
+    f.fx("log.11", &log_with(&["//a:b    PASSED in 1.0s"]));
+    f.fail("log.12");
+    let r = f.go();
+    assert_eq!(r.o.code, 1, "{}", r.show());
+    assert_has(
+        &r.o.stdout,
+        "no test flaked in run 42 (1 job log(s) read, 1 unread)",
+        "the verdict",
+    );
+    assert_eq!(r.calls("issue "), 0, "{}", r.show());
+}
+
+#[test]
+fn a_recording_that_fails_turns_the_run_red() {
+    let f = Fr::new();
+    f.fail("create");
+    let r = f.go();
+    assert_eq!(r.o.code, 1, "{}", r.show());
+    assert_has(
+        &r.o.stderr,
+        "//tools/gitops:prom_query_test: could not record it",
+        "the failure",
+    );
+
+    let f = Fr::new();
+    f.fail("jobs");
+    let r = f.go();
+    assert_eq!(r.o.code, 1, "{}", r.show());
+    assert_has(&r.o.stderr, "cannot list the jobs of run 42", "the failure");
+}
+
+/// The recorder watches exactly the workflows whose merge-queue test runs
+/// retry a failing test: CI (build-test, via affected_targets) and Presubmit
+/// (every generated unit).
+fn workflows_dir() -> std::path::PathBuf {
+    let root = std::env::var("TEST_SRCDIR").expect("TEST_SRCDIR (run under bazel test)");
+    let ws = std::env::var("TEST_WORKSPACE").unwrap_or_else(|_| "_main".into());
+    std::path::Path::new(&root)
+        .join(ws)
+        .join(".github/workflows")
+}
+
+#[test]
+fn the_workflow_watches_the_runs_that_retry() {
+    let wf = read(workflows_dir().join("flaky-record.yaml"));
+    assert_has(
+        &wf,
+        "    workflows: [\"CI\", \"Presubmit\"]\n",
+        "the watched workflows",
+    );
+    assert_has(
+        &wf,
+        "github.event.workflow_run.event == 'merge_group'",
+        "merge-queue runs only",
+    );
+    assert_has(&wf, "tool: flaky_record", "the tool it builds");
+    let presubmit = read(workflows_dir().join("presubmit.yaml"));
+    assert_has(
+        &presubmit,
+        "test_flags=(--flaky_test_attempts=2)",
+        "Presubmit retries",
+    );
+    assert_has(&presubmit, "name: Presubmit\n", "the workflow name");
+}

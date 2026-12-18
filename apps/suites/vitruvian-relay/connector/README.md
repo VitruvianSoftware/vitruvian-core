@@ -362,6 +362,18 @@ terminal, by you. `recent_calls` shows when, which tool and what happened, and o
 *names* of the arguments, never their values (paths, commands and contents stay
 in your own `calls.log`).
 
+**It follows updates.** An agent can keep `vrelay mcp` running for days, and
+vrelay updates itself every 6 hours. Before each message, the server checks
+the program it was started from (`~/.local/share/vrelay/vrelay`, a link into
+the app). Once an update has replaced that program, the server hands over to
+the new one in the same process, with the same connection to the agent, and
+passes on anything it had read but not yet answered. The agent does not see
+any of this, and the tools always answer as the vrelay that is installed.
+Before this, a server started on 0.1.7 still said 0.1.7, and said an update
+was waiting, long after the Mac had installed 0.1.15. A server that
+started before this change (0.1.15 or older) does not hand over: restart the
+agent once, or wait for its next session.
+
 **Claude Desktop extension.** The release also holds `vitruvian-desktop-relay-mcp-<version>.mcpb`,
 for people who would rather click an extension than have a config file edited
 (open it in Claude Desktop). It is a zip of `plugin/claude-desktop/`: a

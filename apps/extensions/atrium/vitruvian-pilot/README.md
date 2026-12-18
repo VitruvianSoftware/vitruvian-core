@@ -165,9 +165,17 @@ The gate reads them too:
   unless the field's name could be for a password, a card, a code or
   identity details, in any language Freefall's lists cover.
 
-Not yet read: the client's own focus reports and which app is in front, so
-Return into a field the brain did not plan asks, and the editor exemption
-(Return in Notes or a code editor) does not apply yet.
+The client also reports which element has keyboard focus and which app is
+in front (client.state `ax_focus`, `frontmost_bundle`). The gate reads both
+as Freefall does: Space or Return checks the focused element it names
+(button "Delete selected" asks, a search field does not), and a plain
+Return in a Notes document or in a code editor's own text area starts a new
+line instead of asking. A report counts only when it can be trusted: not
+while a line planned this turn may have moved focus, not until 1.2 s after
+a line that moved it ran, not when it names a command older than that line
+or one never sent; the front app counts only from a report read after the
+last command, and only until a planned line (a click, a shortcut, a move
+over no known element) may have sent keys elsewhere.
 
 **Risk scores:** every line that could change something (a click, a key,
 typing, a drag) is scored for risk from 0 to 4 by a decider, which sees the
@@ -204,7 +212,7 @@ Freefall's safety are ported ahead of the modes that need them:
   server at a loopback address). Pilot has no such caller yet; this is
   ready for the first.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays thirty-nine
+**How it is held to Python:** `:pilot_brain_parity_test` replays fifty
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
@@ -264,7 +272,7 @@ bazel test //apps/extensions/atrium/vitruvian-pilot:pilot_brain_parity_test \
    notes, the task list, inspect, copy and refused commands, planned by real
    models through Freefall's adapters ported to Rust.
 3. **Rust brain, part 2:** the rest of the safety gate, then the lines still
-   refused (point, drawing), and the client's focus reports.
+   refused (point, drawing).
 4. **Pilot drives:** connect Freefall's Swift client session to the Rust brain
    inside `bin/tool`, with push-to-talk through Atrium's shortcut surface and
    speech-to-text from Vitruvian Scribe's engine.

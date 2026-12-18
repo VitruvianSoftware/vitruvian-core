@@ -78,6 +78,8 @@ jobs:
           # against HEAD; a shallow clone would leave those commits unresolvable
           # and every unit would report UNKNOWN.
           fetch-depth: 0
+          # Commits and trees only; target-determinator and log lookups fetch needed blobs on demand.
+          filter: blob:none
 
       # Still needed: the detector runs bazel query/build/info for the units'
       # metadata, and the engine runs target-determinator with bazel.

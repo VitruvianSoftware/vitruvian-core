@@ -232,6 +232,22 @@ impl FakeConn {
         }
     }
 
+    /// The next result, waiting up to `limit` rather than [`WAIT`].
+    async fn result_within(&mut self, limit: Duration) -> CallResult {
+        let end = tokio::time::Instant::now() + limit;
+        loop {
+            match tokio::time::timeout_at(end, self.from.recv())
+                .await
+                .expect("a result from the connector")
+                .expect("the link is up")
+            {
+                ToRelay::Ping { .. } | ToRelay::Pong { .. } | ToRelay::Pending { .. } => {}
+                ToRelay::Result(r) => return r,
+                other => panic!("expected a result, got {other:?}"),
+            }
+        }
+    }
+
     /// Nothing but pings for `d`.
     async fn quiet_for(&mut self, d: Duration) {
         let end = tokio::time::Instant::now() + d;
@@ -559,11 +575,14 @@ impl Asker for FakeAsker {
         self.offered.lock().unwrap().push(session);
         self.opened.fetch_add(1, Ordering::SeqCst);
         let start = Instant::now();
-        let mut noted = false;
         loop {
-            if !noted && dismiss.load(Ordering::SeqCst) {
-                noted = true;
+            // As the real dialog (`prompt.rs`): a dismiss closes it at once,
+            // and wins over an answer given in the same moment. Waiting on
+            // for an answer held the call's refusal back until `patience`
+            // ran out, 60 s in the tests that set it.
+            if dismiss.load(Ordering::SeqCst) {
                 self.dismissed.fetch_add(1, Ordering::SeqCst);
+                return Waited::Dismissed;
             }
             if let Some(a) = *self.answer.lock().unwrap() {
                 return a;
@@ -803,7 +822,11 @@ fn start_with<A: Asker, K: TokenSource>(
 }
 
 async fn until(what: &str, f: impl Fn() -> bool) {
-    let end = Instant::now() + WAIT;
+    until_within(what, WAIT, f).await
+}
+
+async fn until_within(what: &str, limit: Duration, f: impl Fn() -> bool) {
+    let end = Instant::now() + limit;
     while !f() {
         assert!(Instant::now() < end, "timed out waiting for {what}");
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1380,16 +1403,16 @@ async fn waits_for_token_instead_of_exiting() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn status_file_tracks_link_state() {
+    // Every state looked for here lasts until the test moves on, so a
+    // status write held up by a busy disk shows it late, never not at all.
+    // (The status writer keeps only the newest state: with a 15 s retry,
+    // under 10 copies at once, "connecting" was never on disk before the
+    // retry ended. Signing out is in the next test, for the same reason.)
     let mut relay = FakeRelay::start().await;
     let dir = registered("l-status");
     let mut p = parts();
-    let tokens = p.tokens.clone();
-    // Slow enough retries to see "connecting" with a retry time, even on a
-    // busy machine (the status writer keeps only the newest state).
-    // (15 s: under 8 copies at once the status writer has been seen to
-    // miss a 1 s window, and under 10 copies on a busy Mac a 3 s one. The
-    // test waits out one window, so this is its running time too.)
-    p.timing.backoff_unit = Duration::from_secs(15);
+    // The retry after the drop waits an hour.
+    p.timing.backoff_unit = Duration::from_secs(3600);
     let _run = start(&dir, &relay.url(), p);
     let state = || link_state(&dir, now_unix());
     let mut c = relay.next_conn().await;
@@ -1402,13 +1425,26 @@ async fn status_file_tracks_link_state() {
     let raw: Value =
         serde_json::from_slice(&std::fs::read(dir.join("status.json")).unwrap()).unwrap();
     assert!(raw["last_pong_unix"].as_u64().is_some(), "{raw}");
+    drop(c);
+    until(
+        "connecting after the drop, with the retry time",
+        || matches!(state(), LinkState::Connecting(Some(t)) if t > 60),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn status_file_says_waiting_for_sign_in_and_stays_fresh() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-status-signin");
+    let p = parts();
+    let tokens = p.tokens.clone();
+    let _run = start(&dir, &relay.url(), p);
+    let state = || link_state(&dir, now_unix());
+    let (c, _) = relay.welcome().await;
     // Signed out while the link is down.
     tokens.none.store(true, Ordering::SeqCst);
     drop(c);
-    until("connecting after the drop", || {
-        matches!(state(), LinkState::Connecting(Some(_)))
-    })
-    .await;
     until("waiting for sign-in", || {
         state() == LinkState::WaitingForSignIn
     })
@@ -1858,8 +1894,14 @@ async fn a_silent_relay_during_a_call_drops_the_link() {
     let (mut c, _) = relay.welcome().await;
     c.quiet_for(Duration::from_millis(500)).await;
     assert!(relay.conns.try_recv().is_err(), "dropped while idle");
+    // Like the real relay, it pings while it waits on the call, until the
+    // dialog is open: on a busy Mac the call's record took longer than 3
+    // silent intervals to reach the disk, the link went down, and the call
+    // was stopped before its dialog ever opened.
+    let pings = c.pinger(Duration::from_millis(20));
     c.call("c1", "start_process", json!({"command": "ls"}));
     until("the dialog", || asker.opened.load(Ordering::SeqCst) == 1).await;
+    drop(pings);
     let opened = Instant::now();
     // The fake relay goes quiet, socket still open.
     until("the dismiss", || {
@@ -2298,13 +2340,25 @@ async fn the_calls_log_rotates_and_every_file_is_0600() {
     p.timing.log_max_bytes = 600;
     let _run = start(&dir, &relay.url(), p);
     let (mut c, _) = relay.welcome().await;
+    // Each call waits for its `running` line to be synced to disk, and with
+    // the disk saturated one waited past the usual 30 s deadline: the call
+    // then ended unsent, as it should, and the test waited for nothing. So
+    // the calls get the longest deadline there is, and the waits outlast it.
+    let budget = Duration::from_secs(CALL_BUDGET_SECS);
+    let limit = budget + WAIT;
     for i in 0..12 {
-        c.call(&format!("c{i}"), "read_file", json!({"path": "/a"}));
-        c.result().await;
+        c.send(ToConnector::Call(Call {
+            call_id: format!("c{i}"),
+            tool: "read_file".into(),
+            arguments: json!({"path": "/a"}),
+            deadline_ms: budget.as_millis() as u64,
+        }));
+        let r = c.result_within(limit).await;
+        assert!(!r.is_error, "c{i}: {}", text(&r));
     }
     // The last line written is c11's end; after it the writer is idle.
     let logs = dir.join("logs");
-    until("the last line", || {
+    until_within("the last line", limit, || {
         log_lines(&dir)
             .last()
             .is_some_and(|l| l["call_id"] == "c11" && l["decision"] == "ran")
@@ -3514,7 +3568,17 @@ async fn a_read_again_signal_reads_permissions_without_reloading_the_rules() {
     let mut p = parts();
     p.timing.status_every = Duration::from_secs(60);
     p.log = Arc::new(move |m: &str| l.lock().unwrap().push(m.to_string()));
-    p.permissions = Some(counting_check(n.clone()));
+    let hold = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let count = counting_check(n.clone());
+    let held = hold.clone();
+    // Counts the read, then stays in it while `hold` is set.
+    p.permissions = Some(Arc::new(move |x| {
+        let report = count(x);
+        while held.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        report
+    }));
     let tokens = p.tokens.clone();
     let run = start(&dir, &relay.url(), p);
     let (_c, _) = relay.welcome().await;
@@ -3541,14 +3605,29 @@ async fn a_read_again_signal_reads_permissions_without_reloading_the_rules() {
         "{:?}",
         logged.lock().unwrap()
     );
-    // A burst makes at most one read more, not one each.
+    // A burst while a read runs makes one read more, not one each. The read
+    // is held open until the whole burst is sent: with a free-running read,
+    // a busy machine could pause this loop between nudges, let a read finish
+    // and take the next nudge, and count more reads than the code ever makes
+    // for one burst (CI saw "4 -> 7").
     let before = n.load(Ordering::SeqCst);
+    hold.store(true, Ordering::SeqCst);
+    run.read_permissions.notify_one();
+    until("a read in progress", || {
+        n.load(Ordering::SeqCst) == before + 1
+    })
+    .await;
     for _ in 0..20 {
         run.read_permissions.notify_one();
     }
+    hold.store(false, Ordering::SeqCst);
+    until("the one read the burst makes", || {
+        n.load(Ordering::SeqCst) == before + 2
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let after = n.load(Ordering::SeqCst);
-    assert!(after - before <= 2, "{before} -> {after}");
+    assert_eq!(after - before, 2, "{before} -> {after}");
 }
 
 /// ... and on a tick of its own, with no reload.
@@ -4216,23 +4295,28 @@ async fn a_command_running_when_the_link_drops_keeps_running_and_its_result_foll
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_result_past_its_calls_deadline_is_not_resent() {
+    // The deadline passes on the injected wall clock, not the real one. A
+    // 300 ms deadline on the real clock ran out on a busy Mac before the
+    // call started: it was refused unsent, and the wait for its result
+    // failed.
     let mut relay = FakeRelay::start().await;
     let dir = registered("l-resend-late");
-    let p = parts();
+    let clock = Arc::new(TestClock::default());
+    let mut p = parts();
+    p.clock = clock.clock();
     let _run = start(&dir, &relay.url(), p);
     let (mut c, _) = relay.welcome().await;
-    c.send(ToConnector::Call(Call {
-        call_id: "c1".into(),
-        tool: "read_file".into(),
-        arguments: json!({"path": "/a"}),
-        deadline_ms: 300,
-    }));
+    c.call("c1", "read_file", json!({"path": "/a"}));
     assert_eq!(c.result().await.call_id, "c1");
     drop(c);
-    // The relay has given up on the call by now: nobody wants the result.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Past the call's 30 s deadline: the relay has given up on it, and
+    // nobody wants the result.
+    clock.advance(60);
     let (mut c, _) = relay.welcome().await;
-    c.quiet_for(Duration::from_millis(300)).await;
+    // A resend goes out as the welcome is handled, before the connector
+    // reads this call: c2's result coming first means c1's never went.
+    c.call("c2", "read_file", json!({"path": "/b"}));
+    assert_eq!(c.result().await.call_id, "c2");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -6285,9 +6369,10 @@ async fn a_shutdown_that_dies_does_not_silence_later_reloads() {
     // It died before it wrote anything: the file still says not paused, the
     // rules in use say paused. A reload makes the rules the file's, and the
     // relay is told (a count left up would hold this back for good).
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // (Waits for the panic itself: a 500 ms sleep standing in for it ran
+    // out first on a busy Mac, and the shutdown then finished.)
+    until("the shutdown to die", || !boom.load(Ordering::SeqCst)).await;
     assert!(!crate::rules::load_quietly(&dir).unwrap().paused);
-    boom.store(false, Ordering::SeqCst);
     run.reload.send(()).await.unwrap();
     match c.recv().await {
         ToRelay::ToolsChanged { tools } => assert!(!tools.is_empty()),

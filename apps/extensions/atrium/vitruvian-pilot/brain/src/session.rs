@@ -152,6 +152,12 @@ struct Inner {
     target_app: Option<String>,
     /// The client's accessibility element tables (`ax.elements`).
     elements: ElementStore,
+    /// When the last client.state arrived (session.py `state_t`).
+    state_t: Option<Instant>,
+    /// When the last line that may move keyboard focus ran, and the serial
+    /// of the last command sent then (`focus_moved_t`, `focus_moved_serial`).
+    focus_moved: Option<Instant>,
+    focus_moved_serial: u64,
     /// The client's state as it sent it, keys in their order (`self.state`).
     state: Ordered,
     tasks: TaskStore,
@@ -272,6 +278,15 @@ struct RunState {
     focus: Option<Element>,
     /// Where the planned lines leave the pointer (`_pointer_at`).
     pointer_at: Option<(i64, i64)>,
+    /// A line planned this turn may have moved focus: the client's report,
+    /// read before the turn, no longer says where it is (`_client_stale`).
+    client_stale: bool,
+    /// The client's focus report as the turn began (`client_focus()`, read
+    /// when Python parses the reply, before its lines run).
+    client_focus: Option<Element>,
+    /// The bundle id of the app keys go to, until a planned line may have
+    /// sent them elsewhere (`_plan_app`; None: unknown).
+    plan_app: Option<String>,
 }
 
 /// What one turn did.
@@ -359,6 +374,9 @@ impl Session {
                 typed: TypedLine::default(),
                 target_app: None,
                 elements: ElementStore::default(),
+                state_t: None,
+                focus_moved: None,
+                focus_moved_serial: 0,
                 state: Ordered::Object(vec![]),
                 tasks: TaskStore::default(),
                 current: None,
@@ -444,6 +462,7 @@ impl Session {
                 s.held = state.held;
                 s.state = s.state.without(&["ax_focus", "frontmost_bundle"]);
                 s.state.update(&data);
+                s.state_t = Some(Instant::now());
                 Ok(())
             }
             ClientEvent::InputTextAppend(input) => {
@@ -712,6 +731,71 @@ impl Session {
         self.label("Listening");
     }
 
+    /// `client_focus`: the focused element of the target app (the frontmost
+    /// app without one) from the client's last client.state `ax_focus`, as
+    /// an element: role, title, and the dialog around it. Untrusted app text,
+    /// read only by the safety gate. None when the report may predate the
+    /// last line that moved focus: it arrived less than FOCUS_REPORT_LAG
+    /// after that line ran, or its `after_cmd` names an older command (or one
+    /// this session never sent).
+    fn client_focus(&self) -> Option<Element> {
+        let s = self.inner.lock().unwrap();
+        if let Some(moved) = s.focus_moved
+            && s.state_t.is_none_or(|t| t < moved + FOCUS_REPORT_LAG)
+        {
+            return None;
+        }
+        let f = s.state.get("ax_focus")?;
+        if !matches!(f, Ordered::Object(_)) {
+            return None;
+        }
+        let after = cmd_serial(f.get("after_cmd").and_then(Ordered::as_str));
+        if after < s.focus_moved_serial || after > s.serial {
+            return None;
+        }
+        let text = |k: &str| {
+            let v = f
+                .get(k)
+                .and_then(Ordered::as_str)
+                .map(|t| Value::String(t.into()));
+            freefall_lines::elements::clean_text(v.as_ref())
+        };
+        let role = text("role")?;
+        let mut el = Element::new();
+        el.insert(
+            "role".into(),
+            json!(role.chars().take(64).collect::<String>()),
+        );
+        if let Some(title) = text("title") {
+            el.insert("title".into(), json!(title));
+        }
+        if let Some(context) = text("context") {
+            el.insert("dialog".into(), json!(context));
+        }
+        Some(el)
+    }
+
+    /// `front_bundle`: the bundle id the client reports for the app input
+    /// goes to (client.state `frontmost_bundle`), trusted only from a report
+    /// whose focus was read after the last command this session sent; else
+    /// None, and Return into a text area asks.
+    fn front_bundle(&self) -> Option<String> {
+        let bundle = {
+            let s = self.inner.lock().unwrap();
+            s.state.get("frontmost_bundle")?.as_str()?.to_string()
+        };
+        if bundle.chars().count() > 255 || self.client_focus().is_none() {
+            return None;
+        }
+        let s = self.inner.lock().unwrap();
+        let after = s
+            .state
+            .get("ax_focus")?
+            .get("after_cmd")
+            .and_then(Ordered::as_str);
+        (cmd_serial(after) == s.serial).then_some(bundle)
+    }
+
     /// `ElementStore.wait_for`: the newest table for this frame size,
     /// waiting (up to 0.3 s) for one read at or after frame `seq` when the
     /// newest is older. None without a target app.
@@ -804,6 +888,9 @@ impl Session {
             interrupted: false,
             focus: None,
             pointer_at: None,
+            client_stale: false,
+            client_focus: None,
+            plan_app: None,
             rules: Rules::new(match platform {
                 Platform::Macos => GatePlatform::Macos,
                 Platform::Windows => GatePlatform::Windows,
@@ -880,6 +967,10 @@ impl Session {
             };
             self.table_for(seq, w, h).await.filter(|t| !t.is_empty())
         };
+        // A new turn: what the client reported before it counts again.
+        st.client_stale = false;
+        st.client_focus = self.client_focus();
+        st.plan_app = self.front_bundle();
         let element_lines = table
             .as_ref()
             .map(|t| t.lines(space, MAX_ELEMENTS))
@@ -1072,7 +1163,11 @@ impl Session {
             }
 
             // Where the line lands (loop.py `_plan`), planned in command order.
-            let plan = plan_line(cmd, table.as_ref(), st);
+            let planned_held = {
+                let held = self.inner.lock().unwrap().held.clone();
+                st.rules.held_keys(&held)
+            };
+            let plan = plan_line(cmd, table.as_ref(), &planned_held, st);
             // The repeat guard: a third attempt at the same actions is skipped.
             let mut blocked = false;
             if MUTATING.contains(&cmd.verb.as_str()) {
@@ -1238,6 +1333,12 @@ impl Session {
                 }
             };
             self.emit("clock.report", clock(self.now()));
+            if moves_focus(cmd) {
+                // loop.py `_note_focus_moved`: older focus reports no longer count.
+                let mut s = self.inner.lock().unwrap();
+                s.focus_moved = Some(Instant::now());
+                s.focus_moved_serial = s.serial;
+            }
             match outcome {
                 Ok(()) => {
                     let status = if verdict.outcome == "confirm" {
@@ -1459,8 +1560,14 @@ fn hit(table: Option<&ElementTable>, x: i64, y: i64) -> Option<Element> {
 /// focus reports and the app keys go to are not read yet: without them,
 /// Space or Return into an unplanned focus asks, as it does in Python
 /// without a report.
-fn plan_line(cmd: &Command, table: Option<&ElementTable>, st: &mut RunState) -> Plan {
+fn plan_line(
+    cmd: &Command,
+    table: Option<&ElementTable>,
+    held: &std::collections::BTreeSet<String>,
+    st: &mut RunState,
+) -> Plan {
     let v = cmd.verb.as_str();
+    let (app, focus_before) = (st.plan_app.clone(), st.focus.clone());
     let text = cmd.args.get("text").and_then(Value::as_str).unwrap_or("");
     let key = cmd.args.get("key").and_then(Value::as_str);
     let focus_key = (v == "press" && keys(cmd).iter().any(|k| FOCUS_KEYS.contains(&k.as_str())))
@@ -1485,7 +1592,14 @@ fn plan_line(cmd: &Command, table: Option<&ElementTable>, st: &mut RunState) -> 
     {
         targets.push(hit(table, x, y));
     } else if focus_key || (v == "type" && text.chars().any(|c| [' ', '\n', '\r'].contains(&c))) {
+        // `_focused`: the planned focus and, unless a line planned since
+        // may have moved it, the client's report. Both are checked: a fresh
+        // report of button "Delete selected" asks even when an earlier turn
+        // planned focus on a text field.
         targets.push(st.focus.clone());
+        if !st.client_stale {
+            targets.push(st.client_focus.clone());
+        }
     }
     let targets: Vec<Element> = targets.into_iter().flatten().collect();
     if ["move", "click", "double", "scroll"].contains(&v) && cmd.args.contains_key("x") {
@@ -1500,6 +1614,7 @@ fn plan_line(cmd: &Command, table: Option<&ElementTable>, st: &mut RunState) -> 
         ));
     }
     if moves_focus(cmd) {
+        st.client_stale = true;
         let is_text = |el: &Element| {
             el.get("role")
                 .and_then(Value::as_str)
@@ -1525,12 +1640,198 @@ fn plan_line(cmd: &Command, table: Option<&ElementTable>, st: &mut RunState) -> 
             st.focus = None;
         }
     }
-    Plan { targets, app: None }
+    let hit_now = match v {
+        "click" | "double" => targets.first().cloned(),
+        "move" | "scroll" if cmd.args.contains_key("x") => hit(
+            table,
+            arg_i64(cmd, "x").unwrap_or(0),
+            arg_i64(cmd, "y").unwrap_or(0),
+        ),
+        _ => None,
+    };
+    if !keeps_app(cmd, hit_now.as_ref(), focus_before.as_ref(), held) {
+        st.plan_app = None;
+    }
+    Plan { targets, app }
 }
+
+/// `keeps_app`: after this planned line, keys surely still go to the same
+/// app: typing, a move or scroll onto a known element, or a plain key while
+/// the planned focus is a text input. Anything else (open, a click, a
+/// shortcut, a held key, a move over no known element) may send keys
+/// elsewhere. Clicks never keep the app here: in dry-run with no Private
+/// capture or Background mode, a click may bring another window forward.
+fn keeps_app(
+    cmd: &Command,
+    hit: Option<&Element>,
+    focus: Option<&Element>,
+    held: &std::collections::BTreeSet<String>,
+) -> bool {
+    const CHORD_MODIFIERS: [&str; 3] = ["cmd", "control", "option"];
+    if held.iter().any(|k| CHORD_MODIFIERS.contains(&k.as_str())) {
+        return false;
+    }
+    let is_text = |el: Option<&Element>| {
+        el.and_then(|e| e.get("role"))
+            .and_then(Value::as_str)
+            .is_some_and(|r| TEXT_ROLES.contains(&r))
+    };
+    match cmd.verb.as_str() {
+        "move" | "scroll" => !cmd.args.contains_key("x") || hit.is_some(),
+        "wait" | "say" | "note" | "point" | "inspect" | "type" => true,
+        "press" => {
+            !keys(cmd)
+                .iter()
+                .any(|k| CHORD_MODIFIERS.contains(&k.as_str()))
+                && is_text(focus)
+        }
+        _ => false,
+    }
+}
+
+/// `_cmd_serial`: c_000000000012 -> 12; 0 for anything else. An id in
+/// digits other than ASCII ones (Python reads those too) counts as one this
+/// session never sent, so the report is not trusted.
+fn cmd_serial(id: Option<&str>) -> u64 {
+    let Some(digits) = id
+        .filter(|i| i.chars().count() <= 24)
+        .and_then(|i| i.strip_prefix("c_"))
+    else {
+        return 0;
+    };
+    if digits.is_empty() || !digits.chars().all(char::is_numeric) {
+        return 0;
+    }
+    if !digits.chars().all(|c| c.is_ascii_digit()) {
+        return u64::MAX;
+    }
+    digits.parse().unwrap_or(u64::MAX)
+}
+/// loop.py `FOCUS_REPORT_LAG_S`: a client.state this long after a focus
+/// move reflects it.
+const FOCUS_REPORT_LAG: Duration = Duration::from_millis(1200);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A session whose last client.state carried `focus` (an ax_focus
+    /// object) and `bundle`, with `serial` commands sent, the last focus
+    /// move at `moved` (serial `moved_serial`) and the report at `report`.
+    fn reported(
+        focus: serde_json::Value,
+        bundle: Option<&str>,
+        serial: u64,
+        moved: Option<(Duration, u64)>,
+        report_after_move: Duration,
+    ) -> Arc<Session> {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let s = Session::new(Arc::new(crate::planner::Scripted::demo()), tx);
+        {
+            let mut i = s.inner.lock().unwrap();
+            let mut state = serde_json::json!({ "held": [], "ax_focus": focus });
+            if let Some(b) = bundle {
+                state["frontmost_bundle"] = serde_json::json!(b);
+            }
+            i.state = serde_json::from_value(state).unwrap();
+            i.serial = serial;
+            let base = Instant::now();
+            match moved {
+                Some((_, moved_serial)) => {
+                    i.focus_moved = Some(base);
+                    i.focus_moved_serial = moved_serial;
+                    i.state_t = Some(base + report_after_move);
+                }
+                None => i.state_t = Some(base),
+            }
+        }
+        s
+    }
+
+    #[test]
+    fn a_focus_report_counts_only_when_it_postdates_the_last_focus_move() {
+        let f = |after: Option<&str>| match after {
+            Some(a) => serde_json::json!({ "role": "AXTextField", "title": "To", "after_cmd": a }),
+            None => serde_json::json!({ "role": "AXTextField", "title": "To" }),
+        };
+        let lag = FOCUS_REPORT_LAG;
+        let late = lag + Duration::from_millis(100);
+        let early = lag - Duration::from_millis(100);
+        // No line has moved focus: a report counts.
+        assert!(
+            reported(f(None), None, 0, None, Duration::ZERO)
+                .client_focus()
+                .is_some()
+        );
+        // A report that came too soon after the move may predate it.
+        assert!(
+            reported(f(Some("c_000000000001")), None, 1, Some((lag, 1)), early)
+                .client_focus()
+                .is_none()
+        );
+        // Late enough and read after that command: it counts.
+        let el = reported(f(Some("c_000000000001")), None, 1, Some((lag, 1)), late).client_focus();
+        assert_eq!(el.unwrap()["title"], "To");
+        // Read before the command that moved focus.
+        assert!(
+            reported(f(Some("c_000000000000")), None, 1, Some((lag, 1)), late)
+                .client_focus()
+                .is_none()
+        );
+        // Naming a command never sent.
+        assert!(
+            reported(f(Some("c_000000000002")), None, 1, None, Duration::ZERO)
+                .client_focus()
+                .is_none()
+        );
+        // No role: nothing to name.
+        let bare = serde_json::json!({ "title": "To" });
+        assert!(
+            reported(bare, None, 0, None, Duration::ZERO)
+                .client_focus()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_front_app_counts_only_from_a_report_read_after_the_last_command() {
+        let f = |after: &str| serde_json::json!({ "role": "AXTextArea", "title": "Note body", "after_cmd": after });
+        let now = reported(
+            f("c_000000000003"),
+            Some("com.apple.notes"),
+            3,
+            None,
+            Duration::ZERO,
+        );
+        assert_eq!(now.front_bundle().as_deref(), Some("com.apple.notes"));
+        // A report read before the last command sent: unknown.
+        let old = reported(
+            f("c_000000000002"),
+            Some("com.apple.notes"),
+            3,
+            None,
+            Duration::ZERO,
+        );
+        assert_eq!(old.front_bundle(), None);
+        // No usable focus report: unknown too.
+        let none = reported(
+            serde_json::json!("x"),
+            Some("com.apple.notes"),
+            0,
+            None,
+            Duration::ZERO,
+        );
+        assert_eq!(none.front_bundle(), None);
+    }
+
+    #[test]
+    fn command_serials() {
+        assert_eq!(cmd_serial(Some("c_000000000012")), 12);
+        assert_eq!(cmd_serial(Some("x_12")), 0);
+        assert_eq!(cmd_serial(None), 0);
+        assert_eq!(cmd_serial(Some("c_")), 0);
+        assert_eq!(cmd_serial(Some("c_\u{662}")), u64::MAX);
+    }
 
     fn result(status: &'static str, turns: u32) -> RunResult {
         RunResult {

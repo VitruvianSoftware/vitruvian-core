@@ -1191,3 +1191,170 @@ fn once_paused_no_tool_turns_it_back_off() {
         }
     }
 }
+
+// ------------------------------------------- following an update (handover)
+
+mod handover {
+    use std::io::{BufRead, BufReader, Cursor, Read};
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+    use crate::mcp::{serve_handing_over, Handover, Identity, ReadAhead, Successor, Takeover};
+
+    /// Says the program was replaced before the `after`-th message, and
+    /// records what it was handed.
+    struct Script {
+        after: usize,
+        asked: usize,
+        carried: Vec<Vec<u8>>,
+        works: bool,
+    }
+
+    impl Takeover for Script {
+        fn replaced(&mut self) -> bool {
+            self.asked += 1;
+            self.asked > self.after && self.carried.is_empty()
+        }
+        fn hand_over(&mut self, carry: Vec<u8>) -> Handover {
+            self.carried.push(carry);
+            if self.works {
+                Handover::Done
+            } else {
+                Handover::Failed("exec failed".into())
+            }
+        }
+    }
+
+    fn lines(msgs: &[Value]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for m in msgs {
+            out.extend(m.to_string().as_bytes());
+            out.push(b'\n');
+        }
+        out
+    }
+
+    fn ping(id: u64) -> Value {
+        json!({"jsonrpc": "2.0", "id": id, "method": "ping"})
+    }
+
+    fn ids(out: &[u8]) -> Vec<Value> {
+        String::from_utf8(out.to_vec())
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap()["id"].clone())
+            .collect()
+    }
+
+    #[test]
+    fn once_replaced_the_new_program_gets_the_rest_and_nothing_is_lost() {
+        let b = Fake::default();
+        let input = lines(&[ping(1), ping(2), ping(3)]);
+        let mut out = Vec::new();
+        let mut t = Script {
+            after: 1,
+            asked: 0,
+            carried: vec![],
+            works: true,
+        };
+        serve_handing_over(&mut input.as_slice(), &mut out, &b, &mut t).unwrap();
+        // This program answered only what came before the update.
+        assert_eq!(ids(&out), vec![json!(1)]);
+        assert_eq!(t.carried, vec![lines(&[ping(2), ping(3)])]);
+
+        // The new program starts from the carry, then the same stdin (here,
+        // one more message), and answers all of it, in order.
+        let more = lines(&[ping(4)]);
+        let mut input = BufReader::new(Cursor::new(t.carried.remove(0)).chain(more.as_slice()));
+        let mut out = Vec::new();
+        crate::mcp::serve(&mut input, &mut out, &b).unwrap();
+        assert_eq!(ids(&out), vec![json!(2), json!(3), json!(4)]);
+    }
+
+    #[test]
+    fn if_the_new_program_cannot_start_this_one_carries_on() {
+        let b = Fake::default();
+        let input = lines(&[ping(1), ping(2), ping(3)]);
+        let mut out = Vec::new();
+        let mut t = Script {
+            after: 1,
+            asked: 0,
+            carried: vec![],
+            works: false,
+        };
+        serve_handing_over(&mut input.as_slice(), &mut out, &b, &mut t).unwrap();
+        assert_eq!(ids(&out), vec![json!(1), json!(2), json!(3)]);
+        assert_eq!(t.carried.len(), 1, "tried once, not on every message");
+    }
+
+    #[test]
+    fn what_was_read_ahead_goes_along_in_order() {
+        // The carry from last time, then stdin: after one line is taken, the
+        // rest of the carry is still owed, and stdin's unread bytes are not
+        // (they stay in the pipe for the next program).
+        let carry = b"a\nb\n".to_vec();
+        let stdin: &[u8] = b"c\n";
+        let mut r = BufReader::new(Cursor::new(carry).chain(stdin));
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        assert_eq!(line, "a\n");
+        assert_eq!(r.read_ahead(), b"b\n");
+
+        // A small buffer leaves part of the carry in the cursor: it comes
+        // after what is buffered.
+        let mut r = BufReader::with_capacity(2, Cursor::new(b"a\nbc\n".to_vec()).chain(stdin));
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        assert_eq!(line, "a\n");
+        assert_eq!(r.read_ahead(), b"bc\n");
+    }
+
+    fn program(path: &std::path::Path, body: &str) {
+        let tmp = path.with_extension("new");
+        std::fs::write(&tmp, body).unwrap();
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // As the installer does: a new file renamed into place.
+        std::fs::rename(&tmp, path).unwrap();
+    }
+
+    #[test]
+    fn a_successor_sees_an_update_through_the_link_the_agent_runs() {
+        let dir = test_dir("mcp-successor");
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = dir.join("app-exe");
+        program(&app, "#!/bin/sh\necho 0.1.7\n");
+        let link = dir.join("vrelay");
+        std::os::unix::fs::symlink(&app, &link).unwrap();
+
+        let mut s = Successor::at(link.clone());
+        assert!(!s.replaced(), "nothing changed yet");
+
+        // Mid-update, the file is briefly gone: not a new program yet.
+        std::fs::remove_file(&app).unwrap();
+        assert!(!s.replaced());
+
+        program(&app, "#!/bin/sh\necho 0.1.15\n");
+        assert!(s.replaced(), "a new program behind the same link");
+    }
+
+    #[test]
+    fn a_file_that_cannot_run_is_not_a_successor() {
+        let dir = test_dir("mcp-successor-noexec");
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("vrelay");
+        program(&exe, "#!/bin/sh\n");
+        let mut s = Successor::at(exe.clone());
+        std::fs::write(dir.join("x"), "not a program").unwrap();
+        std::fs::rename(dir.join("x"), &exe).unwrap();
+        assert!(Identity::of(&exe).is_none());
+        assert!(!s.replaced());
+    }
+
+    #[test]
+    fn a_server_that_cannot_find_its_program_never_hands_over() {
+        let mut s = Successor::never();
+        assert!(!s.replaced());
+        let mut gone = Successor::at(std::path::PathBuf::from("/nonexistent/vrelay"));
+        assert!(!gone.replaced());
+    }
+}

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.16](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.15...vitruvian-relay-connector-v0.1.16) (2026-12-18)
+
+
+### Bug Fixes
+
+* **vitruvian-relay-connector:** vrelay mcp follows updates instead of running the old program for days ([#6881](https://github.com/VitruvianSoftware/vitruvian-core/issues/6881)) ([83c2a94](https://github.com/VitruvianSoftware/vitruvian-core/commit/83c2a9474299d9e95b892f74fff2cc83783e5e89))
+
 ## [0.1.15](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.14...vitruvian-relay-connector-v0.1.15) (2026-12-17)
 
 

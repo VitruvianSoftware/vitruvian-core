@@ -85,6 +85,12 @@ const HOSTED_LINUX: &str = "ubuntu-26.04";
 /// the exact text //tools/ci:queue_runner_routing allows.
 const QUEUE_ROUTED_LINUX: &str = "${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}";
 
+/// Lightweight non-Bazel jobs (e.g. the fan-in `gate`) route to the dedicated
+/// `vitruvian-queue-light` pool on `merge_group` and `push` to `main` so they
+/// neither sit behind heavy Bazel jobs nor starve on GitHub-hosted runners.
+/// Must be the exact text //tools/ci:queue_runner_routing allows.
+const QUEUE_ROUTED_LIGHT: &str = "${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}";
+
 /// The ImageOS a GitHub-hosted runner label sets ("ubuntu-26.04" ->
 /// "ubuntu26"), for a job that may be routed to a self-hosted runner that
 /// sets none: setup-go puts ImageOS in its cache key.
@@ -169,6 +175,11 @@ pub fn render_presubmit_workflow(
     b.push_str("      units: ${{ steps.plan.outputs.units }}\n");
     b.push_str("      degraded: ${{ steps.plan.outputs.degraded }}\n");
     b.push_str("      tree: ${{ steps.fastpass.outputs.tree }}\n");
+    // 'true' only when the queued lookup said hit-cache-key: the merge queue
+    // passed this exact tree, but the push moved a main-only cache key, so
+    // the Linux units that save those caches run and the macOS units (which
+    // save none) do not. Anything else, an empty value included, is 'false'.
+    b.push_str("      skip_mac: ${{ steps.queued.outputs.skip_mac == 'true' }}\n");
     // actions: read lets the step below list artifacts; nothing here writes.
     b.push_str("    permissions:\n");
     b.push_str("      contents: read\n");
@@ -210,9 +221,11 @@ pub fn render_presubmit_workflow(
     // workflow on the exact code that landed (#3418). The queue squash-merges,
     // so main's commit has the tree its merge_group run tested, and the
     // re-test could only repeat that answer or trip over a flaky test. Any
-    // doubt -- a direct push, a red or missing queue run, a lookup error, a
-    // change to a file the main-only Actions caches are keyed on -- is a miss,
-    // and a miss plans as before. continue-on-error: a broken lookup must never
+    // doubt -- a direct push, a red or missing queue run, a lookup error -- is
+    // a miss, and a miss plans as before. A tree match on a push that changed
+    // a file a main-only Actions cache is keyed on is hit-cache-key: it plans
+    // as before, so the Linux units that save those caches run, and sets
+    // skip_mac so the macOS units, which save no Actions cache, do not. continue-on-error: a broken lookup must never
     // cost a plan. The rdeps-map job does not read this and still runs on
     // every push, so planning for later PRs keeps its dependency map.
     //
@@ -446,7 +459,7 @@ pub fn render_presubmit_workflow(
     b.push_str("            if [ -n \"${BUILDBUDDY_API_KEY:-}\" ]; then\n");
     b.push_str("              cache_flags=(--config=remotecache-ci \"--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}\")\n");
     b.push_str("            fi\n");
-    b.push_str("            if ! (bazel build \"${cache_flags[@]}\" //tools/pipeline/plan && cp -f bazel-bin/tools/pipeline/plan/plan \"$planner\" && chmod +x \"$planner\") 2>/tmp/plan-build.err; then\n");
+    b.push_str("            if ! (bazel build ${cache_flags[@]+\"${cache_flags[@]}\"} //tools/pipeline/plan && cp -f bazel-bin/tools/pipeline/plan/plan \"$planner\" && chmod +x \"$planner\") 2>/tmp/plan-build.err; then\n");
     b.push_str(
         "              echo \"::warning::Could not build the planner; running every unit.\"\n",
     );
@@ -548,7 +561,21 @@ pub fn render_presubmit_workflow(
         // error that fails the job rather than skipping it. The first clause
         // then catches that case and runs the unit anyway -- fail open, never
         // fail quiet.
-        b.push_str("    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), '");
+        //
+        // A macOS unit also stays off on a push the merge queue already passed
+        // on this exact tree when only a main-only cache key moved (skip_mac,
+        // set from queue_fast_pass's hit-cache-key). It saves no Actions cache,
+        // so running it again on main could only repeat the queue's answer
+        // while holding a Mac the queue needs. Only a successful plan with
+        // skip_mac exactly 'true' skips it; anything else runs it as before.
+        let mac_skip = if is_mac_runner(&u.runner) {
+            "!(needs.plan.result == 'success' && needs.plan.outputs.skip_mac == 'true') && "
+        } else {
+            ""
+        };
+        b.push_str("    if: ${{ always() && !cancelled() && ");
+        b.push_str(mac_skip);
+        b.push_str("(needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), '");
         b.push_str(&u.name);
         b.push_str("')) }}\n");
 
@@ -712,10 +739,21 @@ pub fn render_presubmit_workflow(
             // own log, and the default summary throws that away.
             b.push_str("          extra_flags+=(--test_env=ANDROID_HOME --test_env=ANDROID_SERIAL --test_env=PATH --test_output=all)\n");
         }
+        // In the merge queue a failing test runs once more: one that fails and
+        // then passes on the same code passes the unit as FLAKY, and
+        // //tools/ci:flaky_record files it from the log when the run ends
+        // (docs/engineering/flaky-tests.md). Queue runs only, and on the test
+        // command only, never the build fallback. First, so a unit's own flags
+        // still win. It changes no cache key, so the queue keeps reusing the
+        // pull request's results.
+        b.push_str("          test_flags=()\n");
+        b.push_str("          if [ \"${GITHUB_EVENT_NAME}\" = merge_group ]; then\n");
+        b.push_str("            test_flags=(--flaky_test_attempts=2)\n");
+        b.push_str("          fi\n");
         let targets_str = u.targets().join(" ");
-        b.push_str("          bazel test \"${extra_flags[@]}\" \"${cache_flags[@]}\" ");
+        b.push_str("          bazel test ${test_flags[@]+\"${test_flags[@]}\"} ${extra_flags[@]+\"${extra_flags[@]}\"} ${cache_flags[@]+\"${cache_flags[@]}\"} ");
         b.push_str(&targets_str);
-        b.push_str(" || { rc=$?; if [ $rc -eq 4 ]; then bazel build \"${extra_flags[@]}\" \"${cache_flags[@]}\" ");
+        b.push_str(" || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+\"${extra_flags[@]}\"} ${cache_flags[@]+\"${cache_flags[@]}\"} ");
         b.push_str(&targets_str);
         b.push_str("; else exit $rc; fi; }\n");
 
@@ -740,7 +778,7 @@ pub fn render_presubmit_workflow(
                 let dest_dir = shell_quote(&format!(".pipeline-artifacts/{n}"));
                 let dest_dir_slash = shell_quote(&format!(".pipeline-artifacts/{n}/"));
                 b.push_str(&format!(
-                    "          cquery_out=$(bazel cquery \"${{extra_flags[@]}}\" \"${{cache_flags[@]}}\" --output=files {label})\n"
+                    "          cquery_out=$(bazel cquery ${{extra_flags[@]+\"${{extra_flags[@]}}\"}} ${{cache_flags[@]+\"${{cache_flags[@]}}\"}} --output=files {label})\n"
                 ));
                 b.push_str(&format!(
                     "          f=$(printf '%s\\n' \"$cquery_out\" | grep -E {pattern} || true)\n"
@@ -832,7 +870,9 @@ pub fn render_presubmit_workflow(
     b.push_str("          if [ -n \"${BUILDBUDDY_API_KEY:-}\" ]; then\n");
     b.push_str("            cache_flags=(--config=remotecache-ci \"--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}\")\n");
     b.push_str("          fi\n");
-    b.push_str("          bazel build \"${cache_flags[@]}\" //tools/pipeline/plan\n");
+    b.push_str(
+        "          bazel build ${cache_flags[@]+\"${cache_flags[@]}\"} //tools/pipeline/plan\n",
+    );
     b.push_str(
         "          cp -f bazel-bin/tools/pipeline/plan/plan \"$RUNNER_TEMP/pipeline-plan\"\n",
     );
@@ -865,13 +905,12 @@ pub fn render_presubmit_workflow(
     gate_needs.extend(job_names.iter().cloned());
     b.push_str(&format!("    needs: [{}]\n", gate_needs.join(", ")));
     b.push_str("    if: always()\n");
-    // Hosted Linux, not vitruvian-queue: the gate is a 1-second jq check on
-    // $NEEDS_JSON with no checkout or Bazel, and unlocks only after every unit
-    // in this workflow run finishes. Routing it to the bounded vitruvian-queue
-    // pool queues it at the back of the FIFO line behind later merge-queue
-    // entries' heavy unit-* jobs, head-of-line blocking the head entry from
-    // merging after all of its own units have already passed.
-    b.push_str(&format!("    runs-on: {}\n", HOSTED_LINUX));
+    // Routed to vitruvian-queue-light on merge_group/main: the gate is a 1-second
+    // jq check on $NEEDS_JSON with no checkout or Bazel, and unlocks only after
+    // every unit in this workflow run finishes. Using the dedicated light pool
+    // avoids both head-of-line blocking behind vitruvian-queue Bazel jobs and
+    // concurrency starvation on GitHub-hosted ubuntu-26.04 runners.
+    b.push_str(&format!("    runs-on: {}\n", QUEUE_ROUTED_LIGHT));
     b.push_str("    timeout-minutes: 5\n");
     b.push_str("    steps:\n");
     b.push_str("      - name: Evaluate Monorepo Gate Verdict\n");

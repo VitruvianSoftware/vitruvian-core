@@ -103,7 +103,7 @@ jobs:
   # downstream jobs still run (`needs.changes.result != 'success'`).
   changes:
     if: github.event_name == 'merge_group'
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 5
     outputs:
       relevant: ${{ steps.filter.outputs.relevant }}
@@ -143,7 +143,7 @@ jobs:
         needs.changes.result != 'success' ||
         needs.changes.outputs.relevant == 'true'
       ) }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -184,7 +184,7 @@ jobs:
         needs.changes.result != 'success' ||
         needs.changes.outputs.relevant == 'true'
       ) }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -242,7 +242,7 @@ jobs:
         needs.changes.result != 'success' ||
         needs.changes.outputs.relevant == 'true'
       ) }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
