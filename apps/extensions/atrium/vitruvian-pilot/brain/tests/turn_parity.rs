@@ -95,7 +95,7 @@ fn scenarios() -> Vec<(String, Value)> {
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     assert!(
-        out.len() >= 174,
+        out.len() >= 193,
         "the recorded scenarios are missing: {}",
         dir.display()
     );
@@ -221,11 +221,13 @@ fn python_calls(f: &Value) -> Vec<Value> {
                 .map(|m| {
                     let mut content = m["content"].as_str().unwrap().to_string();
                     if m["role"] == "system" {
-                        content = content.replacen(
-                            "You are Freefall, ",
-                            &format!("You are {AGENT_NAME}, "),
-                            1,
-                        );
+                        content = content
+                            .replacen("You are Freefall, ", &format!("You are {AGENT_NAME}, "), 1)
+                            .replacen(
+                                "You are Freefall in Guide mode",
+                                &format!("You are {AGENT_NAME} in Guide mode"),
+                                1,
+                            );
                     } else {
                         // The per-app notes block names the agent too.
                         content = content.replacen(

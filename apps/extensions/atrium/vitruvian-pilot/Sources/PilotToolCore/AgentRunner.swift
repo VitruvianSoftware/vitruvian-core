@@ -373,6 +373,14 @@ public final class AgentRunner {
             self?.state.said = text
             self?.changed()
         }
+        // Guide's written answer is drawn as a card on screen; the panel
+        // shows it too, as it shows what Pilot says.
+        s.events.guide = { [weak self] mark in
+            guard mark.kind == "answer", let text = mark.label, !text.isEmpty else { return }
+            self?.note("answer: \(text.count) characters")
+            self?.state.said = text
+            self?.changed()
+        }
         s.events.error = { [weak self] e in
             self?.note("error \(e.code): \(e.message)")
             self?.state.error = e.message

@@ -70,7 +70,12 @@ the overlay` shows Freefall's companion overlay for three seconds.
   answers, and shows its confirmation pill; it calls itself Vitruvian Pilot
   (patch 001, see `UPSTREAM.md`).
 
-Not yet: Guide mode.
+- **Guide.** Ask how to do something and Pilot answers in writing, points
+  and draws on screen (numbered steps, boxes, arrows), and stops: you do the
+  clicking and typing. It never acts; a click or key it plans is refused
+  and it is told to show it instead. A follow-up question sees your last six
+  questions and what Pilot showed. Its written answer also shows in the
+  panel.
 
 ## Interface
 
@@ -203,8 +208,18 @@ acts, the brain:
 
 A refusal the model can work around (an unknown app name) gets another turn
 in Background, never in Drive, where the real pointer and keyboard are in
-play. Drive gets 10 turns, the other modes 6. Guide mode is refused by name
-(`mode_unavailable`) until it is ported.
+play. Drive gets 10 turns, the other modes 6.
+
+**Guide mode:** the teaching prompt (with drawing, or say, point and four
+plain marks for a client that cannot draw), "User asks" in place of "Task",
+and every line outside say, done, note, task, wait, inspect, point and the
+drawings refused before it gets a command id, with feedback that tells the
+model to show it instead. A turn that showed something ends the task as
+done (with its done text, else the last two things said, else "answered"),
+unless it only asked to inspect a region: then the next turn sees the zoom.
+A turn whose lines were all refused gets another turn. Each finished Guide
+task is kept as (question, what was shown) for the next six questions; an
+instant command ("scroll down") in Guide does not run and says so.
 
 **Each line once, even over a bad connection:** a reply can reach the brain
 with a piece sent twice, pieces out of order, or the whole reply started
@@ -434,7 +449,7 @@ rules still hold. Only the app that started the brain can turn them off,
 in its `session.create`; any client can turn them back on.
 `FREEFALL_CONFIRMATIONS=false` turns them off for every session.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays 174
+**How it is held to Python:** `:pilot_brain_parity_test` replays 193
 sessions recorded from the Python brain (Freefall 0.3.0, the pinned commit;
 `brain/tests/fixtures/scenarios/`) and requires the same events, in order
 and field for field, and the same messages to the model, turn for turn. It
@@ -502,7 +517,6 @@ answers.
 
 **Not yet ported, so refused or not done:**
 
-- Guide mode (explain, point and draw; never act): refused by name.
 - Letting go of a held mouse button where it went down when a run ends
   mid-drag (Freefall moves back first); the client still releases held input
   when a task stops.

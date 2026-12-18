@@ -105,6 +105,12 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertTrue(config(.drive).interruptsOnInput, "Drive must stop when the user takes over")
         XCTAssertTrue(config(.drive).driveConsent)
         XCTAssertFalse(config(.dryRun).driveConsent)
+        // Guide never acts: no consent, and your own typing never stops it.
+        XCTAssertEqual(config(.guide).mode, .guide)
+        XCTAssertFalse(config(.guide).driveConsent)
+        XCTAssertFalse(config(.guide).interruptsOnInput)
+        XCTAssertEqual(AgentMode.allCases.map(\.rawValue), ["dry-run", "guide", "background", "drive"],
+                       "the modes as Freefall names them on the wire, safest first")
         // An app picked: only its windows are captured, and input is aimed at it.
         let picked = AgentRunner.sessionConfig(url, token: "t", mode: .background, selfTest: false, targetApp: "TextEdit")
         XCTAssertEqual(picked.targetApp, "TextEdit")
@@ -120,7 +126,11 @@ final class AgentRunnerTests: XCTestCase {
         s.record(line: "done \"ok\"", via: "noop", ok: true, error: nil)
         s.record(line: "press cmd+n", via: "pid-events", ok: true, error: nil)
         s.record(line: "open \"Notez\"", via: "noop", ok: false, error: "open_not_found")
-        XCTAssertEqual(s.steps, ["Would: click 1 2", "press cmd+n", "open \"Notez\": open_not_found"])
+        // Guide's answer shows as what Pilot said; what it drew is a step.
+        s.record(line: "answer \"1. Click File\"", via: "overlay", ok: true, error: nil)
+        s.record(line: "box 0 0 30 10 \"menu\"", via: "overlay", ok: true, error: nil)
+        XCTAssertEqual(s.steps, ["Would: click 1 2", "press cmd+n", "open \"Notez\": open_not_found",
+                                 "box 0 0 30 10 \"menu\""])
         for i in 0..<30 { s.record(line: "move \(i) 0", via: "dry-run", ok: true, error: nil) }
         XCTAssertEqual(s.steps.count, AgentState.maxSteps)
         XCTAssertEqual(s.steps.last, "Would: move 29 0")
@@ -170,7 +180,11 @@ final class AgentRunnerTests: XCTestCase {
         transcribing.voice = .transcribing
         var heard = AgentState()
         heard.heard = "open a new note in Notes"
-        for (state, composer) in [(AgentState(), true), (s, true), (s, false), (listening, true), (transcribing, true), (heard, true)] {
+        var guide = AgentState()
+        guide.mode = .guide
+        guide.said = "1. Click **File**\n2. Click **New Note**"
+        for (state, composer) in [(AgentState(), true), (s, true), (s, false), (listening, true), (transcribing, true), (heard, true),
+                                  (guide, true)] {
             let tree = PilotTool(runner: DryRunChecks()).islandPage(agent: state, composer: composer)
             let data = try JSONEncoder().encode(tree)
             XCTAssertNoThrow(try JSONDecoder().decode(UITree.self, from: data), String(decoding: data, as: UTF8.self))
@@ -186,7 +200,9 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertEqual(AgentSettings.load { saved[$0] },
                        AgentSettings(mode: .background, targetApp: "TextEdit", model: "anthropic:claude-sonnet-5-5"))
         XCTAssertEqual(AgentSettings.load { _ in nil }, AgentSettings())
-        let bad = ["mode": "guide", "targetApp": "", "model": "no colon"]
+        let guide = ["mode": "guide"]
+        XCTAssertEqual(AgentSettings.load { guide[$0] }.mode, .guide)
+        let bad = ["mode": "teleport", "targetApp": "", "model": "no colon"]
         XCTAssertEqual(AgentSettings.load { bad[$0] }, AgentSettings())
         // The manifest declares each key, untitled (never shown).
         XCTAssertEqual(AgentSettings.modeKey, "mode")

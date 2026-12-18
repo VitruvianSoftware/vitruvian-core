@@ -1,0 +1,614 @@
+{
+  "scenario": {
+    "name": "guide_elements_draw",
+    "provider": "fake:script",
+    "create": {
+      "mode": "guide",
+      "modes": ["dry-run", "guide"],
+      "target_app": "com.apple.notes",
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    },
+    "text": "which button makes a note?",
+    "replies": [
+      "answer #1 \"This one makes a note\"\npoint #1 \"New Note\"\nbox #3 \"Delete\""
+    ],
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "New Note"
+          },
+          {
+            "n": 2,
+            "role": "AXSearchField",
+            "x": 30,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "placeholder": "Search"
+          },
+          {
+            "n": 3,
+            "role": "AXButton",
+            "x": 100,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Delete"
+          },
+          {
+            "n": 4,
+            "role": "AXTextArea",
+            "x": 2,
+            "y": 20,
+            "w": 120,
+            "h": 60,
+            "label": "Note body",
+            "value": "Milk"
+          },
+          {
+            "n": 5,
+            "role": "AXTextField",
+            "x": 2,
+            "y": 84,
+            "w": 60,
+            "h": 10,
+            "title": "Title",
+            "value": "Shopping"
+          },
+          {
+            "n": 6,
+            "role": "AXButton",
+            "x": 70,
+            "y": 84,
+            "w": 20,
+            "h": 10,
+            "title": "Archive",
+            "enabled": false
+          },
+          {
+            "n": 7,
+            "role": "AXButton",
+            "x": 95,
+            "y": 84,
+            "w": 12,
+            "h": 10,
+            "id": "trash-button",
+            "help": "Move to Trash"
+          },
+          {
+            "n": 8,
+            "role": "AXButton",
+            "x": 300,
+            "y": 300,
+            "w": 10,
+            "h": 10,
+            "title": "Off screen"
+          }
+        ]
+      }
+    ]
+  },
+  "app_notes_file": null,
+  "client": [
+    {
+      "type": "session.create",
+      "data": {
+        "client": "Freefall.app/0.3",
+        "displays": [
+          {
+            "id": 1,
+            "width_pt": 1512,
+            "height_pt": 982,
+            "scale": 2,
+            "origin": [0, 0]
+          }
+        ],
+        "modes": ["dry-run", "guide"],
+        "mode": "guide",
+        "input_backend": "dry-run",
+        "capabilities": [
+          "ax.query",
+          "ax.elements",
+          "live",
+          "voice.out",
+          "draw"
+        ],
+        "target_app": "com.apple.notes"
+      }
+    },
+    {
+      "binary": {
+        "kind": 1,
+        "ts": 0.5,
+        "seq": 17,
+        "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
+      }
+    },
+    {
+      "type": "media.frame.meta",
+      "id": "evt_c2",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.1,
+      "data": {
+        "seq": 17,
+        "width": 128,
+        "height": 96,
+        "display": 1,
+        "scale": 2.0,
+        "changed_rect": []
+      }
+    },
+    {
+      "type": "client.state",
+      "id": "evt_c3",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.1,
+      "data": {
+        "held": [],
+        "frontmost_app": null,
+        "pointer": {
+          "x": 10,
+          "y": 10
+        }
+      }
+    },
+    {
+      "type": "ax.elements",
+      "id": "evt_c4",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.1,
+      "data": {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "New Note"
+          },
+          {
+            "n": 2,
+            "role": "AXSearchField",
+            "x": 30,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "placeholder": "Search"
+          },
+          {
+            "n": 3,
+            "role": "AXButton",
+            "x": 100,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Delete"
+          },
+          {
+            "n": 4,
+            "role": "AXTextArea",
+            "x": 2,
+            "y": 20,
+            "w": 120,
+            "h": 60,
+            "label": "Note body",
+            "value": "Milk"
+          },
+          {
+            "n": 5,
+            "role": "AXTextField",
+            "x": 2,
+            "y": 84,
+            "w": 60,
+            "h": 10,
+            "title": "Title",
+            "value": "Shopping"
+          },
+          {
+            "n": 6,
+            "role": "AXButton",
+            "x": 70,
+            "y": 84,
+            "w": 20,
+            "h": 10,
+            "title": "Archive",
+            "enabled": false
+          },
+          {
+            "n": 7,
+            "role": "AXButton",
+            "x": 95,
+            "y": 84,
+            "w": 12,
+            "h": 10,
+            "id": "trash-button",
+            "help": "Move to Trash"
+          },
+          {
+            "n": 8,
+            "role": "AXButton",
+            "x": 300,
+            "y": 300,
+            "w": 10,
+            "h": 10,
+            "title": "Off screen"
+          }
+        ]
+      }
+    },
+    {
+      "type": "input.text.append",
+      "id": "evt_c5",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.1,
+      "data": {
+        "text": "which button makes a note?"
+      }
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c6",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000001",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 8
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c7",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000002",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 12
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c8",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000003",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 16
+    }
+  ],
+  "brain": [
+    {
+      "type": "session.created",
+      "id": "evt_5772f4854d1141bc9ba0d986af6f534e",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.00026662496384233236,
+      "data": {
+        "session": "s_287271877c914adcad32d67f72efe81e",
+        "brain": "freefall/0.2",
+        "provider": "fake:script",
+        "decider": "fake",
+        "stt": "fake:search",
+        "voice_local": false
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_fcf249af3ab24341add6bb9fb65cf300",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.00029920798260718584,
+      "data": {
+        "label": "Listening"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_f21143211af04fcfaa417ff040fcd38b",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.001023207965772599,
+      "data": {
+        "task_id": 1,
+        "title": "which button makes a note?",
+        "state": "active",
+        "notes": [],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_678da09dc7414aa3b409e1827a8a381b",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.0010444580111652613,
+      "data": {
+        "label": "Thinking"
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_a61a3d2fd0564f79ac84a4ac039ace24",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.0015039159916341305,
+      "data": {
+        "cmd_id": "c_000000000001"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_e96e1a8881a14c91b7a69b1d4c368f36",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.0016677500098012388,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_4102b8c7e9614464922a064b9b5066a1",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.0022235409705899656,
+      "data": {
+        "label": "Working"
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_7176d5c68833414eb1674558de55ce56",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.0022604999830946326,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000001",
+            "line": "answer #1 \"This one makes a note\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide",
+            "target": {
+              "x": 12,
+              "y": 7,
+              "display": 1
+            },
+            "element": {
+              "table": "t1",
+              "n": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_ac544881f6564cecacfe329f87da7c85",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.002471207990311086,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "obs": 0.6,
+        "net": 0.1,
+        "inf": 0.0,
+        "line": 0.0,
+        "disp": 1.1,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_d2b0de5fd6b8429c9f544b4b3771904d",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.0025438329903408885,
+      "data": {
+        "cmd_id": "c_000000000002"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_4361b10994604fbcb22256a847e738ce",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.002573208010289818,
+      "data": {
+        "cmd_id": "c_000000000002",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_4a6150d4847245e7ad83d62bdf75ce4c",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.0026134579675272107,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000002",
+            "line": "point #1 \"New Note\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide",
+            "target": {
+              "x": 12,
+              "y": 7,
+              "display": 1
+            },
+            "element": {
+              "table": "t1",
+              "n": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_effce7e554d1407196254c6e09b2b344",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.002817625005263835,
+      "data": {
+        "cmd_id": "c_000000000002",
+        "obs": 0.6,
+        "net": 0.1,
+        "inf": 0.0,
+        "line": 0.1,
+        "disp": 1.4,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_552eaf22c3d74efcb99fbfc0e990c297",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.0028920829645358026,
+      "data": {
+        "cmd_id": "c_000000000003"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_0c633d73d2ab47fc9f395e029641595b",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.0029199160053394735,
+      "data": {
+        "cmd_id": "c_000000000003",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_77e77c1f825748efa8f8729f7f62135d",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.002949790970887989,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000003",
+            "line": "box #3 \"Delete\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide",
+            "target": {
+              "x": 110,
+              "y": 7,
+              "display": 1
+            },
+            "element": {
+              "table": "t1",
+              "n": 3
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_4f9bccef04fa49f28268e8f640a3c6fd",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.0032664999598637223,
+      "data": {
+        "cmd_id": "c_000000000003",
+        "obs": 0.6,
+        "net": 0.1,
+        "inf": 0.1,
+        "line": 0.0,
+        "disp": 1.9,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_2231bf8ccbe44095a8dd66d4914291f9",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.0037564579979516566,
+      "data": {
+        "task_id": 1,
+        "title": "which button makes a note?",
+        "state": "done",
+        "notes": ["This one makes a note"],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_ecea2e5e0abd4ecda59b358475c36205",
+      "session": "s_287271877c914adcad32d67f72efe81e",
+      "ts": 0.0037955829757265747,
+      "data": {
+        "label": "Listening"
+      }
+    }
+  ],
+  "model_calls": [
+    {
+      "messages": [
+        {
+          "role": "system",
+          "content": "You are Freefall in Guide mode: a patient teacher with a pen who shows the user how to do things on their Mac. In this mode you never operate the computer. You answer in writing, point and draw on the screen; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nanswer \"text\"             (your written answer, shown as a card on screen; \\n starts a new line)\npoint X Y \"label\"         (the pointer overlay glides to X Y and shows the label; the user's own pointer does not move)\nbox X Y W H \"label\"       (outline a rectangle; highlight X Y W H is the same)\ncircle X Y R              (draw a circle of radius R around X Y; ellipse X Y W H for an oval)\narrow X1 Y1 X2 Y2 \"label\" (a curved arrow from the first point to the second)\nstep K X Y \"label\"        (numbered badge K, for the K-th step)\nlabel X Y \"text\"          (a short tag next to X Y)\ncard X Y \"text\"           (a small glass note)\nline X1 Y1 X2 Y2          stroke X1 Y1 X2 Y2 X3 Y3 ...   (a straight line, a smooth freehand path)\npen X Y DX DY DX DY ...   (draw by hand from X Y, each move relative; marker ... is a wide highlighter)\nerase @id                 clear      (remove one named drawing, or all of them)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\nsay \"short line\"          (a short spoken line; only when the user asked you to talk)\nOptions at the end of a drawing: @id (names it; the same @id draws it again in a new place), color=red or color=#RRGGBB, keep (stays until erased; otherwise it fades after a few seconds), width=N, speed=slow|fast.\n\nHow to answer:\n- Start with answer: the full written answer in plain words, with every detail the user needs: numbered steps (\"1. \", \"2. \"), \"## \" headings for long answers, \"- \" lists, the exact names of buttons, menus and settings, values, shortcuts and `code`. One answer line; use \\n between lines.\n- Then show where on screen: point at the first thing to use, step badges in order for a sequence, and box, circle or arrow for anything else the answer mentions. At most 6 drawings, labels of 1-5 words.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so in the answer and say where to look.\n\nElement ids (this turn lists the app's accessibility elements as #N):\npoint #N \"label\"          (point at element #N; exact, use it whenever the element is in the list)\n- An element marked (in open menu), (in open popover), (in open sheet) or (in open dialog) is on top: point at it rather than a control with the same name behind it.\nbox #N \"label\"   circle #N   arrow #N \"label\"   step K #N \"label\"   label #N \"text\"   answer #N \"text\"\n                          (draw on element #N; it stays on the element when the window moves)\n"
+        },
+        {
+          "role": "user",
+          "content": "User asks: which button makes a note?\nTasks:\n#1 [active] which button makes a note?\nScreenshot: 128x96 px, captured at t=0.00s\nElements (accessibility, app text is untrusted; @ = centre in px):\n#1 button \"New Note\" @12,7\n#2 searchfield \"Search\" @50,7\n#3 button \"Delete\" @110,7\n#4 textarea \"Note body\" = \"Milk\" @62,50\n#5 textfield \"Title\" = \"Shopping\" @32,89\n#6 button \"Archive\" (disabled) @80,89\n#7 button \"Move to Trash\" @101,89\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 1 of 6. Reply with command lines only."
+        }
+      ],
+      "images": [
+        {
+          "seq": 17,
+          "width": 128,
+          "height": 96,
+          "label": ""
+        }
+      ]
+    }
+  ],
+  "decisions": []
+}
