@@ -34,11 +34,36 @@ spec:
   hostnames:
     - {{ .Values.hostname | quote }}
   rules:
+    # MCP for AI apps: one URL per device, and one per device for the apps
+    # that sign in with the relay's own OAuth (only when appSignin is on). A
+    # rule of its own for its timeout. Envoy's default is 15 s, and the relay
+    # holds a call only a panel makes (`visibility: ["app"]`, such as the
+    # review panel's run) for up to its whole call budget, 90 s
+    # (CALL_BUDGET_SECS), because a panel cannot come back later for the
+    # result. 120 s is above that with room for the answer to travel
+    # (src/mcp.rs checks this file). Every other call is answered within the
+    # relay's 12 s background reply, as before.
     - matches:
-        # MCP for AI apps, one URL per device.
         - path:
             type: PathPrefix
             value: "/mcp/d/"
+        {{- if .Values.appSignin.enabled }}
+        - path:
+            type: PathPrefix
+            value: "/mcp/app/"
+        {{- end }}
+      timeouts:
+        request: "120s"
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ include "vitruvian-relay.name" . }}
+          port: 80
+          # Explicit: unset weight makes Argo CD report permanent OutOfSync.
+          weight: 1
+    # Everything else, with Envoy's default timeout. The connector's
+    # WebSocket (/connect) is here and stays as it was.
+    - matches:
         # Protected-resource metadata: the bare path and /mcp/d/{device}.
         - path:
             type: PathPrefix
@@ -61,15 +86,12 @@ spec:
         {{- if .Values.appSignin.enabled }}
         # App sign-in, only when it is on (appSignin.enabled): the relay's own
         # OAuth endpoints (/oauth/register, /authorize, /callback, /consent,
-        # /token), the server metadata, and one MCP URL per device for the apps
-        # that sign in this way. The protected-resource metadata for
-        # /mcp/app/{device} is already covered by the prefix above.
+        # /token) and the server metadata. Its MCP URLs (/mcp/app/) are in
+        # the MCP rule above; the protected-resource metadata for
+        # /mcp/app/{device} is covered by the prefix above.
         - path:
             type: PathPrefix
             value: "/oauth/"
-        - path:
-            type: PathPrefix
-            value: "/mcp/app/"
         - path:
             type: Exact
             value: "/.well-known/oauth-authorization-server"

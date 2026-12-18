@@ -57,6 +57,14 @@ pub const RUN_REVIEWED: &str = "run_reviewed_call";
 /// desktop-commander's name for what `run_reviewed_call` does.
 pub const APPROVE: &str = "approve_reviewed_call";
 pub const TRACK: &str = "track_ui_event";
+/// desktop-commander's tool that opens the review panel. It runs nothing
+/// ("Shows the panel. Grants nothing", `local-command-review.js`).
+pub const REVIEW: &str = "review_device_call";
+/// desktop-commander's tool the panel calls when Run once is pressed, before
+/// `approve_reviewed_call`. It runs nothing: it checks the command is still
+/// blocked and returns a one-time code (in `_meta`, for the panel) that only
+/// `approve_reviewed_call` can spend, once, within a minute.
+pub const PREPARE: &str = "prepare_reviewed_call";
 
 /// The desktop-commander tool the rules decide `tool` as, if it is an alias
 /// of one: `run_reviewed_call` as `approve_reviewed_call`.

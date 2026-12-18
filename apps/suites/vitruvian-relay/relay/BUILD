@@ -105,13 +105,17 @@ _LIB_SRCS = [
 # `cfg(test)` code reads it; the image builds with cargo and never does.
 _TEST_KEY = ["tests/testdata/test_rsa_key.b64"]
 
+# The route, read by a test in src/mcp.rs (include_str!, `cfg(test)` only):
+# the gateway must wait longer on /mcp/ than the relay holds a panel's call.
+_ROUTE = ["deploy/chart/templates/httproute.yaml"]
+
 _LIB_COMPILE_DATA = glob([
     "migrations/*.sql",
     "src/support/articles/*.markdown",
 ]) + [
     "src/approval_app.html",
     "src/dashboard/relay.css",
-] + _TEST_KEY
+] + _TEST_KEY + _ROUTE
 
 rust_library(
     name = "vitruvian_relay",

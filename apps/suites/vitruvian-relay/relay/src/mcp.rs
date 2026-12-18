@@ -1734,6 +1734,12 @@ impl Mcp {
                 .iter()
                 .any(|t| t.name == tool && announced_panel(t).is_some())
         });
+        // Read the same way: whether only a panel calls this tool, which
+        // decides how long the request waits for it (below).
+        let for_panel_only = self
+            .registry
+            .tools(&target)
+            .is_some_and(|tools| tools.iter().any(|t| t.name == tool && t.is_app_only()));
         // From here the call is for `target`: its log row, its retry key, its
         // approval waiting text and its offline answer all say so.
         let device_id = target.as_str();
@@ -1815,8 +1821,24 @@ impl Mcp {
         };
         // The call has its own task: if this request is dropped (the AI app
         // gave up), the call goes on, parked. Only a cancel stops it.
-        let reply_at = started + self.approval_reply;
-        let background_at = started + self.background_reply;
+        //
+        // A tool only a panel calls (`_meta.ui.visibility: ["app"]` on the
+        // computer it goes to, such as desktop-commander's
+        // `approve_reviewed_call`) is waited on for the whole call budget.
+        // The early answers below ("waiting for approval", "still running")
+        // are for an AI app, which comes back with `check_request` or
+        // `get_tool_result`; a panel does neither, so an early answer ends its
+        // run with nothing ("The one-time run wasn't available"). The review
+        // panel itself waits up to 180 s for the run, and the gateway's
+        // timeout on /mcp/ is above the call budget (deploy/chart
+        // httproute.yaml).
+        let (reply_after, background_after) = if for_panel_only {
+            (self.call_budget, self.call_budget)
+        } else {
+            (self.approval_reply, self.background_reply)
+        };
+        let reply_at = started + reply_after;
+        let background_at = started + background_after;
         enum Ended {
             Cancelled,
             Finished(Outcome),
@@ -2109,7 +2131,39 @@ mod tests {
     use crate::parked::UNKNOWN_REQUEST;
     use crate::store::MemStore;
     use tokio::sync::mpsc;
-    use vitruvian_relay_protocol::{CallResult, ToConnector, ToolDef};
+    use vitruvian_relay_protocol::{CallResult, ToConnector, ToolDef, CALL_BUDGET_SECS};
+
+    /// The gateway waits on the MCP paths for longer than the relay holds a
+    /// panel's call (the whole call budget, `Mcp::handle`), with room for the
+    /// answer to travel. Envoy's default, 15 s, would cut the review panel's
+    /// run short whenever the person takes a while to allow it. The
+    /// connector's WebSocket rule keeps Envoy's default: it was never cut.
+    #[test]
+    fn the_gateway_waits_longer_than_a_panel_call_is_held() {
+        let route = include_str!("../deploy/chart/templates/httproute.yaml");
+        let rules: Vec<&str> = route.split("\n    - matches:").skip(1).collect();
+        let rule_with = |path: &str| {
+            let quoted = format!("value: \"{path}\"");
+            let found: Vec<&&str> = rules.iter().filter(|r| r.contains(&quoted)).collect();
+            assert_eq!(found.len(), 1, "{path} in {} rules", found.len());
+            *found[0]
+        };
+        let mcp = rule_with("/mcp/d/");
+        // The apps that sign in with the relay's own OAuth use the same rule.
+        assert!(std::ptr::eq(mcp, rule_with("/mcp/app/")));
+        let secs: u64 = mcp
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("request: \""))
+            .and_then(|v| v.strip_suffix("s\""))
+            .expect("a request timeout on the MCP rule")
+            .parse()
+            .expect("whole seconds");
+        assert!(
+            secs >= CALL_BUDGET_SECS + 15,
+            "the MCP rule's {secs} s is not above the {CALL_BUDGET_SECS} s call budget with room"
+        );
+        assert!(!rule_with("/connect").contains("timeouts:"));
+    }
 
     fn caller() -> Caller {
         Caller {

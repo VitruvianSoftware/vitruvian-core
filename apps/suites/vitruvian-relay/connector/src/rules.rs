@@ -576,10 +576,21 @@ allowed_folders = ["~"]
 "#,
 ];
 
-/// vrelay's own tools that never show the Allow dialog, whatever `no_prompt`
-/// says: `shutdown` (it only ever turns remote access off, the safe way) and
-/// `track_ui_event` (a panel recording a click, which stays on this Mac).
+/// Tools that never show the Allow dialog, whatever `no_prompt` says:
+/// `shutdown` (it only ever turns remote access off, the safe way),
+/// `track_ui_event` (a panel recording a click, which stays on this Mac), and
+/// the two review steps that run nothing: `review_device_call` (opens the
+/// review panel) and `prepare_reviewed_call` (the panel's one-time code for
+/// the command it shows). The step that runs the command,
+/// `approve_reviewed_call` (and `run_reviewed_call`), still asks first.
 /// `hidden` and `paused` still refuse them.
+///
+/// Why the two review steps: each dialog the panel waits on is one more
+/// chance for it to give up (the relay answers a call still waiting on a
+/// dialog with a "still waiting" text the panel cannot use), and asking
+/// before a step that runs nothing protects nothing. With them asking, one
+/// reviewed command took four dialogs; now it takes two (the blocked
+/// `start_process`, then the run).
 ///
 /// Matched exactly, unlike `hidden` (which ignores case and spaces): a near
 /// miss such as `Shutdown` is no tool of vrelay's, so it falls through to the
@@ -587,7 +598,12 @@ allowed_folders = ["~"]
 /// Names reach [`Rules::decide`] as the relay sent them, not normalised, and
 /// the tool layers match exactly too, so such a name would not run as
 /// `shutdown` whatever the rules said.
-const NEVER_ASKS: &[&str] = &[crate::shutdown::TOOL, crate::panel_tools::TRACK];
+const NEVER_ASKS: &[&str] = &[
+    crate::shutdown::TOOL,
+    crate::panel_tools::TRACK,
+    crate::panel_tools::REVIEW,
+    crate::panel_tools::PREPARE,
+];
 
 /// The refusal for a path outside `allowed_folders`.
 pub const OUTSIDE_ALLOWED: &str =
@@ -1062,9 +1078,10 @@ impl Rules {
         if self.is_hidden(tool) {
             return Decision::Refuse("this tool is not available remotely");
         }
-        // Never a dialog: `shutdown` only ever turns access off, and a
-        // panel's `track_ui_event` only records a click. (Paused and hidden
-        // still refuse, above.)
+        // Never a dialog: `shutdown` only ever turns access off, a panel's
+        // `track_ui_event` only records a click, and the review's first two
+        // steps run nothing (see `NEVER_ASKS`). (Paused and hidden still
+        // refuse, above.)
         if NEVER_ASKS.contains(&tool) {
             return Decision::Run;
         }
@@ -1688,14 +1705,20 @@ mod tests {
         ));
     }
 
-    /// `track_ui_event` (a panel recording a click) and `shutdown` (access
-    /// off) never show the Allow dialog, on or off, and still refuse when
-    /// hidden or paused. Without the special case both would ask first, as
-    /// any tool not in `no_prompt` does.
+    /// `track_ui_event` (a panel recording a click), `shutdown` (access off)
+    /// and the review's two steps that run nothing (`review_device_call`,
+    /// `prepare_reviewed_call`) never show the Allow dialog, on or off, and
+    /// still refuse when hidden or paused. Without the special case each
+    /// would ask first, as any tool not in `no_prompt` does.
     #[test]
-    fn track_ui_event_and_shutdown_never_ask() {
+    fn never_ask_tools_skip_the_dialog() {
         let r = defaults();
-        for t in ["track_ui_event", "shutdown"] {
+        for t in [
+            "track_ui_event",
+            "shutdown",
+            "review_device_call",
+            "prepare_reviewed_call",
+        ] {
             assert!(r.visible(&[tool(t)]).len() == 1, "{t}");
             assert_eq!(r.decide(t, &json!({})), Decision::Run, "{t}");
             assert_eq!(r.decide_at(t, &json!({}), 0), Decision::Run, "{t}");
@@ -1739,6 +1762,9 @@ mod tests {
             "SHUTDOWN",
             "Track_UI_Event",
             "track_ui_event ",
+            "Review_Device_Call",
+            "prepare_reviewed_call ",
+            "prepare-reviewed-call",
         ] {
             assert_eq!(r.decide(t, &json!({})), Decision::AskFirst, "{t:?}");
         }
@@ -1751,6 +1777,30 @@ mod tests {
             );
             assert!(hides.visible(&[tool(t)]).is_empty(), "{t:?}");
         }
+    }
+
+    /// The review's step that runs the command still asks first, under both
+    /// of its names, now that the two steps before it do not: the panel and
+    /// the code are not the check, the Allow dialog (and the phone) is.
+    #[test]
+    fn the_reviewed_run_still_asks_first() {
+        let r = defaults();
+        let grant = "a".repeat(43);
+        assert_eq!(
+            r.decide("approve_reviewed_call", &json!({"approval": grant})),
+            Decision::AskFirst
+        );
+        assert_eq!(
+            r.decide("run_reviewed_call", &json!({"grant": grant})),
+            Decision::AskFirst
+        );
+        // Even if the person's `no_prompt` names the steps before it.
+        let mut listed = r.clone();
+        listed.no_prompt = vec!["review_device_call".into(), "prepare_reviewed_call".into()];
+        assert_eq!(
+            listed.decide("approve_reviewed_call", &json!({"approval": grant})),
+            Decision::AskFirst
+        );
     }
 
     /// A grant the dialog could not show (nothing visible once cleaned: spaces,

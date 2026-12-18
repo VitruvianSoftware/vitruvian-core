@@ -689,6 +689,16 @@ listed like the rest. The panel they open is desktop-commander's own, and
 vrelay carries it: see [Tool panels](#tool-panels) below, so on the web you can
 click through the review like anywhere else.
 
+Of the three, only `approve_reviewed_call` (the run) asks first. Opening the
+review (`review_device_call`) and preparing the run (`prepare_reviewed_call`)
+never ask, whatever `prompts` says: neither runs anything. Opening the review
+only shows the panel. Preparing only checks the command is still blocked and
+gives the panel a one-time code that the run spends, once, within a minute.
+Asking before them protected nothing, and each extra dialog was one more chance
+for the panel to give up waiting. A reviewed command now takes two dialogs (the
+blocked `start_process`, then the run) instead of four. `hidden` and `paused`
+still refuse them.
+
 ### Tool panels
 
 Some tools come with a small page that shows their result: a file preview for
@@ -708,7 +718,10 @@ desktop-commander (or Courier, for a tool of its own that names one).
   server already has. What the page then does, it does by calling tools
   (`approve_reviewed_call` and the like) through the AI app, and those are
   ordinary calls: they go through the same rules and Allow dialogs as any
-  other call.
+  other call (the review's two steps that run nothing never ask; see above).
+  The relay waits for a panel's call through a slow Allow dialog, instead of
+  answering "still waiting" after 10 s as it does for the AI app, which a
+  panel could not use.
 - **A result carries what the page reads.** The page does not read the tool's
   text. It reads two other parts of the result, `structuredContent` and
   `_meta`, and vrelay now sends both to the relay with the text, and the relay
