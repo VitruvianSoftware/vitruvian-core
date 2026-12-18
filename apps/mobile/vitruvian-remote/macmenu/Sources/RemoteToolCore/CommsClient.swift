@@ -551,6 +551,10 @@ public struct CommsClient: Sendable {
             .map(\.contacts)
     }
 
+    public func exportContactsVCard() -> Result<Data, ContinuityClient.ContinuityError> {
+        http.requestData(method: "GET", path: "/v1/phone/contacts/vcard")
+    }
+
     @discardableResult
     public func setPauseOnCall(enabled: Bool) -> Result<Void, ContinuityClient.ContinuityError> {
         http.requestJSON(

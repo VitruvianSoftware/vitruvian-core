@@ -321,6 +321,7 @@ public enum RemotePages {
         public static let islandShareFinderOrClipboard = "islandShareFinderOrClipboard"
         public static let islandShareUrlField = "islandShareUrlField"
         public static let islandShareUrlSubmit = "islandShareUrlSubmit"
+        public static let islandShareText = "islandShareText"
         public static let islandSelectPhonePrefix = "islandSelectPhone_"
         public static let islandPhoneKeyboardField = "islandPhoneKeyboardField"
         public static let islandPhoneKeyboardSend = "islandPhoneKeyboardSend"
@@ -328,6 +329,11 @@ public enum RemotePages {
         public static let islandPhoneKeyboardEnter = "islandPhoneKeyboardEnter"
         public static let islandPhoneKeyboardBackspace = "islandPhoneKeyboardBackspace"
         public static let islandPhoneKeyboardClear = "islandPhoneKeyboardClear"
+        public static let islandPhoneNavBack = "islandPhoneNavBack"
+        public static let islandPhoneNavHome = "islandPhoneNavHome"
+        public static let islandPhoneNavRecents = "islandPhoneNavRecents"
+        public static let islandPhoneNavNotifications = "islandPhoneNavNotifications"
+        public static let islandPhoneNavQuickSettings = "islandPhoneNavQuickSettings"
         public static let islandOpenSMS = "islandOpenSMS"
         public static let islandToggleClipboardSync = "islandToggleClipboardSync"
         public static let islandCallBanner = "islandCallBanner"
@@ -381,6 +387,7 @@ public enum RemotePages {
 
         // SMS window panel
         public static let smsContactQuery = "smsContactQuery"
+        public static let smsExportContactsVCard = "smsExportContactsVCard"
         public static let smsPickContactPrefix = "smsPickContact_"
         public static let smsRecipientField = "smsRecipientField"
         public static let smsRefreshThreads = "smsRefreshThreads"
@@ -715,6 +722,12 @@ public enum RemotePages {
             )
             blocks.append(
                 button(
+                    Block.islandShareText,
+                    .plain("Send Copied Text to Phone")
+                )
+            )
+            blocks.append(
+                button(
                     Block.islandOpenSMS,
                     .plain("Messages (SMS)…")
                 )
@@ -755,6 +768,13 @@ public enum RemotePages {
             blocks.append(button(Block.islandPhoneKeyboardEnter, .plain("Enter")))
             blocks.append(button(Block.islandPhoneKeyboardBackspace, .plain("Backspace")))
             blocks.append(button(Block.islandPhoneKeyboardClear, .plain("Clear Field")))
+            blocks.append(divider())
+            blocks.append(heading(.plain("Phone Navigation")))
+            blocks.append(button(Block.islandPhoneNavBack, .plain("Back")))
+            blocks.append(button(Block.islandPhoneNavHome, .plain("Home")))
+            blocks.append(button(Block.islandPhoneNavRecents, .plain("Recents")))
+            blocks.append(button(Block.islandPhoneNavNotifications, .plain("Notification Shade")))
+            blocks.append(button(Block.islandPhoneNavQuickSettings, .plain("Quick Settings")))
             blocks.append(divider())
             blocks.append(heading(.plain("Phone Media")))
             blocks.append(
@@ -1937,6 +1957,7 @@ public enum RemotePages {
                 submitTitle: state.offersComposer ? .plain("Search") : nil
             )
         )
+        blocks.append(button(Block.smsExportContactsVCard, .plain("Export Contacts (.vcf)")))
         for (index, contact) in state.contacts.prefix(4).enumerated() {
             let numberLabel = contact.numbers.first ?? ""
             blocks.append(

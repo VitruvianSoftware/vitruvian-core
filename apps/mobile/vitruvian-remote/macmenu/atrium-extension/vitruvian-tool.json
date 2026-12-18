@@ -145,6 +145,26 @@
         ]
       },
       {
+        "id": "shareTextToPhone",
+        "title": {
+          "en": "Send copied text to paired phone"
+        },
+        "icon": "text.bubble",
+        "surfaces": [
+          "commandBar"
+        ]
+      },
+      {
+        "id": "exportPhoneContacts",
+        "title": {
+          "en": "Export phone contacts as vCard (.vcf)"
+        },
+        "icon": "person.crop.rectangle.stack",
+        "surfaces": [
+          "commandBar"
+        ]
+      },
+      {
         "id": "toggleClipboardSync",
         "title": {
           "en": "Turn clipboard sync on or off"

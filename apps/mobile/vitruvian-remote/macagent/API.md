@@ -1234,6 +1234,7 @@ All new endpoints require Bearer auth on non-loopback or non-Tailscale clients; 
 
 - `POST /v1/phone/call-action` (act) — Body: `{"action":"mute_ringer"|"decline"|"reply_sms"|"dismiss","number"?:string,"text"?:string,"device_id"?:string}`. `dismiss` clears the Mac call banner locally; `mute_ringer`, `decline`, and `reply_sms` dispatch `phone.telephony.action` (with `sms.send` fallback for `reply_sms`).
 - `GET /v1/phone/contacts` (act) — Query `?q=…&limit=1..200&offset=0..&device_id=…`. Dispatches `contacts.search` when `q` is non-empty, otherwise `contacts.list`.
+- `GET /v1/phone/contacts/vcard` (act) — Query `?device_id=…`. Paginates `contacts.list` (200/page, up to 2000 contacts) and exports an RFC 6350 / vCard 3.0 download (`text/vcard; charset=utf-8`, `Content-Disposition: attachment; filename="vitruvian-phone-contacts.vcf"`).
 
 ## SMS Threads & Composer
 
@@ -1302,6 +1303,7 @@ All new endpoints require Bearer auth on non-loopback or non-Tailscale clients; 
 - `GET /v1/phone/commands` (act) — Query `?device_id=…`. Invokes `phone.commands.list` over Phone Bridge to discover allow-listed phone shortcuts.
 - `POST /v1/phone/commands/run` (act) — Body: `{"device_id"?:string,"id":string,"params"?:object}`. Invokes `phone.command.run` over Phone Bridge.
 - `POST /v1/phone/keyboard` (act) — Body: `{"device_id"?:string,"text"?:string,"key"?:"enter"|"backspace"|"forward_delete"|"tab"|"space"|"escape"|"up"|"down"|"left"|"right"|"home"|"end","clear"?:bool}` (`text` ≤ 4096 UTF-8 bytes; aliases `"return"`, `"del"`, `"delete"`, `"esc"` normalized). Invokes `phone.keyboard.input` over Phone Bridge (`503` if phone disconnected).
+- `POST /v1/phone/pointer` (act) — Body: `{"device_id"?:string,"action"?:"tap"|"long_press"|"swipe"|"key","x"?:int,"y"?:int,"long_press"?:bool,"x1"?:int,"y1"?:int,"x2"?:int,"y2"?:int,"ms"?:int,"key"?:"back"|"home"|"recents"|"notifications"|"quick_settings"|"lock"}`. Dispatches `screen.tap`, `screen.long_press`, `screen.swipe`, or `screen.key` over Phone Bridge (`503` if phone disconnected).
 
 ## SAF-Scoped Phone File Browser (`sftp`-equivalent)
 
