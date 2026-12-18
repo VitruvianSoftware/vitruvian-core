@@ -127,7 +127,7 @@ jobs:
 
       - name: Build rdeps_map_ref (rustc, no Bazel)
         id: rdeps-map-ref-bin
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         continue-on-error: true
         uses: ./.github/actions/build-ci-tool
         with:
