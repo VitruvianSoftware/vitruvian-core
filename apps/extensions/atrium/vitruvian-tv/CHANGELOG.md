@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-tv-v0.1.4...vitruvian-tv-v0.1.5) (2026-12-18)
+
+
+### Performance Improvements
+
+* **atrium:** lazy-activate UI extensions and pause non-exempt extensions on display sleep ([#6837](https://github.com/VitruvianSoftware/vitruvian-core/issues/6837)) ([e62fdf5](https://github.com/VitruvianSoftware/vitruvian-core/commit/e62fdf5e551ee82e7cb8ff99793ea5d0ecdc8ab2))
+
 ## [0.1.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-tv-v0.1.3...vitruvian-tv-v0.1.4) (2026-11-17)
 
 
