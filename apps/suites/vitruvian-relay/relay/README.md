@@ -68,6 +68,18 @@ then the cancelled request only lets go and the call goes on. A dialog that
 opens before 12 s keeps its own earlier reply (at 10 s), which now names
 `get_tool_result` too. The relay's own tools are never answered this way.
 
+**A panel's call is not answered early.** A tool only a panel calls
+(`_meta.ui.visibility` lists `app` and not `model`, on the computer the call
+goes to, such as desktop-commander's `approve_reviewed_call`) gets neither
+early answer: its request waits for the result for up to the whole call budget
+(90 s), and only then answers "still running" as above. The early answers are
+for an AI app, which comes back with `get_tool_result`; a panel never does, so
+an early answer ended its run with nothing (the review panel said "The one-time
+run wasn't available" whenever the Allow dialog took more than 10 s). The
+gateway in front of the relay waits 120 s on `/mcp/` for this
+(`deploy/chart/templates/httproute.yaml`; Envoy's default is 15 s), and a test
+in `src/mcp.rs` keeps that above the call budget.
+
 **What the relay holds, and for how long.** A finished result is held 5
 minutes (30 when kept), and goes within about a second of that: the sweeper
 wakes at the next expiry, and at least every second. Memory is capped. Each

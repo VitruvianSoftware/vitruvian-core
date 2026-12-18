@@ -1544,18 +1544,9 @@ mod tests {
                 false,
                 "the dialog shows all arguments",
             ),
-            (
-                "review_device_call",
-                "arguments",
-                false,
-                "the dialog shows all arguments",
-            ),
-            (
-                "prepare_reviewed_call",
-                "arguments",
-                false,
-                "the dialog shows all arguments",
-            ),
+            // `review_device_call` and `prepare_reviewed_call` never ask
+            // (`rules::NEVER_ASKS`): they run nothing, so no dialog shows
+            // their arguments.
             (
                 "approve_reviewed_call",
                 "approval",

@@ -506,7 +506,9 @@ impl Tools for E2eTools {
         read_file.meta = Some(json!({"ui": {"resourceUri": PANEL}}));
         let mut approve = tool("approve_reviewed_call");
         approve.meta = Some(json!({"ui": {"visibility": ["app"]}}));
-        std::future::ready(vec![read_file, tool("start_process"), approve])
+        let mut prepare = tool("prepare_reviewed_call");
+        prepare.meta = Some(json!({"ui": {"visibility": ["app"]}}));
+        std::future::ready(vec![read_file, tool("start_process"), prepare, approve])
     }
 
     fn read_resource(
@@ -550,6 +552,18 @@ impl Tools for E2eTools {
             };
             if path == Some("/gated") {
                 self.gate.notified().await;
+            }
+            // `prepare_reviewed_call` issues a one-time code, as Desktop
+            // Commander's does: the command padded to 43 characters.
+            if tool == "prepare_reviewed_call" {
+                let command = args["arguments"]["command"].as_str().unwrap_or("");
+                return Some(BridgeOutput {
+                    content: json!([{"type": "text", "text": "Ready."}]),
+                    is_error: false,
+                    truncated: false,
+                    structured_content: None,
+                    meta: Some(json!({"desktop-commander/approval": format!("{command:x<43}")})),
+                });
             }
             // `/panel` answers as Desktop Commander's review tools do: the
             // data a panel reads rides in `structuredContent` and `_meta`.
@@ -913,7 +927,12 @@ async fn hello_welcome_call_result() {
     // The rules' visible tools, as the connector's hello listed them.
     assert_eq!(
         mcp.tool_names().await,
-        ["read_file", "start_process", "approve_reviewed_call"]
+        [
+            "read_file",
+            "start_process",
+            "prepare_reviewed_call",
+            "approve_reviewed_call"
+        ]
     );
     let (text, is_error) = mcp.call("read_file", json!({"path": "/tmp/a"})).await;
     assert_eq!((text.as_str(), is_error), ("read /tmp/a", false));
@@ -1373,8 +1392,9 @@ async fn a_tools_panel_reaches_the_ai_app() {
 }
 
 /// What a panel does, it does through the AI app as ordinary calls, so the
-/// computer's rules decide each one as they do any other: this one asks
-/// first, and Deny means it does not run.
+/// computer's rules decide each one as they do any other: the review's
+/// prepare runs nothing and asks nothing, the run asks first, and Deny means
+/// it does not run.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_panels_own_call_goes_through_the_relay_and_the_rules_unchanged() {
     let relay = start_relay().await;
@@ -1392,24 +1412,49 @@ async fn a_panels_own_call_goes_through_the_relay_and_the_rules_unchanged() {
         .cloned()
         .unwrap();
     assert_eq!(approve["_meta"]["ui"]["visibility"], json!(["app"]));
+    // The panel's prepare: no dialog, and the code reaches the AI app (for
+    // the panel) in `_meta`.
+    let prepare = |command: &str| {
+        json!({"name": "prepare_reviewed_call",
+               "arguments": {"arguments": {"command": command, "shell": "/bin/zsh", "timeout_ms": 1000}}})
+    };
+    let code = |command: &str| format!("{command:x<43}");
+    let v = mcp.rpc("tools/call", prepare("deny")).await;
+    assert_eq!(
+        v["result"]["_meta"]["desktop-commander/approval"],
+        code("deny"),
+        "{v}"
+    );
+    assert_eq!(c.asker.opened.load(Ordering::SeqCst), 0, "prepare asked");
     // Denied on the computer: not run.
     *c.asker.answer.lock().unwrap() = Some(Waited::Deny);
     let (text, is_error) = mcp
-        .call("approve_reviewed_call", json!({"token": "t1"}))
+        .call("approve_reviewed_call", json!({"approval": code("deny")}))
         .await;
     assert!(is_error, "{text}");
     assert_eq!(c.tools.ran("approve_reviewed_call"), 0);
     // Allowed: runs, with the arguments the panel sent, no more.
     *c.asker.answer.lock().unwrap() = Some(Waited::Allow);
+    mcp.rpc("tools/call", prepare("allow")).await;
     let (_, is_error) = mcp
-        .call("approve_reviewed_call", json!({"token": "t2"}))
+        .call("approve_reviewed_call", json!({"approval": code("allow")}))
         .await;
     assert!(!is_error);
     assert_eq!(c.tools.ran("approve_reviewed_call"), 1);
     assert_eq!(
         c.tools.ran.lock().unwrap().last().unwrap().1,
-        json!({"token": "t2"})
+        json!({"approval": code("allow")})
     );
+    // A code never issued on that computer: refused, no dialog.
+    let opened = c.asker.opened.load(Ordering::SeqCst);
+    let (text, is_error) = mcp
+        .call("approve_reviewed_call", json!({"approval": "N".repeat(43)}))
+        .await;
+    assert!(
+        is_error && text.contains("not issued on this Mac"),
+        "{text}"
+    );
+    assert_eq!(c.asker.opened.load(Ordering::SeqCst), opened);
 }
 
 /// What a panel reads from a tool's result (`structuredContent` and `_meta`)

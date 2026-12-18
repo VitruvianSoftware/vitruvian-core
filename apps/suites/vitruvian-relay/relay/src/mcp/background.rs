@@ -588,6 +588,14 @@ mod tests {
     /// Alice has "Studio Mac" (d1) and "Laptop" (d2); Bob has "Bob's Mac"
     /// (b1). None is online until a test connects it.
     async fn world() -> World {
+        world_with_budget(Duration::from_secs(
+            vitruvian_relay_protocol::CALL_BUDGET_SECS,
+        ))
+        .await
+    }
+
+    /// As [`world`], with the call budget given.
+    async fn world_with_budget(call_budget: Duration) -> World {
         let reg = Registry::new();
         let store = Arc::new(MemStore::new());
         for (id, owner, name) in [
@@ -606,15 +614,10 @@ mod tests {
                 .unwrap();
         }
         let log: LogSink = Arc::new(|_| {});
-        let m = Mcp::new(
-            reg.clone(),
-            Duration::from_secs(vitruvian_relay_protocol::CALL_BUDGET_SECS),
-            log,
-            store.clone(),
-        )
-        .with_parking(APPROVAL, Duration::from_secs(30), PARKED)
-        .with_kept_result(KEPT)
-        .with_background_reply(BACKGROUND);
+        let m = Mcp::new(reg.clone(), call_budget, log, store.clone())
+            .with_parking(APPROVAL, Duration::from_secs(30), PARKED)
+            .with_kept_result(KEPT)
+            .with_background_reply(BACKGROUND);
         World {
             m: Arc::new(m),
             reg,
@@ -633,6 +636,31 @@ mod tests {
                 ..Default::default()
             };
             (self.reg.connect(device, vec![tool], tx), rx)
+        }
+
+        /// `device` connects with `run` and desktop-commander's
+        /// `approve_reviewed_call`, which only a panel calls
+        /// (`visibility: ["app"]`, as 0.3.6 lists it).
+        fn online_with_panel_tool(
+            &self,
+            device: &str,
+        ) -> (ConnectionId, mpsc::Receiver<ToConnector>) {
+            let (tx, rx) = mpsc::channel(32);
+            let def = |name: &str, meta: Option<Value>| ToolDef {
+                name: name.into(),
+                description: "".into(),
+                input_schema: json!({"type": "object"}),
+                meta,
+                ..Default::default()
+            };
+            let tools = vec![
+                def("run", None),
+                def(
+                    "approve_reviewed_call",
+                    Some(json!({"ui": {"visibility": ["app"]}})),
+                ),
+            ];
+            (self.reg.connect(device, tools, tx), rx)
         }
 
         /// One request, as `who` on `device`'s address, in session `s1`.
@@ -1632,5 +1660,89 @@ mod tests {
         );
         let r = w.answer(ALICE, "d1", call(5, WHO_AM_I, json!({}))).await;
         assert_eq!(count_of(&r), 2, "{r}");
+    }
+
+    /// A tool only a panel calls waits through a slow approval, and through
+    /// the background reply time, and answers with the real result in the
+    /// same request. A panel cannot come back with `check_request` or
+    /// `get_tool_result`, so the early "waiting" text would end its run with
+    /// nothing (the review panel's "The one-time run wasn't available"). A
+    /// tool the AI app calls gets the early text, as before.
+    #[tokio::test]
+    async fn a_panel_only_call_waits_through_a_slow_approval() {
+        let w = world().await;
+        let (conn, mut rx) = w.online_with_panel_tool("d1");
+        let started = Instant::now();
+        let asked = w.ask(
+            ALICE,
+            "d1",
+            call(
+                1,
+                "approve_reviewed_call",
+                json!({"approval": "a".repeat(43)}),
+            ),
+        );
+        let sent = next_call(&mut rx).await;
+        // The Allow dialog opens, and the person takes their time: past the
+        // approval reply and past the background reply.
+        assert!(w.reg.pending(conn, &sent.call_id));
+        tokio::time::sleep(BACKGROUND + APPROVAL * 2).await;
+        assert!(!asked.is_finished(), "answered before the call finished");
+        w.reply("d1", conn, &sent.call_id, "ran once");
+        let r = tokio::time::timeout(PATIENCE, asked)
+            .await
+            .expect("answered in time")
+            .unwrap();
+        assert!(started.elapsed() >= BACKGROUND + APPROVAL * 2);
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        assert_eq!(text(&r), "ran once", "{r}");
+
+        // The same wait on a tool the AI app calls answers early, with the
+        // request id to come back with.
+        let started = Instant::now();
+        let asked = w.ask(ALICE, "d1", call(2, "run", json!({"x": 1})));
+        let sent = next_call(&mut rx).await;
+        assert!(w.reg.pending(conn, &sent.call_id));
+        let r = tokio::time::timeout(PATIENCE, asked)
+            .await
+            .expect("answered in time")
+            .unwrap();
+        assert!(started.elapsed() < BACKGROUND, "{:?}", started.elapsed());
+        assert_ne!(text(&r), "ran once", "{r}");
+        assert!(text(&r).starts_with("Waiting for you to allow"), "{r}");
+    }
+
+    /// A panel-only call still answers once the call budget is spent, rather
+    /// than holding the request open, and with the call's own timeout error
+    /// (a plain end the panel can show), not the AI app's "still running"
+    /// text: the budget is the cap, `PANEL_GRACE` lets the deadline answer
+    /// first, and the gateway's timeout on /mcp/ sits above both.
+    #[tokio::test]
+    async fn a_panel_only_call_answers_at_the_call_budget() {
+        let budget = BACKGROUND * 2;
+        let w = world_with_budget(budget).await;
+        let (_conn, mut rx) = w.online_with_panel_tool("d1");
+        let started = Instant::now();
+        let asked = w.ask(
+            ALICE,
+            "d1",
+            call(
+                1,
+                "approve_reviewed_call",
+                json!({"approval": "a".repeat(43)}),
+            ),
+        );
+        let _sent = next_call(&mut rx).await;
+        // The computer never answers.
+        let r = tokio::time::timeout(PATIENCE, asked)
+            .await
+            .expect("answered in time")
+            .unwrap();
+        let took = started.elapsed();
+        assert!(took >= budget, "answered at {took:?}, before the budget");
+        // The deadline answered, not the fallback: an error, without the
+        // AI app's "still running" text.
+        assert_eq!(r["result"]["isError"], true, "{r}");
+        assert!(!text(&r).contains(GET_TOOL_RESULT), "{r}");
     }
 }

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-18T19:39:25Z",
+  "generated": "2026-12-18T20:34:12Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -83,14 +83,14 @@
         "zh-TW": "顯示你關注的儲存庫中 main 是否為綠色，以及你的拉取要求進度如何。",
         "zh-HK": "顯示你關注的儲存庫中 main 是否為綠色，以及你的拉取要求進度如何。"
       },
-      "version": "1.7.1",
+      "version": "1.8.0",
       "protocol": "2",
       "minimumAppVersion": "3.46.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-github",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-github/releases/download/v1.7.1/github-tool-1.7.1.zip",
-        "sha256": "0d0082321f4352a0e2c795c5648a96fee50709692e16874dfc687b45ade1bf4b",
-        "size": 1414612
+        "url": "https://github.com/VitruvianSoftware/vitruvian-github/releases/download/v1.8.0/github-tool-1.8.0.zip",
+        "sha256": "f687f791ecd602e38d46452edf16dac11bddeb46f23a2cc7456f563c6148e277",
+        "size": 1740069
       },
       "uses": ["clipboard.write", "notify", "open", "storage"],
       "commands": [
@@ -132,6 +132,26 @@
             "zh-Hans": "打开我的拉取请求",
             "zh-TW": "打開我的拉取請求",
             "zh-HK": "打開我的拉取請求"
+          }
+        },
+        {
+          "id": "openReviews",
+          "title": {
+            "en": "Open review requests",
+            "pt-BR": "Abrir pedidos de revisão",
+            "tr": "İnceleme isteklerini aç",
+            "ru": "Открыть запросы на ревью",
+            "es": "Abrir solicitudes de revisión",
+            "sk": "Otvoriť žiadosti o kontrolu",
+            "de": "Review-Anfragen öffnen",
+            "fr": "Ouvrir les demandes de relecture",
+            "it": "Apri richieste di revisione",
+            "ja": "レビュー依頼を開く",
+            "ko": "리뷰 요청 열기",
+            "uk": "Відкрити запити на рев’ю",
+            "zh-Hans": "打开审阅请求",
+            "zh-TW": "打開審查要求",
+            "zh-HK": "打開審查要求"
           }
         }
       ],
