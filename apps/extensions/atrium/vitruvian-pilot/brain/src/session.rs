@@ -250,6 +250,10 @@ struct Inner {
     /// The brain's own `drive_allowed`: Drive for a client other than the
     /// app that started the brain.
     drive_allowed: bool,
+    /// The speech-to-text the brain reports in `session.created` (Freefall
+    /// 0.3: the app names every company its audio could go to). This brain
+    /// transcribes nothing itself, so it is "none" unless set.
+    stt: String,
     /// What the brain knows of each frame in the ring beyond its pixels.
     frame_info: HashMap<u64, FrameInfo>,
     /// Frames marked changed so far (`ring.changes`): counted, not timed.
@@ -491,6 +495,68 @@ pub fn failure_note(r: &RunResult, message: String) -> String {
     format!("Not verified: {claim}").chars().take(300).collect()
 }
 
+/// Turns in a row whose every line was refused before a run stops as stuck
+/// (`REFUSED_TURNS_LIMIT`, public #1226): a refused line never reaches the
+/// client, so the screen cannot change and more turns only repeat it.
+const REFUSED_TURNS_LIMIT: u32 = 3;
+const REFUSED_STUCK: &str = "every line was refused";
+
+/// HTTP statuses that are a model blip worth one more try (`BLIP_STATUS`).
+const BLIP_STATUS: [u16; 5] = [429, 500, 502, 503, 504];
+/// Seconds before planning a turn again after a blip (`BLIP_WAIT_S`).
+const BLIP_WAIT: Duration = Duration::from_secs(1);
+
+/// The HTTP status a failed call names ("HTTP 503 from host: ..."), as
+/// providers/base.py `_status` reads it from the message.
+fn http_status(error: &str) -> Option<u16> {
+    let mut rest = error;
+    while let Some(i) = rest.find("HTTP ") {
+        let before_ok = i == 0
+            || !rest[..i]
+                .chars()
+                .last()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let digits: String = rest[i + 5..].chars().take(4).collect();
+        let code: String = digits.chars().take(3).collect();
+        let after_ok = digits
+            .chars()
+            .nth(3)
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+        if before_ok && after_ok && code.len() == 3 && code.chars().all(|c| c.is_ascii_digit()) {
+            return code.parse().ok();
+        }
+        rest = &rest[i + 5..];
+    }
+    None
+}
+
+/// A connection that failed, timed out or dropped (Python's httpx timeout,
+/// connect, read and protocol errors): this brain words them "could not reach".
+fn network_failure(error: &str) -> bool {
+    error.contains("could not reach ")
+}
+
+/// `blip_delay`: how long to wait before planning the turn once more after
+/// a failed model call, or None when the failure is not a blip (busy, a 5xx,
+/// a dropped connection). Retry-After is not read here, so the wait is 1 s.
+pub fn blip_delay(error: &str) -> Option<Duration> {
+    let blip =
+        http_status(error).is_some_and(|s| BLIP_STATUS.contains(&s)) || network_failure(error);
+    blip.then_some(BLIP_WAIT)
+}
+
+/// `next_step`: what the user can do about a failed model call.
+pub fn next_step(error: &str) -> Option<&'static str> {
+    match http_status(error) {
+        Some(401 | 403) => Some(
+            "Re-enter the key in Settings > Models (or check the key variable for the command line).",
+        ),
+        Some(429) => Some("Wait a minute or pick another model."),
+        Some(s) if BLIP_STATUS.contains(&s) => Some("Try again in a minute or pick another model."),
+        _ => network_failure(error).then_some("Check your connection or proxy, then try again."),
+    }
+}
+
 /// `unreadable_reply`: the model server ended the stream because it could
 /// not parse the model's own reply (public #1060). Ollama runs its Qwen
 /// tool-call parser over every reply, even with no tools sent, and a line
@@ -524,6 +590,12 @@ pub fn failure_message(r: &RunResult) -> String {
             if r.turns == 1 { "turn" } else { "turns" }
         ),
         "timeout" => "Task exceeded its time limit".into(),
+        "stuck" if r.error.starts_with(REFUSED_STUCK) => {
+            // No model text in it: the reason only counts turns (public #1226).
+            "Stopped: every planned line was refused for several turns, so nothing ran \
+             (for example a system shortcut, which Background and Private mode never send)"
+                .into()
+        }
         "stuck" => "Stopped: the same actions kept repeating without progress".into(),
         "stopped" if !r.summary.is_empty() && r.summary != "stopped" => {
             format!("Task stopped: {}", r.summary)
@@ -541,6 +613,9 @@ struct RunState {
     said: Vec<String>,
     prev_actions: Vec<String>,
     repeat_streak: u32,
+    /// Turns in a row that ran nothing because every line was refused
+    /// (`_refused_streak`, public #1226).
+    refused_streak: u32,
     rules: Rules,
     /// `inspect` zooms for the next turn's model call.
     extra_images: Vec<Frame>,
@@ -657,6 +732,7 @@ impl RunState {
             said: vec![],
             prev_actions: vec![],
             repeat_streak: 0,
+            refused_streak: 0,
             extra_images: vec![],
             recoveries: 0,
             interrupted: false,
@@ -706,6 +782,12 @@ struct Planned {
     count: usize,
     /// A done line was planned: the lines after it never run.
     done: bool,
+    /// A line was rejected: the lines after it never run either. They were
+    /// written as if it ran (`type #7 "..."` rejected, then `press return`
+    /// submits what the field already held), so they are skipped.
+    rejected: bool,
+    /// The lines skipped after a rejected line, as written.
+    skipped: Vec<String>,
 }
 
 impl Planned {
@@ -714,10 +796,18 @@ impl Planned {
             if self.done {
                 continue; // `done` ends the turn: lines after it never run
             }
+            if self.rejected {
+                self.skipped.push(match &p {
+                    Parsed::Rejected(r) => r.raw.clone(),
+                    Parsed::Command(c) => c.raw.clone(),
+                });
+                continue;
+            }
             match p {
                 Parsed::Rejected(r) => {
                     st.feedback
-                        .push(format!("rejected {}: {}", repr(&r.raw), r.reason))
+                        .push(format!("rejected {}: {}", repr(&r.raw), r.reason));
+                    self.rejected = true;
                 }
                 Parsed::Command(c) => {
                     self.count += 1;
@@ -897,6 +987,7 @@ impl Session {
                 mode: "dry-run".into(),
                 consent: false,
                 drive_allowed: false,
+                stt: "none".into(),
                 frame_info: HashMap::new(),
                 changes: 0,
                 frames_held: None,
@@ -945,6 +1036,11 @@ impl Session {
         let mut s = self.inner.lock().unwrap();
         s.owner = proof.is_some();
         s.owner_proof = proof;
+    }
+
+    /// The speech-to-text spec `session.created` reports (`--stt`).
+    pub fn set_stt(&self, spec: &str) {
+        self.inner.lock().unwrap().stt = spec.into();
     }
 
     /// The brain's own `drive_allowed` setting (`FREEFALL_DRIVE_ALLOWED`).
@@ -1341,14 +1437,16 @@ impl Session {
                 s.id.clone(),
                 s.capabilities.iter().any(|c| c == "routines"),
                 s.owner_proof.clone(),
+                s.stt.clone(),
             )
         };
-        let (session, routines_on, owner_proof) = session;
+        let (session, routines_on, owner_proof, stt) = session;
         let mut created = json!({
             "session": session,
             "brain": BRAIN,
             "provider": self.planner.provider(),
             "decider": self.decider_spec,
+            "stt": stt,
             "voice_local": false,
         });
         if routines_on {
@@ -1747,6 +1845,9 @@ impl Session {
         // This turn is planned once more because the model server could
         // not read the model's reply (`reread`, public #1060).
         let mut reread = false;
+        // This turn is planned once more after a model blip (busy, a 5xx, a
+        // dropped connection) before any of its lines ran.
+        let mut blip_retried = false;
         while turn < max_turns {
             if self.now() - start > MAX_SECONDS.as_secs_f64() {
                 result.status = "timeout";
@@ -1783,6 +1884,9 @@ impl Session {
             st.turn_mutated = false;
             st.refused_turn = false;
             let changes0 = self.inner.lock().unwrap().changes;
+            // The turn hands these to the model and clears them; a turn
+            // planned again after a model blip gets them back.
+            let (feedback_before, images_before) = (st.feedback.clone(), st.extra_images.clone());
             let out = self.turn(turn, title, &hints, &mut st, &mut early).await;
             self.report_updates(&mut st);
             let early_p = match early.as_mut() {
@@ -1814,7 +1918,45 @@ impl Session {
                     turn -= 1; // the same turn again
                     continue;
                 }
+                let wait = if out.model_failed {
+                    blip_delay(&end.error)
+                } else {
+                    None
+                };
+                // A stop aborts this whole task, the wait included.
+                if let Some(wait) = wait.filter(|_| !blip_retried && out.planned == 0) {
+                    // Nothing of this turn ran, so planning it once more is
+                    // safe. Once per turn; a second failure ends the run.
+                    blip_retried = true;
+                    tokio::time::sleep(wait).await;
+                    let added: Vec<String> = st
+                        .feedback
+                        .drain(..)
+                        .filter(|f| !feedback_before.contains(f))
+                        .collect();
+                    st.feedback = feedback_before.into_iter().chain(added).collect();
+                    st.extra_images = images_before
+                        .into_iter()
+                        .chain(st.extra_images.drain(..))
+                        .collect();
+                    turn -= 1; // the same turn again
+                    continue;
+                }
+                let failed_error = end.error.clone();
                 result = end;
+                if out.model_failed
+                    && let Some(step) = next_step(&failed_error)
+                {
+                    let tried = if blip_retried { " after one retry" } else { "" };
+                    let short: String = failed_error
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(200)
+                        .collect();
+                    result.error = format!("{step} (the model call failed{tried}: {short})");
+                }
                 if unreadable && reread {
                     result.error = format!(
                         "the model server could not read the model's reply twice in a row, so \
@@ -1825,6 +1967,7 @@ impl Session {
                 break;
             }
             reread = false;
+            blip_retried = false;
             let asked = out.done.is_none()
                 && out.verbs.contains("say")
                 && out
@@ -2515,6 +2658,10 @@ impl Session {
                                 "Part of your reply was lost in transit; the lines after it did not run."
                                     .into(),
                             );
+                        } else if guard.text().trim().is_empty() && !st.interrupted {
+                            // A stream of role or usage events can end normally
+                            // with no text: a failed call, not a turn to waste.
+                            failed = Some("the planner returned no text".into());
                         } else {
                             planned.queue(parser.flush(), title, times(line_start), st);
                         }
@@ -2598,6 +2745,41 @@ impl Session {
                 v.last_dispatch_t = st.last_dispatch.map(|d| d.0);
             }
             if out.end.is_some() || st.interrupted {
+                if out.end.is_none() && st.interrupted {
+                    // As in Python, the lines of the reply that had already
+                    // arrived were queued to run: they are skipped as
+                    // interrupted, and the model is told so next turn.
+                    let now = self.now();
+                    let times = LineTimes {
+                        request_t,
+                        headers_t: headers_t.unwrap_or(now),
+                        line_start_t: line_start.unwrap_or(now),
+                        line_done_t: now,
+                    };
+                    while let Some(stream) = rx.as_mut() {
+                        match stream.try_recv() {
+                            Ok(Ok(chunk)) => {
+                                let text = guard.feed(chunk);
+                                if guard.diverged().is_some() {
+                                    break;
+                                }
+                                let parsed = parser.feed(&text);
+                                planned.queue(parsed, title, times, st);
+                            }
+                            Ok(Err(_)) | Err(mpsc::error::TryRecvError::Empty) => break,
+                            Err(mpsc::error::TryRecvError::Disconnected) => {
+                                rx = None;
+                                if guard.missing() == 0 {
+                                    planned.queue(parser.flush(), title, times, st);
+                                }
+                            }
+                        }
+                    }
+                    for (cmd, _, _) in planned.lines.drain(..) {
+                        st.confirmed
+                            .push(format!("{} (skipped: interrupted)", cmd.as_written()));
+                    }
+                }
                 // The rest of this turn never runs; stop reading the reply.
                 break;
             }
@@ -2612,7 +2794,24 @@ impl Session {
             out.model_failed = true;
             return out;
         }
-        if planned.count == 0 {
+        if !planned.skipped.is_empty() {
+            let mut shown = planned
+                .skipped
+                .iter()
+                .take(5)
+                .map(|raw| repr(&raw.chars().take(80).collect::<String>()))
+                .collect::<Vec<_>>()
+                .join("; ");
+            if planned.skipped.len() > 5 {
+                shown.push_str("; ...");
+            }
+            st.feedback.push(format!(
+                "The {} line(s) after the rejected line did not run: {shown}. Look at the new \
+                 screenshot and plan from there.",
+                planned.skipped.len()
+            ));
+        }
+        if planned.count == 0 && planned.skipped.is_empty() {
             st.feedback.push(
                 "Your last reply had no valid command lines. Reply with commands only.".into(),
             );
@@ -3054,6 +3253,26 @@ impl Session {
                                 .map(String::from);
                             Some(shown.unwrap_or(text))
                         };
+                        let opened_app = result
+                            .observed
+                            .as_ref()
+                            .and_then(|o| o.get("open"))
+                            .and_then(Value::as_str)
+                            == Some("app");
+                        if st.mode == "background" && opened_app {
+                            // Background never brings an app forward, so the
+                            // next screenshot still shows the old app in front.
+                            // Without this a model opened the app again and
+                            // again ("switch to safari" for 23 s upstream).
+                            st.feedback.push(format!(
+                                "{} ran. In Background mode the app opens but stays behind the window in \
+                                 front, so the screenshot may still show another app in front: that is \
+                                 expected. Keys and typing now go to it. Do not open it again to bring \
+                                 it forward; carry on with the task, or write done if opening it was the \
+                                 task.",
+                                cmd.as_written()
+                            ));
+                        }
                     }
                     let status = if verdict.outcome == "confirm" {
                         "ok, would ask user"
@@ -3618,28 +3837,43 @@ impl Session {
                 self.emit("error", json!({ "code": "instant", "message": message }));
                 Some(message)
             }
-            Ok((confirmed, failure)) => {
+            Ok((confirmed, failure, moved)) => {
                 let note = format!("instant: {}", confirmed.join("; "));
                 self.inner.lock().unwrap().tasks.note_for(Some(task), &note);
-                failure.map(|why| {
-                    let why = if why.is_empty() {
-                        "blocked by the safety gate".to_string()
+                if failure.is_none() && moved != Some(true) {
+                    // A scroll the client accepted can still move nothing:
+                    // it is done only when the screen shows it.
+                    let why = if moved == Some(false) {
+                        "scrolled, but nothing on screen moved. Point at what should scroll and say it again."
                     } else {
-                        why
+                        "scroll sent, but no new screen frame came to check that anything moved."
                     };
-                    let code = why.split(':').next().unwrap_or("");
-                    let why = INSTANT_ERRORS
-                        .iter()
-                        .find(|(c, _)| *c == code)
-                        .map_or(why.clone(), |(_, m)| m.to_string());
+                    self.inner.lock().unwrap().tasks.note_for(Some(task), why);
                     let title: String = title.chars().take(80).collect();
-                    let message: String = format!("“{title}” did not run: {why}")
-                        .chars()
-                        .take(300)
-                        .collect();
+                    let message: String = format!("“{title}”: {why}").chars().take(300).collect();
                     self.emit("error", json!({ "code": "instant", "message": message }));
-                    String::new()
-                })
+                    Some(String::new())
+                } else {
+                    failure.map(|why| {
+                        let why = if why.is_empty() {
+                            "blocked by the safety gate".to_string()
+                        } else {
+                            why
+                        };
+                        let code = why.split(':').next().unwrap_or("");
+                        let why = INSTANT_ERRORS
+                            .iter()
+                            .find(|(c, _)| *c == code)
+                            .map_or(why.clone(), |(_, m)| m.to_string());
+                        let title: String = title.chars().take(80).collect();
+                        let message: String = format!("“{title}” did not run: {why}")
+                            .chars()
+                            .take(300)
+                            .collect();
+                        self.emit("error", json!({ "code": "instant", "message": message }));
+                        String::new()
+                    })
+                }
             }
         };
         {
@@ -3662,7 +3896,7 @@ impl Session {
     async fn instant_lines(
         &self,
         intent: &Intent,
-    ) -> Result<(Vec<String>, Option<String>), String> {
+    ) -> Result<(Vec<String>, Option<String>, Option<bool>), String> {
         let frame = self
             .first_frame()
             .await
@@ -3717,7 +3951,40 @@ impl Session {
             &mut out,
         )
         .await;
-        Ok((st.confirmed, out.failure))
+        // A scroll is done only when the screen shows it (live modes).
+        let moved = if out.failure.is_none()
+            && ["scroll", "repeat"].contains(&intent.kind)
+            && st.mode != "dry-run"
+        {
+            self.screen_moved(&st).await
+        } else {
+            Some(true)
+        };
+        Ok((st.confirmed, out.failure, moved))
+    }
+
+    /// `screen_moved`: after the last action line that ran, Some(true) when
+    /// a changed frame shows it, Some(false) when newer frames came and none
+    /// changed, None when no newer frame came at all (cannot tell). Waits at
+    /// most APP_RESPONSE_TIMEOUT.
+    async fn screen_moved(&self, st: &RunState) -> Option<bool> {
+        let (t, client_t) = st.last_dispatch?;
+        let m = st.last_mutation.as_ref()?;
+        let changed = self
+            .wait_change_after(t, APP_RESPONSE_TIMEOUT, client_t)
+            .await;
+        if changed.is_some() || self.moved_since(m) {
+            return Some(true);
+        }
+        let newest = self
+            .inner
+            .lock()
+            .unwrap()
+            .frames
+            .iter()
+            .map(|f| f.seq)
+            .max();
+        newest.is_some_and(|n| n > m.seq0).then_some(false)
     }
 
     /// Draw reports for the running task join its feedback, each once
@@ -3797,8 +4064,23 @@ impl Session {
 fn after_repeat(st: &mut RunState, out: &TurnOutcome, moved: bool) -> Option<RunResult> {
     let acts = &out.actions;
     if acts.is_empty() {
+        // A refused line is never an action, so a planner that keeps writing
+        // one (`press cmd+space` in Background) used every turn and ended as
+        // max_turns with nothing sent (public #1226): three such turns stop.
+        if st.refused_turn && st.mode != "guide" {
+            st.refused_streak += 1;
+            if st.refused_streak >= REFUSED_TURNS_LIMIT {
+                let mut r = RunResult::new("stuck");
+                r.error = format!(
+                    "{REFUSED_STUCK} in {} turns in a row, so nothing ran",
+                    st.refused_streak
+                );
+                return Some(r);
+            }
+        }
         return None; // a turn without actions neither repeats nor resets
     }
+    st.refused_streak = 0;
     if *acts == st.prev_actions && !moved {
         st.repeat_streak += 1;
     } else {

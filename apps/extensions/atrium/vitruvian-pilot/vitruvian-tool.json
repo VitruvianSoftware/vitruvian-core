@@ -13,10 +13,22 @@
   "icon": "scope",
   "uses": [
     "notify",
-    "open"
+    "open",
+    "storage"
   ],
   "contributes": {
     "commands": [
+      {
+        "id": "talk",
+        "title": {
+          "en": "Pilot: Talk"
+        },
+        "icon": "mic",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
+      },
       {
         "id": "checkScreen",
         "title": {
@@ -90,5 +102,22 @@
   "runtime": {
     "kind": "external",
     "exec": "bin/tool"
-  }
+  },
+  "preferences": [
+    {
+      "id": "mode",
+      "type": "string",
+      "default": "dry-run"
+    },
+    {
+      "id": "targetApp",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "id": "model",
+      "type": "string",
+      "default": "ollama:gemma4:26b"
+    }
+  ]
 }

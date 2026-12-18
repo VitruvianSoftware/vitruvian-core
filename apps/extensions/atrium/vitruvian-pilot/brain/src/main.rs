@@ -204,6 +204,9 @@ async fn run(owner: Option<String>) {
         owner: owner.map(|t| Arc::new(pilot_brain::owner::Owner::new(t))),
         confirmations,
         drive_allowed,
+        // What session.created reports as speech-to-text: this brain
+        // transcribes nothing (Pilot turns speech into text on the Mac).
+        stt: value_of(&args, "--stt").unwrap_or_else(|| "none".into()),
     };
     if let Err(e) =
         pilot_brain::server::serve_configured(listener, planner, decider, &decider_spec, options)

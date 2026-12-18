@@ -15,7 +15,7 @@
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -43,7 +43,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "session": "s_702811732226427183b10f98cb8ece72",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -57,7 +57,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "session": "s_702811732226427183b10f98cb8ece72",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -71,7 +71,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "session": "s_702811732226427183b10f98cb8ece72",
       "ts": 0.1,
       "data": {
         "text": "scroll down"
@@ -80,7 +80,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_20b5b60535504c1abce4f29b396ce524",
+      "session": "s_702811732226427183b10f98cb8ece72",
       "ts": 0.1,
       "data": {
         "results": [
@@ -101,31 +101,32 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_29e890b23f7f46ff897a0a9430ec9aef",
-      "session": "s_20b5b60535504c1abce4f29b396ce524",
-      "ts": 0.00036595799610950053,
+      "id": "evt_7bbbc9a83031400f98e1b5936d5b5e85",
+      "session": "s_702811732226427183b10f98cb8ece72",
+      "ts": 0.0004233329964336008,
       "data": {
-        "session": "s_20b5b60535504c1abce4f29b396ce524",
+        "session": "s_702811732226427183b10f98cb8ece72",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_d9be342ca4b549c6a250d6b481ce0c3c",
-      "session": "s_20b5b60535504c1abce4f29b396ce524",
-      "ts": 0.000411540997447446,
+      "id": "evt_d5bc396a5b80494ba1510f157fb0beb7",
+      "session": "s_702811732226427183b10f98cb8ece72",
+      "ts": 0.0004733749956358224,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_16a8049eb7754a9ca52d0ca7e384c8b1",
-      "session": "s_20b5b60535504c1abce4f29b396ce524",
-      "ts": 0.001236874988535419,
+      "id": "evt_405bddd2e6e945328a5e3db4cfb7bc46",
+      "session": "s_702811732226427183b10f98cb8ece72",
+      "ts": 0.0013876250013709068,
       "data": {
         "task_id": 1,
         "title": "scroll down",
@@ -136,9 +137,9 @@
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_62a2732ae6d447698a3a8e3d2f0ad2f7",
-      "session": "s_20b5b60535504c1abce4f29b396ce524",
-      "ts": 0.0015566249785479158,
+      "id": "evt_baf38e18ac2f486ea008cda186094e45",
+      "session": "s_702811732226427183b10f98cb8ece72",
+      "ts": 0.0016909579862840474,
       "data": {
         "cmd_id": "c_000000000001",
         "target": {
@@ -151,9 +152,9 @@
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_92f0b1098d2b4d3db3a9f59e7a78f3a8",
-      "session": "s_20b5b60535504c1abce4f29b396ce524",
-      "ts": 0.0017289579845964909,
+      "id": "evt_cfdeb0b94ad0455ab5812f80de3005a4",
+      "session": "s_702811732226427183b10f98cb8ece72",
+      "ts": 0.0018230830028187484,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -163,18 +164,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_47ac856148e54c548fd9fcbca64b0801",
-      "session": "s_20b5b60535504c1abce4f29b396ce524",
-      "ts": 0.0017831659934017807,
+      "id": "evt_bae4e94967cd431e85b738fcc2927f34",
+      "session": "s_702811732226427183b10f98cb8ece72",
+      "ts": 0.0018733329779934138,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_84491cb0f8304173976f4efdf1611675",
-      "session": "s_20b5b60535504c1abce4f29b396ce524",
-      "ts": 0.0018067079945467412,
+      "id": "evt_7d129d459c9642ab9eb4c74bf1b5774a",
+      "session": "s_702811732226427183b10f98cb8ece72",
+      "ts": 0.0018985829956363887,
       "data": {
         "cmds": [
           {
@@ -194,9 +195,9 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_16354a0e45b4419785c196ed941f1c57",
-      "session": "s_20b5b60535504c1abce4f29b396ce524",
-      "ts": 0.0020067909790668637,
+      "id": "evt_02488e6d26684663a560e7ab6bbcc73f",
+      "session": "s_702811732226427183b10f98cb8ece72",
+      "ts": 0.0020638749992940575,
       "data": {
         "cmd_id": "c_000000000001",
         "obs": 0.8,
@@ -209,23 +210,36 @@
       }
     },
     {
+      "type": "error",
+      "id": "evt_56835d602a4540db9f645256616ac760",
+      "session": "s_702811732226427183b10f98cb8ece72",
+      "ts": 1.5029916249914095,
+      "data": {
+        "code": "instant",
+        "message": "“scroll down”: scroll sent, but no new screen frame came to check that anything moved."
+      }
+    },
+    {
       "type": "task.updated",
-      "id": "evt_86363330ded24e4f969719e64877d889",
-      "session": "s_20b5b60535504c1abce4f29b396ce524",
-      "ts": 0.0021823749993927777,
+      "id": "evt_1154b912a66e4db4a929fb36c8e86b20",
+      "session": "s_702811732226427183b10f98cb8ece72",
+      "ts": 1.5031431669776794,
       "data": {
         "task_id": 1,
         "title": "scroll down",
-        "state": "done",
-        "notes": ["instant: scroll 64 48 0 360 (ok)"],
+        "state": "stopped",
+        "notes": [
+          "instant: scroll 64 48 0 360 (ok)",
+          "scroll sent, but no new screen frame came to check that anything moved."
+        ],
         "origin": "user"
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_48a35765b2fd4288bc0c94eb297c5bf2",
-      "session": "s_20b5b60535504c1abce4f29b396ce524",
-      "ts": 0.0022118749911896884,
+      "id": "evt_b445e846348b44929199ee1ac1aecf2a",
+      "session": "s_702811732226427183b10f98cb8ece72",
+      "ts": 1.5031607080018148,
       "data": {
         "label": "Listening"
       }

@@ -31,6 +31,17 @@ import PilotToolCore
 import VitruvianToolKit
 import VitruvianToolProtocol
 
+// Freefall's client names itself in what a person sees or hears through
+// Brand.name (patch 001): Pilot's own name, set before anything reads it.
+setenv("FREEFALL_BRAND_NAME", "Vitruvian Pilot", 1)
+
+// `bin/tool --transcribe-worker`: push-to-talk's transcription runs in a
+// process of its own, as in Vitruvian Scribe, so a native fault never ends
+// the tool.
+if CommandLine.arguments.dropFirst().first == "--transcribe-worker" {
+    exit(runTranscribeWorker())
+}
+
 let dryRun = isDryRun()
 let tool = Tool(version: ToolVersion.current)
 let pilot = PilotTool(runner: dryRun ? DryRunChecks() : LiveChecks())
@@ -44,6 +55,14 @@ var agent: AgentRunner?
 /// `bin/pilot-brain`, beside this program.
 let brainPath = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
     .deletingLastPathComponent().appendingPathComponent("pilot-brain").path
+
+/// Push-to-talk (main thread only). None in dry-run.
+var voice: PilotVoice?
+
+/// Talk: listen, or send what was heard. Main thread.
+func talk() {
+    DispatchQueue.main.async { voice?.toggle() }
+}
 
 /// Runs `body` with the agent on the main thread.
 func withAgent(_ body: @escaping (AgentRunner) -> Void) {
@@ -78,11 +97,17 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
     case AgentBlocks.mode?:
         guard let value = event.text, let mode = AgentMode(rawValue: value) else { return .keep }
         agentState.mode = mode
+        remember(app, AgentSettings.modeKey, mode.rawValue)
         withAgent { $0.setMode(mode) }
     case AgentBlocks.app?:
-        let app = event.text.flatMap { $0.isEmpty ? nil : $0 }
-        agentState.targetApp = app
-        withAgent { $0.setTargetApp(app) }
+        let picked = event.text.flatMap { $0.isEmpty ? nil : $0 }
+        agentState.targetApp = picked
+        remember(app, AgentSettings.appKey, picked ?? "")
+        withAgent { $0.setTargetApp(picked) }
+    case AgentBlocks.talk?:
+        // Dry-run mode (VITRUVIAN_PILOT_DRY_RUN) has no microphone.
+        if dryRun { agentState.error = "Talk is off here: Pilot runs without its microphone in this mode." }
+        talk()
     case AgentBlocks.stop?:
         withAgent { $0.stopTask() }
     case let block? where AgentBlocks.answer(block) != nil:
@@ -90,6 +115,8 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
         withAgent { $0.answerConfirm(approved, id: id) }
     case AgentBlocks.model?:
         guard event.kind == .submit, let spec = event.text else { return .keep }
+        let trimmed = spec.trimmingCharacters(in: .whitespaces)
+        if AgentModels.valid(trimmed) { remember(app, AgentSettings.modelKey, trimmed) }
         withAgent { $0.setModel(spec) }
     case AgentBlocks.key?:
         guard event.kind == .submit, let key = event.text else { return .keep }
@@ -127,6 +154,10 @@ func startOverlay(_ app: App, _ panel: Panel) {
 
 tool.command("checkScreen") { app in startScreen(app, island) }
 tool.command("showOverlay") { app in startOverlay(app, island) }
+tool.command("talk") { app in
+    talk()
+    show(app, island)
+}
 tool.command("stop") { app in
     withAgent { $0.stopTask() }
     show(app, island)
@@ -185,7 +216,24 @@ func noticeConfirm(_ app: App, _ confirm: AgentConfirm?) {
     }
 }
 
-tool.onStart = { app in show(app, island) }
+/// Saves one of Pilot's settings in Atrium's storage for the tool.
+func remember(_ app: App, _ key: String, _ value: String) {
+    do { try app.setValue(.string(value), for: key) } catch { app.log("not saved: \(key): \(error)") }
+}
+
+tool.onStart = { app in
+    // What was picked last time: the mode, the app and the model.
+    let saved = AgentSettings.load { key in try? app.value(key).stringValue }
+    agentState.mode = saved.mode
+    agentState.targetApp = saved.targetApp
+    agentState.model = saved.model
+    withAgent { runner in
+        runner.setMode(saved.mode)
+        runner.setTargetApp(saved.targetApp)
+        runner.setModel(saved.model)
+    }
+    show(app, island)
+}
 
 // Permissions can change while Pilot runs; read them again now and then.
 tool.every(seconds: 30) { app in
@@ -209,6 +257,13 @@ if dryRun {
             }
         }
         agent = runner
+        let folder = URL(fileURLWithPath: brainPath).deletingLastPathComponent().deletingLastPathComponent()
+        let talker = PilotVoice(
+            dataFolder: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true),
+            bundleRoot: folder.appendingPathComponent("voice", isDirectory: true))
+        talker.changed = { phase, error in runner.setVoice(phase, error: error) }
+        talker.heard = { text in runner.heardSpeech(text) }
+        voice = talker
         let snapshot = runner.state
         waker.later { app in
             agentState = snapshot

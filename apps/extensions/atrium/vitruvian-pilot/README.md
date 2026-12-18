@@ -35,9 +35,8 @@ panel and Pilot plans it with a model and acts:
 - **Allow or Deny.** A line the safety gate holds back (typing or a key into
   a field it cannot name, a risky-sounding target) waits for you: the panel
   shows "Pilot wants to: …" with Allow and Deny, and a macOS notification
-  says the same (clicking it allows that one line). No answer is a no. The
-  companion overlay that asks in Freefall is never shown (see Branding in
-  `UPSTREAM.md`); Pilot keeps it hidden only to receive the question.
+  says the same (clicking it allows that one line), as does the companion's
+  own pill on screen. No answer is a no.
 - **Modes.** Dry run (the default: Pilot shows what it would do and sends
   nothing), Background (it clicks and types inside app windows while your
   pointer and keyboard stay yours) and Drive (it moves your pointer and types;
@@ -49,6 +48,15 @@ panel and Pilot plans it with a model and acts:
 - **Self-test.** `Pilot: Self-Test` runs the scripted Demo model in dry-run
   on blank frames through the real brain and session, as Freefall's app
   `--self-test` does, so it needs no permission.
+- **Talk.** The panel's Talk button, or "Pilot: Talk" (give it a shortcut in
+  Atrium's settings), starts listening; press it again to send what you said
+  as the task. Speech becomes text on this Mac with Vitruvian Scribe's
+  dictation (Atrium's microphone grant, Silero VAD, transcribe.cpp in a
+  worker process, `bin/tool --transcribe-worker`), using the speech model
+  Scribe uses, from Hugging Face's shared cache first: with Scribe set up,
+  nothing more is downloaded except the transcribe.cpp runtime, once.
+- **Settings stay.** The mode, the app and the model are kept in Atrium's
+  storage for the tool and come back when Pilot starts.
 - **Session log.** `~/Library/Logs/Vitruvian Pilot/session.log` has each
   run line by line (labels, tasks, steps and how each ran, confirmations,
   errors); `brain.log` has what the brain printed.
@@ -57,7 +65,12 @@ The earlier checks stay: `Check screen capture` captures one frame with
 Freefall's `ScreenCapturer` through Atrium's Screen Recording grant, and `Show
 the overlay` shows Freefall's companion overlay for three seconds.
 
-Not yet: push-to-talk (typing only), Guide mode.
+- **The companion.** Freefall's on-screen companion flies to each step (in a
+  dry run, where Pilot would click and what it would type), draws notes and
+  answers, and shows its confirmation pill; it calls itself Vitruvian Pilot
+  (patch 001, see `UPSTREAM.md`).
+
+Not yet: Guide mode.
 
 ## Interface
 
@@ -421,10 +434,11 @@ rules still hold. Only the app that started the brain can turn them off,
 in its `session.create`; any client can turn them back on.
 `FREEFALL_CONFIRMATIONS=false` turns them off for every session.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays 169
-sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
-and requires the same events, in order and field for field, and the same
-messages to the model, turn for turn. Only what differs between two Python
+**How it is held to Python:** `:pilot_brain_parity_test` replays 174
+sessions recorded from the Python brain (Freefall 0.3.0, the pinned commit;
+`brain/tests/fixtures/scenarios/`) and requires the same events, in order
+and field for field, and the same messages to the model, turn for turn. It
+lists every session that differs in one run, so a sync shows its whole size. Only what differs between two Python
 runs may differ (ids, timestamps, measured times, when the frame arrived,
 how many milliseconds a pointer run took),
 plus the brain's name and the agent's name in the prompt (Vitruvian Pilot,
@@ -509,6 +523,29 @@ bazel test //apps/extensions/atrium/vitruvian-pilot:pilot_brain_parity_test \
   //apps/extensions/atrium/vitruvian-pilot:freefall_lines_parity_test
 bazel run //apps/extensions/atrium/vitruvian-pilot:pilot-brain -- notes add Mail "Sign emails with 'Best, Sam'"
 ```
+
+**From Freefall 0.3.0 (synced 2026-12-18), as the Python brain does it:**
+
+- A model blip (busy, HTTP 429 or 5xx, a dropped connection) before any
+  line of the turn ran: the turn is planned once more after a second, with
+  its feedback; a second failure ends the task with what to do next ("Try
+  again in a minute or pick another model.").
+- A rejected line stops the rest of its reply: the lines after it were
+  written as if it ran, so they are skipped and the model is told which.
+- Three turns in a row whose every line was refused stop the task as stuck
+  instead of using up every turn (public #1226).
+- Background: an app the model opens stays behind your windows, and the
+  model is told so instead of opening it again; the prompt says the same.
+- An instant scroll is done only when the screen shows it moved.
+- A blank reply is a failed model call. Lines of the reply already in when a
+  failed line interrupts the turn are reported to the model as skipped.
+- `session.created` names the brain's speech-to-text (`--stt`, "none": this
+  brain transcribes nothing; Pilot turns speech into text on the Mac).
+- The typed-text rules are the vendored gate crate's own now (it has every
+  part of them): new in them, text spelled in shell escape codes
+  (`$'\x73'h -c id`) asks first.
+- Gemini: a model that may think gets 2048 tokens of room on top of the
+  turn's own, as Gemini counts thinking against the output cap.
 
 ## Roadmap
 

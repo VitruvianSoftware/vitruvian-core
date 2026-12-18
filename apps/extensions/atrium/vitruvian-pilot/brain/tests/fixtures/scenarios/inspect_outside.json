@@ -6,11 +6,12 @@
     "replies": ["inspect 500 500 10 10\nmove 1 1", "done \"looked\""],
     "frame": "pattern"
   },
+  "app_notes_file": null,
   "client": [
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -37,7 +38,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -51,7 +52,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -65,7 +66,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
       "ts": 0.1,
       "data": {
         "text": "look off screen"
@@ -74,7 +75,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
       "ts": 0.1,
       "data": {
         "results": [
@@ -88,12 +89,13 @@
             }
           }
         ]
-      }
+      },
+      "after_brain": 9
     },
     {
       "type": "computer.command.results",
       "id": "evt_c6",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
       "ts": 0.1,
       "data": {
         "results": [
@@ -107,12 +109,13 @@
             }
           }
         ]
-      }
+      },
+      "after_brain": 13
     },
     {
       "type": "computer.command.results",
       "id": "evt_c7",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
       "ts": 0.1,
       "data": {
         "results": [
@@ -126,37 +129,39 @@
             }
           }
         ]
-      }
+      },
+      "after_brain": 17
     }
   ],
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_95fa369f875d4362b32a813307820603",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.0003764589928323403,
+      "id": "evt_b623343e9f4b4b69baa45fccf6559a67",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.0006164170044939965,
       "data": {
-        "session": "s_076c098d474f4831bfb95eec1952ab1b",
+        "session": "s_400d05c696054bcba4627fc8a85f9aa6",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_5b169b5a06d24791909fdc0f22e8a063",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.00042483399738557637,
+      "id": "evt_6b13403a78ee4212a10ced6573ff71d0",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.0006856249819975346,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_b8fa588322f44cf78b211f7959660abd",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.004278084001271054,
+      "id": "evt_8ac1ba408b494668857170dc6687f38c",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.006499416980659589,
       "data": {
         "task_id": 1,
         "title": "look off screen",
@@ -167,27 +172,27 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_29721992e74a4ec1af1153ad85226563",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.004378792000352405,
+      "id": "evt_0afc41503809457db694e592a195798f",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.006518958980450407,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_1cdb01ca3d88424ea39879f5af269084",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.005070166997029446,
+      "id": "evt_a2a0ce2e7acf4d99bf9dd5eb9f41c5f3",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.0067436249810270965,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_e3e3957d3aea47019161b1b1da5ef759",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.005286833998980001,
+      "id": "evt_c4e6baa65d2a4c9a9a05dbb7bde702c7",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.006791499996325001,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -197,9 +202,9 @@
     },
     {
       "type": "ink.draw",
-      "id": "evt_7f2bc3e8031f4a588852c7daebe1fc5f",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.00535058400419075,
+      "id": "evt_d5758c7087204829a00fd464808e9a69",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.006808667007135227,
       "data": {
         "shape": "rect",
         "params": {
@@ -214,18 +219,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_112fb49cc1b54d96953b500ad6f73215",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.005376250002882443,
+      "id": "evt_3122e8d82d8347a8837be10a55188a9b",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.006819000001996756,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_0223f0f08679450e803cea9ce8783c56",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.00539658400521148,
+      "id": "evt_c7418e82386140d1b686381a67335a87",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.006826917000580579,
       "data": {
         "cmds": [
           {
@@ -245,34 +250,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_9e34267efdd64e8cad8d33d1fcb231b0",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.005630291998386383,
+      "id": "evt_e08d224f6708415d8125e77ecddd2df1",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.006906958995386958,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 1.3,
-        "net": 0.3,
+        "obs": 0.5,
+        "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.7,
+        "disp": 0.2,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_d34ea37759c846abbfa91fc99523834d",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.005688916993676685,
+      "id": "evt_9cf316a4e577433a82900a72e5f3b7c4",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.00692220899509266,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_f9930d6b63c545a18e3864e3b3be02dc",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.006432916998164728,
+      "id": "evt_a24080c2661341cea2a6100fa8294f2a",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.00693120900541544,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "allow",
@@ -282,9 +287,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_092eac1ec6a44f6fbf4f57edb67069d2",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.006995709001785144,
+      "id": "evt_8ecace2047fa45bbb2cc4fa912cbe21c",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.006943666987353936,
       "data": {
         "cmds": [
           {
@@ -304,34 +309,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_46c7d33c441b49089d09cb98cc750ea7",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.008440167002845556,
+      "id": "evt_ebccd356d2014819a66574eda74e3fb3",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.007009208988165483,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 1.3,
-        "net": 0.3,
+        "obs": 0.5,
+        "net": 0.1,
         "inf": 0.0,
-        "line": 0.1,
-        "disp": 3.4,
+        "line": 0.0,
+        "disp": 0.3,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_2c7d178115d6448a833ebbd358ccc171",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.009678999995230697,
+      "id": "evt_1301c52186ee49fea9e492a511c0e7b9",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.007171374978497624,
       "data": {
         "cmd_id": "c_000000000003"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_6b267b55ab43455498f19a26d9e57bf1",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.010039959001005627,
+      "id": "evt_0f56b2646fcf49839b5cc0f28d9bc919",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.007206541980849579,
       "data": {
         "cmd_id": "c_000000000003",
         "outcome": "allow",
@@ -341,9 +346,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_dc506e452f0345e1a7ff84d27e8eebbb",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.010208584004431032,
+      "id": "evt_5a1ab1d3551246f09d5dc5a72c38f09b",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.007220083993161097,
       "data": {
         "cmds": [
           {
@@ -358,25 +363,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_d6f37068af554dc485cf5a39610b45f8",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.010854291991563514,
+      "id": "evt_a53e3dea2e5848b0a0d56a69a9e777cb",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.0073263749945908785,
       "data": {
         "cmd_id": "c_000000000003",
-        "obs": 5.8,
-        "net": 0.2,
+        "obs": 1.0,
+        "net": 0.0,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 1.5,
+        "disp": 0.2,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_13225160100c4e88a46bae0abfea6491",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.011306999993394129,
+      "id": "evt_fc92f820c9d24c248dcda5e72f0a716a",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.007522625004639849,
       "data": {
         "task_id": 1,
         "title": "look off screen",
@@ -387,9 +392,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_309d53244d5345d79e5c520a0e4cd6de",
-      "session": "s_076c098d474f4831bfb95eec1952ab1b",
-      "ts": 0.011344166996423155,
+      "id": "evt_978464b3c0364666b577e44a2d831b95",
+      "session": "s_400d05c696054bcba4627fc8a85f9aa6",
+      "ts": 0.0075387919787317514,
       "data": {
         "label": "Listening"
       }
@@ -404,7 +409,7 @@
         },
         {
           "role": "user",
-          "content": "Task: look off screen\nTasks:\n#1 [active] look off screen\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 1 of 6. Reply with command lines only."
+          "content": "Task: look off screen\nTasks:\n#1 [active] look off screen\nScreenshot: 128x96 px, captured at t=0.01s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 1 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -424,7 +429,7 @@
         },
         {
           "role": "user",
-          "content": "Task: look off screen\nTasks:\n#1 [active] look off screen\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: inspect 500 500 10 10 (ok); move 1 1 (ok)\nFeedback: inspect failed: region outside the screenshot\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
+          "content": "Task: look off screen\nTasks:\n#1 [active] look off screen\nScreenshot: 128x96 px, captured at t=0.01s\nHeld modifiers: none\nConfirmed commands: inspect 500 500 10 10 (ok); move 1 1 (ok)\nFeedback: inspect failed: region outside the screenshot\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -435,6 +440,13 @@
           "label": ""
         }
       ]
+    }
+  ],
+  "decisions": [
+    {
+      "questions": ["step_done"],
+      "text": "Task: look off screen\nExpected effect: looked",
+      "images": 1
     }
   ]
 }

@@ -14,7 +14,7 @@
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -42,7 +42,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -56,7 +56,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -70,7 +70,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
       "ts": 0.1,
       "data": {
         "text": "close the window"
@@ -79,7 +79,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
       "ts": 0.1,
       "data": {
         "results": [
@@ -99,7 +99,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c6",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
       "ts": 0.1,
       "data": {
         "results": [
@@ -119,7 +119,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c7",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
       "ts": 0.1,
       "data": {
         "results": [
@@ -140,32 +140,33 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_3eb6e04e7e274e87b779c3a6b1cbba5d",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.00019520902424119413,
+      "id": "evt_2577bfaa4c2f40ed9caf769c09f9c357",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.00033695800811983645,
       "data": {
-        "session": "s_9ef5809f35244476ad6656550fe6b93e",
+        "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false,
         "owner_proof": "103c3e2295b7b6c60e324a9c3a2288ff5d63619851644cd922059a415a300c08"
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_b911f6332dcc4afdbd35ed995800eab6",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0002203750191256404,
+      "id": "evt_35db5957ce2b412b89723cc303bdf257",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.00037850000080652535,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_bd6f4970ed5943549c1027e093e3e8af",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0008413340256083757,
+      "id": "evt_6bdcc7c5a30e4e41bcfc52d4d09fc4e0",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.0017817080079112202,
       "data": {
         "task_id": 1,
         "title": "close the window",
@@ -176,27 +177,27 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_8a59cffc4cf348bfb12f9cbf22c24da9",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0008706670196261257,
+      "id": "evt_7282f53aeec940a3956c45f70720aee9",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.0019734170055016875,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_dc9231f3bcea4583bd283a6586b3a17d",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0012308750010561198,
+      "id": "evt_071e34de4ef64b7182c2e16f9207b353",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.002724916994338855,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_f7b88f28c95d47fa8e5a39c2661f8a46",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0012915840197820216,
+      "id": "evt_11e3398a25cf43239bd07b5542ec8da3",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.002905750006902963,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "confirm",
@@ -206,18 +207,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_ad18e75cda7346018d0a7b91da3881ee",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.001317917020060122,
+      "id": "evt_ba781415642c479da50d01995e05a585",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.002975874987896532,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_49fcf10de1514b3d827b089335535ecb",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0013288340123835951,
+      "id": "evt_cfe1b41280fa43e4b793fa019f0cb7b0",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.002999082993483171,
       "data": {
         "cmds": [
           {
@@ -232,34 +233,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_34c4f4d7e0864b239c80dbf4cf6e3c65",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0014194170071277767,
+      "id": "evt_7407dca9426a455fbf06f8e5e9db7071",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.00314866699045524,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 0.5,
-        "net": 0.1,
+        "obs": 1.5,
+        "net": 0.2,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.4,
+        "disp": 0.7,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_ff5efc67010e42b49d6ccab353b1ff9b",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0014439170190598816,
+      "id": "evt_4acff39e738d48a6a692a20a839affed",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.0031848750077188015,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_d633c29daa8346bdb691bfe584dc97d6",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0014627500204369426,
+      "id": "evt_61156e37cbac4913a2b3ca507396030b",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.003216124983737245,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "allow",
@@ -269,9 +270,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_09f2e81fe5ad4307a76ca85b663cbd69",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0014878750080242753,
+      "id": "evt_ef21fdf810b2496fb7b7427bcc2cf419",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.0032610000052955,
       "data": {
         "cmds": [
           {
@@ -286,34 +287,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_d4ca21759d2e4142b183626de64502c3",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0015967090148478746,
+      "id": "evt_ea17693748874a10b681270c87f3eef9",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.0033751250011846423,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 0.5,
-        "net": 0.1,
+        "obs": 1.5,
+        "net": 0.2,
         "inf": 0.0,
-        "line": 0.0,
-        "disp": 0.5,
+        "line": 0.2,
+        "disp": 0.8,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_7d0f2fc802d849e38822ecdcf0d51597",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0016225000144913793,
+      "id": "evt_a3a404f53d9b433f91abc327d1480751",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.0034048329980578274,
       "data": {
         "cmd_id": "c_000000000003"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_f174d26309e44ba48c5f907a1fc34d03",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0016362090245820582,
+      "id": "evt_879e86bc4caa45a9943335a46388bb40",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.0034254170022904873,
       "data": {
         "cmd_id": "c_000000000003",
         "outcome": "allow",
@@ -323,9 +324,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_9b4c6a5d6f3a4e4488dbfa25505e1075",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0016515000024810433,
+      "id": "evt_71b5a9ba435c44e283807b0fede80c1c",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.0034507499949540943,
       "data": {
         "cmds": [
           {
@@ -340,25 +341,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_02b4cbfe431644c3b942dcf384ddf14f",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0017227500211447477,
+      "id": "evt_a5fef3c3139a4c8bbe0899a598291055",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.0035560420074034482,
       "data": {
         "cmd_id": "c_000000000003",
-        "obs": 0.5,
-        "net": 0.1,
-        "inf": 0.0,
-        "line": 0.1,
-        "disp": 0.5,
+        "obs": 1.5,
+        "net": 0.2,
+        "inf": 0.2,
+        "line": 0.0,
+        "disp": 0.9,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_e9a46f860ef04d7a8f023e3d1fe1afc1",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0018938340072054416,
+      "id": "evt_5cadbc466bdd4111b52f8b5d9f11ed66",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.00400887499563396,
       "data": {
         "task_id": 1,
         "title": "close the window",
@@ -369,9 +370,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_3bac288c24354258ac4c2d5439754343",
-      "session": "s_9ef5809f35244476ad6656550fe6b93e",
-      "ts": 0.0019076250027865171,
+      "id": "evt_4efdf05cb64c41c8a9a8f6e7f38870ba",
+      "session": "s_00b5de3c088e4f078e6bc3e4b17074eb",
+      "ts": 0.004039666993776336,
       "data": {
         "label": "Listening"
       }
@@ -397,6 +398,13 @@
           "label": ""
         }
       ]
+    }
+  ],
+  "decisions": [
+    {
+      "questions": ["step_done"],
+      "text": "Task: close the window\nExpected effect: closed",
+      "images": 1
     }
   ]
 }

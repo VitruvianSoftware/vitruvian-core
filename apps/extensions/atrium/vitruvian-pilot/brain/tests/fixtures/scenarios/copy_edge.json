@@ -6,11 +6,12 @@
     "replies": ["copy 127 50 10 10", "done \"tried\""],
     "frame": "pattern"
   },
+  "app_notes_file": null,
   "client": [
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -37,7 +38,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_31c0f89383ef4d288120849eb89c028d",
+      "session": "s_e732b05d52294dcbbccfda0b53a0aa40",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -51,7 +52,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_31c0f89383ef4d288120849eb89c028d",
+      "session": "s_e732b05d52294dcbbccfda0b53a0aa40",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -65,7 +66,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_31c0f89383ef4d288120849eb89c028d",
+      "session": "s_e732b05d52294dcbbccfda0b53a0aa40",
       "ts": 0.1,
       "data": {
         "text": "copy the edge"
@@ -75,31 +76,32 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_1db05291b8704aa78694b3a016801e72",
-      "session": "s_31c0f89383ef4d288120849eb89c028d",
-      "ts": 0.0006545000069309026,
+      "id": "evt_b0ed70b3b2e843dbb113bcc14a7201e1",
+      "session": "s_e732b05d52294dcbbccfda0b53a0aa40",
+      "ts": 0.00020849998691119254,
       "data": {
-        "session": "s_31c0f89383ef4d288120849eb89c028d",
+        "session": "s_e732b05d52294dcbbccfda0b53a0aa40",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_c978e4bc9e7343d997eb6f33af1a7bdd",
-      "session": "s_31c0f89383ef4d288120849eb89c028d",
-      "ts": 0.0008342500077560544,
+      "id": "evt_a6fd2eb3135c46309db638026cc6520f",
+      "session": "s_e732b05d52294dcbbccfda0b53a0aa40",
+      "ts": 0.00023362497449852526,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_123d8b005a0345d98526f4406253df66",
-      "session": "s_31c0f89383ef4d288120849eb89c028d",
-      "ts": 0.0064910000073723495,
+      "id": "evt_04444999bcc94265839d76e334c94932",
+      "session": "s_e732b05d52294dcbbccfda0b53a0aa40",
+      "ts": 0.0017023339751176536,
       "data": {
         "task_id": 1,
         "title": "copy the edge",
@@ -110,27 +112,27 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_8df98381ba134110b90e2fb0230a4915",
-      "session": "s_31c0f89383ef4d288120849eb89c028d",
-      "ts": 0.006608542011235841,
+      "id": "evt_29810389d97447398f0061f6e08f07e5",
+      "session": "s_e732b05d52294dcbbccfda0b53a0aa40",
+      "ts": 0.001739499974064529,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_2cfbe1ca9d7148119acda397097ec933",
-      "session": "s_31c0f89383ef4d288120849eb89c028d",
-      "ts": 0.007140375004382804,
+      "id": "evt_7e34e532ba884818b3beb416ab1b2bdb",
+      "session": "s_e732b05d52294dcbbccfda0b53a0aa40",
+      "ts": 0.0020124999864492565,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_f0f108490f1b445bb58e7e2465648957",
-      "session": "s_31c0f89383ef4d288120849eb89c028d",
-      "ts": 0.00735733300098218,
+      "id": "evt_46506a9139f948c487053511367c170c",
+      "session": "s_e732b05d52294dcbbccfda0b53a0aa40",
+      "ts": 0.002089166984660551,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -140,25 +142,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_c6dcf9ef7590425db2db263861ff4642",
-      "session": "s_31c0f89383ef4d288120849eb89c028d",
-      "ts": 0.007549166999524459,
+      "id": "evt_28c9d74ff29a4e0c9bcd74e74f6beb04",
+      "session": "s_e732b05d52294dcbbccfda0b53a0aa40",
+      "ts": 0.0021903749729972333,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 1.8,
-        "net": 0.2,
+        "obs": 0.5,
+        "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.5,
+        "disp": 0.2,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "error",
-      "id": "evt_6ee7a4e1cd564151b3caeb4a926c042f",
-      "session": "s_31c0f89383ef4d288120849eb89c028d",
-      "ts": 0.007920000003650784,
+      "id": "evt_aa6895519c8343f5a86b49aab0df2578",
+      "session": "s_e732b05d52294dcbbccfda0b53a0aa40",
+      "ts": 0.0023225419863592833,
       "data": {
         "code": "stopped",
         "message": "Task stopped: command failed or denied"
@@ -166,9 +168,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_5a43a3d409284376b58a94b7766c779c",
-      "session": "s_31c0f89383ef4d288120849eb89c028d",
-      "ts": 0.008091958006843925,
+      "id": "evt_d6b39486f0a44892af79a4c42200e35d",
+      "session": "s_e732b05d52294dcbbccfda0b53a0aa40",
+      "ts": 0.0024182089837267995,
       "data": {
         "task_id": 1,
         "title": "copy the edge",
@@ -179,9 +181,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_b3eb56bdbfa14dc9a3e1b04400927e5d",
-      "session": "s_31c0f89383ef4d288120849eb89c028d",
-      "ts": 0.008127042005071416,
+      "id": "evt_7373a2216e624cfcbdd059f227f28e92",
+      "session": "s_e732b05d52294dcbbccfda0b53a0aa40",
+      "ts": 0.0024362499825656414,
       "data": {
         "label": "Listening"
       }
@@ -208,5 +210,6 @@
         }
       ]
     }
-  ]
+  ],
+  "decisions": []
 }

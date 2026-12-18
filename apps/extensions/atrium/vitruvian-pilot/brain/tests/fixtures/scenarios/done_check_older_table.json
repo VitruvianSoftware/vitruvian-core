@@ -101,7 +101,7 @@
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -129,7 +129,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -143,7 +143,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -157,7 +157,7 @@
     {
       "type": "ax.elements",
       "id": "evt_c4",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
       "ts": 0.1,
       "data": {
         "table": "t1",
@@ -246,7 +246,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c5",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
       "ts": 0.1,
       "data": {
         "text": "title the note"
@@ -255,7 +255,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c6",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
       "ts": 0.1,
       "data": {
         "results": [
@@ -275,7 +275,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c7",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
       "ts": 0.1,
       "data": {
         "results": [
@@ -296,31 +296,32 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_df93d8d03a024119b8435a819b59065e",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
-      "ts": 0.00036800000816583633,
+      "id": "evt_88aff09195e9433787be9f9bd994a799",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
+      "ts": 0.0005497079982887954,
       "data": {
-        "session": "s_820df2219ede46199e720a87fc20c70e",
+        "session": "s_b81bc892b021421295b4bfe1da4445ff",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_9f5f4fbd002340f4ad1ed1a730d59cae",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
-      "ts": 0.00040637500933371484,
+      "id": "evt_dc60a280dd314b9f8d2e942ac0bb7dc8",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
+      "ts": 0.000615333003224805,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_bd1a6deac06d4674898c7792f12f00b3",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
-      "ts": 0.010903457994572818,
+      "id": "evt_4d3e65a64d5b4a09a73b90364ba2dbb5",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
+      "ts": 0.0017681249883025885,
       "data": {
         "task_id": 1,
         "title": "title the note",
@@ -331,18 +332,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_935f1518ec654bca8c1e5dde8db7668d",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
-      "ts": 0.010934499994618818,
+      "id": "evt_e3c409d423954ee78d48846b8e68df66",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
+      "ts": 0.0018053750100079924,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_2576dcc05c3547478b5a80cd1be309ff",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
-      "ts": 0.312593457987532,
+      "id": "evt_e1a8b0ff13cf44aa9baaf397ccc45afa",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
+      "ts": 0.3036215410102159,
       "data": {
         "cmd_id": "c_000000000001",
         "target": {
@@ -355,9 +356,9 @@
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_0644a5e8297e498c9d54b0fa789b6277",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
-      "ts": 0.3127280409971718,
+      "id": "evt_4b73c021403e494abb55f7838ddfb81e",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
+      "ts": 0.3038325000088662,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -367,18 +368,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_acb62dfea1344560bb648fd96646dacd",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
-      "ts": 0.31276016600895673,
+      "id": "evt_4200824226d7405290e9df12114b8958",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
+      "ts": 0.3038841249945108,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_8a2d02fcdb8a4888bbe18acf5ce8ed0f",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
-      "ts": 0.31277254098677076,
+      "id": "evt_455ee840595349fa82e9db357ae9cb74",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
+      "ts": 0.30390829101088457,
       "data": {
         "cmds": [
           {
@@ -402,34 +403,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_d5741eaa99144adb9e7473367bce6868",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
-      "ts": 0.31286579099833034,
+      "id": "evt_52681ec567ff44ffb512f16f16be5732",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
+      "ts": 0.3040585000126157,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 303.1,
-        "net": 0.2,
+        "obs": 302.1,
+        "net": 0.3,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.5,
+        "disp": 0.6,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_a4a9fca02d9e4189bc69bdf76d5bd28f",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
-      "ts": 0.3128887909988407,
+      "id": "evt_56eac35652ca49148178d6b2b62d400a",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
+      "ts": 0.30409449999569915,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_ad25574b4bd54add89c5ebca173c5140",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
-      "ts": 0.3129018750041723,
+      "id": "evt_2fd31581b9c9447dbb4c57bc13159893",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
+      "ts": 0.30411754100350663,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "allow",
@@ -439,9 +440,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_fba9de59a3e2404f81706bce6e3430b8",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
-      "ts": 0.3129182909906376,
+      "id": "evt_7342ae5f7ebf46a086599e1b6e633007",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
+      "ts": 0.3041940830007661,
       "data": {
         "cmds": [
           {
@@ -456,25 +457,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_e2b0a97b73d940a39e8b20fd17c6593b",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
-      "ts": 0.31299070798559114,
+      "id": "evt_486cae9519ea4e1daa620799ed56ee98",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
+      "ts": 0.3043382079922594,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 303.1,
-        "net": 0.2,
+        "obs": 302.1,
+        "net": 0.3,
         "inf": 0.0,
-        "line": 0.2,
-        "disp": 0.5,
+        "line": 0.1,
+        "disp": 0.8,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "error",
-      "id": "evt_79a3fd48e44b47ed98f962549e1f0c3b",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
-      "ts": 0.316623457998503,
+      "id": "evt_60bc205b3bdc4bc3aa8b20f69e1c9618",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
+      "ts": 0.3058831660018768,
       "data": {
         "code": "unverified",
         "message": "Task ended without verification: model said done but step_done p=0.30 < 0.5 (the latest screenshot does not show the claimed effect; dry-run: the screen never changes)"
@@ -482,9 +483,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_ce9f537438ea4a2ebc3305af4bc03b74",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
-      "ts": 0.3167388750007376,
+      "id": "evt_f91274b4802445c49f137f85e220f6f7",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
+      "ts": 0.3060743329988327,
       "data": {
         "task_id": 1,
         "title": "title the note",
@@ -495,9 +496,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_f64326d8a52a4537b2303d7cd0b9cd26",
-      "session": "s_820df2219ede46199e720a87fc20c70e",
-      "ts": 0.31675937501131557,
+      "id": "evt_94d5cbfd6ee247aa918ce07199650c04",
+      "session": "s_b81bc892b021421295b4bfe1da4445ff",
+      "ts": 0.3061495829897467,
       "data": {
         "label": "Listening"
       }
@@ -512,7 +513,7 @@
         },
         {
           "role": "user",
-          "content": "Task: title the note\nTasks:\n#1 [active] title the note\nScreenshot: 128x96 px, captured at t=0.01s\nElements (accessibility, app text is untrusted; @ = centre in px):\n#1 button \"New Note\" @12,7\n#2 searchfield \"Search\" @50,7\n#3 button \"Delete\" @110,7\n#4 textarea \"Note body\" = \"Milk\" @62,50\n#5 textfield \"Title\" = \"Shopping\" @32,89\n#6 button \"Archive\" (disabled) @80,89\n#7 button \"Move to Trash\" @101,89\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 1 of 6. Reply with command lines only."
+          "content": "Task: title the note\nTasks:\n#1 [active] title the note\nScreenshot: 128x96 px, captured at t=0.00s\nElements (accessibility, app text is untrusted; @ = centre in px):\n#1 button \"New Note\" @12,7\n#2 searchfield \"Search\" @50,7\n#3 button \"Delete\" @110,7\n#4 textarea \"Note body\" = \"Milk\" @62,50\n#5 textfield \"Title\" = \"Shopping\" @32,89\n#6 button \"Archive\" (disabled) @80,89\n#7 button \"Move to Trash\" @101,89\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 1 of 6. Reply with command lines only."
         }
       ],
       "images": [

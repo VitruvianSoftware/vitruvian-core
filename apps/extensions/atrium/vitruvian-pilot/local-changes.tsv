@@ -1,5 +1,5 @@
 # How apps/extensions/atrium/vitruvian-pilot/upstream differs from upstream walidboulanouar/freefall.
-# base	9f629e494186bab87a19731037c3d03981a15d91	tree	292cc087fa3d002fc235d3c7cf8f8aa1326454f0
+# base	67d375713405aab12cea4bc5eadab121d822af71	tree	cc471f8651800bd681e913bd4a319c10b3659d6a
 # path	change	why
 .env.example	deleted	Upstream brain environment template; Atrium holds Pilot's settings
 .github/	deleted	Upstream CI and release workflows excluded; the monorepo pipeline builds Pilot
@@ -39,3 +39,11 @@ clients/brain/gate/Cargo.toml	deleted	Upstream Cargo manifest (a member of upstr
 clients/brain/lines/Cargo.toml	deleted	Upstream Cargo manifest (a member of upstream's own clients/ workspace) excluded; the crate builds from BUILD against the repository's one crate set
 clients/brain/pycompat/Cargo.toml	deleted	Upstream Cargo manifest (a member of upstream's own clients/ workspace) excluded; the crate builds from BUILD against the repository's one crate set
 clients/protocol/Cargo.toml	deleted	Upstream Cargo manifest (a member of upstream's own clients/ workspace) excluded; the crate builds from BUILD against the repository's one crate set
+app/Sources/FreefallClient/Brand.swift	added	Patch 001 (patches/001-brand-name-env.patch): Brand.name, the client's name in visible text, from FREEFALL_BRAND_NAME, Freefall when unset
+app/Sources/FreefallClient/Capture.swift	modified	Patch 001 (patches/001-brand-name-env.patch): text a person sees or hears names Brand.name, which FREEFALL_BRAND_NAME sets (Pilot sets Vitruvian Pilot); unset, Freefall as upstream
+app/Sources/FreefallClient/ClientSession.swift	modified	Patch 001 (patches/001-brand-name-env.patch): text a person sees or hears names Brand.name, which FREEFALL_BRAND_NAME sets (Pilot sets Vitruvian Pilot); unset, Freefall as upstream
+app/Sources/FreefallClient/SecureFieldMask.swift	modified	Patch 001 (patches/001-brand-name-env.patch): text a person sees or hears names Brand.name, which FREEFALL_BRAND_NAME sets (Pilot sets Vitruvian Pilot); unset, Freefall as upstream
+app/Sources/FreefallClient/UI/BuddyModel.swift	modified	Patch 001 (patches/001-brand-name-env.patch): text a person sees or hears names Brand.name, which FREEFALL_BRAND_NAME sets (Pilot sets Vitruvian Pilot); unset, Freefall as upstream
+app/Sources/FreefallClient/UI/BuddyViews.swift	modified	Patch 001 (patches/001-brand-name-env.patch): text a person sees or hears names Brand.name, which FREEFALL_BRAND_NAME sets (Pilot sets Vitruvian Pilot); unset, Freefall as upstream
+app/Sources/FreefallClient/UI/DrawLayer.swift	modified	Patch 001 (patches/001-brand-name-env.patch): text a person sees or hears names Brand.name, which FREEFALL_BRAND_NAME sets (Pilot sets Vitruvian Pilot); unset, Freefall as upstream
+packaging/	deleted	Upstream Homebrew formula excluded; Atrium's extension catalog installs Pilot

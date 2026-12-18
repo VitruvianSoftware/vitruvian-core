@@ -62,6 +62,8 @@ pub struct Options {
     /// Drive for a client other than the app that started the brain, when
     /// it asks (`FREEFALL_DRIVE_ALLOWED`). Off unless set.
     pub drive_allowed: bool,
+    /// The speech-to-text spec sessions report (`--stt`, "none" by default).
+    pub stt: String,
 }
 
 /// The brain's `drive_allowed` setting from `FREEFALL_DRIVE_ALLOWED`, read
@@ -86,6 +88,7 @@ impl Default for Options {
             owner: None,
             confirmations: true,
             drive_allowed: false,
+            stt: "none".into(),
         }
     }
 }
@@ -242,6 +245,7 @@ async fn connection(
     session.set_confirmations(options.confirmations);
     session.set_owner(proof);
     session.set_drive_allowed(options.drive_allowed);
+    session.set_stt(&options.stt);
     // Sends what the session says, in order. When the session is gone (every
     // sender dropped), what it said last (a refusal) is still sent, then a
     // close: with a policy reason when the session could not be taken.

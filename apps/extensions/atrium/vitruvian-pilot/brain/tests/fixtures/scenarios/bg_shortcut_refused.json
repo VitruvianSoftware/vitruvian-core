@@ -18,7 +18,7 @@
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -46,7 +46,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_a074ef8cee724c03837a0e09822bbb8d",
+      "session": "s_f292e1f0e98a4463a336b8e8b2e67ee4",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -60,7 +60,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_a074ef8cee724c03837a0e09822bbb8d",
+      "session": "s_f292e1f0e98a4463a336b8e8b2e67ee4",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -74,7 +74,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_a074ef8cee724c03837a0e09822bbb8d",
+      "session": "s_f292e1f0e98a4463a336b8e8b2e67ee4",
       "ts": 0.1,
       "data": {
         "text": "find my shopping list"
@@ -83,7 +83,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_a074ef8cee724c03837a0e09822bbb8d",
+      "session": "s_f292e1f0e98a4463a336b8e8b2e67ee4",
       "ts": 0.1,
       "data": {
         "results": [
@@ -104,31 +104,32 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_ea1cc5a6ac3f4e5fa990af3347f3eeaf",
-      "session": "s_a074ef8cee724c03837a0e09822bbb8d",
-      "ts": 0.00043562499922700226,
+      "id": "evt_e0da711d764149da801cefd6230aa528",
+      "session": "s_f292e1f0e98a4463a336b8e8b2e67ee4",
+      "ts": 0.00037274998612701893,
       "data": {
-        "session": "s_a074ef8cee724c03837a0e09822bbb8d",
+        "session": "s_f292e1f0e98a4463a336b8e8b2e67ee4",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_ffe84519faec4fef87a20b2f5db706b3",
-      "session": "s_a074ef8cee724c03837a0e09822bbb8d",
-      "ts": 0.0004870409902650863,
+      "id": "evt_6e594ae8ff09485983e151a67a1517ce",
+      "session": "s_f292e1f0e98a4463a336b8e8b2e67ee4",
+      "ts": 0.00042170900269411504,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_538a4d60135a4634a3df0465da509492",
-      "session": "s_a074ef8cee724c03837a0e09822bbb8d",
-      "ts": 0.0022088330006226897,
+      "id": "evt_94bc593561b54e9091c0876a61b82180",
+      "session": "s_f292e1f0e98a4463a336b8e8b2e67ee4",
+      "ts": 0.0014595839893445373,
       "data": {
         "task_id": 1,
         "title": "find my shopping list",
@@ -139,27 +140,27 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_798998be470146e7aa03b6d90f41ce0d",
-      "session": "s_a074ef8cee724c03837a0e09822bbb8d",
-      "ts": 0.0022602080134674907,
+      "id": "evt_160e144aacf54f8cb9f6730d9a96f7c9",
+      "session": "s_f292e1f0e98a4463a336b8e8b2e67ee4",
+      "ts": 0.0014925840077921748,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_6e687694b6c74eaca272b4136febb931",
-      "session": "s_a074ef8cee724c03837a0e09822bbb8d",
-      "ts": 0.003775624994887039,
+      "id": "evt_5577a8db77d9405a964d0e178e98c857",
+      "session": "s_f292e1f0e98a4463a336b8e8b2e67ee4",
+      "ts": 0.002436374983517453,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_90fadfa2bbab478bbc86af6a43c5bc9d",
-      "session": "s_a074ef8cee724c03837a0e09822bbb8d",
-      "ts": 0.0038749160012230277,
+      "id": "evt_3da23951037a4ad280ef7ce1f741b642",
+      "session": "s_f292e1f0e98a4463a336b8e8b2e67ee4",
+      "ts": 0.0025044590001925826,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -169,18 +170,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_9f7c21878e3e48c3bbe040e139454829",
-      "session": "s_a074ef8cee724c03837a0e09822bbb8d",
-      "ts": 0.00392045799526386,
+      "id": "evt_d511ccd7ec0b4d25865b21a87cb8e30c",
+      "session": "s_f292e1f0e98a4463a336b8e8b2e67ee4",
+      "ts": 0.00253520900150761,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_322041dad67f47f185191e8c12905b34",
-      "session": "s_a074ef8cee724c03837a0e09822bbb8d",
-      "ts": 0.003941791015677154,
+      "id": "evt_73edc0a0ee9b45d3b08c4126f5e390a0",
+      "session": "s_f292e1f0e98a4463a336b8e8b2e67ee4",
+      "ts": 0.0025535000022500753,
       "data": {
         "cmds": [
           {
@@ -195,25 +196,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_7af5446363ce4cd1a9e48c558dc693de",
-      "session": "s_a074ef8cee724c03837a0e09822bbb8d",
-      "ts": 0.004122582991840318,
+      "id": "evt_c1d9f8404dff465f95ce3528204263d2",
+      "session": "s_f292e1f0e98a4463a336b8e8b2e67ee4",
+      "ts": 0.00267312498181127,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 2.4,
-        "net": 0.2,
+        "obs": 1.5,
+        "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.4,
+        "disp": 0.3,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_3c0d9925c28d43ea9e4eed702357689d",
-      "session": "s_a074ef8cee724c03837a0e09822bbb8d",
-      "ts": 0.004733208013931289,
+      "id": "evt_884abf3a490d4174bec62e0fffee6b52",
+      "session": "s_f292e1f0e98a4463a336b8e8b2e67ee4",
+      "ts": 0.0030433750071097165,
       "data": {
         "task_id": 1,
         "title": "find my shopping list",
@@ -224,9 +225,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_9c7920941b9a44779da89813a5434e40",
-      "session": "s_a074ef8cee724c03837a0e09822bbb8d",
-      "ts": 0.0047778750013094395,
+      "id": "evt_6674783359514c8aa603d5a461744d2c",
+      "session": "s_f292e1f0e98a4463a336b8e8b2e67ee4",
+      "ts": 0.003066917008254677,
       "data": {
         "label": "Listening"
       }
@@ -241,7 +242,7 @@
         },
         {
           "role": "user",
-          "content": "Task: find my shopping list\nTasks:\n#1 [active] find my shopping list\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nMode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, Mission Control) do nothing: open or switch apps with open \"Name\", and click inside a window before typing or pressing keys there.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nTurn 1 of 6. Reply with command lines only."
+          "content": "Task: find my shopping list\nTasks:\n#1 [active] find my shopping list\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nMode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, Mission Control) do nothing: open an app with open \"Name\", and click inside a window before typing or pressing keys there. An app you open stays behind the window in front in this mode (it never comes to the front), and keys go to it all the same: never open it again to bring it forward.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nTurn 1 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -261,7 +262,7 @@
         },
         {
           "role": "user",
-          "content": "Task: find my shopping list\nTasks:\n#1 [active] find my shopping list\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: press cmd+space (refused: background mode); type \"notes\" (skipped: an earlier line was refused); press return (skipped: an earlier line was refused)\nFeedback: press cmd+space refused: in Background mode keys reach only the app in front, so system shortcuts (app search, the app switcher) do nothing. To launch or switch to an app write open \"App Name\". The rest of that turn was skipped.\nMode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, Mission Control) do nothing: open or switch apps with open \"Name\", and click inside a window before typing or pressing keys there.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nTurn 2 of 6. Reply with command lines only."
+          "content": "Task: find my shopping list\nTasks:\n#1 [active] find my shopping list\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: press cmd+space (refused: background mode); type \"notes\" (skipped: an earlier line was refused); press return (skipped: an earlier line was refused)\nFeedback: press cmd+space refused: in Background mode keys reach only the app in front, so system shortcuts (app search, the app switcher) do nothing. To launch or switch to an app write open \"App Name\". The rest of that turn was skipped.\nMode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, Mission Control) do nothing: open an app with open \"Name\", and click inside a window before typing or pressing keys there. An app you open stays behind the window in front in this mode (it never comes to the front), and keys go to it all the same: never open it again to bring it forward.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nTurn 2 of 6. Reply with command lines only."
         }
       ],
       "images": [

@@ -32,7 +32,7 @@
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -59,7 +59,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -73,7 +73,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -87,7 +87,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
       "ts": 0.1,
       "data": {
         "text": "switch apps"
@@ -96,7 +96,7 @@
     {
       "type": "client.state",
       "id": "evt_c5",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -111,7 +111,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c6",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
       "ts": 0.1,
       "data": {
         "results": [
@@ -131,7 +131,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c7",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
       "ts": 0.1,
       "data": {
         "results": [
@@ -152,31 +152,32 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_b5650c338c994a80a06b2f702c863956",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
-      "ts": 0.0004342499887570739,
+      "id": "evt_0758420c3d4d4866ba8883b65b975788",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
+      "ts": 0.00025429201195947826,
       "data": {
-        "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
+        "session": "s_7609711c250c472b9b9413e522053ec0",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_2afa562ca83e42b1af59356226d584f4",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
-      "ts": 0.00048225000500679016,
+      "id": "evt_ba43c23d59d14023b4aae81865bdfb0d",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
+      "ts": 0.0002799580106511712,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_6c8d3799b50647318b08ee8e6ed50429",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
-      "ts": 0.0016025830118451267,
+      "id": "evt_b97c561cf29142c6a6e9c5f2f2432832",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
+      "ts": 0.0008187080093193799,
       "data": {
         "task_id": 1,
         "title": "switch apps",
@@ -187,18 +188,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_3bfbde100f5b4be39e82550e718739da",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
-      "ts": 0.001654457999393344,
+      "id": "evt_7b5aa2c213d3467281f4c3e819869061",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
+      "ts": 0.0008523750002495944,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_2fe84e49b75247efb24b3f1542243176",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
-      "ts": 0.0022209160088095814,
+      "id": "evt_bf1b715513c9469aa0198c26a6ef5026",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
+      "ts": 0.0011959580006077886,
       "data": {
         "cmd_id": "c_000000000001",
         "target": {
@@ -211,9 +212,9 @@
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_68c60fbd93654449b51a066871b89ae9",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
-      "ts": 0.0023377499892376363,
+      "id": "evt_afbc8873a2344d938777cb63bf06b9bf",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
+      "ts": 0.0012866250181104988,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -223,18 +224,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_a741348e8625477cb1990dc6fa561092",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
-      "ts": 0.0023775000008754432,
+      "id": "evt_8e0782be5bef4c55aad5a8e03a5c59cd",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
+      "ts": 0.001313917018705979,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_373ac92c1f004d0d84b0eb1a441aaa3b",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
-      "ts": 0.002397208008915186,
+      "id": "evt_6c64ac5f9dcd4f6c977e666029ed65c2",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
+      "ts": 0.0013250420161057264,
       "data": {
         "cmds": [
           {
@@ -254,34 +255,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_f1d731c6a61a457f871895de10acf5cd",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
-      "ts": 0.0025588750140741467,
+      "id": "evt_0694288917bc4a2eb63298325dad2a70",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
+      "ts": 0.001434875011909753,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 0.9,
+        "obs": 0.5,
         "net": 0.2,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.5,
+        "disp": 0.3,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_be5f05a20bfa4c3184443ba847acad80",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
-      "ts": 0.002980499994009733,
+      "id": "evt_1ce8bcc2f9554b68ba13b9d1a1e19b10",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
+      "ts": 0.0016949580167420208,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_a0e7fe3b1ffb42c4bc657e0ecd30bee1",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
-      "ts": 0.003033957997104153,
+      "id": "evt_ecaad3813d5541598838080eae78479e",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
+      "ts": 0.0017313750286120921,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "allow",
@@ -291,9 +292,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_c9d8a08f08bd40e49c18be3d3f19d659",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
-      "ts": 0.003063208016101271,
+      "id": "evt_0d252ed2e3494d148e818f6f72f1e039",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
+      "ts": 0.0017486250144429505,
       "data": {
         "cmds": [
           {
@@ -308,13 +309,13 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_c45bffeb5b51432c80f494a4011be7b7",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
-      "ts": 0.0031724160071462393,
+      "id": "evt_fb0a6dfbdf4d437d861de333b23309ae",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
+      "ts": 0.0018238330085296184,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 1.8,
-        "net": 0.2,
+        "obs": 1.1,
+        "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
         "disp": 0.2,
@@ -324,9 +325,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_2d837fce7d9a4688ac9b7f76080a6baa",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
-      "ts": 0.003480999992461875,
+      "id": "evt_f649d3b511b7443f9357949a210776f8",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
+      "ts": 0.0020203750173095614,
       "data": {
         "task_id": 1,
         "title": "switch apps",
@@ -337,9 +338,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_8f934885f691483196b372ce4ef843f7",
-      "session": "s_52f8ecba96664356ab32ba8ec6e79ad4",
-      "ts": 0.003506290988298133,
+      "id": "evt_276f987025a84680a609d26f97fe11de",
+      "session": "s_7609711c250c472b9b9413e522053ec0",
+      "ts": 0.0020380830101203173,
       "data": {
         "label": "Listening"
       }
@@ -385,6 +386,13 @@
           "label": ""
         }
       ]
+    }
+  ],
+  "decisions": [
+    {
+      "questions": ["step_done"],
+      "text": "Task: switch apps\nExpected effect: ok",
+      "images": 1
     }
   ]
 }

@@ -88,7 +88,11 @@ swift_test(
         "vitruvian-tool.json",
         ":pilot-brain",
     ],
-    env = {"PILOT_BRAIN": "$(rootpath :pilot-brain)"},
+    env = {
+        # Patch 001: the client's visible name comes from here.
+        "FREEFALL_BRAND_NAME": "Pilot Under Test",
+        "PILOT_BRAIN": "$(rootpath :pilot-brain)",
+    },
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
@@ -107,6 +111,8 @@ swift_binary(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":PilotToolCore",
+        # Push-to-talk: Vitruvian Scribe's offline dictation (Sources/PilotTool/Voice.swift).
+        "//apps/extensions/atrium/vitruvian-scribe:ScribeToolCore",
         "//packages/vitruvian-sdk:VitruvianToolKit",
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
     ],
@@ -131,6 +137,7 @@ vitruvian_pilot_folder(
     target_compatible_with = MACOS_ONLY,
     upstream = [":upstream_runtime_files"],
     visibility = ["//visibility:public"],
+    voice = ["//apps/extensions/atrium/vitruvian-scribe:voice_assets"],
 )
 
 # Atrium's size and item limits, `vitruvian-tool validate`, and the SDK's
@@ -348,7 +355,10 @@ rust_library(
 rust_test(
     name = "freefall_gate_unit_test",
     size = "small",
+    # deny.rs's tests read the decoy fixture (include_str!) with serde_json.
+    compile_data = ["upstream/clients/brain/gate/tests/fixtures/decoys.json"],
     crate = ":freefall_gate",
+    deps = ["@crates//:serde_json"],
 )
 
 [rust_test(

@@ -6,11 +6,12 @@
     "replies": ["inspect 10 20 30 15", "done \"read it\""],
     "frame": "pattern"
   },
+  "app_notes_file": null,
   "client": [
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -37,7 +38,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -51,7 +52,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -65,7 +66,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
       "ts": 0.1,
       "data": {
         "text": "read the small print"
@@ -74,7 +75,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
       "ts": 0.1,
       "data": {
         "results": [
@@ -88,12 +89,13 @@
             }
           }
         ]
-      }
+      },
+      "after_brain": 9
     },
     {
       "type": "computer.command.results",
       "id": "evt_c6",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
       "ts": 0.1,
       "data": {
         "results": [
@@ -107,37 +109,39 @@
             }
           }
         ]
-      }
+      },
+      "after_brain": 13
     }
   ],
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_42e83fdcf87a4694bdbb7164db913f80",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
-      "ts": 0.00040870900556910783,
+      "id": "evt_bcc2a37c99454831964258d542298e0f",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
+      "ts": 0.0004555000050459057,
       "data": {
-        "session": "s_4019404273ee4b918ee8d3b36c16f09c",
+        "session": "s_67dd780e0c7b4075b2f5d92792047e96",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_6d4c0b89f6df4d0c9cb353fd79f87f73",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
-      "ts": 0.0004649590118788183,
+      "id": "evt_85c85ec5f3774410838c00ba68bf2688",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
+      "ts": 0.0004879999905824661,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_4da71895e0bf4ca3b24c73d572f1bfd1",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
-      "ts": 0.007185459005995654,
+      "id": "evt_314f173866634e548ec6e92b0adfcce8",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
+      "ts": 0.002890375006245449,
       "data": {
         "task_id": 1,
         "title": "read the small print",
@@ -148,27 +152,27 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_f9160920eea945aebbfddfb00ae9517d",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
-      "ts": 0.007228000002214685,
+      "id": "evt_3c0b6fabf7d84b01b80c6a1dd0d095bd",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
+      "ts": 0.0029312919941730797,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_7ca67561471e477a972ff34ebd5520cf",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
-      "ts": 0.008386875008000061,
+      "id": "evt_5079906fbce748dab8281ba965e32ee4",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
+      "ts": 0.003364750009495765,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_90ca2cc6ac5147d3963bf69c5e3f4ba9",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
-      "ts": 0.010700792001443915,
+      "id": "evt_08e8fc86dfdc440bb01b09da3c5aecf3",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
+      "ts": 0.004055833996972069,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -178,9 +182,9 @@
     },
     {
       "type": "ink.draw",
-      "id": "evt_cf027e717066410da2f629a220e14a70",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
-      "ts": 0.010842917006812058,
+      "id": "evt_17cadeaedb914f5d92d17d2abf114a73",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
+      "ts": 0.004085916996700689,
       "data": {
         "shape": "rect",
         "params": {
@@ -195,18 +199,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_7482e1e57f594cda90b151e39cd269a0",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
-      "ts": 0.011073250003391877,
+      "id": "evt_db975419ade248cd84b6968d03ecf560",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
+      "ts": 0.004106917011085898,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_147644d01f6e421da087714fae361bef",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
-      "ts": 0.011336334006045945,
+      "id": "evt_c132949d586747618f5987248a49d56a",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
+      "ts": 0.004117500007851049,
       "data": {
         "cmds": [
           {
@@ -226,34 +230,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_9f49424e008145ddb8ef4d035d695e3a",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
-      "ts": 0.01195091700355988,
+      "id": "evt_19978f4ee3df4490872c3cba22ea35dd",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
+      "ts": 0.004254041996318847,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 1.1,
-        "net": 0.3,
+        "obs": 0.8,
+        "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 3.9,
+        "disp": 1.0,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_7b872a50fa11433b816ade06cd9bf276",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
-      "ts": 0.012866917008068413,
+      "id": "evt_82d004afb68141958db0a0c94c4fc5a2",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
+      "ts": 0.00454945900128223,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_4bcb0ae9ac904931b4d38d9f42ec5748",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
-      "ts": 0.013211209006840363,
+      "id": "evt_54fb6b8f07024dd4af42c5b9b8d44f3b",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
+      "ts": 0.0045939169940538704,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "allow",
@@ -263,9 +267,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_97a563ae9f0244658169dc263c94fcd3",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
-      "ts": 0.01331041700905189,
+      "id": "evt_6596a17db30b4ee9af328f1351068597",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
+      "ts": 0.004617375001544133,
       "data": {
         "cmds": [
           {
@@ -280,25 +284,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_3e8c7d1eb13448508af5546491349124",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
-      "ts": 0.013485667004715651,
+      "id": "evt_51eccd4f409041c28c7190ccb7e79633",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
+      "ts": 0.004705792001914233,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 6.1,
-        "net": 0.2,
+        "obs": 2.0,
+        "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.7,
+        "disp": 0.2,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_35509ccf929845db96c58fdfd56817a6",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
-      "ts": 0.013953458998003043,
+      "id": "evt_ce780bbe37974ee49f0f3d3ce43262de",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
+      "ts": 0.004923041997244582,
       "data": {
         "task_id": 1,
         "title": "read the small print",
@@ -309,9 +313,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_1163110f55704eedba5c34624f9d9d07",
-      "session": "s_4019404273ee4b918ee8d3b36c16f09c",
-      "ts": 0.013994749999255873,
+      "id": "evt_f88b2894ad2e40a89ac0c8628e93080d",
+      "session": "s_67dd780e0c7b4075b2f5d92792047e96",
+      "ts": 0.0049370840133633465,
       "data": {
         "label": "Listening"
       }
@@ -326,7 +330,7 @@
         },
         {
           "role": "user",
-          "content": "Task: read the small print\nTasks:\n#1 [active] read the small print\nScreenshot: 128x96 px, captured at t=0.01s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 1 of 6. Reply with command lines only."
+          "content": "Task: read the small print\nTasks:\n#1 [active] read the small print\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 1 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -346,7 +350,7 @@
         },
         {
           "role": "user",
-          "content": "Task: read the small print\nTasks:\n#1 [active] read the small print\nScreenshot: 128x96 px, captured at t=0.01s\nHeld modifiers: none\nConfirmed commands: inspect 10 20 30 15 (ok)\nFeedback: Use image 1 for screen coordinates. Zooms from the previous turn use pixel bounds (left, top, right, bottom). Image 2 shows inspect (10, 20, 40, 35).\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
+          "content": "Task: read the small print\nTasks:\n#1 [active] read the small print\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: inspect 10 20 30 15 (ok)\nFeedback: Use image 1 for screen coordinates. Zooms from the previous turn use pixel bounds (left, top, right, bottom). Image 2 shows inspect (10, 20, 40, 35).\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -364,6 +368,13 @@
           "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAA8AHgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDwEDNPC0AU8Clc5kxuKeBQBTwKC0xoFPC0AU8Ci5omNxT8UYp4FUaxkNAp4WgCnimapjcU4DNKBSgUFqQmKeBQBTgKC1ITFFPxRTNLmSBTgKULTsVkfPqQgFKBSgYp2KC1IaKeBQFp4FBaY0Cn4oxT8UzWMhoFPAoC08CquapjQKeBQBT8UGiY0CngUBaeBii5aY0Cin4op3NLmSBTgKUCnAVkeAmJinAZpcUoFBaYgFOC0oFOxQWmNAp4FAFPxTRsmNAp4WgCniqNExuKeBRingUGiYmKcFoAp4FBaY3FFPxRTuaXMgCnAUCnCszwEwAp4FIOtPoNEIBTgKBThTLQAUuKBT6ZrEQDNOApBTxTNUAFOxQKdTLTAU4CkFPFI0TDFFKKKZof/9k="
         }
       ]
+    }
+  ],
+  "decisions": [
+    {
+      "questions": ["step_done"],
+      "text": "Task: read the small print\nExpected effect: read it",
+      "images": 1
     }
   ]
 }

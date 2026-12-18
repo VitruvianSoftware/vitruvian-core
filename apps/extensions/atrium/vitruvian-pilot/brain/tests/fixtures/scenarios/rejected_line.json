@@ -8,11 +8,12 @@
       "done \"clicked it\""
     ]
   },
+  "app_notes_file": null,
   "client": [
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -39,7 +40,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
+      "session": "s_a4e1dac75630439397db98bf85bbf24a",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -53,7 +54,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
+      "session": "s_a4e1dac75630439397db98bf85bbf24a",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -67,7 +68,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
+      "session": "s_a4e1dac75630439397db98bf85bbf24a",
       "ts": 0.1,
       "data": {
         "text": "click the button"
@@ -76,7 +77,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
+      "session": "s_a4e1dac75630439397db98bf85bbf24a",
       "ts": 0.1,
       "data": {
         "results": [
@@ -90,56 +91,39 @@
             }
           }
         ]
-      }
-    },
-    {
-      "type": "computer.command.results",
-      "id": "evt_c6",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
-      "ts": 0.1,
-      "data": {
-        "results": [
-          {
-            "cmd_id": "c_000000000002",
-            "ok": true,
-            "at": 1.0,
-            "observed": {
-              "via": "dry-run",
-              "planned": []
-            }
-          }
-        ]
-      }
+      },
+      "after_brain": 8
     }
   ],
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_1ea9a8a172734d04b6eeed7998216ca2",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
-      "ts": 0.00039645799552090466,
+      "id": "evt_7d77b64483fc498b8157d3660d11d1e6",
+      "session": "s_a4e1dac75630439397db98bf85bbf24a",
+      "ts": 0.0004945830150973052,
       "data": {
-        "session": "s_3c7c9040a6b14772a4117181ec79668b",
+        "session": "s_a4e1dac75630439397db98bf85bbf24a",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_64dca9971ece485ea4df46a4e93212e0",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
-      "ts": 0.00045420799870043993,
+      "id": "evt_742883585ea344c484e776e193d78d3b",
+      "session": "s_a4e1dac75630439397db98bf85bbf24a",
+      "ts": 0.0005510410119313747,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_447b45be2fe242139ea7e2dd2d8705ad",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
-      "ts": 0.0025170000008074567,
+      "id": "evt_d6bdabd18c5846e4b22b00470b7aaba1",
+      "session": "s_a4e1dac75630439397db98bf85bbf24a",
+      "ts": 0.001639624999370426,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -150,117 +134,52 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_63adb9cffcec467e99346a91d4bdcba6",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
-      "ts": 0.002592166987597011,
+      "id": "evt_e45beed9484a44079b85debdaa98a625",
+      "session": "s_a4e1dac75630439397db98bf85bbf24a",
+      "ts": 0.001671916019404307,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_429677df274e49c6974700d710dea01a",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
-      "ts": 0.0034067919914377853,
+      "id": "evt_851c6384394a44038cd29c1bb2811153",
+      "session": "s_a4e1dac75630439397db98bf85bbf24a",
+      "ts": 0.002249625016702339,
       "data": {
-        "cmd_id": "c_000000000001",
-        "target": {
-          "x": 20,
-          "y": 20,
-          "display": 1
-        },
-        "frame_seq": 17
+        "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_5ab95125a2f54d49be04e1bc918f95e9",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
-      "ts": 0.003975082989200018,
+      "id": "evt_268e904816a3498da9186d6dfeb632bd",
+      "session": "s_a4e1dac75630439397db98bf85bbf24a",
+      "ts": 0.002311875025043264,
       "data": {
         "cmd_id": "c_000000000001",
-        "outcome": "allow",
-        "risk": 0.0,
-        "reason": ""
-      }
-    },
-    {
-      "type": "computer.label.updated",
-      "id": "evt_70cbdfc1acc143968677ce6dafeaa74b",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
-      "ts": 0.004212374988128431,
-      "data": {
-        "label": "Working"
-      }
-    },
-    {
-      "type": "computer.commands",
-      "id": "evt_0ce2c219a9c74b97a23cd9637f77af5b",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
-      "ts": 0.004258999993908219,
-      "data": {
-        "cmds": [
-          {
-            "cmd_id": "c_000000000001",
-            "line": "click 20 20",
-            "seq": 17,
-            "frame_seq": 17,
-            "mode": "dry-run",
-            "target": {
-              "x": 20,
-              "y": 20,
-              "display": 1
-            }
-          }
-        ]
-      }
-    },
-    {
-      "type": "clock.report",
-      "id": "evt_540ec8c7e41443c7973238a5fb8da4c1",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
-      "ts": 0.0045748749980703,
-      "data": {
-        "cmd_id": "c_000000000001",
-        "obs": 2.1,
-        "net": 0.2,
-        "inf": 0.1,
-        "line": 0.0,
-        "disp": 1.2,
-        "app": null,
-        "fb": null
-      }
-    },
-    {
-      "type": "computer.safety.started",
-      "id": "evt_31864d5171174e7096ca04a5beed5b2c",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
-      "ts": 0.005403957999078557,
-      "data": {
-        "cmd_id": "c_000000000002"
-      }
-    },
-    {
-      "type": "computer.safety.finished",
-      "id": "evt_7d99c60bb8c749c086fd0b96a659214d",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
-      "ts": 0.0055520829919259995,
-      "data": {
-        "cmd_id": "c_000000000002",
         "outcome": "allow",
         "risk": null,
         "reason": ""
       }
     },
     {
+      "type": "computer.label.updated",
+      "id": "evt_5c41046ce4ba49e19e3ba11cb4ad3aba",
+      "session": "s_a4e1dac75630439397db98bf85bbf24a",
+      "ts": 0.0023523330164607614,
+      "data": {
+        "label": "Working"
+      }
+    },
+    {
       "type": "computer.commands",
-      "id": "evt_1ef9a63ca55541d3a3c7ca0aa4bbe691",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
-      "ts": 0.0056280829885508865,
+      "id": "evt_0eae080abd644e24b433a8d683b564b5",
+      "session": "s_a4e1dac75630439397db98bf85bbf24a",
+      "ts": 0.0023721250181552023,
       "data": {
         "cmds": [
           {
-            "cmd_id": "c_000000000002",
+            "cmd_id": "c_000000000001",
             "line": "done \"clicked it\"",
             "seq": 17,
             "frame_seq": 17,
@@ -271,25 +190,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_3026d1e1d74d47a389deaab6e743e78c",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
-      "ts": 0.006959207996260375,
+      "id": "evt_6b15fb6ea349489aa663268e577c4490",
+      "session": "s_a4e1dac75630439397db98bf85bbf24a",
+      "ts": 0.002538375003496185,
       "data": {
-        "cmd_id": "c_000000000002",
-        "obs": 4.2,
-        "net": 0.2,
+        "cmd_id": "c_000000000001",
+        "obs": 1.1,
+        "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 1.6,
+        "disp": 0.3,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_2fd804ae05d8413991b8bc017e467e32",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
-      "ts": 0.007852916998672299,
+      "id": "evt_2199b3963fd64cd0a2d21c6ad3371ce5",
+      "session": "s_a4e1dac75630439397db98bf85bbf24a",
+      "ts": 0.002863125002477318,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -300,9 +219,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_17b8370ca89a4e889f57fe3f03674732",
-      "session": "s_3c7c9040a6b14772a4117181ec79668b",
-      "ts": 0.00790954199328553,
+      "id": "evt_8f6b372e0f8f43629b7ee803086c667d",
+      "session": "s_a4e1dac75630439397db98bf85bbf24a",
+      "ts": 0.0029010410071350634,
       "data": {
         "label": "Listening"
       }
@@ -337,7 +256,7 @@
         },
         {
           "role": "user",
-          "content": "Task: click the button\nTasks:\n#1 [active] click the button\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 20 20 (ok)\nFeedback: rejected 'click 900 900': point 900,900 outside screenshot\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
+          "content": "Task: click the button\nTasks:\n#1 [active] click the button\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nFeedback: rejected 'click 900 900': point 900,900 outside screenshot | The 1 line(s) after the rejected line did not run: 'click 20 20'. Look at the new screenshot and plan from there.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -348,6 +267,13 @@
           "label": ""
         }
       ]
+    }
+  ],
+  "decisions": [
+    {
+      "questions": ["step_done"],
+      "text": "Task: click the button\nExpected effect: clicked it",
+      "images": 1
     }
   ]
 }

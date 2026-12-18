@@ -178,7 +178,11 @@ fn provider_specs_are_read_as_python_reads_them() {
         let got = Model::from_spec(spec, &Env::default()).err();
         match case["error"].as_str() {
             Some(e) => {
-                let want = e.strip_prefix("ValueError: ").unwrap();
+                // Freefall 0.3 raises ConfigError where 0.2 raised ValueError.
+                let want = e
+                    .strip_prefix("ConfigError: ")
+                    .or_else(|| e.strip_prefix("ValueError: "))
+                    .unwrap();
                 assert_eq!(got.as_deref(), Some(want), "{spec}");
             }
             // Vendors Pilot has not ported are refused by name.

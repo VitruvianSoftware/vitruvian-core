@@ -13,7 +13,7 @@
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -40,7 +40,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_06a2a1ebbb4d4a88bf6462fb4af2a42a",
+      "session": "s_2276171e405348cf827a2d8a8b471893",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -54,7 +54,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_06a2a1ebbb4d4a88bf6462fb4af2a42a",
+      "session": "s_2276171e405348cf827a2d8a8b471893",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -68,7 +68,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_06a2a1ebbb4d4a88bf6462fb4af2a42a",
+      "session": "s_2276171e405348cf827a2d8a8b471893",
       "ts": 0.1,
       "data": {
         "text": "click the button"
@@ -78,31 +78,32 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_994c8386b0eb4c269849cdea135a3ed5",
-      "session": "s_06a2a1ebbb4d4a88bf6462fb4af2a42a",
-      "ts": 0.0003003339807037264,
+      "id": "evt_2c3a0135b13c4a4993e703a5940a28f0",
+      "session": "s_2276171e405348cf827a2d8a8b471893",
+      "ts": 0.00020595898968167603,
       "data": {
-        "session": "s_06a2a1ebbb4d4a88bf6462fb4af2a42a",
+        "session": "s_2276171e405348cf827a2d8a8b471893",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_e4a2b08e407b4a36a47558433c057fcd",
-      "session": "s_06a2a1ebbb4d4a88bf6462fb4af2a42a",
-      "ts": 0.00032950000604614615,
+      "id": "evt_e71c6fd9c74f45d2b61b56477dfd6ae6",
+      "session": "s_2276171e405348cf827a2d8a8b471893",
+      "ts": 0.00023104200954549015,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_e7dd1a09f5d0431a83b535d2ad733e32",
-      "session": "s_06a2a1ebbb4d4a88bf6462fb4af2a42a",
-      "ts": 0.0012367919844109565,
+      "id": "evt_60428a3ce8094e5eb4a991eb9989fc58",
+      "session": "s_2276171e405348cf827a2d8a8b471893",
+      "ts": 0.0006972090050112456,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -113,18 +114,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_c1676daa528147c4bdfaa4996bd1839b",
-      "session": "s_06a2a1ebbb4d4a88bf6462fb4af2a42a",
-      "ts": 0.0012632499856408685,
+      "id": "evt_e7c4748cdaae46d0b11eb1c363b2ebfd",
+      "session": "s_2276171e405348cf827a2d8a8b471893",
+      "ts": 0.0007118339999578893,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "error",
-      "id": "evt_93f9f528c58842cd8324731b6eea5ba2",
-      "session": "s_06a2a1ebbb4d4a88bf6462fb4af2a42a",
-      "ts": 0.002135041984729469,
+      "id": "evt_02c8a0bd32d14b5a9e8a1873bf46793e",
+      "session": "s_2276171e405348cf827a2d8a8b471893",
+      "ts": 0.0015461670118384063,
       "data": {
         "code": "error",
         "message": "Model call failed (fake:script): XML syntax error on line 3: unexpected EOF"
@@ -132,9 +133,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_abfb49e1da83498b94fdcfd903404dbb",
-      "session": "s_06a2a1ebbb4d4a88bf6462fb4af2a42a",
-      "ts": 0.002216124994447455,
+      "id": "evt_ebe4f1be028747f8ba917b0668506084",
+      "session": "s_2276171e405348cf827a2d8a8b471893",
+      "ts": 0.0016197090153582394,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -147,9 +148,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_3bc2939871d843c1a6c59ad7a61edda2",
-      "session": "s_06a2a1ebbb4d4a88bf6462fb4af2a42a",
-      "ts": 0.0022315419919323176,
+      "id": "evt_278050bb606348ec9c8248194b36b38e",
+      "session": "s_2276171e405348cf827a2d8a8b471893",
+      "ts": 0.0016352089878637344,
       "data": {
         "label": "Listening"
       }
@@ -177,5 +178,6 @@
       ],
       "pieces": ["click 2", "0 20\nwa"]
     }
-  ]
+  ],
+  "decisions": []
 }

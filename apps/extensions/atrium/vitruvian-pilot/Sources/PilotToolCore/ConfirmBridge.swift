@@ -33,12 +33,11 @@ public struct AgentConfirm: Equatable, Sendable {
     }
 }
 
-/// Brings the brain's confirmations to Pilot's panel. Freefall's client
-/// asks the user only through its companion overlay; without one it answers
-/// every confirmation from a fixed policy (no). Pilot keeps an overlay that
-/// is never shown (its labels name Freefall: UPSTREAM.md, "Branding") and
-/// answers its confirmation from the panel's Allow and Deny instead. The
-/// overlay's own rules still hold: a no always counts, a yes not in the
+/// Brings the brain's confirmations to Pilot's panel too. Freefall's client
+/// asks the user through its companion overlay's pill (without an overlay it
+/// answers every confirmation from a fixed policy: no). Pilot shows that
+/// pill and also offers the panel's Allow and Deny, answering the same
+/// confirmation. The overlay's own rules hold: a no always counts, a yes not in the
 /// first half second, and the countdown answers no when it runs out.
 public final class ConfirmBridge {
     public let model: BuddyModel

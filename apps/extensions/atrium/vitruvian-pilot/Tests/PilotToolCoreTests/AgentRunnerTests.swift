@@ -164,7 +164,13 @@ final class AgentRunnerTests: XCTestCase {
         s.said = "On it."
         s.targetApp = "An App That Is Not Running"
         s.confirm = AgentConfirm(id: "6ad290c3d9dadacf54ae6027eeb1ba43", summary: "type \"hello\" (the focused element is unknown)")
-        for (state, composer) in [(AgentState(), true), (s, true), (s, false)] {
+        var listening = s
+        listening.voice = .listening
+        var transcribing = s
+        transcribing.voice = .transcribing
+        var heard = AgentState()
+        heard.heard = "open a new note in Notes"
+        for (state, composer) in [(AgentState(), true), (s, true), (s, false), (listening, true), (transcribing, true), (heard, true)] {
             let tree = PilotTool(runner: DryRunChecks()).islandPage(agent: state, composer: composer)
             let data = try JSONEncoder().encode(tree)
             XCTAssertNoThrow(try JSONDecoder().decode(UITree.self, from: data), String(decoding: data, as: UTF8.self))
@@ -173,6 +179,36 @@ final class AgentRunnerTests: XCTestCase {
 
     func testBringingForwardAnAppThatIsNotRunningSaysSo() {
         XCTAssertFalse(AgentRunner.bringForward("An App That Is Not Running 4b1c"))
+    }
+
+    func testSettingsComeBackAndBadOnesKeepTheirDefaults() {
+        let saved = ["mode": "background", "targetApp": "TextEdit", "model": "anthropic:claude-sonnet-5-5"]
+        XCTAssertEqual(AgentSettings.load { saved[$0] },
+                       AgentSettings(mode: .background, targetApp: "TextEdit", model: "anthropic:claude-sonnet-5-5"))
+        XCTAssertEqual(AgentSettings.load { _ in nil }, AgentSettings())
+        let bad = ["mode": "guide", "targetApp": "", "model": "no colon"]
+        XCTAssertEqual(AgentSettings.load { bad[$0] }, AgentSettings())
+        // The manifest declares each key, untitled (never shown).
+        XCTAssertEqual(AgentSettings.modeKey, "mode")
+        XCTAssertEqual(AgentSettings.appKey, "targetApp")
+        XCTAssertEqual(AgentSettings.modelKey, "model")
+    }
+
+    func testTheCompanionSaysPilotsNameNotFreefalls() {
+        // Patch 001: FREEFALL_BRAND_NAME (set for this test target) names the
+        // client in what a person sees or hears.
+        XCTAssertEqual(Brand.name, "Pilot Under Test")
+        let shown = [
+            ScreenCapturer.needsAccessibility,
+            ClientSession.unverifiedBrain,
+            SecureFieldMask.Hold.focusedUnknown.overlayText,
+            SecureFieldMask.Hold.webFieldUnknown.overlayText,
+            SecureFieldMask.Hold.webPageHidden.overlayText,
+        ]
+        for text in shown {
+            XCTAssertTrue(text.contains("Pilot Under Test"), text)
+            XCTAssertFalse(text.contains("Freefall"), text)
+        }
     }
 
     func testModelsAndTheirKeys() {

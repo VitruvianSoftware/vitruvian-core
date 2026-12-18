@@ -95,7 +95,7 @@ fn scenarios() -> Vec<(String, Value)> {
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     assert!(
-        out.len() >= 169,
+        out.len() >= 174,
         "the recorded scenarios are missing: {}",
         dir.display()
     );
@@ -430,6 +430,10 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
             pilot_brain::point::dexter::DexterPointer::new(&url).unwrap(),
         ));
     }
+    // The speech-to-text the recording's brain reported (none before 0.3).
+    if let Some(stt) = f["brain"][0]["data"]["stt"].as_str() {
+        s.set_stt(stt);
+    }
     // The brain's own settings, and a client that proved the owner token.
     if let Some(on) = f["scenario"]["config"]["confirmations"].as_bool() {
         s.set_confirmations(on);
@@ -707,11 +711,37 @@ fn compare_calls(name: &str, rust: Vec<Value>, python: Vec<Value>, images: bool)
 
 #[tokio::test]
 async fn every_recorded_session_matches_the_python_brain() {
-    for (name, f) in scenarios() {
-        let planner = Arc::new(planner_for(&f));
-        replay(&name, &f, planner.clone(), None).await;
-        compare_calls(&name, rust_calls(&planner), python_calls(&f), true);
+    // Every session is replayed, and every one that differs is listed, so
+    // an upstream sync shows its whole size in one run.
+    let mut differ = vec![];
+    let all = scenarios();
+    let total = all.len();
+    let local = tokio::task::LocalSet::new();
+    for (name, f) in all {
+        let task = local.spawn_local(async move {
+            let planner = Arc::new(planner_for(&f));
+            replay(&name, &f, planner.clone(), None).await;
+            compare_calls(&name, rust_calls(&planner), python_calls(&f), true);
+        });
+        if let Err(e) = local.run_until(task).await {
+            let why = e
+                .try_into_panic()
+                .ok()
+                .and_then(|p| {
+                    p.downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                })
+                .unwrap_or_else(|| "cancelled".into());
+            differ.push(why.lines().take(3).collect::<Vec<_>>().join("\n"));
+        }
     }
+    assert!(
+        differ.is_empty(),
+        "{} of {total} sessions differ from the Python brain:\n\n{}",
+        differ.len(),
+        differ.join("\n\n")
+    );
 }
 
 /// A vendor on 127.0.0.1 that streams the scripted replies as Chat
@@ -823,6 +853,11 @@ async fn the_sessions_match_with_a_model_over_http() {
             || ["provider_error", "break_after", "pieces"]
                 .iter()
                 .any(|k| sc.get(k).is_some())
+            // A blank reply is a failed call, named after its model: the
+            // recording names the scripted one.
+            || sc["replies"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|r| r.as_str().is_some_and(|r| r.trim().is_empty())))
         {
             continue;
         }
