@@ -120,6 +120,15 @@ public final class AgentRunner {
         changed()
     }
 
+    /// The app to work in (nil: the whole screen): a new session on the next task.
+    public func setTargetApp(_ app: String?) {
+        let app = app.flatMap { $0.isEmpty ? nil : $0 }
+        guard app != state.targetApp else { return }
+        shutdown()
+        state.targetApp = app
+        changed()
+    }
+
     /// A new model spec: the brain restarts with it on the next task.
     @discardableResult
     public func setModel(_ spec: String) -> Bool {
@@ -197,6 +206,7 @@ public final class AgentRunner {
         brainInput = input
         let log = logURL
         let mode = state.mode
+        let target = state.targetApp
         // The first line says where it listens; the rest goes to the log.
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600])
@@ -220,7 +230,7 @@ public final class AgentRunner {
                     self.fail("Pilot's brain did not start. See ~/Library/Logs/Vitruvian Pilot/brain.log.")
                     return
                 }
-                self.connect(address, token: token, mode: mode)
+                self.connect(address, token: token, mode: mode, targetApp: target)
             }
             // Keep draining what it prints, so it never blocks on a full pipe.
             while true {
@@ -233,9 +243,17 @@ public final class AgentRunner {
     }
 
     /// The session Freefall's client runs for a task in `mode`.
-    public static func sessionConfig(_ url: URL, token: String, mode: AgentMode, selfTest: Bool) -> SessionConfig {
+    public static func sessionConfig(_ url: URL, token: String, mode: AgentMode, selfTest: Bool,
+                                     targetApp: String? = nil) -> SessionConfig {
         var config = SessionConfig()
         config.brainURL = url
+        // With an app picked, only its windows are captured (also behind
+        // other windows, so Background sees what it typed) and clicks stay
+        // in it: Freefall's target app and Private capture.
+        if let targetApp, !selfTest {
+            config.targetApp = targetApp
+            config.captureMode = CaptureMode.resolve(nil, targetApp: targetApp) ?? .screen
+        }
         config.mode = selfTest ? .dryRun : (InputMode(rawValue: mode.rawValue) ?? .dryRun)
         config.driveConsent = mode == .drive && !selfTest
         config.ownerToken = token
@@ -253,13 +271,13 @@ public final class AgentRunner {
         return config
     }
 
-    private func connect(_ url: URL, token: String, mode: AgentMode) {
-        let config = Self.sessionConfig(url, token: token, mode: mode, selfTest: selfTest)
+    private func connect(_ url: URL, token: String, mode: AgentMode, targetApp: String?) {
+        let config = Self.sessionConfig(url, token: token, mode: mode, selfTest: selfTest, targetApp: targetApp)
         try? sessionLog?.close()
         FileManager.default.createFile(atPath: sessionLogURL.path, contents: nil,
                                        attributes: [.posixPermissions: 0o600])
         sessionLog = try? FileHandle(forWritingTo: sessionLogURL)
-        note("session \(config.mode.rawValue) model \(state.model)\(selfTest ? " (self-test)" : "")")
+        note("session \(config.mode.rawValue) app \(config.targetApp ?? "(whole screen)") model \(state.model)\(selfTest ? " (self-test)" : "")")
         // The companion overlay is never shown: its labels, bubbles and
         // cards name Freefall, and UPSTREAM.md ("Branding") keeps that UI off
         // until a patch takes the name from one place. It is still made, so

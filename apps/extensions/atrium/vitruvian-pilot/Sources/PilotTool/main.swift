@@ -79,6 +79,10 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
         guard let value = event.text, let mode = AgentMode(rawValue: value) else { return .keep }
         agentState.mode = mode
         withAgent { $0.setMode(mode) }
+    case AgentBlocks.app?:
+        let app = event.text.flatMap { $0.isEmpty ? nil : $0 }
+        agentState.targetApp = app
+        withAgent { $0.setTargetApp(app) }
     case AgentBlocks.stop?:
         withAgent { $0.stopTask() }
     case let block? where AgentBlocks.answer(block) != nil:

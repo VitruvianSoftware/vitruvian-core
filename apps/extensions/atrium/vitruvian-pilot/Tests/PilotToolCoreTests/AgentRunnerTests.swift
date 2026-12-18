@@ -85,6 +85,12 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertTrue(config(.drive).interruptsOnInput, "Drive must stop when the user takes over")
         XCTAssertTrue(config(.drive).driveConsent)
         XCTAssertFalse(config(.dryRun).driveConsent)
+        // An app picked: only its windows are captured, and input is aimed at it.
+        let picked = AgentRunner.sessionConfig(url, token: "t", mode: .background, selfTest: false, targetApp: "TextEdit")
+        XCTAssertEqual(picked.targetApp, "TextEdit")
+        XCTAssertEqual(picked.captureMode, .app)
+        XCTAssertEqual(config(.background).captureMode, .screen)
+        XCTAssertNil(config(.background).targetApp)
     }
 
     func testStepsSayWhatRanAndKeepTheLastTwenty() {
@@ -136,6 +142,7 @@ final class AgentRunnerTests: XCTestCase {
         s.history = [AgentTask(id: "1", title: "type hello", state: "active", note: nil)]
         s.steps = ["open \"TextEdit\"", "Would: press cmd+n"]
         s.said = "On it."
+        s.targetApp = "An App That Is Not Running"
         s.confirm = AgentConfirm(id: "6ad290c3d9dadacf54ae6027eeb1ba43", summary: "type \"hello\" (the focused element is unknown)")
         for (state, composer) in [(AgentState(), true), (s, true), (s, false)] {
             let tree = PilotTool(runner: DryRunChecks()).islandPage(agent: state, composer: composer)

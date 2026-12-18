@@ -25,6 +25,7 @@ import VitruvianToolProtocol
 public enum AgentBlocks {
     public static let task = "task"
     public static let mode = "mode"
+    public static let app = "targetApp"
     public static let stop = "stop"
     public static let model = "model"
     public static let key = "apiKey"
@@ -55,6 +56,10 @@ public extension AgentState {
                options: AgentMode.allCases.map { UIChoiceOption(value: $0.rawValue, title: .plain($0.title)) },
                enabled: !busy)
         text(.plain(mode.help), style: .secondary)
+        choice(AgentBlocks.app, title: "App", value: targetApp ?? "",
+               options: [UIChoiceOption(value: "", title: "Whole screen")]
+                   + AgentApps.running(keeping: targetApp).map { UIChoiceOption(value: $0, title: .plain($0)) },
+               enabled: !busy)
         field(AgentBlocks.task, placeholder: "What should Pilot do?", submitTitle: composer ? "Run" : nil,
               submitIcon: composer ? "play.fill" : nil, clearOnSubmit: composer ? true : nil)
         if !ready {

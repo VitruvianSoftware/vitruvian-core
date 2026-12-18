@@ -18,6 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import AppKit
 import Foundation
 
 /// The modes Pilot offers, as Freefall names them on the wire.
@@ -86,6 +87,10 @@ public struct AgentState: Equatable, Sendable {
     /// the brain planned and what came of it.
     public var steps: [String] = []
     public static let maxSteps = 20
+    /// The app Pilot works in: only its windows are captured (even behind
+    /// others) and clicks stay in it, Freefall's target app. nil: the whole
+    /// screen.
+    public var targetApp: String?
     /// A line the brain waits for the user to allow (Allow / Deny).
     public var confirm: AgentConfirm?
     public var model: String = AgentModels.defaultSpec
@@ -126,6 +131,20 @@ public struct AgentState: Equatable, Sendable {
     /// Something runs now: Pilot is thinking or acting for a task.
     public var busy: Bool {
         history.contains { $0.state == "active" } || pending != nil || phase == .starting
+    }
+}
+
+/// The apps Pilot can be pointed at: the person's running apps, by name.
+public enum AgentApps {
+    /// Running apps with a Dock icon, by name, sorted, at most `limit`;
+    /// `keeping` stays in even when it is not running (the current choice).
+    public static func running(keeping: String? = nil, limit: Int = 60) -> [String] {
+        var names = Set(NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular }
+            .compactMap { $0.localizedName }
+            .filter { !$0.isEmpty && $0.count <= 128 })
+        if let keeping { names.insert(keeping) }
+        return Array(names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.prefix(limit))
     }
 }
 
