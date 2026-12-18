@@ -404,4 +404,90 @@ final class ContinuityTests: XCTestCase {
         XCTAssertEqual(kdeSharePost.body["device_id"] as? String, "fedora_1")
         XCTAssertEqual(kdeSharePost.body["url"] as? String, "https://example.org/copied")
     }
+
+    func testPhonePointerNavTextShareAndContactsVCardExport() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("remote-ptr-vcard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
+        let toolDir = tmp.appendingPathComponent("tool", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDir.appendingPathComponent("config"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: toolDir.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        let profile = RemoteProfile.extension(dataFolder: dataDir, toolFolder: toolDir, home: tmp)
+        try Data("test-bearer-token\n".utf8).write(to: profile.tokenURL)
+
+        let vcardSample = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Alice\r\nTEL;TYPE=CELL:+15551234567\r\nEND:VCARD\r\n"
+        let recorded = RecordedPosts()
+        let continuityClient = ContinuityClient(tokenURL: profile.tokenURL) { method, url, _, body in
+            let obj = (body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+            recorded.append(path: "\(method) \(url.path)", body: obj)
+            if url.path == "/v1/phone/contacts/vcard" {
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(vcardSample.utf8)))
+            }
+            return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(#"{"ok":true}"#.utf8)))
+        }
+
+        let phone1 = PhoneLink.Device(id: "uuid-1", name: "Pixel Fold", model: "Pixel Fold", android: "17")
+        let snapshot = StatusSnapshot(
+            state: .running(version: "0.1.91"),
+            health: AgentHealth(ok: true, agentVersion: "0.1.91", paired: true),
+            phone: PhoneLink(connected: true, device: phone1, devices: [phone1])
+        )
+        let savedPath = tmp.appendingPathComponent("vitruvian-phone-contacts.vcf")
+        let controller = RemoteToolController(
+            profile: profile,
+            home: tmp,
+            supervisor: AgentSupervisor(profile: profile, home: tmp, allowChildSpawn: false),
+            continuityClient: continuityClient,
+            commsClient: CommsClient(continuityClient: continuityClient),
+            readClipboardString: { "Hello copied phone text" },
+            saveDownloadedFile: { filename, data in
+                let target = tmp.appendingPathComponent(filename)
+                try? data.write(to: target)
+                return target
+            },
+            pollSnapshot: { snapshot },
+            checkStandaloneInstalled: { false }
+        )
+        defer { controller.stop() }
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let islandEncoded = String(data: try encoder.encode(controller.islandPage()), encoding: .utf8) ?? ""
+        XCTAssertTrue(islandEncoded.contains(RemotePages.Block.islandShareText))
+        XCTAssertTrue(islandEncoded.contains(RemotePages.Block.islandPhoneNavBack))
+        XCTAssertTrue(islandEncoded.contains(RemotePages.Block.islandPhoneNavHome))
+        XCTAssertTrue(islandEncoded.contains(RemotePages.Block.islandPhoneNavRecents))
+
+        let smsEncoded = String(data: try encoder.encode(controller.smsPage()), encoding: .utf8) ?? ""
+        XCTAssertTrue(smsEncoded.contains(RemotePages.Block.smsExportContactsVCard))
+
+        // Island: Send copied text + Phone navigation buttons.
+        _ = controller.handleIslandEvent(PanelEvent(block: RemotePages.Block.islandShareText, kind: .tap))
+        _ = controller.handleIslandEvent(PanelEvent(block: RemotePages.Block.islandPhoneNavBack, kind: .tap))
+        _ = controller.handleIslandEvent(PanelEvent(block: RemotePages.Block.islandPhoneNavQuickSettings, kind: .tap))
+
+        // Client tap & swipe helpers.
+        try continuityClient.sendPhonePointerTap(x: 100, y: 200, longPress: true).get()
+        try continuityClient.sendPhonePointerSwipe(x1: 50, y1: 400, x2: 50, y2: 100, ms: 250).get()
+
+        // SMS panel: Export Contacts (.vcf).
+        _ = controller.handleSmsEvent(PanelEvent(block: RemotePages.Block.smsExportContactsVCard, kind: .tap))
+        XCTAssertEqual(try String(contentsOf: savedPath, encoding: .utf8), vcardSample)
+
+        let posts = recorded.all()
+        let textShare = try XCTUnwrap(posts.first { $0.path == "POST /v1/phone/share" })
+        XCTAssertEqual(textShare.body["kind"] as? String, "text")
+        XCTAssertEqual(textShare.body["text"] as? String, "Hello copied phone text")
+
+        let ptrPosts = posts.filter { $0.path == "POST /v1/phone/pointer" }
+        XCTAssertEqual(ptrPosts.count, 4)
+        XCTAssertEqual(ptrPosts[0].body["key"] as? String, "back")
+        XCTAssertEqual(ptrPosts[1].body["key"] as? String, "quick_settings")
+        XCTAssertEqual(ptrPosts[2].body["long_press"] as? Bool, true)
+        XCTAssertEqual(ptrPosts[3].body["x2"] as? Int, 50)
+        XCTAssertTrue(posts.contains { $0.path == "GET /v1/phone/contacts/vcard" })
+    }
 }

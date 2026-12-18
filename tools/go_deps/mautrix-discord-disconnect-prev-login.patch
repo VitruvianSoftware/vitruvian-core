@@ -1,0 +1,19 @@
+Vitruvian Courier (apps/desktop/vitruvian-courier): disconnect any previous
+DiscordClient before replacing UserLogin.Client in LoadUserLogin.
+
+When a user re-authenticates the same Discord UserLogin, bridgev2.User.NewLogin
+reuses the UserLogin and invokes LoadUserLogin without disconnecting the prior
+client, leaving an old gateway session running alongside the new one.
+
+--- a/pkg/connector/client.go	2026-12-18 06:59:00
++++ b/pkg/connector/client.go	2026-12-18 06:59:00
+@@ -114,6 +114,9 @@
+ 		readStates:    make(map[string]*discordgo.ReadState),
+ 		relationships: make(map[string]*discordgo.Relationship),
+ 	}
++	if prev, ok := login.Client.(*DiscordClient); ok && prev != nil {
++		prev.Disconnect()
++	}
+ 	login.Client = &cl
+ 
+ 	if session != nil {

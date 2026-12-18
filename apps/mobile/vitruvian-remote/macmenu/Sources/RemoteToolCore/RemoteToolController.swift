@@ -46,6 +46,8 @@ public final class RemoteToolController: @unchecked Sendable {
         public static let shareFileToPhone = "shareFileToPhone"
         public static let shareFinderSelection = "shareFinderSelection"
         public static let shareUrlToPhone = "shareUrlToPhone"
+        public static let shareTextToPhone = "shareTextToPhone"
+        public static let exportPhoneContacts = "exportPhoneContacts"
         public static let toggleClipboardSync = "toggleClipboardSync"
         public static let silenceIncomingCall = "silenceIncomingCall"
         public static let togglePauseOnCall = "togglePauseOnCall"
@@ -64,6 +66,8 @@ public final class RemoteToolController: @unchecked Sendable {
             shareFileToPhone,
             shareFinderSelection,
             shareUrlToPhone,
+            shareTextToPhone,
+            exportPhoneContacts,
             toggleClipboardSync,
             silenceIncomingCall,
             togglePauseOnCall,
@@ -1140,6 +1144,15 @@ public final class RemoteToolController: @unchecked Sendable {
         case RemotePages.Block.islandShareUrlSubmit:
             submitShareURLToPhone()
 
+        case RemotePages.Block.islandShareText:
+            let copied = readClipboardString() ?? ""
+            switch continuityClient.shareTextToPhone(text: copied) {
+            case .success:
+                notice = "Sent copied text to paired phone."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
         case RemotePages.Block.islandPhoneKeyboardField:
             if let text = event.text {
                 phoneKeyboardDraft = text
@@ -1184,6 +1197,16 @@ public final class RemoteToolController: @unchecked Sendable {
 
         case RemotePages.Block.islandPhoneKeyboardClear:
             sendPhoneKeyboardInput(clear: true, clearDraftOnSuccess: true, successNotice: "Cleared phone field.")
+
+        case let b where Self.phoneNavButtonMap[b] != nil:
+            if let nav = Self.phoneNavButtonMap[b] {
+                switch continuityClient.sendPhonePointerKey(nav.key) {
+                case .success:
+                    notice = "Sent \(nav.label) to phone."
+                case .failure(let err):
+                    notice = err.userMessage
+                }
+            }
 
         case RemotePages.Block.islandToggleClipboardSync, RemotePages.Block.clipboardSyncToggle:
             if let on = event.isOn {
@@ -1680,6 +1703,14 @@ public final class RemoteToolController: @unchecked Sendable {
                 }
             }
 
+        case RemotePages.Block.smsExportContactsVCard:
+            switch exportPhoneContactsToDownloads() {
+            case .success(let savedURL):
+                notice = "Saved phone contacts to \(savedURL.path)."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
         case let b where b.hasPrefix(RemotePages.Block.smsPickContactPrefix):
             let idxStr = String(b.dropFirst(RemotePages.Block.smsPickContactPrefix.count))
             guard let idx = Int(idxStr), contacts.indices.contains(idx) else { return .keep }
@@ -1900,6 +1931,22 @@ public final class RemoteToolController: @unchecked Sendable {
             switch continuityClient.shareURLToPhone(url: validURL) {
             case .success:
                 try? app.showMessage("Opened \(validURL) on paired phone", icon: "link")
+            case .failure(let err):
+                throw CommandRefused(err.userMessage)
+            }
+        case Command.shareTextToPhone:
+            let copied = readClipboardString() ?? ""
+            switch continuityClient.shareTextToPhone(text: copied) {
+            case .success:
+                try? app.showMessage("Sent copied text to paired phone", icon: "text.bubble")
+            case .failure(let err):
+                throw CommandRefused(err.userMessage)
+            }
+        case Command.exportPhoneContacts:
+            switch exportPhoneContactsToDownloads() {
+            case .success(let savedURL):
+                _ = try? app.open(savedURL.absoluteString)
+                try? app.showMessage("Saved \(savedURL.lastPathComponent) to Downloads", icon: "person.crop.rectangle.stack")
             case .failure(let err):
                 throw CommandRefused(err.userMessage)
             }
@@ -2290,6 +2337,23 @@ public final class RemoteToolController: @unchecked Sendable {
             return .success("Sent \(first) to paired phone.")
         }
         return .success("Sent \(sentNames.count) files to paired phone (\(sentNames.joined(separator: ", "))).")
+    }
+
+    private static let phoneNavButtonMap: [String: (key: String, label: String)] = [
+        RemotePages.Block.islandPhoneNavBack: ("back", "Back"),
+        RemotePages.Block.islandPhoneNavHome: ("home", "Home"),
+        RemotePages.Block.islandPhoneNavRecents: ("recents", "Recents"),
+        RemotePages.Block.islandPhoneNavNotifications: ("notifications", "Notification Shade"),
+        RemotePages.Block.islandPhoneNavQuickSettings: ("quick_settings", "Quick Settings"),
+    ]
+
+    private func exportPhoneContactsToDownloads() -> Result<URL, ContinuityClient.ContinuityError> {
+        commsClient.exportContactsVCard().flatMap { data in
+            guard let savedURL = saveDownloadedFile("vitruvian-phone-contacts.vcf", data) else {
+                return .failure(.requestFailed("Exported contacts, but could not save vitruvian-phone-contacts.vcf to Downloads."))
+            }
+            return .success(savedURL)
+        }
     }
 
     private func submitShareURLToPhone() {
