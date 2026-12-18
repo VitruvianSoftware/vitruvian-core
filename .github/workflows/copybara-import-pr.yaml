@@ -21,8 +21,17 @@
 name: Copybara Import PR
 
 # ONE-WAY PR-import for EVERY mirrored component (vitruvian-devx, vitruvian-homelab, vitruvian-slack-mcp,
-# vitruvian-code, oauth-user-inspector, catalog-userkit) -- SCHEDULED-POLL variant. One matrix leg
-# per component (the authoritative list is the `component:` matrix below).
+# vitruvian-code, oauth-user-inspector, catalog-userkit) -- SCHEDULED-POLL variant.
+#
+# TWO JOBS:
+#   1. `poll` (one runner, ~15-20s): a sparse checkout of only the token-mint
+#      action, no Bazel, no history. It checks every mirror (the authoritative
+#      list is COMPONENTS in its poll step) for open PRs labelled
+#      'import-to-monorepo' and outputs `active`, a JSON array of the components
+#      that have at least one. Most hourly cycles find nothing, so they end here.
+#   2. `import` (dynamic matrix over `active`): one leg per component that
+#      actually has work. Each leg does the full checkout + Bazel + Copybara
+#      import + //:tidy, exactly as the old single matrix job did.
 #
 # The MONOREPO polls VitruvianSoftware/<component> for open PRs labelled
 # 'import-to-monorepo' and, for EACH match, opens/updates a MONOREPO PR under
@@ -35,17 +44,23 @@ name: Copybara Import PR
 # (e.g. an attacker-controlled copybara_options or PR number) to reach this job.
 # The maintainer approval gate is simply "apply the label in the mirror UI"; the
 # monorepo decides what to import, on its own schedule, with its own credential.
+# The `import` matrix is built only from names in the poll step's hard-coded
+# allowlist, never from mirror data.
 #
-# CREDENTIAL (GitHub App, HTTPS only -- do NOT reintroduce SSH or a PAT):
-#   Each matrix leg mints a SHORT-LIVED installation token from the
+# CREDENTIALS (GitHub App, HTTPS only -- do NOT reintroduce SSH or a PAT):
+#   Both jobs mint SHORT-LIVED installation tokens from the
 #   `vitruvian-copybara-sync` GitHub App (its public client id, committed --
-#   see #993 -- plus secrets.SYNC_APP_PRIVATE_KEY), scoped to exactly TWO repos:
+#   see #993 -- plus secrets.SYNC_APP_PRIVATE_KEY).
+#   * `poll` token: scoped to the six MIRROR repos only (NOT vitruvian-core),
+#     used only for `gh label list` + `gh pr list`. It never touches the
+#     monorepo.
+#   * `import` token (per leg): scoped to exactly TWO repos:
 #       - <component>      (Pull requests + Contents) -- lets `gh pr list` and
 #         Copybara's git.github_pr_origin read mirror PR metadata + head.
 #       - vitruvian-core   (Pull requests + Contents) -- lets Copybara's
 #         git.github_pr_destination push the import branch / open the monorepo
 #         PR, and lets the tidy step push BUILD regeneration.
-#   The token expires ~1h after the job, so there is no long-lived secret to
+#   Tokens expire ~1h after minting, so there is no long-lived secret to
 #   rotate (this replaced the fine-grained PAT DEVX_IMPORT_TOKEN). The App is
 #   installed org-wide on "Only select repositories"; minting fails closed if a
 #   component repo was not added to the installation.
@@ -55,16 +70,21 @@ name: Copybara Import PR
 #     pull_request_target and no repository_dispatch, so the App token is never
 #     exposed to a trigger evaluated in the context of untrusted PR head code,
 #     and no externally-supplied payload reaches the container.
-#   * This job NEVER builds/tests/executes the imported PR content. Copybara
+#   * This workflow NEVER builds/tests/executes the imported PR content. Copybara
 #     applies only core.move + the loop-prevention dynamic_transform. The single
 #     build step (//:tidy) regenerates gazelle BUILD files and is monorepo-owned
 #     tooling; it runs against the imported tree but does not execute arbitrary
 #     PR scripts.
 #   * Poll is best-effort and idempotent: a PR unlabelled between poll and import
-#     is dropped by Copybara's required_labels skip-guard (exit 4, logged); a PR
-#     labelled after the poll window is imported on the next cycle.
-#   * The matrix is fail-fast:false with a per-component concurrency group, so
-#     one component's poll failure neither cancels nor blocks the others.
+#     is dropped (the import leg re-queries the label, and Copybara's
+#     required_labels skip-guard exits 4, logged); a PR labelled after the poll
+#     window is imported on the next cycle.
+#   * A mirror whose 'import-to-monorepo' label is missing (or whose PR query
+#     fails) fails the `poll` job visibly, but the other mirrors are still
+#     polled and still imported: `import` runs on `!cancelled()`.
+#   * The `import` matrix is fail-fast:false with a per-component concurrency
+#     group, so one component's import failure neither cancels nor blocks the
+#     others.
 
 on:
     schedule:
@@ -84,32 +104,148 @@ on:
                 default: "false"
                 required: false
 
-# Minimal token: all repo writes go through the per-leg App token, not this
+# Minimal token: all repo writes go through the App tokens, not this
 # workflow's GITHUB_TOKEN, which only needs to check out vitruvian-core.
 permissions:
     contents: read
 
 jobs:
-    poll-and-import:
+    poll:
+        runs-on: ubuntu-26.04
+        timeout-minutes: 5
+        outputs:
+            # JSON array of components with >= 1 open labelled mirror PR, e.g.
+            # ["vitruvian-devx"]. "[]" when there is nothing to import.
+            active: ${{ steps.poll.outputs.active }}
+        steps:
+            # Minimal checkout: only the local mint action, so
+            # `uses: ./.github/actions/mint-sync-app-token` resolves. No history,
+            # no Bazel. persist-credentials:false leaves no GITHUB_TOKEN behind.
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                fetch-depth: 1
+                sparse-checkout: .github/actions/mint-sync-app-token
+                persist-credentials: false
+
+            - name: Mint read token (mirror repos only)
+              id: app-token
+              # Scoped to the six mirrors only, NOT vitruvian-core: this job only
+              # reads mirror labels and PRs, so it gets no monorepo access at all.
+              uses: ./.github/actions/mint-sync-app-token
+              with:
+                private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+                owner: VitruvianSoftware
+                repositories: |
+                  vitruvian-devx
+                  vitruvian-homelab
+                  vitruvian-slack-mcp
+                  vitruvian-code
+                  oauth-user-inspector
+                  catalog-userkit
+
+            - name: Poll mirrors for labelled import PRs
+              id: poll
+              env:
+                GH_TOKEN: ${{ steps.app-token.outputs.token }}
+                # Empty on schedule runs; on manual dispatch, restricts the run to
+                # one component.
+                ONLY_COMPONENT: ${{ inputs['only-component'] || github.event.inputs['only-component'] }}
+              run: |
+                set -euo pipefail
+
+                # Authoritative component allowlist. The `import` matrix is built
+                # only from these names. Keep in sync with the mint step above.
+                COMPONENTS=(vitruvian-devx vitruvian-homelab vitruvian-slack-mcp vitruvian-code oauth-user-inspector catalog-userkit)
+
+                if [ -n "${ONLY_COMPONENT}" ]; then
+                  known=""
+                  for c in "${COMPONENTS[@]}"; do
+                    [ "$c" = "${ONLY_COMPONENT}" ] && known="yes"
+                  done
+                  if [ -z "$known" ]; then
+                    # A typo in a manual run must not look like "nothing to do".
+                    echo "active=[]" >> "$GITHUB_OUTPUT"
+                    echo "::error::only-component '${ONLY_COMPONENT}' is not a mirrored component (${COMPONENTS[*]})."
+                    exit 1
+                  fi
+                  COMPONENTS=("${ONLY_COMPONENT}")
+                  echo "Manual run targeted '${ONLY_COMPONENT}' only."
+                fi
+
+                failed=0
+                active_list=()
+                for component in "${COMPONENTS[@]}"; do
+                  # Fail (after polling the rest) if the gate label was deleted on
+                  # the mirror -- otherwise the poll silently returns zero PRs
+                  # forever and imports just stop.
+                  if ! gh label list --repo "VitruvianSoftware/${component}" --limit 200 \
+                       | grep -q '^import-to-monorepo'; then
+                    echo "::error::Label 'import-to-monorepo' not found on VitruvianSoftware/${component}. Recreate it (see CONTRIBUTING.md) before imports can resume."
+                    failed=1
+                    continue
+                  fi
+
+                  # Query open mirror PRs carrying the maintainer gate label. A
+                  # failure here (network / API throttle / mirror unavailable)
+                  # marks this cycle failed but keeps polling the other mirrors;
+                  # the next hourly cycle retries.
+                  if ! prs="$(gh pr list \
+                    --repo "VitruvianSoftware/${component}" \
+                    --label import-to-monorepo \
+                    --state open \
+                    --json number \
+                    --jq '.[].number')"; then
+                    echo "::error::Could not list labelled PRs on VitruvianSoftware/${component}."
+                    failed=1
+                    continue
+                  fi
+
+                  count="$(printf '%s\n' "$prs" | grep -c . || true)"
+                  if [ "$count" -eq 0 ]; then
+                    echo "No ${component} PRs labelled import-to-monorepo on this cycle."
+                  else
+                    echo "Found ${count} labelled import PR(s) on ${component}: $(printf '%s' "$prs" | tr '\n' ' ')"
+                    active_list+=("$component")
+                  fi
+                done
+
+                active="$(jq -cn '$ARGS.positional' --args ${active_list[@]+"${active_list[@]}"})"
+                # Written BEFORE any failing exit, so healthy mirrors still import
+                # when one mirror is broken (`import` runs on !cancelled()).
+                echo "active=${active}" >> "$GITHUB_OUTPUT"
+                echo "Components to import: ${active}"
+
+                if [ "$failed" -ne 0 ]; then
+                  exit 1
+                fi
+
+    import:
+        needs: poll
+        # Runs even if `poll` failed for one mirror, as long as it produced a
+        # non-empty list. Skipped entirely on empty cycles and poll-only runs.
+        if: ${{ !cancelled() && needs.poll.outputs.active != '' && needs.poll.outputs.active != '[]' && (inputs['poll-only'] || github.event.inputs['poll-only']) != 'true' }}
         runs-on: ubuntu-26.04
         strategy:
             fail-fast: false
             matrix:
-                component: [vitruvian-devx, vitruvian-homelab, vitruvian-slack-mcp, vitruvian-code, oauth-user-inspector, catalog-userkit]
-        # Serialize poll cycles PER COMPONENT so two runs cannot race the same
+                component: ${{ fromJSON(needs.poll.outputs.active) }}
+        # Serialize import cycles PER COMPONENT so two runs cannot race the same
         # monorepo PR branch / GitHub API. cancel-in-progress:false means a queued
         # cycle waits rather than pre-empting an in-flight import.
         concurrency:
             group: copybara-import-pr-${{ matrix.component }}
             cancel-in-progress: false
-        # Bound the whole cycle well under the 15-minute cron interval so a slow
-        # cycle cannot still be running when the next is released from the
+        # Bound each leg well under the hourly cron interval so a slow cycle
+        # cannot still be running when the next is released from the
         # concurrency queue (prevents overlapping tidy pushes to the same branch).
         timeout-minutes: 12
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                 fetch-depth: 0
+                # Full history for `git checkout -B <import branch>` in the tidy
+                # step, without downloading every historical blob up front.
+                filter: blob:none
                 # CRITICAL: without this, checkout injects an http extraheader
                 # carrying the workflow GITHUB_TOKEN (here only contents:read) that
                 # SHADOWS the App-token ~/.git-credentials store for every host-side
@@ -148,38 +284,16 @@ jobs:
                 chmod 600 ~/.git-credentials
                 printf '[credential]\n\thelper = store\n[user]\n\tname = VitruvianSoftware Sync\n\temail = sync@vitruviansoftware.com\n' > ~/.gitconfig
 
-            - name: Poll mirror for labelled import PRs
-              id: poll
+            - name: List labelled import PRs for this component
+              id: prs
               env:
                 GH_TOKEN: ${{ steps.app-token.outputs.token }}
                 COMPONENT: ${{ matrix.component }}
-                # Empty on schedule runs; on manual dispatch, restricts the run to
-                # one component. Filtered in bash (not a job-level `if`) so the
-                # null/empty schedule case is unambiguous.
-                ONLY_COMPONENT: ${{ inputs['only-component'] || github.event.inputs['only-component'] }}
               run: |
                 set -euo pipefail
 
-                # Manual single-component runs: legs that don't match are a no-op.
-                if [ -n "${ONLY_COMPONENT}" ] && [ "${ONLY_COMPONENT}" != "${COMPONENT}" ]; then
-                  echo "Skipping ${COMPONENT}: manual run targeted '${ONLY_COMPONENT}' only."
-                  echo "count=0" >> "$GITHUB_OUTPUT"
-                  exit 0
-                fi
-
-                # Fail fast if the gate label was deleted on the mirror --
-                # otherwise the poll silently returns zero PRs forever and imports
-                # just stop.
-                if ! gh label list --repo "VitruvianSoftware/${COMPONENT}" --limit 200 \
-                     | grep -q '^import-to-monorepo'; then
-                  echo "::error::Label 'import-to-monorepo' not found on VitruvianSoftware/${COMPONENT}. Recreate it (see CONTRIBUTING.md) before imports can resume."
-                  exit 1
-                fi
-
-                # Query open mirror PRs carrying the maintainer gate label.
-                # A failure here (network / API throttle / mirror unavailable)
-                # exits non-zero under `set -e`, failing this cycle visibly; the
-                # next 15-minute cycle retries.
+                # Re-query rather than trust the poll job's view: a PR may have
+                # been unlabelled (or a new one labelled) in the seconds between.
                 prs="$(gh pr list \
                   --repo "VitruvianSoftware/${COMPONENT}" \
                   --label import-to-monorepo \
@@ -191,13 +305,13 @@ jobs:
                 count="$(printf '%s\n' "$prs" | grep -c . || true)"
                 echo "count=${count}" >> "$GITHUB_OUTPUT"
                 if [ "$count" -eq 0 ]; then
-                  echo "No ${COMPONENT} PRs labelled import-to-monorepo on this cycle (nothing to import)."
+                  echo "No ${COMPONENT} PRs labelled import-to-monorepo any more (unlabelled since poll); nothing to import."
                 else
-                  echo "Found ${count} labelled import PR(s) on ${COMPONENT}: $(printf '%s' "$prs" | tr '\n' ' ')"
+                  echo "Importing ${count} labelled PR(s) on ${COMPONENT}: $(printf '%s' "$prs" | tr '\n' ' ')"
                 fi
 
             - name: Import each labelled PR (mirror PR -> monorepo PR under <component>/)
-              if: steps.poll.outputs.count != '0' && (inputs['poll-only'] || github.event.inputs['poll-only']) != 'true'
+              if: steps.prs.outputs.count != '0'
               env:
                 # The Go sync wrapper passes GITHUB_TOKEN through to the copybara
                 # container for the github_pr_* REST calls.
@@ -229,7 +343,7 @@ jobs:
                 echo "Import summary (${COMPONENT}): ${imported} PR(s) processed."
 
             - name: Regenerate gazelle BUILD files on each import PR branch
-              if: steps.poll.outputs.count != '0' && (inputs['poll-only'] || github.event.inputs['poll-only']) != 'true'
+              if: steps.prs.outputs.count != '0'
               env:
                 # Same per-leg App token: the push target is vitruvian-core, where
                 # the token has Contents write.
