@@ -229,12 +229,12 @@ Decisions needed:
 
 The maintainer asked whether macOS builds are truly macOS-only. Mostly not.
 
-- **What the Mac jobs test.** The 9 macOS Presubmit units plus `ci.yaml` `macos-build` test 109 targets. Only 13 are Swift tests. The rest: Rust tests, 28 Go tests, 4 Kotlin tests, 2 Python tests, 1 Jest test.
+- **What the Mac jobs test.** The 9 macOS Presubmit units plus `ci.yaml` `macos-build` test 109 targets. Only 13 are Swift tests. The rest: Rust tests, 28 Go tests, 4 Kotlin tests, 2 Python tests, 1 Jest test. (superseded: see addendum)
 - **How many are tied to macOS.** 32 of the 109 declare that they need macOS. 77 tests that are not Swift declare no macOS need.
 - **Most of those already pass on Linux every night.** The nightly Linux sweep (`periodic-full-sweep.yaml`, `bazel test //...` on BuildBuddy Linux machines) ran 517 tests on Nov 13: 510 passed, 7 skipped. Of the 77, 5 are tagged `manual`, which keeps them out of that sweep, and 3 pick their behaviour by OS. That leaves about 69 that run and pass on Linux each night.
   - Confidence: the totals are verified. That each of the 69 passed is inferred, because the sweep log does not list targets one by one (`--show_result=20`).
   - 9 of the 77 are also named in a Linux Presubmit unit, so they run twice in every queue entry.
-- **Example: `vitruvian-courier-engine-macos`.** It runs all 27 of the engine's Go tests on a Mac for about 12 minutes (median). Its BUILD file says why: one Signal library builds only on macOS, so only the Signal link test needs a Mac. The same Go tests already run on Linux (`go-race`, `build-test`).
+- **Example: `vitruvian-courier-engine-macos`.** It runs all 27 of the engine's Go tests on a Mac for about 12 minutes (median). Its BUILD file says why: one Signal library builds only on macOS, so only the Signal link test needs a Mac. The same Go tests already run on Linux (`go-race`, `build-test`). (superseded: see addendum)
 - **What Mac slots cost today.** Over the last 40 Presubmit runs there were 37 Mac jobs: 305 Mac-minutes, a median of 6.1 minutes each. Waiting for a free Mac took 2.1 minutes at the median, 12.9 minutes at p90 and 18.8 minutes at worst. That wait is the 5-Mac-slot cap at work.
 
 **Fix (folds into B, zero cost):** each macOS unit tests only the targets that need macOS (Swift, app bundles, signing, anything restricted to macOS). Everything else moves to, or stays in, the Linux remote-execution lanes.
@@ -358,3 +358,71 @@ times in 14 days (agents never ran it).
 ### Not yet known
 - Whether a Mac (e.g. a Mac mini) can be dedicated full-time to builds.
 - The maintainer's numeric target. Working proxy: p90 approval→merge and merge→installable release.
+
+## Addendum — 2026-12-17: Mac lane
+
+Added 2026-12-17. Times are Pacific. Figures come from CI run data and the PRs named below; estimates are marked. The sections above are kept as written; where their Mac-lane numbers are out of date they say "superseded".
+
+### Limits
+
+The org moved to GitHub Team on 2026-12-17. That allows 60 concurrent standard hosted jobs, but macOS stays capped at 5 on every plan below Enterprise. Linux capacity is no longer tight; Mac capacity is the binding constraint.
+
+### The Mac lane today
+
+- 7 `xcode-27` Presubmit units test 58 targets (9 units and 109 targets on 2026-11-13). `vitruvian-courier-engine-macos` now lists the 6 tests that reach the Signal code, not all 27 engine tests.
+- Trimming the units' test lists is essentially done: under 2% is left to gain from it.
+
+### Where Mac minutes go (48 hours, 14,832 Mac-minutes)
+
+| Trigger | Share |
+|---|---|
+| `merge_group` | 57% |
+| `pull_request` | 37% (606 Mac-minutes of it are `warm-macos-verify`) |
+| `push` | 6% |
+| `schedule` and release | under 1% |
+
+Push runs are a small share. The harm is that they arrive in bursts and take Mac slots ahead of the merge-queue head.
+
+### Why Mac jobs wake
+
+`mac-tools` ran in 86 of 192 merge groups. `macos-build` (`ci.yaml`) ran in 38 of 111.
+
+| Why `mac-tools` ran | Merge groups |
+|---|---|
+| Its own files changed | 37 |
+| A global file changed | 17 |
+| Stale dependency map widened the plan | 17 |
+| `pycompat` | 6 |
+| `catalog` data | 5 |
+| Root npm files | 4 |
+
+### Evening of 2026-12-17
+
+- Nothing merged from 6:17 PM until at least 9:15 PM.
+- The queue head waited 80 minutes or more for a Mac slot.
+- Agents dequeued and re-enqueued PRs by hand. Each time, every group behind was rebuilt.
+- Some checkouts failed with GitHub's "bad tree object" error.
+- The `BuildFailed` workflow in the run list is a phantom and harmless.
+
+### Changes made (status as of 2026-12-17)
+
+- #6852 (open): planner. Changes to non-toolchain `tools/` paths go through reverse dependencies (#6840's files: 48 units → 1). `REPO.bazel` and `.bazelignore` count as global; pip lock files are never treated as docs.
+- #6860 (open, draft): planner. Stale-map widening keeps only packages that can reach the change (#6808: 2 units → 0; #6831: 9 → 4).
+- #6862 (open, draft; protected, needs James's approval): `macos-build` no longer wakes for Atrium-only and unused `tools/` paths (500-commit replay: 128 wakes → 105, 0 new). `--config=macos-app` on the Speaker and Remote publish dry-runs removes a 3–4 minute LLVM 19 fetch.
+- #6863 (open; protected, needs James's approval): the post-merge fast pass checks the tree first, and Mac jobs skip when the tree matches. The cache-key list was narrowed after a full cache audit.
+- #6859 (open, on hold): a self-hosted Mac runner in a VM on the M4 Max, designed and security-reviewed. Held because one VM cut local LLM decode speed to 0.77× (the gate is 0.9×).
+
+### Open options for James (not done)
+
+- Drop `warm-macos-verify` from PRs: about 300 Mac-minutes a day. Risk: a break in Mac offline fetching shows up only after merge.
+- Run `warm-macos-save` only on a cache miss: 20–40 Mac-minutes a day (estimate).
+- A push-only concurrency group for Mac jobs: 0–100 Mac-minutes a day (estimate).
+- Move the Mach-O code out of `catalog`: about 15 fewer Mac wakes per 100 merge groups (estimate).
+- A dedicated Mac mini as a runner.
+- A rule or guard that stops agents dequeuing and re-enqueuing PRs behind a stuck head.
+
+### Known planner follow-ups
+
+- A pip lock change does not reach Python tests through `@pip`.
+- New tests in packages the dependency map already knows are not selected.
+- The older `labels()` parser drops `@@//` lines.
