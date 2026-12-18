@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-18T08:51:57Z",
+  "generated": "2026-12-18T16:50:45Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -206,14 +206,14 @@
       "summary": {
         "en": "Pairs your Android phone with this Mac's Vitruvian Remote helper over Tailscale, manages push notifications and Claude Code permission prompts, and exposes the phone's MCP bridge."
       },
-      "version": "0.1.87",
+      "version": "0.1.92",
       "protocol": "2",
       "minimumAppVersion": "3.48.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mobile/vitruvian-remote",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.87/VitruvianRemote-0.1.87-tool.zip",
-        "sha256": "d6905dcf790f9289de3d9d6057614d23afc83f264acac023bdf117b0193a7732",
-        "size": 6912786
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.92/VitruvianRemote-0.1.92-tool.zip",
+        "sha256": "76d1647729b43834e122bcae9fc9df72c4fcd6f5ed03108097afdb0cba5d252c",
+        "size": 9128183
       },
       "uses": ["notify", "clipboard.write", "open"],
       "commands": [
@@ -260,6 +260,12 @@
           }
         },
         {
+          "id": "mirrorPhone",
+          "title": {
+            "en": "Mirror the phone on this Mac"
+          }
+        },
+        {
           "id": "ringPhone",
           "title": {
             "en": "Ring paired phone"
@@ -275,6 +281,24 @@
           "id": "shareFinderSelection",
           "title": {
             "en": "Send Finder selection or copied file to paired phone"
+          }
+        },
+        {
+          "id": "shareUrlToPhone",
+          "title": {
+            "en": "Open copied URL on paired phone"
+          }
+        },
+        {
+          "id": "shareTextToPhone",
+          "title": {
+            "en": "Send copied text to paired phone"
+          }
+        },
+        {
+          "id": "exportPhoneContacts",
+          "title": {
+            "en": "Export phone contacts as vCard (.vcf)"
           }
         },
         {
