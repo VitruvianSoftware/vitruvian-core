@@ -125,6 +125,14 @@ jobs:
         with:
           restore-only: "true"
 
+      - name: Build rdeps_map_ref (rustc, no Bazel)
+        id: rdeps-map-ref-bin
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        continue-on-error: true
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: rdeps_map_ref
+
       - name: Fetch the dependency map kept under a git ref
         id: mapref
         if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
@@ -132,15 +140,13 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           GH_TOKEN: ${{ github.token }}
+          RDEPS_MAP_REF_BIN: ${{ steps.rdeps-map-ref-bin.outputs.path }}
         run: |
-          cache_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
-            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          if [ -z "$RDEPS_MAP_REF_BIN" ]; then
+            echo "::warning::rdeps_map_ref did not build; falling back to the Actions cache."
+            exit 1
           fi
-          bazel build "${cache_flags[@]}" //tools/ci:rdeps_map_ref
-          cp -f bazel-bin/tools/ci/rdeps_map_ref "$RUNNER_TEMP/rdeps-map-ref"
-          chmod +x "$RUNNER_TEMP/rdeps-map-ref"
-          "$RUNNER_TEMP/rdeps-map-ref" fetch "$RUNNER_TEMP/pipeline-rdeps-map.json" "$BASE_SHA"
+          "$RDEPS_MAP_REF_BIN" fetch "$RUNNER_TEMP/pipeline-rdeps-map.json" "$BASE_SHA"
 
       - name: List recent ancestors of the diff base
         id: mapkeys
@@ -2513,25 +2519,36 @@ jobs:
         with:
           restore-only: "true"
 
+      - name: Build rdeps_map_ref (rustc, no Bazel)
+        id: rdeps-map-ref-bin
+        continue-on-error: true
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: rdeps_map_ref
+
       - name: Compute the dependency map for this commit
         run: |
           cache_flags=()
           if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
             cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel build "${cache_flags[@]}" //tools/pipeline/plan //tools/ci:rdeps_map_ref
+          bazel build "${cache_flags[@]}" //tools/pipeline/plan
           cp -f bazel-bin/tools/pipeline/plan/plan "$RUNNER_TEMP/pipeline-plan"
-          cp -f bazel-bin/tools/ci/rdeps_map_ref "$RUNNER_TEMP/rdeps-map-ref"
-          chmod +x "$RUNNER_TEMP/pipeline-plan" "$RUNNER_TEMP/rdeps-map-ref"
+          chmod +x "$RUNNER_TEMP/pipeline-plan"
           "$RUNNER_TEMP/pipeline-plan" --emit-rdeps-map="$RUNNER_TEMP/pipeline-rdeps-map.json" --repo-root="$PWD" --timeout-sec=2100
 
       - name: Keep it under a git ref
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          RDEPS_MAP_REF_BIN: ${{ steps.rdeps-map-ref-bin.outputs.path }}
         run: |
-          "$RUNNER_TEMP/rdeps-map-ref" save "$RUNNER_TEMP/pipeline-rdeps-map.json" "$GITHUB_SHA"
-          "$RUNNER_TEMP/rdeps-map-ref" prune
+          if [ -z "$RDEPS_MAP_REF_BIN" ]; then
+            echo "::warning::rdeps_map_ref did not build; the map is saved to the Actions cache only."
+            exit 1
+          fi
+          "$RDEPS_MAP_REF_BIN" save "$RUNNER_TEMP/pipeline-rdeps-map.json" "$GITHUB_SHA"
+          "$RDEPS_MAP_REF_BIN" prune
 
       - name: Save it for PRs based on this commit
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

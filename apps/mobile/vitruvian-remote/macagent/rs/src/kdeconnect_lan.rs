@@ -65,7 +65,7 @@ use crate::continuity::{
     resolve_downloads_dir, validate_share_url, ContinuityState, MAX_CLIPBOARD_BYTES,
     MAX_PING_MESSAGE_CHARS,
 };
-use crate::exec::{pbcopy, pbpaste};
+use crate::exec::pbpaste;
 use crate::http_util::{log_act, log_line, CancelToken, HttpRequest, HttpResponse};
 use crate::input_commands::{map_named_key, InputAndCommandsState, PointerAction, PointerButton};
 use crate::media::MediaAndAudioState;
@@ -803,7 +803,7 @@ impl LanRuntime {
                 None
             }
             TypedPacket::Clipboard(body) => {
-                let _ = pbcopy(&body.content, &CancelToken::new());
+                let _ = deps.continuity.set_mac_clipboard(&body.content);
                 let hash = deps.continuity.record_mac_clipboard(&body.content);
                 let mut m = JsonObject::new();
                 m.push("text", JsonValue::Str(body.content));
@@ -814,7 +814,7 @@ impl LanRuntime {
                 None
             }
             TypedPacket::ClipboardConnect(body) => {
-                let _ = pbcopy(&body.content, &CancelToken::new());
+                let _ = deps.continuity.set_mac_clipboard(&body.content);
                 let hash = deps.continuity.record_mac_clipboard(&body.content);
                 let mut m = JsonObject::new();
                 m.push("text", JsonValue::Str(body.content));
@@ -1796,13 +1796,96 @@ fn handle_incoming_tcp_connection(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::continuity::ContinuityState;
+    use crate::comms::MediaPauseOps;
+    use crate::continuity::{ContinuityState, MacOps};
     use crate::input_commands::{
         CommandExecOps, InputError, InputOps, KeyCommand, KeyModifier, PointerCommand,
     };
-    use crate::presenter::PresenterAndInhibitState;
+    use crate::media::{AudioState, MediaOps, MediaPlayerInfo, SystemAudioOps};
+    use crate::presenter::{InhibitGuard, InhibitOps, PresenterAndInhibitState, PresenterOps};
     use kdeconnect_protocol::packet::{BatteryBody, ClipboardBody, PingBody};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct NoopMacOps;
+    impl MacOps for NoopMacOps {
+        fn open_url(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn notify_ping(&self, _: &str, _: &str) {}
+        fn play_chime_once(&self) {}
+        fn clipboard_set(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct NoopMediaPauseOps;
+    impl MediaPauseOps for NoopMediaPauseOps {
+        fn pause_playing(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn resume_if_still_paused(&self, _: &[String]) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    struct NoopMediaOps;
+    impl MediaOps for NoopMediaOps {
+        fn list_players(&self) -> Result<Vec<MediaPlayerInfo>, String> {
+            Ok(Vec::new())
+        }
+        fn control(&self, _: &str, _: &str, _: Option<i64>) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct NoopSystemAudioOps;
+    impl SystemAudioOps for NoopSystemAudioOps {
+        fn read_audio(&self, fallback: Audio) -> AudioState {
+            AudioState {
+                volume_percent: fallback.volume_percent,
+                muted: fallback.muted,
+                devices: Vec::new(),
+            }
+        }
+        fn apply_audio(
+            &self,
+            volume_percent: Option<i32>,
+            muted: Option<bool>,
+            fallback: Audio,
+        ) -> Result<AudioState, String> {
+            Ok(AudioState {
+                volume_percent: volume_percent.unwrap_or(fallback.volume_percent),
+                muted: muted.unwrap_or(fallback.muted),
+                devices: Vec::new(),
+            })
+        }
+        fn set_default_device(&self, _: &str, fallback: Audio) -> Result<AudioState, String> {
+            Ok(AudioState {
+                volume_percent: fallback.volume_percent,
+                muted: fallback.muted,
+                devices: Vec::new(),
+            })
+        }
+    }
+
+    struct NoopPresenterOps;
+    impl PresenterOps for NoopPresenterOps {
+        fn dispatch_key(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct NoopInhibitGuard;
+    impl InhibitGuard for NoopInhibitGuard {
+        fn stop(&mut self) {}
+    }
+
+    struct NoopInhibitOps;
+    impl InhibitOps for NoopInhibitOps {
+        fn start(&self) -> Result<Box<dyn InhibitGuard>, String> {
+            Ok(Box::new(NoopInhibitGuard))
+        }
+    }
 
     struct NoopInputOps;
     impl InputOps for NoopInputOps {
@@ -1837,10 +1920,21 @@ mod tests {
         fs::create_dir_all(&dl_dir).unwrap();
         KdeLanBridgeDeps {
             phone: Arc::new(PhoneBridge::new()),
-            continuity: Arc::new(ContinuityState::new(None)),
-            comms: Arc::new(CommsState::new()),
-            media_audio: Arc::new(MediaAndAudioState::new()),
-            presenter: Arc::new(PresenterAndInhibitState::new()),
+            continuity: Arc::new(ContinuityState::with_test_deps(
+                dl_dir.clone(),
+                Arc::new(NoopMacOps),
+                None,
+                Duration::from_millis(50),
+            )),
+            comms: Arc::new(CommsState::with_media_ops(Arc::new(NoopMediaPauseOps))),
+            media_audio: Arc::new(MediaAndAudioState::with_ops(
+                Arc::new(NoopMediaOps),
+                Arc::new(NoopSystemAudioOps),
+            )),
+            presenter: Arc::new(PresenterAndInhibitState::with_ops(
+                Arc::new(NoopPresenterOps),
+                Arc::new(NoopInhibitOps),
+            )),
             input_commands: Arc::new(InputAndCommandsState::with_ops(
                 dir.join("commands.json"),
                 Arc::new(NoopInputOps),
@@ -2521,6 +2615,7 @@ mod tests {
         }
         assert!(saw_conn_ev && saw_tel_ev);
 
+        deps_peer.continuity.stop_find_mac();
         cancel.cancel();
         let _ = fs::remove_dir_all(&dir_mac);
         let _ = fs::remove_dir_all(&dir_peer);

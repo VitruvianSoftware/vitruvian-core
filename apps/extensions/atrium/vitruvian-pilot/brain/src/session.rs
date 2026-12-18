@@ -61,7 +61,7 @@ use crate::frame::{Frame, KIND_FRAME, jpeg_size, parse_header};
 use crate::planner::{Message, ModelCall, Planner};
 use crate::prompt::{Context, Platform, SystemPrompt};
 use crate::pyjson::{Ordered, dumps, envelope_data};
-use crate::safety::{Assessment, assess, gate_command};
+use crate::safety::{Assessment, TypedLine, check};
 use crate::tasks::{Status, TaskStore};
 
 /// What `session.created` calls this brain.
@@ -141,6 +141,9 @@ struct Inner {
     /// when one arrived during it (Python's `ring.changes`).
     frames_received: u64,
     held: Vec<String>,
+    /// Typed since the last Return, across the session's tasks (gate.py
+    /// `TypedLine`): the line a Return runs is checked whole.
+    typed: TypedLine,
     /// The client's state as it sent it, keys in their order (`self.state`).
     state: Ordered,
     tasks: TaskStore,
@@ -311,6 +314,7 @@ impl Session {
                 frames: vec![],
                 frames_received: 0,
                 held: vec![],
+                typed: TypedLine::default(),
                 state: Ordered::Object(vec![]),
                 tasks: TaskStore::default(),
                 current: None,
@@ -933,7 +937,10 @@ impl Session {
                     reason: "repeated action".into(),
                 }
             } else {
-                assess(&st.rules, cmd, &held)
+                let mut typed = std::mem::take(&mut self.inner.lock().unwrap().typed);
+                let v = check(&mut st.rules, &mut typed, cmd, &held);
+                self.inner.lock().unwrap().typed = typed;
+                v
             };
             self.emit(
                 "computer.safety.finished",
@@ -1055,7 +1062,6 @@ impl Session {
                         "ok"
                     };
                     st.confirmed.push(format!("{written} ({status})"));
-                    st.rules.note_ran(&gate_command(cmd));
                     if cmd.verb == "note" {
                         self.inner
                             .lock()

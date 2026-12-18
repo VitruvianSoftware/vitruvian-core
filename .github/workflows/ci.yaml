@@ -258,6 +258,18 @@ jobs:
       # The Actions cache below evicts maps within the hour while the repo is
       # over its 10 GiB budget (#2841); a ref is never evicted. The cache step
       # stays as the fallback, so nothing is lost if the ref is not there.
+      # The runner's rustc builds the fetcher (std + shell_compat only), so
+      # this costs no Bazel invocation and cannot dirty MODULE.bazel.lock. A
+      # failed build leaves the fetch with no binary: a miss, and the cache
+      # step below takes over.
+      - name: Build rdeps_map_ref (rustc, no Bazel)
+        id: rdeps-map-ref-bin
+        if: steps.base.outputs.sha != ''
+        continue-on-error: true
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: rdeps_map_ref
+
       - name: Fetch the dependency map kept under a git ref
         id: mapref
         if: steps.base.outputs.sha != ''
@@ -265,16 +277,13 @@ jobs:
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
+          RDEPS_MAP_REF_BIN: ${{ steps.rdeps-map-ref-bin.outputs.path }}
         run: |
-          cache_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
-            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          if [ -z "$RDEPS_MAP_REF_BIN" ]; then
+            echo "::warning::rdeps_map_ref did not build; falling back to the Actions cache."
+            exit 1
           fi
-          bazel build "${cache_flags[@]}" //tools/ci:rdeps_map_ref
-          cp -f bazel-bin/tools/ci/rdeps_map_ref "$RUNNER_TEMP/rdeps-map-ref"
-          chmod +x "$RUNNER_TEMP/rdeps-map-ref"
-          git checkout -- MODULE.bazel.lock 2>/dev/null || true
-          "$RUNNER_TEMP/rdeps-map-ref" fetch "$RUNNER_TEMP/pipeline-rdeps-map.json" "$BASE_SHA"
+          "$RDEPS_MAP_REF_BIN" fetch "$RUNNER_TEMP/pipeline-rdeps-map.json" "$BASE_SHA"
 
       # continue-on-error: the map is only ever a speed-up, so a cache problem
       # here must not fail a required check; the script copes with no map.

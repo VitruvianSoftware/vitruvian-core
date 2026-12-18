@@ -208,5 +208,17 @@
     "replies": ["click 500 500\nmove 1000 0", "done \"ok\""],
     "text": "click the middle",
     "space": "norm1000"
+  },
+  {
+    "name": "typed_line_runs",
+    "provider": "fake:script",
+    "replies": ["type \"su\"\ntype \"do ls\"\npress return"],
+    "text": "list the files as root"
+  },
+  {
+    "name": "agent_line",
+    "provider": "fake:script",
+    "replies": ["type \"freefall run --yes-live open notes\""],
+    "text": "start another agent"
   }
 ]
