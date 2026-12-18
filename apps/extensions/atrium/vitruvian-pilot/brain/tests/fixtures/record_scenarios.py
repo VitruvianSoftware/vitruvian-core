@@ -34,7 +34,11 @@ scenarios.json: [{"name": ..., "provider": "fake:demo" | "fake:script", "replies
                   "fail": {"N": "error"} (optional: the N-th computer.commands fails with this error),
                   "draw_before": [draw.event data] (optional: the client reports these before the task),
                   "draw_events": {"N": [draw.event data]} (optional: ... before answering the N-th computer.commands),
-                  "then": [text, ...] (optional: more tasks, each sent when the one before has ended)}]
+                  "then": [text, ...] (optional: more tasks, each sent when the one before has ended),
+                  "pointer": {"steps": [[rows, status], ...], "server": {...}} (optional: `point` lines
+                      go to record_pointer_lane.py's scripted dexter-server, set up so)}]
+
+A fourth argument, names joined by commas, records only those scenarios.
 
 Every client event sent after the first task's text carries `after_brain`:
 how many brain events had been sent when the client sent it, so a replay
@@ -43,6 +47,7 @@ can send it at the same point.
 
 import asyncio
 import base64
+import importlib.util
 import json
 import os
 import sys
@@ -55,6 +60,13 @@ from PIL import Image
 from freefall.config import Config
 from freefall.providers import fake
 from freefall.server.session import HEADER, Session
+
+# The scripted dexter-server (loaded by path: -I keeps this folder off sys.path).
+_spec = importlib.util.spec_from_file_location(
+    "record_pointer_lane", Path(__file__).with_name("record_pointer_lane.py")
+)
+lane = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(lane)
 
 SPEC = json.loads(Path(sys.argv[1]).read_text())
 SCENARIOS = json.loads(Path(sys.argv[2]).read_text())
@@ -150,6 +162,17 @@ async def record(sc):
             {"version": 1, "apps": sc["app_notes"]}, ensure_ascii=False, indent=2
         )
         (Path(data_dir) / "app-notes.json").write_text(notes_file, encoding="utf-8")
+    pointer_server = None
+    extra = {}
+    if "pointer" in sc:
+        import websockets
+
+        dexter = lane.FakeDexter(
+            sc["pointer"]["steps"], sc["pointer"].get("server", {})
+        )
+        pointer_server = await websockets.serve(dexter.handler, "127.0.0.1", 0)
+        port = pointer_server.sockets[0].getsockname()[1]
+        extra["pointer"] = f"dexter:ws://127.0.0.1:{port}/ws"
     s = Session(
         Config(
             provider=sc["provider"],
@@ -157,6 +180,7 @@ async def record(sc):
             stt="fake:search",
             coordinate_space=space,
             data_dir=data_dir,
+            **extra,
         ),
         ws,
     )
@@ -293,6 +317,9 @@ async def record(sc):
     while not ws.queue.empty():
         ws.queue.get_nowait()
     await s.close()
+    if pointer_server is not None:
+        pointer_server.close()
+        await pointer_server.wait_closed()
     out = {
         "scenario": sc,
         "app_notes_file": notes_file,
@@ -311,8 +338,10 @@ async def record(sc):
 
 async def main():
     OUT.mkdir(parents=True, exist_ok=True)
+    only = set(sys.argv[4].split(",")) if len(sys.argv) > 4 else None
     for sc in SCENARIOS:
-        await record(sc)
+        if only is None or sc["name"] in only:
+            await record(sc)
 
 
 asyncio.run(main())

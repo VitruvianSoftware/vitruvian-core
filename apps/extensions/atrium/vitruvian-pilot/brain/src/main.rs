@@ -116,6 +116,13 @@ async fn main() {
                 std::process::exit(2);
             }
         };
+    let pointer = match pilot_brain::point::from_env(|k| std::env::var(k).ok()) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("pilot-brain: {}", e.0);
+            std::process::exit(2);
+        }
+    };
     let listener = match pilot_brain::server::bind(port).await {
         Ok(l) => l,
         Err(e) => {
@@ -125,14 +132,25 @@ async fn main() {
     };
     let addr = listener.local_addr().expect("a bound address");
     println!(
-        "pilot-brain: listening on ws://{addr}{} (dry-run, {}, decider {decider_spec})",
+        "pilot-brain: listening on ws://{addr}{} (dry-run, {}, decider {decider_spec}{})",
         freefall_protocol::SESSION_PATH,
-        planner.provider()
+        planner.provider(),
+        if pointer.is_some() {
+            ", pointer dexter"
+        } else {
+            ""
+        }
     );
     let notes = app_notes::enabled().then(|| AppNotes::in_data_dir(&data_dir));
-    if let Err(e) =
-        pilot_brain::server::serve_with_notes(listener, planner, decider, &decider_spec, notes)
-            .await
+    if let Err(e) = pilot_brain::server::serve_with_options(
+        listener,
+        planner,
+        decider,
+        &decider_spec,
+        notes,
+        pointer,
+    )
+    .await
     {
         eprintln!("pilot-brain: {e}");
         std::process::exit(1);

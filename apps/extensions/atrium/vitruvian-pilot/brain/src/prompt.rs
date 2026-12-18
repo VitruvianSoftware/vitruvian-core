@@ -175,6 +175,8 @@ pub struct SystemPrompt {
     pub draw_visible: bool,
     /// This turn lists the app's accessibility elements (a non-empty table).
     pub elements: bool,
+    /// The session has a pointer lane (`point "..."` lines).
+    pub pointer: bool,
 }
 
 impl SystemPrompt {
@@ -213,6 +215,9 @@ impl SystemPrompt {
             if self.draw {
                 p.push_str(DRAW_ELEMENT_PROMPT);
             }
+        }
+        if self.pointer {
+            p.push_str(POINT_PROMPT);
         }
         if self.draw && self.draw_visible {
             p.push_str(DRAW_VISIBLE_NOTE);
@@ -330,6 +335,14 @@ impl Context<'_> {
     }
 }
 
+/// `POINT_PROMPT`: the pointer lane, when the session has one.
+const POINT_PROMPT: &str = concat!(
+    "\n",
+    "Pointer lane (available in this session):\n",
+    "point \"Click the \\\"Apply\\\" button\"   (one short mouse step: click, double click, right click, drag or scroll; a fast pointer model finds the target and acts)\n",
+    "- Prefer point over guessing coordinates for small or hard-to-find targets. One target per point line. Type and press keys yourself.\n",
+);
+
 /// `ELEMENT_PROMPT`: the element commands, when this turn lists elements.
 const ELEMENT_PROMPT: &str = concat!(
     "\n",
@@ -360,6 +373,7 @@ mod tests {
             draw: false,
             draw_visible: false,
             elements: false,
+            pointer: false,
         }
     }
 

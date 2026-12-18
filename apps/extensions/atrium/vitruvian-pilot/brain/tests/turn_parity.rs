@@ -156,8 +156,38 @@ fn normalize(mut ev: Value) -> Value {
     ev
 }
 
-/// `captured at t=0.08s` is when the frame reached the brain.
+/// `captured at t=0.08s` is when the frame reached the brain; a pointer
+/// run's summary has how long its steps took (`setup 22 ms`).
 fn without_frame_time(text: &str) -> String {
+    without_ms(&frame_time_masked(text))
+}
+
+/// Every `<digits> ms` as `<n> ms`.
+fn without_ms(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut digits = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if c.is_ascii_digit() {
+            digits.push(c);
+        } else {
+            if !digits.is_empty() {
+                out.push_str(if rest.starts_with(" ms") {
+                    "<n>"
+                } else {
+                    &digits
+                });
+                digits.clear();
+            }
+            out.push(c);
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    out.push_str(&digits);
+    out
+}
+
+fn frame_time_masked(text: &str) -> String {
     match text.find("captured at t=") {
         Some(i) => {
             let rest = &text[i + "captured at t=".len()..];
@@ -316,6 +346,22 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
             static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
         }));
+    // A pointer lane, as the recording's session had it: Python's scripted
+    // dexter-server, ported.
+    if let Some(p) = f["scenario"].get("pointer") {
+        let steps = p["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|st| (st[0].clone(), st[1].clone()))
+            .collect();
+        let (port, _) =
+            pilot_fake_dexter::serve(steps, p.get("server").cloned().unwrap_or(json!({}))).await;
+        let url = format!("ws://127.0.0.1:{port}/ws");
+        s.set_pointer(Some(
+            pilot_brain::point::dexter::DexterPointer::new(&url).unwrap(),
+        ));
+    }
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();
     if let Some(text) = f["app_notes_file"].as_str() {

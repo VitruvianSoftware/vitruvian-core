@@ -29,13 +29,20 @@
 //!     pointer = "dexter"                    dexter-server at FREEFALL_DEXTER_URL
 //!     pointer = "dexter:ws://host:8765/ws"  dexter-server at that URL
 //!
-//! Ported here, held to Python by `tests/pointer_parity.rs`: the wire format
-//! (`wire`, with the msgpack it rides on), mouse rows to lines (`gestures`),
-//! and choosing and checking the server (`pointer_url`, `check_url`,
-//! `cleartext_remote`, `guard_box`). Not yet: the client that streams
-//! frames to the server, and the session's point lane; `point` lines still
-//! get "no pointer lane".
+//! Ported, held to Python by `tests/pointer_parity.rs` and
+//! `tests/pointer_lane_parity.rs`: the wire format (`wire`, with the msgpack
+//! it rides on), mouse rows to lines (`gestures`), choosing and checking the
+//! server (`pointer_url`, `check_url`, `cleartext_remote`, `guard_box`), and
+//! the client that streams frames to it (`dexter`). The session sends `point`
+//! lines here for a client capturing one target app.
+//!
+//! Settings, from the environment as Freefall reads them: `FREEFALL_POINTER`,
+//! `FREEFALL_DEXTER_URL`, `FREEFALL_DEXTER_ALLOW_CLEARTEXT`,
+//! `FREEFALL_POINTER_GUARD_BOX`, and the server's key in
+//! `FREEFALL_DEXTER_KEY`. Freefall's config-file limits (20 s, 2 presses)
+//! are fixed here.
 
+pub mod dexter;
 pub mod gestures;
 pub mod msgpack;
 pub mod wire;
@@ -357,4 +364,115 @@ pub fn get_pointer(
     let url = pointer_url(spec, dexter_url, allow_cleartext)?;
     let guard = guard_box(guard_box_spec)?;
     Ok(Some(PointerSpec { url, guard }))
+}
+
+/// Freefall's boolean settings (`_coerce`): 1, true, yes or on.
+fn env_true(v: &str) -> bool {
+    ["1", "true", "yes", "on"].contains(&text::lower(v).as_str())
+}
+
+/// The pointer the environment asks for (`get_pointer` with
+/// `load_config`'s environment); None when off. A bad setting is an error,
+/// so the brain refuses to start rather than run without it.
+pub fn from_env(
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<Option<dexter::DexterPointer>, PointerError> {
+    let get = |k: &str| env(k).filter(|v| !v.is_empty());
+    let spec = get("FREEFALL_POINTER").unwrap_or_default();
+    let Some(chosen) = get_pointer(
+        &spec,
+        &get("FREEFALL_DEXTER_URL").unwrap_or_default(),
+        get("FREEFALL_DEXTER_ALLOW_CLEARTEXT").is_some_and(|v| env_true(&v)),
+        &get("FREEFALL_POINTER_GUARD_BOX").unwrap_or_default(),
+    )?
+    else {
+        return Ok(None);
+    };
+    let mut p = dexter::DexterPointer::new(&chosen.url)?;
+    p.key = get("FREEFALL_DEXTER_KEY");
+    p.guard = chosen.guard.map(dexter::guard_for);
+    p.package_version = dexter::PACKAGE_VERSION.into();
+    Ok(Some(p))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |k| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.to_string())
+        }
+    }
+
+    #[test]
+    fn no_pointer_setting_is_off() {
+        assert!(from_env(env(&[])).unwrap().is_none());
+        assert!(
+            from_env(env(&[("FREEFALL_POINTER", "")]))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            from_env(env(&[("FREEFALL_POINTER", "off")]))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn dexter_takes_its_url_key_and_guard_from_the_environment() {
+        let p = from_env(env(&[
+            ("FREEFALL_POINTER", "dexter"),
+            ("FREEFALL_DEXTER_URL", "ws://127.0.0.1:8770/ws"),
+            ("FREEFALL_DEXTER_KEY", "k1"),
+            ("FREEFALL_POINTER_GUARD_BOX", "1,2,3,4"),
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!(p.url, "ws://127.0.0.1:8770/ws");
+        assert_eq!(p.key.as_deref(), Some("k1"));
+        assert!(p.guard.is_some());
+        assert_eq!((p.max_seconds, p.max_presses, p.max_scrolls), (20.0, 2, 10));
+        // An empty key is no key (Config.api_key skips it).
+        let p = from_env(env(&[
+            ("FREEFALL_POINTER", "dexter:ws://localhost:1/ws"),
+            ("FREEFALL_DEXTER_KEY", ""),
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!((p.url.as_str(), p.key), ("ws://localhost:1/ws", None));
+    }
+
+    #[test]
+    fn cleartext_to_another_host_needs_a_yes_in_freefalls_words() {
+        let remote = [("FREEFALL_POINTER", "dexter:ws://10.0.0.2:8770/ws")];
+        assert!(from_env(env(&remote)).is_err());
+        for yes in ["1", "true", "YES", "On"] {
+            let mut e = remote.to_vec();
+            e.push(("FREEFALL_DEXTER_ALLOW_CLEARTEXT", yes));
+            assert!(from_env(env(&e)).unwrap().is_some(), "{yes}");
+        }
+        for no in ["0", "no", "y", ""] {
+            let mut e = remote.to_vec();
+            e.push(("FREEFALL_DEXTER_ALLOW_CLEARTEXT", no));
+            assert!(from_env(env(&e)).is_err(), "{no}");
+        }
+    }
+
+    #[test]
+    fn bad_settings_are_errors() {
+        assert!(from_env(env(&[("FREEFALL_POINTER", "dexter")])).is_err()); // no URL
+        assert!(from_env(env(&[("FREEFALL_POINTER", "nope")])).is_err());
+        assert!(
+            from_env(env(&[
+                ("FREEFALL_POINTER", "dexter:ws://127.0.0.1:1/ws"),
+                ("FREEFALL_POINTER_GUARD_BOX", "1,2,3"),
+            ]))
+            .is_err()
+        );
+    }
 }

@@ -34,6 +34,7 @@ use tokio_tungstenite::tungstenite::http::StatusCode;
 
 use crate::app_notes::AppNotes;
 use crate::planner::Planner;
+use crate::point::dexter::DexterPointer;
 use crate::session::Session;
 
 /// Binds the brain on loopback. Port 0 picks a free port.
@@ -71,14 +72,27 @@ pub async fn serve_with_notes(
     spec: &str,
     notes: Option<AppNotes>,
 ) -> std::io::Result<()> {
+    serve_with_options(listener, planner, decider, spec, notes, None).await
+}
+
+/// `serve_with_notes`, sending `point` lines to `pointer` (None: off).
+pub async fn serve_with_options(
+    listener: TcpListener,
+    planner: Arc<dyn Planner>,
+    decider: Arc<dyn crate::decide::Decider>,
+    spec: &str,
+    notes: Option<AppNotes>,
+    pointer: Option<DexterPointer>,
+) -> std::io::Result<()> {
     loop {
         let (stream, _) = listener.accept().await?;
         let planner = Arc::clone(&planner);
         let decider = Arc::clone(&decider);
         let spec = spec.to_string();
         let notes = notes.clone();
+        let pointer = pointer.clone();
         tokio::spawn(async move {
-            if let Err(e) = connection(stream, planner, decider, &spec, notes).await {
+            if let Err(e) = connection(stream, planner, decider, &spec, notes, pointer).await {
                 eprintln!("pilot-brain: session ended: {e}");
             }
         });
@@ -91,6 +105,7 @@ async fn connection(
     decider: Arc<dyn crate::decide::Decider>,
     spec: &str,
     notes: Option<AppNotes>,
+    pointer: Option<DexterPointer>,
 ) -> Result<(), String> {
     let only_session_path = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
         if req.uri().path() == freefall_protocol::SESSION_PATH {
@@ -109,6 +124,7 @@ async fn connection(
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let session = Session::with_decider(planner, decider, spec, tx);
     session.set_app_notes(notes);
+    session.set_pointer(pointer);
     // Sends what the session says, in order. When the session is gone (every
     // sender dropped), what it said last (a refusal) is still sent, then a close.
     let writer = tokio::spawn(async move {

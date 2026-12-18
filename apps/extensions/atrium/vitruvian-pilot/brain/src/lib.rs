@@ -37,6 +37,7 @@ pub mod frame;
 pub mod instant;
 pub mod planner;
 pub mod point;
+pub mod privacy;
 pub mod prompt;
 pub mod providers;
 pub mod pyjson;

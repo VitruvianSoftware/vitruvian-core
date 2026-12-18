@@ -52,7 +52,8 @@
 //! 0-1000 grid), and a failed call ends the task as "Model call failed".
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use freefall_gate::{Platform as GatePlatform, Rules};
@@ -74,6 +75,7 @@ use crate::element_gate::{Element, command_element, parser_elements};
 use crate::frame::{Frame, KIND_FRAME, jpeg_size, parse_header};
 use crate::instant::{self, Intent};
 use crate::planner::{Message, ModelCall, Planner};
+use crate::point::dexter::{self as pointer_lane, DexterPointer, PointResult};
 use crate::prompt::{Context, Platform, SystemPrompt};
 use crate::pyjson::{Ordered, dumps, envelope_data};
 use crate::routines::{self, Catalog, Recording, Routine};
@@ -412,6 +414,8 @@ struct TurnOutcome {
 }
 
 pub struct Session {
+    /// This session, for the pointer lane's task (it reads new frames).
+    me: Weak<Session>,
     inner: Mutex<Inner>,
     out: mpsc::UnboundedSender<String>,
     clock: Instant,
@@ -421,6 +425,18 @@ pub struct Session {
     decider: Arc<dyn Decider>,
     decider_spec: String,
     frame_arrived: Notify,
+    /// The pointer lane `point` lines go to (`cfg.pointer`); None: off.
+    pointer: Mutex<Option<DexterPointer>>,
+}
+
+/// A spawned task that ends with its owner: a stopped run takes its pointer
+/// lane (and the lane's connection) with it.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// The mode this brain plans in: dry-run only (session.create refuses others).
@@ -471,7 +487,8 @@ impl Session {
         spec: &str,
         out: mpsc::UnboundedSender<String>,
     ) -> Arc<Session> {
-        Arc::new(Session {
+        Arc::new_cyclic(|me| Session {
+            me: me.clone(),
             inner: Mutex::new(Inner {
                 id: format!("s_{}", random_hex()),
                 created: false,
@@ -513,7 +530,27 @@ impl Session {
             clock: Instant::now(),
             planner,
             frame_arrived: Notify::new(),
+            pointer: Mutex::new(None),
         })
+    }
+
+    /// Sends `point` lines to `pointer` (a dexter-server), for clients that
+    /// capture only the target app; None: `point` lines get "no pointer lane".
+    pub fn set_pointer(&self, pointer: Option<DexterPointer>) {
+        *self.pointer.lock().unwrap() = pointer;
+    }
+
+    /// `Session.pointer`: the pointer lane, only for a client capturing one
+    /// target app (Private capture). Screen capture never gets one.
+    fn pointer(&self) -> Option<DexterPointer> {
+        let private = {
+            let s = self.inner.lock().unwrap();
+            s.target_app.is_some() && s.capture_mode == "app"
+        };
+        if !private {
+            return None;
+        }
+        self.pointer.lock().unwrap().clone()
     }
 
     /// Sends the user's per-app notes to the model with `store`: the notes
@@ -1284,6 +1321,7 @@ impl Session {
             draw,
             draw_visible,
             elements: table.is_some(),
+            pointer: self.pointer().is_some(),
         }
         .text();
         let user = Context {
@@ -1441,11 +1479,24 @@ impl Session {
                 return;
             }
             if cmd.verb == "point" {
-                // `_point`: an instruction for the pointer lane, which this
-                // brain has none of. No command id; the run goes on.
-                st.confirmed
-                    .push(format!("{} (error: no pointer lane)", cmd.raw));
-                st.feedback.push(drawing::NO_POINTER.into());
+                // `_point`: an instruction for the pointer lane. No command
+                // id of its own; each line the lane returns gets one.
+                match self.pointer() {
+                    None => {
+                        st.confirmed
+                            .push(format!("{} (error: no pointer lane)", cmd.raw));
+                        st.feedback.push(drawing::NO_POINTER.into());
+                    }
+                    Some(pointer) => {
+                        Box::pin(
+                            self.point(cmd, pointer, frame, table, draw, context, times, st, out),
+                        )
+                        .await;
+                        if out.end.is_some() || st.interrupted {
+                            return;
+                        }
+                    }
+                }
                 continue;
             }
             if drawing {
@@ -1806,6 +1857,130 @@ impl Session {
                 out.done = Some(if text.is_empty() { "done".into() } else { text });
             }
         }
+    }
+
+    /// `_point`: hand one instruction to the pointer lane; each line it
+    /// returns runs as any line does (command id, safety gate, client), one
+    /// at a time, while the lane keeps streaming frames. Dry-run: the lane
+    /// ends at the first press (nothing changes on screen for Dexter to see).
+    #[allow(clippy::too_many_arguments)]
+    async fn point(
+        &self,
+        cmd: &Command,
+        pointer: DexterPointer,
+        frame: &Frame,
+        table: Option<&ElementTable>,
+        draw: bool,
+        context: &str,
+        times: LineTimes,
+        st: &mut RunState,
+        out: &mut TurnOutcome,
+    ) {
+        let Some(me) = self.me.upgrade() else { return };
+        let frames: pointer_lane::Frames = Arc::new(move || {
+            let s = me.inner.lock().unwrap();
+            s.frames.last().map(|f| pointer_lane::PointFrame {
+                seq: f.seq,
+                width: f.width,
+                height: f.height,
+                jpeg: f.jpeg.clone().into(),
+            })
+        });
+        let stopped = Arc::new(AtomicBool::new(false));
+        let stop = stopped.clone();
+        let (tx, mut rx) = mpsc::channel(1);
+        let instruction = text_arg(cmd);
+        let mut lane = {
+            let frames = frames.clone();
+            let instruction = instruction.clone();
+            AbortOnDrop(tokio::spawn(async move {
+                pointer
+                    .point(
+                        &instruction,
+                        frames,
+                        tx,
+                        Arc::new(move || stop.load(Ordering::SeqCst)),
+                        SESSION_MODE == "dry-run",
+                    )
+                    .await
+            }))
+        };
+        while let Some((line, reply)) = rx.recv().await {
+            let ok = self
+                .point_line(&line, frame, table, draw, context, times, st, out)
+                .await;
+            if st.interrupted || out.end.is_some() {
+                stopped.store(true, Ordering::SeqCst);
+            }
+            let _ = reply.send(ok);
+        }
+        let result = match (&mut lane.0).await {
+            Ok(r) => r,
+            Err(_) => PointResult::new("error", "the pointer lane failed"),
+        };
+        let summary = result.summary();
+        st.confirmed.push(format!("{} ({summary})", cmd.raw));
+        if result.status != "done" && result.status != "pressed" {
+            st.feedback.push(
+                format!("{} ended: {} {}", cmd.raw, result.status, result.detail)
+                    .trim()
+                    .to_string(),
+            );
+        }
+    }
+
+    /// `_point`'s dispatch: one line from the pointer lane, parsed in the
+    /// newest frame's pixels, run as any line. Whether it ran.
+    #[allow(clippy::too_many_arguments)]
+    async fn point_line(
+        &self,
+        line: &str,
+        frame: &Frame,
+        table: Option<&ElementTable>,
+        draw: bool,
+        context: &str,
+        times: LineTimes,
+        st: &mut RunState,
+        out: &mut TurnOutcome,
+    ) -> bool {
+        if st.interrupted || out.end.is_some() {
+            return false;
+        }
+        let f = {
+            let s = self.inner.lock().unwrap();
+            s.frames.last().cloned()
+        };
+        let f = f.unwrap_or_else(|| frame.clone());
+        let sub = match freefall_lines::commands::parse_line(
+            line,
+            Some(f.width as i64),
+            Some(f.height as i64),
+            0,
+            None,
+            false,
+        ) {
+            Some(Parsed::Command(c)) if c.verb != "point" => c,
+            _ => return false,
+        };
+        let before = st.confirmed.len();
+        Box::pin(self.run_lines(
+            std::slice::from_ref(&sub),
+            &f,
+            table,
+            draw,
+            context,
+            times,
+            st,
+            out,
+        ))
+        .await;
+        out.end.is_none()
+            && !st.interrupted
+            && st.confirmed.len() > before
+            && st
+                .confirmed
+                .last()
+                .is_some_and(|c| c.ends_with(" (ok)") || c.ends_with(" (ok, would ask user)"))
     }
 
     /// A task that names a saved routine (session.py `plan` with a routine):

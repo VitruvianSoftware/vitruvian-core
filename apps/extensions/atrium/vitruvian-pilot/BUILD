@@ -378,9 +378,11 @@ PILOT_BRAIN_DEPS = [
     "@crates//:icu_normalizer",
     "@crates//:icu_properties",
     "@crates//:libc",
+    "@crates//:rustls",
     "@crates//:tokio",
     "@crates//:tokio-tungstenite",
     "@crates//:ureq",
+    "@crates//:webpki-roots",
 ]
 
 rust_library(
@@ -477,6 +479,44 @@ rust_test(
 
 # The pointer pieces against the Python answers: wire bytes, decoding,
 # gestures, lanes, URL checks (brain/tests/fixtures/record_pointer.py).
+# The recorder's scripted dexter-server, ported, for the tests that need one.
+rust_library(
+    name = "pilot_fake_dexter",
+    testonly = True,
+    srcs = ["brain/tests/support/fake_dexter.rs"],
+    crate_name = "pilot_fake_dexter",
+    edition = FREEFALL_RUST_EDITION,
+    deps = [
+        ":pilot_brain",
+        "@crates//:futures-util",
+        "@crates//:image",
+        "@crates//:serde_json",
+        "@crates//:tokio",
+        "@crates//:tokio-tungstenite",
+    ],
+)
+
+# The pointer client against the pinned Python: pacing, the frame Dexter
+# sees, the privacy check, and whole runs against a scripted dexter-server
+# (brain/tests/fixtures/record_pointer_lane.py writes the fixture).
+rust_test(
+    name = "pilot_brain_pointer_lane_parity_test",
+    size = "small",
+    srcs = ["brain/tests/pointer_lane_parity.rs"],
+    data = ["brain/tests/fixtures/pointer_lane.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"POINTER_LANE": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/pointer_lane.json"},
+    deps = [
+        ":pilot_brain",
+        ":pilot_fake_dexter",
+        "@crates//:base64",
+        "@crates//:image",
+        "@crates//:serde_json",
+        "@crates//:sha2",
+        "@crates//:tokio",
+    ],
+)
+
 rust_test(
     name = "pilot_brain_pointer_parity_test",
     size = "small",
@@ -565,6 +605,7 @@ rust_test(
     env = {"SCENARIOS": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/scenarios"},
     deps = [
         ":pilot_brain",
+        ":pilot_fake_dexter",
         "@crates//:base64",
         "@crates//:image",
         "@crates//:serde_json",

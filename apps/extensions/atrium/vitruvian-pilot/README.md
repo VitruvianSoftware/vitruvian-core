@@ -200,9 +200,9 @@ element (`box #3 "Delete it"`, which follows the element), and points
   drawing) and a drawing that moved with its window reach the model as one
   line each: the running task's feedback, or the next task's hints.
 
-`point` followed by an instruction needs Freefall's pointer model, which
-Pilot does not have: as Freefall without one, the model is told to use
-click, move and scroll lines instead.
+`point` followed by an instruction goes to Freefall's pointer model when
+one is set up (see the pointer lane below); without one, as in Freefall,
+the model is told to use click, move and scroll lines instead.
 
 **Instant commands:** short requests run at once, without a model call, as
 in Freefall: "scroll down", "scroll up 5", "page down", "scroll down two
@@ -250,18 +250,30 @@ acting, hands the task to the model with what already ran; a step the gate
 denies or the client fails stops it. History replays never run or record
 routines. As in Freefall.
 
-**Pointer lane, part 1:** Freefall can hand a `point "Click Apply"` line to
-a fast pointing model, a dexter-server, that watches the app's frames and
-answers with mouse rows. Ported so far, with no server needed: the dexter
-wire format (protocol 106, msgpack over a WebSocket; Pilot has its own small
-msgpack, held byte for byte to Python's), mouse rows to ordinary lines
-(`move`, `click`, `double`, `click X Y right`, `scroll`, and a hold sent only
-as one `drag` when released), and choosing and checking the server: a
-`dexter` spec, `FREEFALL_DEXTER_URL`, a ws:// URL to another host refused
-unless `FREEFALL_DEXTER_ALLOW_CLEARTEXT` is set, no user or password in the
-URL, and the optional guard box. Not yet: the client that streams frames to
-the server, and the session's point lane, so `point` lines still get "no
-pointer lane".
+**Pointer lane:** Freefall can hand a `point "Click Apply"` line to a fast
+pointing model, a dexter-server, that watches the app's frames and answers
+with mouse rows. Set `FREEFALL_POINTER=dexter` and `FREEFALL_DEXTER_URL`
+(or `FREEFALL_POINTER=dexter:ws://host:port/ws`), as for Freefall; the
+server's key goes in `FREEFALL_DEXTER_KEY`. A bad setting stops the brain
+at start. Only a client capturing one target app (Private capture) gets the
+lane, and the model is told about `point` only then. The lane streams that
+app's frames at the server's rate, each with a small arrow where its last
+point was (Pillow's drawing of Freefall's arrow, pixel for pixel), asks for
+a step every few frames, and turns each step into an ordinary line (`move`,
+`click`, `double`, `click X Y right`, `scroll`, and a hold sent only as one
+`drag` when released). Each line gets a command id, the safety gate and the
+client's answer like any other, one at a time while frames keep going. In
+dry-run it ends at the first press, since nothing on screen changes for
+Dexter to see; otherwise at Dexter's done or impossible, after 20 seconds,
+or when Dexter would click a third time or scroll an eleventh (pressing
+again because nothing happened). The model hears how it went (`pointer pressed, 2 steps, ...`).
+A ws:// URL to another host is refused unless
+`FREEFALL_DEXTER_ALLOW_CLEARTEXT` is set, and with
+`FREEFALL_POINTER_GUARD_BOX` a frame more than 2% lit outside that box never
+leaves the brain. Not as in Python: the JPEG around the arrow is this
+crate's encoder, not libjpeg's, and a line the lane stops waiting for (after
+10 seconds) is not cancelled; the session finishes it. Pilot tells the
+server it is `vitruvian-pilot`.
 
 **Risk scores:** every line that could change something (a click, a key,
 typing, a drag) is scored for risk from 0 to 4 by a decider, which sees the
@@ -298,11 +310,12 @@ Freefall's safety are ported ahead of the modes that need them:
   server at a loopback address). Pilot has no such caller yet; this is
   ready for the first.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays 113
+**How it is held to Python:** `:pilot_brain_parity_test` replays 121
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
-runs may differ (ids, timestamps, measured times, when the frame arrived),
+runs may differ (ids, timestamps, measured times, when the frame arrived,
+how many milliseconds a pointer run took),
 plus the brain's name and the agent's name in the prompt (Vitruvian Pilot,
 not Freefall). It replays the scripted sessions a second time with the
 replies streamed, a few characters at a time, from a model server over
@@ -324,7 +337,13 @@ to Python's: 28 notes files read, 64 changes with the file's exact bytes after e
 catalogs, 17 "run" matches, 22 steps resolved on an element table, 18 recorded tasks and the handoff hint.
 `:pilot_brain_pointer_parity_test` holds the pointer pieces to Python's: 29 client messages and 54
 msgpack values byte for byte, 81 server messages decoded or refused with Python's message, 26
-gestures, 11 lanes, 48 URLs, 18 hosts and 26 pointer settings. `:pilot_brain_egress_parity_test` holds the allow-list to
+gestures, 11 lanes, 48 URLs, 18 hosts and 26 pointer settings. `:pilot_brain_pointer_lane_parity_test`
+holds the pointer client to Python's: 720 steps of request pacing, 7 run summaries, 87 frames as
+Dexter sees them (cut out, arrow drawn, at every edge) pixel for pixel, the lit area of 14 frames,
+16 privacy checks, and 30 whole runs against a scripted dexter-server (done, pressed, impossible,
+timeouts, refusals, limits, a guard tripping mid-run, a resized window), each recorded five times in
+Python and only what every run agreed on kept. The replayed sessions include 8 with the lane on.
+`:pilot_brain_egress_parity_test` holds the allow-list to
 Python's on 258 checks and the acting lock to Python's file, permissions
 and refusals, with another process holding it. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
 for 32 recorded calls (replies, refusals, broken streams, keys echoed in
@@ -345,8 +364,8 @@ answers.
   whole before its lines run, where Python runs each line as it arrives; a
   reply that breaks off part way runs none of its lines. No proxy is used.
   The TypeSafe Jev and Nemotron deciders (refused by name).
-- Not yet: Freefall's pointer model (`point` with an instruction), voice, Live mode, a
-  real done check (a decider looking at the screen).
+- Not yet: voice, Live mode, a real done check (a decider looking at the
+  screen).
 
 ```sh
 bazel run //apps/extensions/atrium/vitruvian-pilot:pilot-brain -- --port 8765
