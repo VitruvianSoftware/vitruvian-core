@@ -200,10 +200,51 @@ fn where_seen(seen: &[Seen], ctx: &Context) -> String {
     s
 }
 
+/// The team that owns `label`: the first `owner:` in the `catalog-info.yaml`
+/// nearest above its package, under `root` (the checkout of main the
+/// workflows run in). As a line for an issue body.
+pub fn owner_line(root: &std::path::Path, label: &str) -> String {
+    let pkg = label
+        .strip_prefix("//")
+        .map(|l| l.split(':').next().unwrap_or(""))
+        .unwrap_or("");
+    let mut dir = pkg.to_string();
+    loop {
+        let rel = if dir.is_empty() {
+            "catalog-info.yaml".to_string()
+        } else {
+            format!("{dir}/catalog-info.yaml")
+        };
+        if let Ok(text) = std::fs::read_to_string(root.join(&rel)) {
+            if let Some(owner) = text.lines().find_map(|l| {
+                let v = l.trim_start().strip_prefix("owner:")?.trim();
+                let v = v.trim_matches(|c| c == '"' || c == '\'');
+                (!v.is_empty()).then(|| v.to_string())
+            }) {
+                return format!(
+                    "- Owner: `{owner}` (from `{rel}`); take the issue and assign yourself\n"
+                );
+            }
+        }
+        match dir.rfind('/') {
+            Some(i) => dir.truncate(i),
+            None if !dir.is_empty() => dir.clear(),
+            None => break,
+        }
+    }
+    format!("- Owner: no `catalog-info.yaml` above `{pkg}` names one; take the issue and assign yourself\n")
+}
+
 /// The body of a new issue for `label`.
-pub fn issue_body(label: &str, seen: &[Seen], ctx: &Context, deadline: &str) -> String {
+pub fn issue_body(
+    label: &str,
+    seen: &[Seen],
+    ctx: &Context,
+    deadline: &str,
+    owner: &str,
+) -> String {
     format!(
-        "{marker}\n`{label}` failed and then passed on its retry, on the same code, in a merge-queue run: Bazel marked it FLAKY.\n\n{where_}\n\
+        "{marker}\n`{label}` failed and then passed on its retry, on the same code, in a merge-queue run: Bazel marked it FLAKY.\n\n{where_}{owner}\n\
          **What to do** ([flaky tests](https://github.com/VitruvianSoftware/vitruvian-core/blob/main/docs/engineering/flaky-tests.md)): \
          find the cause and fix the test, or delete it, by **{deadline}** (14 days). \
          The queue retries it meanwhile, so it does not block merges, but a test that flakes can hide a real failure. \
@@ -411,7 +452,13 @@ pub fn run() -> i32 {
                 "--title",
                 &title,
                 "--body",
-                &issue_body(label, seen, &ctx, &deadline),
+                &issue_body(
+                    label,
+                    seen,
+                    &ctx,
+                    &deadline,
+                    &owner_line(std::path::Path::new("."), label),
+                ),
             ])
             .map(|url| format!("filed {}", url.trim())),
         };
@@ -558,10 +605,11 @@ pub fn nightly_issue_body(
     run_url: &str,
     date: &str,
     deadline: &str,
+    owner: &str,
 ) -> String {
     format!(
         "{marker}\n`{label}` is quarantined (Bazel tag `quarantine`), so no merge waits on it, but it had no open issue: this one tracks it.\n\n\
-         Nightly quarantine run, {date} ([run]({run_url})): {words}.\n\n\
+         - Nightly quarantine run, {date} ([run]({run_url})): {words}.\n{owner}\n\
          **What to do** ([flaky tests](https://github.com/VitruvianSoftware/vitruvian-core/blob/main/docs/engineering/flaky-tests.md)): \
          find the cause and fix the test, or delete it, by **{deadline}**; the fix removes the `quarantine` tag. \
          Each nightly run adds its result below.\n\n\
@@ -639,7 +687,14 @@ pub fn run_nightly() -> i32 {
                 "--title",
                 &title,
                 "--body",
-                &nightly_issue_body(o, &run_id, &run_url, &date, &deadline),
+                &nightly_issue_body(
+                    o,
+                    &run_id,
+                    &run_url,
+                    &date,
+                    &deadline,
+                    &owner_line(std::path::Path::new("."), &o.label),
+                ),
             ])
             .map(|url| format!("had no open issue; filed {}", url.trim())),
         };
@@ -667,6 +722,355 @@ pub fn run_nightly() -> i32 {
 /// The whole log without timestamps and terminal escapes.
 fn plain_text(log: &str) -> String {
     log.lines().map(plain).collect::<Vec<_>>().join("\n")
+}
+
+// --- weekly: the flake rate ---------------------------------------------------
+
+/// The standing issue each weekly report is a comment on.
+pub const WEEKLY_TITLE: &str = "Flaky tests: weekly report";
+
+/// What marks a weekly report as posted, by the date it covers to.
+pub fn weekly_marker(date: &str) -> String {
+    format!("<!-- flaky-record weekly={date} -->")
+}
+
+/// Days from 1970-01-01 to (y, m, d) (Howard Hinnant's days_from_civil).
+pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = i64::from(m);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Unix seconds of a GitHub timestamp, "2026-12-18T09:32:07Z".
+pub fn parse_time(s: &str) -> Option<i64> {
+    let s = s.trim();
+    let num = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
+    if s.len() < 19 || s.as_bytes()[4] != b'-' || s.as_bytes()[10] != b'T' {
+        return None;
+    }
+    let (y, mo, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    let (h, mi, se) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    Some(days_from_civil(y, mo as u32, d as u32) * 86_400 + h * 3600 + mi * 60 + se)
+}
+
+/// One record the recorder left: a flake from a queue run, or a nightly
+/// result of a quarantined test, on the issue of `label`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub issue: u64,
+    pub label: String,
+    pub at: i64,
+    pub nightly: bool,
+}
+
+/// A flaky-test issue as the report needs it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlakyIssue {
+    pub number: u64,
+    pub label: String,
+    pub open: bool,
+    pub created: i64,
+}
+
+/// What the weekly report says, worked out from the issues and their marks.
+#[derive(Debug, PartialEq)]
+pub struct Week {
+    pub flakes: usize,
+    pub flakes_before: usize,
+    pub runs: u64,
+    pub runs_before: u64,
+    /// Tests that flaked this week, most flakes first: (label, issue, count).
+    pub flaky_tests: Vec<(String, u64, usize)>,
+    /// Issues with a nightly result this week: the quarantined tests.
+    pub quarantined: Vec<(String, u64)>,
+    /// Open issues older than 14 days.
+    pub overdue: Vec<(String, u64)>,
+    pub open: usize,
+}
+
+/// Flakes per 100 runs, to one decimal; 0 when there were no runs.
+pub fn per_100(flakes: usize, runs: u64) -> f64 {
+    if runs == 0 {
+        0.0
+    } else {
+        (flakes as f64 * 1000.0 / runs as f64).round() / 10.0
+    }
+}
+
+/// The week to `now` (and the one before it) from the issues and marks.
+pub fn week(now: i64, issues: &[FlakyIssue], marks: &[Mark], runs: u64, runs_before: u64) -> Week {
+    let week = 7 * 86_400;
+    let this = |t: i64| t > now - week && t <= now;
+    let before = |t: i64| t > now - 2 * week && t <= now - week;
+    let mut counts: Vec<(String, u64, usize)> = Vec::new();
+    let mut quarantined: Vec<(String, u64)> = Vec::new();
+    let mut flakes_before = 0;
+    for m in marks {
+        if m.nightly {
+            if this(m.at) && !quarantined.iter().any(|(_, n)| *n == m.issue) {
+                quarantined.push((m.label.clone(), m.issue));
+            }
+        } else if this(m.at) {
+            match counts.iter_mut().find(|(_, n, _)| *n == m.issue) {
+                Some(c) => c.2 += 1,
+                None => counts.push((m.label.clone(), m.issue, 1)),
+            }
+        } else if before(m.at) {
+            flakes_before += 1;
+        }
+    }
+    counts.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
+    quarantined.sort();
+    let mut overdue: Vec<(String, u64)> = issues
+        .iter()
+        .filter(|i| i.open && i.created <= now - 14 * 86_400)
+        .map(|i| (i.label.clone(), i.number))
+        .collect();
+    overdue.sort();
+    Week {
+        flakes: counts.iter().map(|c| c.2).sum(),
+        flakes_before,
+        runs,
+        runs_before,
+        flaky_tests: counts,
+        quarantined,
+        overdue,
+        open: issues.iter().filter(|i| i.open).count(),
+    }
+}
+
+/// Whether the report should sound an alarm: the rate rose, or an issue is
+/// past its deadline.
+pub fn alarming(w: &Week) -> bool {
+    per_100(w.flakes, w.runs) > per_100(w.flakes_before, w.runs_before) || !w.overdue.is_empty()
+}
+
+/// The weekly comment.
+pub fn weekly_comment(w: &Week, date: &str, run_url: &str) -> String {
+    let rate = per_100(w.flakes, w.runs);
+    let before = per_100(w.flakes_before, w.runs_before);
+    let mut s = weekly_marker(date);
+    s.push('\n');
+    let mut alarms = Vec::new();
+    if rate > before {
+        alarms.push(format!("rising, up from {before} per 100 the week before"));
+    }
+    if !w.overdue.is_empty() {
+        alarms.push(format!("{} past the 14-day deadline", w.overdue.len()));
+    }
+    if alarms.is_empty() {
+        s.push_str(&format!(
+            "## Week to {date}: {} flake(s) in {} merge-queue test runs, {rate} per 100 (the week before: {before})\n\n",
+            w.flakes, w.runs
+        ));
+    } else {
+        s.push_str(&format!(
+            "## ⚠ Week to {date}: {} flake(s) in {} merge-queue test runs, {rate} per 100: {}\n\n",
+            w.flakes,
+            w.runs,
+            alarms.join("; ")
+        ));
+    }
+    let list = |items: &[(String, u64)]| -> String {
+        items
+            .iter()
+            .map(|(l, n)| format!("`{l}` (#{n})"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if w.flaky_tests.is_empty() {
+        s.push_str("- No test flaked in the merge queue this week.\n");
+    } else {
+        s.push_str(&format!("- Tests that flaked: {}\n", w.flaky_tests.len()));
+        for (l, n, c) in w.flaky_tests.iter().take(10) {
+            s.push_str(&format!("  - `{l}` (#{n}): {c}\n"));
+        }
+    }
+    s.push_str(&format!(
+        "- Quarantined (ran in the nightly quarantine run this week): {}{}\n",
+        w.quarantined.len(),
+        if w.quarantined.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", list(&w.quarantined))
+        }
+    ));
+    s.push_str(&format!(
+        "- Open flaky-test issues: {}; past their 14-day deadline: {}{}\n",
+        w.open,
+        w.overdue.len(),
+        if w.overdue.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", list(&w.overdue))
+        }
+    ));
+    s.push_str(&format!(
+        "\nRate: flakes recorded by `//tools/ci:flaky_record` per 100 CI and Presubmit merge-queue runs. [This report's run]({run_url}).\n"
+    ));
+    s
+}
+
+/// The number of `workflow`'s merge-queue runs created in [from, to).
+fn queue_runs(repo: &str, workflow: &str, from: i64, to: i64) -> Result<u64, String> {
+    let iso = |t: i64| {
+        let (y, m, d) = civil(t.div_euclid(86_400));
+        let r = t.rem_euclid(86_400);
+        format!(
+            "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+            r / 3600,
+            r % 3600 / 60,
+            r % 60
+        )
+    };
+    let out = gh(&[
+        "api",
+        &format!(
+            "repos/{repo}/actions/workflows/{workflow}/runs?event=merge_group&created={}..{}&per_page=1",
+            iso(from),
+            iso(to - 1)
+        ),
+        "--jq",
+        ".total_count",
+    ])?;
+    out.trim()
+        .parse()
+        .map_err(|_| format!("unexpected run count for {workflow}: {out}"))
+}
+
+/// `flaky_record weekly`: post the week's flake rate on the standing
+/// "Flaky tests: weekly report" issue (opened if missing). Exits 1 when it
+/// cannot read what it counts or cannot post.
+pub fn run_weekly() -> i32 {
+    let Some(repo) = env("REPO") else {
+        eprintln!("REPO must be set");
+        return 1;
+    };
+    let run_url = env("RUN_URL").unwrap_or_default();
+    let now = env("FLAKY_RECORD_NOW")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64)
+        });
+    let date = date_after(now, 0);
+    let result = (|| -> Result<String, String> {
+        // Every flaky-test issue, open or closed: a closed one may hold this
+        // week's flakes.
+        let listed = gh(&[
+            "issue",
+            "list",
+            "-R",
+            &repo,
+            "--state",
+            "all",
+            "--search",
+            "\"Flaky test:\" in:title",
+            "--limit",
+            "1000",
+            "--json",
+            "number,title,state,createdAt",
+            "--jq",
+            r#".[] | "\(.number)\t\(.state)\t\(.createdAt)\t\(.title)""#,
+        ])?;
+        let mut issues = Vec::new();
+        for l in listed.lines() {
+            let f: Vec<&str> = l.splitn(4, '\t').collect();
+            let [n, state, created, title] = f[..] else {
+                continue;
+            };
+            let Some(label) = title.strip_prefix("Flaky test: ") else {
+                continue;
+            };
+            let (Ok(number), Some(created)) = (n.parse(), parse_time(created)) else {
+                continue;
+            };
+            issues.push(FlakyIssue {
+                number,
+                label: label.to_string(),
+                open: state == "OPEN",
+                created,
+            });
+        }
+        // The recorder's marks on them over the last two weeks: the issue
+        // body (its first flake) and each comment.
+        let since = now - 14 * 86_400;
+        let mut marks = Vec::new();
+        for i in &issues {
+            let mut add = |at: i64, first_line: &str| {
+                let nightly = first_line.contains("<!-- flaky-record nightly=");
+                if nightly || first_line.contains("<!-- flaky-record run=") {
+                    marks.push(Mark {
+                        issue: i.number,
+                        label: i.label.clone(),
+                        at,
+                        nightly,
+                    });
+                }
+            };
+            if i.created > since {
+                let first = gh(&[
+                    "api",
+                    &format!("repos/{repo}/issues/{}", i.number),
+                    "--jq",
+                    r#".body // "" | split("\n")[0]"#,
+                ])?;
+                add(i.created, first.trim());
+            }
+            let comments = gh(&[
+                "api",
+                "--paginate",
+                &format!("repos/{repo}/issues/{}/comments?per_page=100", i.number),
+                "--jq",
+                r#".[] | "\(.created_at)\t\(.body | split("\n")[0])""#,
+            ])?;
+            for c in comments.lines() {
+                let Some((at, first)) = c.split_once('\t') else {
+                    continue;
+                };
+                if let Some(at) = parse_time(at).filter(|t| *t > since) {
+                    add(at, first);
+                }
+            }
+        }
+        let week_s = 7 * 86_400;
+        let mut runs = 0;
+        let mut runs_before = 0;
+        for wf in ["ci.yaml", "presubmit.yaml"] {
+            runs += queue_runs(&repo, wf, now - week_s, now)?;
+            runs_before += queue_runs(&repo, wf, now - 2 * week_s, now - week_s)?;
+        }
+        let w = week(now, &issues, &marks, runs, runs_before);
+        let body = weekly_comment(&w, &date, &run_url);
+        summary(&body);
+        // Post it on the standing issue, once per date.
+        let mark = weekly_marker(&date);
+        match open_issue(&repo, WEEKLY_TITLE)? {
+            Some(n) if recorded(&repo, n, &mark)? => Ok(format!("already posted on #{n}")),
+            Some(n) => gh(&["issue", "comment", &n.to_string(), "-R", &repo, "--body", &body])
+                .map(|_| format!("posted on #{n}{}", if alarming(&w) { " (⚠)" } else { "" })),
+            None => gh(&[
+                "issue", "create", "-R", &repo, "--title", WEEKLY_TITLE, "--body",
+                &format!("Each week `//tools/ci:flaky_record weekly` adds the merge queue's flake rate here (`flaky-weekly.yaml`, docs/engineering/flaky-tests.md). Subscribe to this issue to hear when it rises.\n\n{body}"),
+            ])
+            .map(|url| format!("opened {}", url.trim())),
+        }
+    })();
+    match result {
+        Ok(what) => {
+            println!("flaky-record: weekly report for {date}: {what}");
+            0
+        }
+        Err(e) => {
+            eprintln!("flaky-record: weekly report for {date} not posted: {e}");
+            1
+        }
+    }
 }
 
 #[cfg(test)]
@@ -751,7 +1155,7 @@ mod tests {
                 attempts: 2,
             },
         }];
-        let b = issue_body("//a:b", &seen, &ctx, "2027-01-01");
+        let b = issue_body("//a:b", &seen, &ctx, "2027-01-01", "- Owner: `t`\n");
         assert!(b.starts_with("<!-- flaky-record run=42 -->\n"), "{b}");
         assert!(b.contains("`//a:b` failed and then passed"), "{b}");
         assert!(b.contains("- [unit-a](https://example/jobs/1) in [Presubmit run](https://example/runs/42): failed in 1 out of 2\n"), "{b}");
@@ -818,12 +1222,179 @@ mod tests {
             "https://example/runs/77",
             "2026-12-19",
             "2027-01-02",
+            "- Owner: `t`\n",
         );
+        assert!(b.contains("- Owner: `t`\n"), "{b}");
         assert!(
             b.starts_with("<!-- flaky-record nightly=77 -->\n`//a:b` is quarantined"),
             "{b}"
         );
         assert!(b.contains("by **2027-01-02**"), "{b}");
         assert_ne!(nightly_marker("77"), marker("77"));
+    }
+
+    #[test]
+    fn the_owner_comes_from_the_nearest_catalog_file_above_the_package() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let base = std::env::var_os("TEST_TMPDIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let root = base.join(format!(
+            "flaky-owner-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let write = |rel: &str, body: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        };
+        write(
+            "apps/x/catalog-info.yaml",
+            "kind: Component\nspec:\n  type: service\n  owner: \"tabula-team\"\n",
+        );
+        write("catalog-info.yaml", "spec:\n  owner: platform-team\n");
+        write("apps/y/catalog-info.yaml", "spec:\n  type: library\n");
+        assert_eq!(
+            owner_line(&root, "//apps/x/deep/pkg:t_test"),
+            "- Owner: `tabula-team` (from `apps/x/catalog-info.yaml`); take the issue and assign yourself\n"
+        );
+        // A catalog file with no owner is passed over for the next one up.
+        assert_eq!(
+            owner_line(&root, "//apps/y:t_test"),
+            "- Owner: `platform-team` (from `catalog-info.yaml`); take the issue and assign yourself\n"
+        );
+        std::fs::remove_file(root.join("catalog-info.yaml")).unwrap();
+        assert!(owner_line(&root, "//tools/ci:t")
+            .starts_with("- Owner: no `catalog-info.yaml` above `tools/ci`"));
+        assert!(
+            owner_line(&root, "@ext//a:b").starts_with("- Owner: no `catalog-info.yaml` above ``")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn github_times_and_calendar_days_agree() {
+        assert_eq!(parse_time("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_time("2026-12-18T06:00:00Z"), Some(1_797_573_600));
+        assert_eq!(parse_time("2000-02-29T00:00:00Z"), Some(951_782_400));
+        assert_eq!(parse_time("not a time"), None);
+        for days in [-1000, 0, 11_016, 20_805, 30_000] {
+            let (y, m, d) = civil(days);
+            assert_eq!(days_from_civil(y, m, d), days);
+        }
+    }
+
+    fn mark(issue: u64, label: &str, days_ago: i64, nightly: bool) -> Mark {
+        Mark {
+            issue,
+            label: label.into(),
+            at: NOW - days_ago * 86_400 + 60,
+            nightly,
+        }
+    }
+    const NOW: i64 = 1_797_573_600; // 2026-12-18T06:00:00Z
+
+    #[test]
+    fn the_week_counts_flakes_quarantine_and_overdue_issues() {
+        let issues = vec![
+            FlakyIssue {
+                number: 1,
+                label: "//a:x".into(),
+                open: true,
+                created: NOW - 20 * 86_400,
+            },
+            FlakyIssue {
+                number: 2,
+                label: "//a:y".into(),
+                open: true,
+                created: NOW - 3 * 86_400,
+            },
+            FlakyIssue {
+                number: 3,
+                label: "//a:z".into(),
+                open: false,
+                created: NOW - 30 * 86_400,
+            },
+        ];
+        let marks = vec![
+            mark(2, "//a:y", 3, false),
+            mark(2, "//a:y", 1, false),
+            mark(1, "//a:x", 2, false),
+            mark(1, "//a:x", 9, false), // the week before
+            mark(1, "//a:x", 1, true),  // a nightly result: quarantined
+            mark(1, "//a:x", 0, true),
+            mark(3, "//a:z", 20, false), // older than two weeks
+        ];
+        let w = week(NOW, &issues, &marks, 200, 250);
+        assert_eq!(w.flakes, 3);
+        assert_eq!(w.flakes_before, 1);
+        assert_eq!(
+            w.flaky_tests,
+            vec![("//a:y".into(), 2, 2), ("//a:x".into(), 1, 1)]
+        );
+        assert_eq!(w.quarantined, vec![("//a:x".into(), 1)]);
+        assert_eq!(w.overdue, vec![("//a:x".into(), 1)]);
+        assert_eq!(w.open, 2);
+        assert_eq!(
+            (
+                per_100(w.flakes, w.runs),
+                per_100(w.flakes_before, w.runs_before)
+            ),
+            (1.5, 0.4)
+        );
+        assert!(alarming(&w));
+        let c = weekly_comment(&w, "2026-12-18", "https://example/runs/5");
+        assert!(c.starts_with("<!-- flaky-record weekly=2026-12-18 -->\n## ⚠ Week to 2026-12-18: 3 flake(s) in 200 merge-queue test runs, 1.5 per 100: rising, up from 0.4 per 100 the week before; 1 past the 14-day deadline\n"), "{c}");
+        assert!(c.contains("  - `//a:y` (#2): 2\n"), "{c}");
+        assert!(
+            c.contains(
+                "Quarantined (ran in the nightly quarantine run this week): 1: `//a:x` (#1)"
+            ),
+            "{c}"
+        );
+        assert!(
+            c.contains("past their 14-day deadline: 1: `//a:x` (#1)"),
+            "{c}"
+        );
+    }
+
+    #[test]
+    fn an_overdue_issue_sounds_the_alarm_even_in_a_falling_week() {
+        let issues = vec![FlakyIssue {
+            number: 4,
+            label: "//a:old".into(),
+            open: true,
+            created: NOW - 15 * 86_400,
+        }];
+        let w = week(NOW, &issues, &[mark(4, "//a:old", 9, false)], 100, 100);
+        assert_eq!((w.flakes, w.flakes_before), (0, 1));
+        assert!(alarming(&w));
+        let c = weekly_comment(&w, "2026-12-18", "u");
+        assert!(
+            c.contains("\n## ⚠ Week to 2026-12-18: 0 flake(s) in 100 merge-queue test runs, 0 per 100: 1 past the 14-day deadline\n"),
+            "{c}"
+        );
+        // 13 days old is not past it.
+        let fresh = vec![FlakyIssue {
+            created: NOW - 13 * 86_400,
+            ..issues[0].clone()
+        }];
+        assert!(!alarming(&week(NOW, &fresh, &[], 100, 100)));
+    }
+
+    #[test]
+    fn a_quiet_week_sounds_no_alarm() {
+        let w = week(NOW, &[], &[mark(1, "//a:x", 9, false)], 100, 100);
+        assert_eq!((w.flakes, w.flakes_before), (0, 1));
+        assert!(!alarming(&w));
+        let c = weekly_comment(&w, "2026-12-18", "u");
+        assert!(c.contains("\n## Week to 2026-12-18: 0 flake(s) in 100 merge-queue test runs, 0 per 100 (the week before: 1)\n"), "{c}");
+        assert!(
+            c.contains("- No test flaked in the merge queue this week.\n"),
+            "{c}"
+        );
+        assert_eq!(per_100(3, 0), 0.0);
     }
 }

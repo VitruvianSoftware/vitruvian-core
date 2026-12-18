@@ -25,8 +25,9 @@ fn main() {
     std::process::exit(match mode.as_deref() {
         None => flaky_record::run(),
         Some("nightly") => flaky_record::run_nightly(),
+        Some("weekly") => flaky_record::run_weekly(),
         Some(other) => {
-            eprintln!("flaky_record: unknown mode '{other}' (none: a merge-queue run; nightly: the quarantined tests)");
+            eprintln!("flaky_record: unknown mode '{other}' (none: a merge-queue run; nightly: the quarantined tests; weekly: the flake rate)");
             2
         }
     });

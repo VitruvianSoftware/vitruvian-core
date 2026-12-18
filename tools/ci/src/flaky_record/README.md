@@ -16,10 +16,18 @@ The issue body and each comment carry a hidden `<!-- flaky-record run=<run id> -
 
 `flaky_record nightly` reads the log of the nightly `bazel test --config=quarantine //...` run (`periodic-full-sweep.yaml`; the tests tagged `quarantine`, five runs each, never from the cache). For each test in Bazel's summary it posts the result in words ("passed all 5 runs", "failed 2 of 5 runs", "did not run") on the open `Flaky test: <label>` issue, or opens that issue when there is none. A hidden `<!-- flaky-record nightly=<run id> -->` marker keeps one post per run. A log that says no test target was found means nothing is quarantined (exit 0); a log with no result otherwise exits 1, as does a post that fails. Environment: `REPO`, `RUN_ID`, `LOG` (the log file), optionally `RUN_URL`, `GITHUB_STEP_SUMMARY` and `FLAKY_RECORD_NOW`.
 
+### `weekly`: the flake rate
+
+`flaky_record weekly` (`flaky-weekly.yaml`, Mondays) reads every `Flaky test:` issue, open or closed, and the recorder's marks on it over the last two weeks: each `<!-- flaky-record run=... -->` (the issue's own body and each comment) is one flake, each `<!-- flaky-record nightly=... -->` a quarantined test's nightly result. It counts the CI and Presubmit merge-queue runs of each week from GitHub's run totals, and posts one comment on the standing `Flaky tests: weekly report` issue (opened if missing): flakes per 100 queue runs this week and the week before, the tests that flaked, the quarantined ones, and the open issues more than 14 days old. The heading starts with ⚠ when the rate rose or an issue is past its deadline. A `<!-- flaky-record weekly=<date> -->` marker keeps one comment per date. It exits 1 when it cannot read what it counts or cannot post.
+
+New issues, from a queue run or a nightly run, also name the owning team: the first `owner:` in the `catalog-info.yaml` nearest above the test's package.
+
 ## Interface
 - `[lib.rs:run]`. Environment: `REPO`, `RUN_ID`, and optionally `RUN_URL`, `WORKFLOW` (the run's workflow name), `HEAD_BRANCH` (`gh-readonly-queue/main/pr-<n>-<sha>`, for the pull request number), `GITHUB_STEP_SUMMARY`, and `FLAKY_RECORD_NOW` (unix seconds, for tests). Needs `gh` with a token that can read the run's logs and write issues.
 - `[lib.rs:flakes]` reads Bazel's FLAKY lines from a GitHub job log (timestamps and terminal escapes removed).
 - `[lib.rs:run_nightly]`, `[lib.rs:outcomes]`: the nightly mode and its reading of each test's result.
+- `[lib.rs:run_weekly]`, `[lib.rs:week]`, `[lib.rs:weekly_comment]`: the weekly mode, its counting and its comment.
+- `[lib.rs:owner_line]`: the owning team of a test.
 
 ## Verification
 - Run: `bazel test //tools/ci:flaky_record_lib_test //tools/ci:flaky_record_test`

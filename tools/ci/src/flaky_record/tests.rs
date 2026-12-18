@@ -35,7 +35,11 @@ answer() {
 case "$1" in
   issue)
     case "$2" in
-      list) answer issues ;;
+      list)
+        case "$*" in
+          *"weekly report"*) answer weekly_issues ;;
+        esac
+        answer issues ;;
       create)
         # gh issue create -R REPO --title T --body B
         printf '%s' "$8" > "${FX}/created.body"; printf '%s' "$6" > "${FX}/created.title"
@@ -65,8 +69,16 @@ case "$1" in
           exit 1
         fi
         answer "log.$id" ;;
-      */issues/*/comments*) answer comments ;;
-      */issues/*) answer issue ;;
+      */actions/workflows/*/runs*)
+        wf="${path#*/actions/workflows/}"; answer "count.${wf%%/*}" ;;
+      */issues/*/comments*)
+        n="${path#*/issues/}"; n="${n%%/*}"
+        [ -f "${FX}/comments.$n" ] && answer "comments.$n"
+        answer comments ;;
+      */issues/*)
+        n="${path#*/issues/}"
+        [ -f "${FX}/issue.$n" ] && answer "issue.$n"
+        answer issue ;;
     esac
     echo "unexpected fake gh api path: $path" >&2; exit 99
     ;;
@@ -159,6 +171,22 @@ impl Fr {
             .go();
         Ran { o, log: read(&log) }
     }
+    /// `flaky_record weekly`.
+    fn go_weekly(&self) -> Ran {
+        let log = self.dir.join("gh.log");
+        write(&log, "");
+        let o = Run::new(&bin("BIN"))
+            .arg("weekly")
+            .path_first(&self.dir.join("bin"))
+            .env("FAKE_GH_LOG", &log)
+            .env("FX", self.dir.join("fx"))
+            .env("REPO", "o/r")
+            .env("RUN_URL", "https://github.com/o/r/actions/runs/88")
+            .env("FLAKY_RECORD_NOW", "1797573600")
+            .env("GITHUB_STEP_SUMMARY", self.dir.join("summary.md"))
+            .go();
+        Ran { o, log: read(&log) }
+    }
     /// `flaky_record nightly` over the given `bazel test --config=quarantine`
     /// output.
     fn go_nightly(&self, bazel_log: &str) -> Ran {
@@ -197,6 +225,7 @@ fn a_first_flake_files_an_issue_naming_the_test_the_run_and_the_deadline() {
     assert_has(&body, "<!-- flaky-record run=42 -->", "the marker");
     assert_has(&body, "[unit-gitops](https://github.com/o/r/actions/runs/42/job/11) in [Presubmit run](https://github.com/o/r/actions/runs/42): failed in 1 out of 2", "where it flaked");
     assert_has(&body, "Queued pull request: #6819", "the pull request");
+    assert_has(&body, "- Owner: ", "the owner line");
     assert_has(&body, "by **2027-01-01** (14 days)", "the deadline");
     assert_eq!(r.calls("issue create"), 1, "{}", r.show());
     assert_eq!(r.calls("issue comment"), 0, "{}", r.show());
@@ -515,4 +544,135 @@ fn the_sweep_runs_and_reports_the_quarantined_tests() {
         assert_has(step, "continue-on-error: true", name);
         assert_has(step, "if: ${{ !cancelled() }}", name);
     }
+}
+
+// --- weekly: the flake rate ---------------------------------------------------
+
+/// Two flaky-test issues, their recorder marks over the last two weeks
+/// (NOW is 2026-12-18T06:00:00Z), and 100 + 100 queue runs per window.
+fn weekly_case() -> Fr {
+    let f = Fr::new();
+    f.fx(
+        "issues",
+        "11\tOPEN\t2026-11-20T10:00:00Z\tFlaky test: //a:x\n\
+         12\tOPEN\t2026-12-15T10:00:00Z\tFlaky test: //a:y\n\
+         13\tCLOSED\t2026-12-01T10:00:00Z\tsomething else\n",
+    );
+    f.fx("issue.12", "<!-- flaky-record run=500 -->");
+    f.fx(
+        "comments.11",
+        "2026-12-17T08:00:00Z\t<!-- flaky-record run=501 -->\n\
+         2026-12-17T07:00:00Z\t<!-- flaky-record nightly=502 -->\n\
+         2026-12-08T07:00:00Z\t<!-- flaky-record run=400 -->\n\
+         2026-12-16T07:00:00Z\tA person's comment\n",
+    );
+    f.fx(
+        "comments.12",
+        "2026-12-16T09:00:00Z\t<!-- flaky-record run=503 -->\n",
+    );
+    f.fx("count.ci.yaml", "100\n");
+    f.fx("count.presubmit.yaml", "100\n");
+    f.fx("weekly_issues", "50\tFlaky tests: weekly report\n");
+    f.fx("issue.50", "Each week ...");
+    f
+}
+
+#[test]
+fn the_weekly_report_goes_on_the_standing_issue() {
+    let f = weekly_case();
+    let r = f.go_weekly();
+    assert_eq!(r.o.code, 0, "{}", r.show());
+    assert_eq!(f.fx_read("commented.n"), "50", "{}", r.show());
+    let c = f.fx_read("commented.body");
+    // 3 flakes (#12's body and comment, #11's run=501) in 200 runs; the week
+    // before, 1 (run=400) in 200: rising. #11 is 28 days old and open: overdue.
+    assert_has(
+        &c,
+        "## ⚠ Week to 2026-12-18: 3 flake(s) in 200 merge-queue test runs, 1.5 per 100: rising, up from 0.5 per 100 the week before; 1 past the 14-day deadline",
+        "the headline",
+    );
+    assert_has(&c, "  - `//a:y` (#12): 2\n", "the most flaky test");
+    assert_has(
+        &c,
+        "Quarantined (ran in the nightly quarantine run this week): 1: `//a:x` (#11)",
+        "the quarantined test",
+    );
+    assert_has(
+        &c,
+        "Open flaky-test issues: 2; past their 14-day deadline: 1: `//a:x` (#11)",
+        "the overdue issue",
+    );
+    assert_has(&c, "<!-- flaky-record weekly=2026-12-18 -->", "the marker");
+    // Both workflows' run counts were asked for, for both weeks.
+    assert_eq!(r.calls("api repos/o/r/actions/workflows/ci.yaml/runs?event=merge_group&created=2026-12-11T06:00:00Z..2026-12-18T05:59:59Z"), 1, "{}", r.show());
+    assert_eq!(r.calls("api repos/o/r/actions/workflows/presubmit.yaml/runs?event=merge_group&created=2026-12-04T06:00:00Z..2026-12-11T05:59:59Z"), 1, "{}", r.show());
+}
+
+#[test]
+fn without_a_standing_issue_the_report_opens_one_and_posts_once() {
+    let f = weekly_case();
+    f.fx("weekly_issues", "");
+    let r = f.go_weekly();
+    assert_eq!(r.o.code, 0, "{}", r.show());
+    assert_eq!(
+        f.fx_read("created.title"),
+        "Flaky tests: weekly report",
+        "{}",
+        r.show()
+    );
+    assert_has(
+        &f.fx_read("created.body"),
+        "Subscribe to this issue",
+        "what it is for",
+    );
+
+    let f = weekly_case();
+    f.fx(
+        "comments.50",
+        "2026-12-18T06:05:00Z\t<!-- flaky-record weekly=2026-12-18 -->\n",
+    );
+    let r = f.go_weekly();
+    assert_eq!(r.o.code, 0, "{}", r.show());
+    assert_eq!(
+        r.calls("issue comment") + r.calls("issue create"),
+        0,
+        "{}",
+        r.show()
+    );
+    assert_has(
+        &r.o.stdout,
+        "already posted on #50",
+        "why nothing was posted",
+    );
+}
+
+#[test]
+fn a_weekly_report_it_cannot_count_is_red() {
+    let f = weekly_case();
+    f.fail("count.ci.yaml");
+    let r = f.go_weekly();
+    assert_eq!(r.o.code, 1, "{}", r.show());
+    assert_has(
+        &r.o.stderr,
+        "weekly report for 2026-12-18 not posted",
+        "the failure",
+    );
+    assert_eq!(
+        r.calls("issue comment") + r.calls("issue create"),
+        0,
+        "{}",
+        r.show()
+    );
+}
+
+/// The weekly report runs on a schedule, by hand too, and runs this tool's
+/// weekly mode.
+#[test]
+fn the_weekly_workflow_runs_the_weekly_report() {
+    let wf = read(workflows_dir().join("flaky-weekly.yaml"));
+    assert_has(&wf, "  schedule:\n", "a schedule");
+    assert_has(&wf, "  workflow_dispatch:\n", "a manual run");
+    assert_has(&wf, "tool: flaky_record", "the tool it builds");
+    assert_has(&wf, "run: '\"$TOOL\" weekly'", "the weekly mode");
+    assert_has(&wf, "      issues: write\n", "the issue it writes");
 }
