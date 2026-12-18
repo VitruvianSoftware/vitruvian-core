@@ -2,16 +2,17 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.92",
-  "versionCode": 192,
+  "version": "0.1.93",
+  "versionCode": 193,
   "minSdk": 26,
   "published": "2026-12-18",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.92/VitruvianRemote-0.1.92.apk",
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.93/VitruvianRemote-0.1.93.apk",
     "size": 17213313,
-    "sha256": "b959df6ec25c1063662873e4df76086149cbc99a73d626889658eb6794b140b6"
+    "sha256": "c644bfac63c2cd4c87961e0aed5b1883cb0b187a6f4b64aa5897b333ef87ed35"
   },
   "notes": [
-    "add phone pointer/navigation, vCard contacts export, and text sharing UI"
+    "default phone mirror to live screen and add pin-on-top toggle",
+    "keep the pairing when Connect is tapped on the same Mac"
   ]
 }
