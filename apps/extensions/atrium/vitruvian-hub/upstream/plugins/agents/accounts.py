@@ -11,6 +11,8 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
+from dashhub.net import urlopen as net_urlopen
+
 
 class Stale(Exception):
     """The token is expired or refused. Wait for the agent to renew it."""
@@ -35,7 +37,7 @@ def _call(url, headers, body=None):
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(url, data, {**headers, **({"Content-Type": "application/json"} if data else {})})
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
+        with net_urlopen(request, timeout=15) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
         if error.code in (401, 403):

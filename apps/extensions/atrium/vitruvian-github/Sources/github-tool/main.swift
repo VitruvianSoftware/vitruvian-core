@@ -30,6 +30,10 @@ final class KitHost: ToolHost {
         try? app?.showMessage(message, icon: icon)
     }
 
+    func showNotice(_ title: String, detail: String?, icon: String, system: Bool) {
+        try? app?.showNotice(title, detail: detail, icon: icon, system: system)
+    }
+
     func open(_ url: String) -> Bool {
         (try? app?.open(url)) ?? false
     }
@@ -102,6 +106,10 @@ tool.command("refresh") { app in
 tool.command("openPulls") { app in
     host.app = app
     github.openPulls()
+}
+tool.command("openReviews") { app in
+    host.app = app
+    github.openReviews()
 }
 tool.onStart = { app in
     host.app = app

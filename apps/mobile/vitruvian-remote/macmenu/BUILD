@@ -44,6 +44,29 @@ swift_library(
     deps = ["//packages/macos-permissions:MacPermissions"],
 )
 
+# Phone mirroring's protocol and input logic, free of AppKit so the tests pin
+# it byte for byte (docs/phone-mirror.md).
+swift_library(
+    name = "MirrorKit",
+    srcs = glob(["Sources/MirrorKit/**/*.swift"]),
+    module_name = "MirrorKit",
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+)
+
+# Remote's phone mirror window, started by PhoneMirror from the menu app and
+# the extension. It ships beside the pinned scrcpy-server jar.
+swift_binary(
+    name = "vitruvian-phone-mirror",
+    srcs = glob(["Sources/PhoneMirrorWindow/*.swift"]),
+    module_name = "PhoneMirrorWindow",
+    tags = ["manual"],
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    deps = [
+        ":MirrorKit",
+        ":RemoteMenuCore",
+    ],
+)
+
 swift_library(
     name = "RemoteMenuLib",
     srcs = glob(["Sources/RemoteMenu/**/*.swift"]),
@@ -71,10 +94,13 @@ swift_test(
         # PhoneMirrorTests checks the Mac starts the Android grid by its real name.
         "//apps/mobile/vitruvian-remote:src/main/kotlin/dev/vitruvian/remote/mirror/MirrorHomeActivity.kt",
         "//catalog:public-key.txt",
+        # MirrorKitTests checks the jar shipped is the one the client speaks to.
+        "@scrcpy_server//file",
     ],
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
+        ":MirrorKit",
         ":RemoteMenuCore",
         "//packages/macos-permissions:MacPermissions",
     ],
@@ -118,6 +144,10 @@ swift_test(
 swift_binary(
     name = "mirror-probe",
     srcs = glob(["Sources/MirrorProbe/*.swift"]),
+    data = [
+        ":vitruvian-phone-mirror",
+        "@scrcpy_server//file",
+    ],
     module_name = "MirrorProbe",
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
@@ -149,24 +179,34 @@ genrule(
     name = "tool-folder",
     srcs = [
         "atrium-extension/vitruvian-tool.json",
+        "ThirdParty/scrcpy-LICENSE",
         ":remote-tool",
+        ":vitruvian-phone-mirror",
+        "@scrcpy_server//file",
         "//apps/mobile/vitruvian-remote/macagent",
     ],
     outs = [
         "built/remote/vitruvian-tool.json",
         "built/remote/bin/tool",
         "built/remote/bin/vitruvian-remote-agent",
+        "built/remote/bin/vitruvian-phone-mirror",
+        "built/remote/share/scrcpy-server",
+        "built/remote/share/scrcpy-LICENSE",
     ],
-    cmd = "cp $(location atrium-extension/vitruvian-tool.json) $(RULEDIR)/built/remote/vitruvian-tool.json && cp $(location :remote-tool) $(RULEDIR)/built/remote/bin/tool && cp $(location //apps/mobile/vitruvian-remote/macagent:macagent) $(RULEDIR)/built/remote/bin/vitruvian-remote-agent && chmod +x $(RULEDIR)/built/remote/bin/tool $(RULEDIR)/built/remote/bin/vitruvian-remote-agent",
+    cmd = " && ".join([
+        "mkdir -p $(RULEDIR)/built/remote/bin $(RULEDIR)/built/remote/share",
+        "cp $(location atrium-extension/vitruvian-tool.json) $(RULEDIR)/built/remote/vitruvian-tool.json",
+        "cp $(location :remote-tool) $(RULEDIR)/built/remote/bin/tool",
+        "cp $(location //apps/mobile/vitruvian-remote/macagent:macagent) $(RULEDIR)/built/remote/bin/vitruvian-remote-agent",
+        "cp $(location :vitruvian-phone-mirror) $(RULEDIR)/built/remote/bin/vitruvian-phone-mirror",
+        "cp $(location @scrcpy_server//file) $(RULEDIR)/built/remote/share/scrcpy-server",
+        "cp $(location ThirdParty/scrcpy-LICENSE) $(RULEDIR)/built/remote/share/scrcpy-LICENSE",
+        "chmod +x $(RULEDIR)/built/remote/bin/tool $(RULEDIR)/built/remote/bin/vitruvian-remote-agent $(RULEDIR)/built/remote/bin/vitruvian-phone-mirror",
+    ]),
     tags = ["manual"],
     target_compatible_with = ["@platforms//os:macos"],
 )
 
-# Validates the built folder with `vitruvian-tool validate`, runs the SDK
-# conformance suite, and verifies all panels, the settings page with and
-# without ui.sections, settings round-trips, QR
-# pairing, and standalone/extension coexistence over real JSON-RPC stdio in a
-# scratch HOME with a stand-in agent binary.
 rust_test(
     name = "tool_conformance_test",
     size = "medium",
@@ -251,6 +291,12 @@ rust_test(
 # light and dark menu bars. Ad-hoc signed.
 macos_application(
     name = "VitruvianRemote",
+    # The phone mirror window and its server jar (docs/phone-mirror.md).
+    additional_contents = {
+        ":vitruvian-phone-mirror": "Helpers",
+        "@scrcpy_server//file": "Resources",
+        "ThirdParty/scrcpy-LICENSE": "Resources",
+    },
     bundle_id = "com.vitruviansoftware.remote",
     bundle_name = "VitruvianRemote",
     infoplists = ["Resources/Info.plist"],

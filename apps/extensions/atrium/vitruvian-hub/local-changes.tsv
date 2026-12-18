@@ -24,9 +24,12 @@ install.sh	deleted	Upstream Linux/macOS standalone installer script excluded fro
 market/	deleted	Upstream hosted marketplace web app excluded from the runtime bundle.
 packaging/	deleted	Upstream Windows/Linux packaging scripts excluded from the runtime bundle.
 plugins/_template/	deleted	Upstream plugin template omitted from the shipped runtime bundle.
+plugins/agents/accounts.py	modified	Patch 012: routes agent usage API calls through dashhub.net.urlopen (cached SSLContext + env-only proxy lookup without _scproxy).
 plugins/agents/approval_hook.py	modified	Patch 010: returns {} instead of {"decision": "ask"} for Antigravity PreToolUse so Turbo/auto-execution policies are not overridden.
 plugins/agents/bridges/opencode.js	modified	Patch 011: exports an OpenCode V2 plugin definition ({ id: "dashhub", setup, server }) using ctx.event.subscribe, ctx.tool.hook, ctx.permission.reply, ctx.session.form, and ctx.vcs.diff while keeping V1 server() support.
 plugins/agents/plugin.py	modified	Patch 003: prevents _refresh_hooks from rewriting ~/.claude, ~/.codex, or ~/.gemini hooks unless VITRUVIAN_HUB_AUTO_HOOKS=1.
+plugins/agents/quotas.py	modified	Patch 012: routes agent quota API calls through dashhub.net.urlopen (cached SSLContext + env-only proxy lookup without _scproxy).
+plugins/agents/statusline.py	modified	Patch 012: posts local statusline updates via http.client.HTTPConnection instead of urllib.request to avoid _scproxy IPC.
 plugins/agents/test_approvals.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/agents/test_dismiss.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/agents/test_hooks.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
@@ -37,17 +40,22 @@ plugins/clipboard/test_clipboard.py	deleted	Upstream plugin test omitted from th
 plugins/discord/test_discord.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/elgato/test_elgato.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/github/test_github.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
+plugins/googlehome/plugin.py	modified	Patch 012: uses cached dashhub.net.ssl_context for Assistant gRPC ALPN/certifi connections.
 plugins/googlehome/test_googlehome.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/habits/test_habits.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
+plugins/homeassistant/plugin.py	modified	Patch 012: uses dashhub.net.client_session to share the cached SSLContext across websocket reconnects.
 plugins/homeassistant/test_homeassistant.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/hue/test_hue.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/jellyfin/test_jellyfin.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
+plugins/mail/plugin.py	modified	Patch 012: uses cached dashhub.net.ssl_context for IMAP TLS connections.
 plugins/mail/test_mail.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/mcp/test_mcp.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/media/test_lyrics.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/network/test_network.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/notifications/test_notifications.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
+plugins/obs/plugin.py	modified	Patch 012: uses dashhub.net.client_session to share the cached SSLContext across websocket reconnects.
 plugins/obs/test_obs.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
+plugins/printers/plugin.py	modified	Patch 012: delegates insecure_tls() to cached dashhub.net.ssl_context(insecure=True) for local Bambu LAN printers.
 plugins/printers/test_printers.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/push/test_push.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/reminders/test_reminders.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
@@ -57,7 +65,9 @@ plugins/sonar/plugin.py	modified	Patch 004: wires native macOS (darwin) SteelSer
 plugins/soundboard/test_soundboard.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/spotify/test_spotify.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/steam/test_steam.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
+plugins/streamerbot/plugin.py	modified	Patch 012: uses dashhub.net.client_session to share the cached SSLContext across websocket reconnects.
 plugins/streamerbot/test_streamerbot.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
+plugins/streamlabs/plugin.py	modified	Patch 012: uses dashhub.net.client_session to share the cached SSLContext across websocket reconnects.
 plugins/streamlabs/test_streamlabs.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/trello/test_trello.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/twitch/test_twitch.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
@@ -68,6 +78,7 @@ plugins/vitruvian_pagerduty/	added	Vitruvian Hub's PagerDuty widget: open incide
 plugins/vitruvian_telemetry/	added	Vitruvian Hub's standalone AI telemetry widget powered by //packages/agent-telemetry (shared Swift library with Vitruvian Atrium).
 plugins/voicemeeter/test_voicemeeter.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/weather/test_weather.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
+plugins/websites/plugin.py	modified	Patch 012: delegates tls_context() to cached dashhub.net.ssl_context.
 plugins/websites/test_websites.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/youtube/test_youtube.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 server/activity_runtime.py	deleted	Upstream Activity validation runner omitted from the shipped runtime bundle.
@@ -75,15 +86,19 @@ server/activity_x11_smoke.py	deleted	Upstream X11 activity smoke test omitted fr
 server/bench_activity.py	deleted	Upstream activity benchmark omitted from the shipped runtime bundle.
 server/bench_input_watch.py	deleted	Upstream input watch benchmark omitted from the shipped runtime bundle.
 server/bench_vision_hud.py	deleted	Upstream Vision HUD benchmark omitted from the shipped runtime bundle.
+server/dashhub/android.py	modified	Patch 012: uses dashhub.net.client_session to share the cached SSLContext for companion downloads.
 server/dashhub/cast.py	modified	Patch 007: cast_url adds a registered display's key (k=) to the address Hub casts, when keys are on (VITRUVIAN_HUB_ADMIN_TOKEN set).
 server/dashhub/host.py	modified	Patch 009: visible() finds the extension that owns a state key by longest id prefix, so view-only screens reach redact() and hide_commands() for ids containing "_" (vitruvian_github, vitruvian_telemetry, claude_questions).
+server/dashhub/net.py	added	Patch 012: shared cached SSLContext, env-only urllib proxy opener without _scproxy, and aiohttp ClientSession helper.
 server/dashhub/paths.py	modified	Patch 001: honors DASHHUB_BUNDLE so bin/tool runs DashHub directly against the bundled upstream/ folder.
 server/dashhub/power.py	modified	Patch 005: adds stdlib ctypes macOS (darwin) IOKit sleep/wake watcher (IORegisterForSystemPower + CFRunLoop) so sleep notifies Cast screens and wake triggers CastKeeper immediately.
 server/dashhub/routes/base.py	modified	Patch 002 & 006: enforces VITRUVIAN_HUB_ADMIN_TOKEN on admin/PC routes and downgrades X-Vitruvian-Hub-Client requests to control role under VITRUVIAN_HUB_CLIENT_TOKEN.
 server/dashhub/routes/extensions.py	modified	Patch 002: gates marketplace installs behind VITRUVIAN_HUB_MARKETPLACE=1.
 server/dashhub/routes/preferences.py	modified	Patch 007: each CastKeeper casts its display's keyed address (screen_key.key).
 server/dashhub/screen_key.py	added	Vitruvian Hub's per-display keys (HMAC of the display's address under VITRUVIAN_HUB_ADMIN_TOKEN); off when that variable is unset.
+server/dashhub/vision_packs.py	modified	Patch 012: uses dashhub.net.client_session to share the cached SSLContext for OCR pack checks/downloads.
 server/dashhub/web.py	modified	Patch 006 & 007: preserves phone_client control role in SSE/manifest and adds GET /api/client/meta for control/admin clients; marks a page that lacks its display's key (screen_key.mark) so CastKeeper recasts it with one.
+server/dashhub/whatsnew.py	modified	Patch 012: uses dashhub.net.client_session to share the cached SSLContext for release notes and feedback requests.
 server/requirements.txt	deleted	Upstream loose requirements file replaced by hash-locked binary wheel locks in python/requirements-{arm64,x86_64}.lock.
 server/test_activity.py	deleted	Upstream server test omitted from the shipped runtime bundle.
 server/test_activity_agents.py	deleted	Upstream server test omitted from the shipped runtime bundle.

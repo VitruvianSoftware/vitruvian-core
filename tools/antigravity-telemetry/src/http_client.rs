@@ -576,20 +576,25 @@ impl TelemetryHttpClient {
 }
 
 /// `session_exporter.TranscriptScanner._send_payload`: gzip above 256 bytes,
-/// never verify TLS, 3 s timeout, failures logged to stderr.
-pub fn send_exporter_payload(url: &str, payload: &J) {
+/// never verify TLS, 3 s timeout. Returns `Ok(())` on 2xx or the formatted
+/// failure message without printing to stderr.
+pub fn send_exporter_payload_result(url: &str, payload: &J) -> Result<(), String> {
     let mut raw = dumps(payload, None, true).into_bytes();
     let mut headers: Vec<(&str, String)> = vec![("Content-Type", "application/json".to_string())];
     if raw.len() > 256 {
         raw = gzip::compress(&raw);
         headers.push(("Content-Encoding", "gzip".to_string()));
     }
-    if let Err(e) = post(url, &headers, &raw, 3.0, Tls::Insecure) {
-        eprintln!(
-            "[session_exporter] Export to {} failed: {}",
-            url,
-            e.py_str()
-        );
+    post(url, &headers, &raw, 3.0, Tls::Insecure)
+        .map(|_| ())
+        .map_err(|e| e.py_str())
+}
+
+/// `session_exporter.TranscriptScanner._send_payload`: gzip above 256 bytes,
+/// never verify TLS, 3 s timeout, failures logged to stderr.
+pub fn send_exporter_payload(url: &str, payload: &J) {
+    if let Err(err) = send_exporter_payload_result(url, payload) {
+        eprintln!("[session_exporter] Export to {} failed: {}", url, err);
     }
 }
 

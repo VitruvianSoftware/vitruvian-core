@@ -1158,6 +1158,8 @@ mod tests {
             content: json!([{"type": "text", "text": text}]),
             is_error: false,
             truncated: false,
+            structured_content: None,
+            meta: None,
         }
     }
 

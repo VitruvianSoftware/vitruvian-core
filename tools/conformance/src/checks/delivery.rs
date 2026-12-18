@@ -1207,17 +1207,25 @@ fn uses_resolve_deploy_base(content: &str) -> bool {
     }) {
         return true;
     }
+    wires_build_ci_tool(content, "resolve_deploy_base")
+}
 
+/// True when `content` builds `tool` with `./.github/actions/build-ci-tool`
+/// (a `tool: <tool>` input within four lines of the `uses:`) and some step
+/// reads that build step's `steps.<id>.outputs.path`, so the built binary is
+/// actually run rather than built and dropped.
+pub(crate) fn wires_build_ci_tool(content: &str, tool: &str) -> bool {
+    let lines: Vec<&str> = content.lines().collect();
     for (i, l) in lines.iter().enumerate() {
         if l.trim().trim_start_matches("- ") != "uses: ./.github/actions/build-ci-tool" {
             continue;
         }
-        let tool = lines[i + 1..]
+        let built = lines[i + 1..]
             .iter()
             .take(4)
             .find_map(|n| n.trim().strip_prefix("tool: "))
             .map(str::trim);
-        if tool != Some("resolve_deploy_base") {
+        if built != Some(tool) {
             continue;
         }
         if let Some(id) = lines[..i]

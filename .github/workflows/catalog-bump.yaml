@@ -118,6 +118,7 @@ on:
       - vitruvian-tv-release
       - vitruvian-hub-release
       - vitruvian-scribe-release
+      - vitruvian-pilot-release
       - vitruvian-courier-release
       - vitruvian-pagerduty-mcp-release
     types: [completed]

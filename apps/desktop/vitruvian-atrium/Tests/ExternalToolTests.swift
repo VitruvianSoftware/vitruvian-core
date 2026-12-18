@@ -23,6 +23,8 @@ enum ExternalToolTests {
         stopping(suite)
         quitting(suite)
         panels(suite)
+        sleepAndWake(suite)
+        lowPowerIdleStop(suite)
     }
 
     static let id = ToolID("com.acme.deploys")!
@@ -401,5 +403,56 @@ extension ExternalToolTests {
         stopped.tool.open(panel: "deploys") { off = $0 }
         suite.expect(off == .failure(.notReady) && stopped.runs.count == 1,
                      "a tool the host has stopped opens no panel and starts nothing")
+    }
+
+    static func sleepAndWake(_ suite: TestSuite) {
+        let bench = Bench.running(activation: "onLaunch")
+        bench.tool.suspendForSleep()
+        suite.expect(bench.current.sent.last == .notice(method: "shutdown", params: nil),
+                     "sleep asks a running non-exempt tool to shut down")
+        bench.current.exitsOnClose = 0
+        bench.current.ends(0)
+        suite.expect(bench.runs.count == 1 && bench.tool.standing == .resting && bench.tool.canRun(copy),
+                     "while sleeping an onLaunch tool stays resting without respawning and keeps commands runnable")
+
+        bench.tool.resumeFromSleep()
+        suite.expect(bench.runs.count == 2 && bench.tool.standing == .starting,
+                     "waking resumes the onLaunch tool")
+
+        // Starting while already asleep keeps an onLaunch tool resting until wake.
+        let asleepStart = Bench(activation: "onLaunch")
+        asleepStart.tool.suspendForSleep()
+        asleepStart.tool.start()
+        suite.expect(asleepStart.runs.isEmpty && asleepStart.tool.standing == .resting,
+                     "start() while sleeping does not spawn an onLaunch tool")
+        asleepStart.tool.resumeFromSleep()
+        suite.expect(asleepStart.runs.count == 1 && asleepStart.tool.standing == .starting,
+                     "it spawns once awake")
+
+        // A crash waitTimer firing while asleep stays resting until wake.
+        let crashedAsleep = Bench(activation: "onLaunch")
+        crashedAsleep.tool.start()
+        crashedAsleep.current.greets()
+        crashedAsleep.current.ends(1)
+        suite.expect(crashedAsleep.tool.standing == .waiting, "crashed tool waits")
+        crashedAsleep.tool.suspendForSleep()
+        crashedAsleep.clock.advance(by: ToolLimits.standard.firstRestartWait)
+        suite.expect(crashedAsleep.runs.count == 1 && crashedAsleep.tool.standing == .resting,
+                     "waitTimer firing during sleep stays resting without respawning")
+        crashedAsleep.tool.resumeFromSleep()
+        suite.expect(crashedAsleep.runs.count == 2 && crashedAsleep.tool.standing == .starting,
+                     "and resumes on wake")
+    }
+
+    static func lowPowerIdleStop(_ suite: TestSuite) {
+        let bench = Bench.running(activation: "onCommand")
+        bench.clock.advance(by: 10)
+        bench.tool.setLowPower(true)
+        bench.clock.advance(by: ToolLimits.standard.lowPowerIdleStop - 0.1)
+        suite.expect(bench.tool.standing == .running,
+                     "before the tightened low-power idle limit, the tool stays running")
+        bench.clock.advance(by: 0.2)
+        suite.expect(bench.current.sent.last == .notice(method: "shutdown", params: nil),
+                     "enabling Low Power Mode re-arms active idleTimer to lowPowerIdleStop (30s)")
     }
 }

@@ -1,11 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 VitruvianSoftware
 
+import AppKit
 import Combine
 import Foundation
 import os
 import VitruvianAtriumCore
 import VitruvianToolProtocol
+
+private final class EnvironmentObserverToken {
+    private var tokens: [(NotificationCenter, NSObjectProtocol)]
+
+    init(_ tokens: [(NotificationCenter, NSObjectProtocol)]) {
+        self.tokens = tokens
+    }
+
+    deinit {
+        for (center, token) in tokens {
+            center.removeObserver(token)
+        }
+        tokens.removeAll()
+    }
+}
 
 /// The tools from outside that the person added: which they are, that the
 /// person agreed to each, whether each is switched on, and where their
@@ -173,6 +189,11 @@ package final class ExternalToolStore {
         /// kept for as long as the store is: letting go of it ends the
         /// watching.
         package var watchLanguage: @MainActor (@escaping @MainActor (String) -> Void) -> Any?
+        /// Returns whether Low Power Mode is active right now.
+        package var isLowPowerMode: @MainActor () -> Bool
+        /// Watches display sleep, system sleep, and Low Power Mode changes,
+        /// returning a token whose deallocation removes all observers.
+        package var watchEnvironment: @MainActor (@escaping @MainActor (_ displaysSleeping: Bool?, _ sleeping: Bool?, _ lowPower: Bool?) -> Void) -> AnyObject?
         /// What draws the tools' panels and badges; nil where nothing does.
         package var panels: @MainActor () -> ToolPanelHost?
         /// Asked before a tool is added, with its id: calls back on the
@@ -204,6 +225,8 @@ package final class ExternalToolStore {
                      forgetPreferences: @escaping @MainActor (ToolID) -> Void = { _ in },
                      forgetShortcuts: @escaping @MainActor (ToolID) -> Void = { _ in },
                      watchLanguage: @escaping @MainActor (@escaping @MainActor (String) -> Void) -> Any? = { _ in nil },
+                     isLowPowerMode: @escaping @MainActor () -> Bool = { false },
+                     watchEnvironment: @escaping @MainActor (@escaping @MainActor (Bool?, Bool?, Bool?) -> Void) -> AnyObject? = { _ in nil },
                      panels: @escaping @MainActor () -> ToolPanelHost? = { nil },
                      beforeAdding: @escaping @MainActor (ToolID, @escaping @MainActor () -> Void) -> Void = { _, ready in
                          ready()
@@ -223,6 +246,8 @@ package final class ExternalToolStore {
             self.forgetPreferences = forgetPreferences
             self.forgetShortcuts = forgetShortcuts
             self.watchLanguage = watchLanguage
+            self.isLowPowerMode = isLowPowerMode
+            self.watchEnvironment = watchEnvironment
             self.panels = panels
             self.beforeAdding = beforeAdding
             self.added = added
@@ -248,6 +273,8 @@ package final class ExternalToolStore {
             forgetPreferences: { ExternalToolStore.forgetPreferences(of: $0, in: .standard) },
             forgetShortcuts: { ToolShortcutRegistrar.shared.forget($0) },
             watchLanguage: { ExternalToolStore.watch(L10n.shared.$language, then: $0) },
+            isLowPowerMode: { ProcessInfo.processInfo.isLowPowerModeEnabled },
+            watchEnvironment: { ExternalToolStore.watchSystemEnvironment(then: $0) },
             panels: { .shared },
             renamed: { from, to in
                 ToolRename.carryOverDefaults(from: from, to: to, in: .standard)
@@ -263,6 +290,31 @@ package final class ExternalToolStore {
                               then changed: @escaping @MainActor (String) -> Void) -> AnyCancellable {
         languages.removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
             .sink { language in MainActor.assumeIsolated { changed(language.rawValue) } }
+    }
+
+    /// Observes display sleep/wake, system sleep/wake, and Low Power Mode on
+    /// the main queue, returning a token that unregisters on deallocation.
+    @MainActor
+    package static func watchSystemEnvironment(
+        then changed: @escaping @MainActor (_ displaysSleeping: Bool?, _ sleeping: Bool?, _ lowPower: Bool?) -> Void
+    ) -> AnyObject {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let defaultsCenter = NotificationCenter.default
+        var tokens: [(NotificationCenter, NSObjectProtocol)] = []
+        let observe = { (center: NotificationCenter, name: Notification.Name, action: @escaping @MainActor () -> Void) in
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { action() }
+            }
+            tokens.append((center, token))
+        }
+        observe(workspace, NSWorkspace.screensDidSleepNotification) { changed(true, nil, nil) }
+        observe(workspace, NSWorkspace.screensDidWakeNotification) { changed(false, nil, nil) }
+        observe(workspace, NSWorkspace.willSleepNotification) { changed(nil, true, nil) }
+        observe(workspace, NSWorkspace.didWakeNotification) { changed(nil, false, nil) }
+        observe(defaultsCenter, Notification.Name.NSProcessInfoPowerStateDidChange) {
+            changed(nil, nil, ProcessInfo.processInfo.isLowPowerModeEnabled)
+        }
+        return EnvironmentObserverToken(tokens)
     }
 
     /// Deletes every preference saved under a tool's id: the keys that
@@ -342,8 +394,26 @@ package final class ExternalToolStore {
     /// The tools the person has been told stopped working, in this run of
     /// the app.
     private var told: Set<ToolID> = []
+    /// Headless / background daemon extensions that must stay running across
+    /// display and system sleep so UX and background services never degrade.
+    nonisolated package static let sleepExemptToolIDs: Set<String> = [
+        "dev.vitruvian.hub",
+        "dev.vitruvian.remote",
+        "dev.vitruvian.speaker",
+        "dev.vitruvian.telemetry",
+        "dev.vitruvian.code",
+        "dev.vitruvian.courier",
+        "dev.vitruvian.scribe",
+    ]
+
     /// Keeps the store told of a change of the app's language.
     private var watchingLanguage: Any?
+    /// Keeps the store told of display/system sleep and Low Power Mode.
+    private var watchingEnvironment: AnyObject?
+    private var displaysSleeping = false
+    private var systemSleeping = false
+    private var lowPowerMode = false
+    private var isSleepActive: Bool { displaysSleeping || systemSleeping }
     /// The adds that wait for `Parts.beforeAdding`, by tool: the last one
     /// asked for each. An add that is no longer here when its wait ends is
     /// dropped.
@@ -351,7 +421,36 @@ package final class ExternalToolStore {
 
     package init(parts: Parts) {
         self.parts = parts
+        lowPowerMode = parts.isLowPowerMode()
         watchingLanguage = parts.watchLanguage { [weak self] in self?.languageChanged($0) }
+        // `EnvironmentObserverToken` unregisters all observers when released at deallocation.
+        watchingEnvironment = parts.watchEnvironment { [weak self] displays, sleeping, lowPower in
+            self?.setEnvironment(displaysSleeping: displays, sleeping: sleeping, lowPower: lowPower)
+        }
+    }
+
+    /// Updates sleep and Low Power Mode state, suspending non-exempt tools on
+    /// display/system sleep, resuming them on wake, and tightening idle-stop
+    /// timeouts in Low Power Mode.
+    package func setEnvironment(displaysSleeping: Bool? = nil, sleeping: Bool? = nil, lowPower: Bool? = nil) {
+        let wasAsleep = isSleepActive
+        if let displaysSleeping { self.displaysSleeping = displaysSleeping }
+        if let sleeping { self.systemSleeping = sleeping }
+        let nowAsleep = isSleepActive
+        if wasAsleep != nowAsleep {
+            for id in tools.keys.sorted(by: { $0.rawValue < $1.rawValue })
+            where !Self.sleepExemptToolIDs.contains(id.rawValue) {
+                if nowAsleep {
+                    tools[id]?.suspendForSleep()
+                } else {
+                    tools[id]?.resumeFromSleep()
+                }
+            }
+        }
+        if let lowPower, lowPower != lowPowerMode {
+            lowPowerMode = lowPower
+            for tool in tools.values { tool.setLowPower(lowPower) }
+        }
     }
 
     /// True for a tool that is added, switched on, and what the person
@@ -1012,6 +1111,10 @@ package final class ExternalToolStore {
         }
         installed[id] = entry
         tools[id] = hosted
+        hosted.setLowPower(lowPowerMode)
+        if isSleepActive && !Self.sleepExemptToolIDs.contains(id.rawValue) {
+            hosted.suspendForSleep()
+        }
         activations[id, default: 0] += 1
         parts.host().sync(id)
         return true

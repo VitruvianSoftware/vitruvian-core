@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.56.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.56.1...vitruvian-speaker-v1.56.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** say a short list as one sentence when written for listening ([#6817](https://github.com/VitruvianSoftware/vitruvian-core/issues/6817)) ([3d80a89](https://github.com/VitruvianSoftware/vitruvian-core/commit/3d80a89ba37140fc3fcee9d218246c0f28d72bcd))
+
 ## [1.56.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.56.0...vitruvian-speaker-v1.56.1) (2026-12-17)
 
 

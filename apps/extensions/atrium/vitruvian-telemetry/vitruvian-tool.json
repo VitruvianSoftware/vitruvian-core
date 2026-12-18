@@ -1,0 +1,121 @@
+{
+  "id": "dev.vitruvian.telemetry",
+  "name": {
+    "en": "Vitruvian Telemetry"
+  },
+  "description": {
+    "en": "Streams Antigravity, agy, and Claude Code transcript telemetry (OTLP metrics and traces) to your collector in native Rust."
+  },
+  "version": "0.1.1",
+  "protocol": "2",
+  "publisher": "VitruvianSoftware",
+  "license": "MIT",
+  "icon": "waveform.path.ecg",
+  "uses": [
+    "notify",
+    "storage"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "exportNow",
+        "title": {
+          "en": "Export telemetry now"
+        },
+        "icon": "arrow.up.circle",
+        "surfaces": [
+          "commandBar",
+          "radial",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "backfill",
+        "title": {
+          "en": "Backfill all agent transcripts"
+        },
+        "icon": "clock.arrow.circlepath",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "toggleEnabled",
+        "title": {
+          "en": "Pause or resume telemetry export"
+        },
+        "icon": "pause.circle",
+        "surfaces": [
+          "commandBar",
+          "radial",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "retireLegacy",
+        "title": {
+          "en": "Retire legacy Python telemetry daemon"
+        },
+        "icon": "trash",
+        "surfaces": [
+          "commandBar"
+        ]
+      }
+    ],
+    "panels": [
+      {
+        "id": "telemetry",
+        "title": {
+          "en": "Agent Telemetry"
+        },
+        "placement": "island",
+        "icon": "waveform.path.ecg"
+      },
+      {
+        "id": "settings",
+        "title": {
+          "en": "Agent Telemetry"
+        },
+        "placement": "settings"
+      }
+    ],
+    "status": {
+      "placement": "island",
+      "activity": true
+    }
+  },
+  "preferences": [
+    {
+      "id": "endpoint",
+      "title": {
+        "en": "OTLP Collector Endpoint"
+      },
+      "type": "string",
+      "default": "https://otel.lab.ipv1337.dev"
+    },
+    {
+      "id": "enabled",
+      "title": {
+        "en": "Enable background telemetry export"
+      },
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "id": "showIslandStatus",
+      "title": {
+        "en": "Show telemetry status on closed island"
+      },
+      "type": "boolean",
+      "default": true
+    }
+  ],
+  "activation": [
+    "onLaunch"
+  ],
+  "runtime": {
+    "kind": "external",
+    "exec": "bin/tool"
+  }
+}

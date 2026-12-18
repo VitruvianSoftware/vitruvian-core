@@ -22,8 +22,15 @@ SOFTWARE.
 
 # Antigravity & `agy` Telemetry System
 
-A zero-dependency Python 3 exporter that streams AI coding metrics and traces
-from Antigravity, the `agy` CLI and Claude Code to the homelab collector.
+A native Rust exporter (zero external crates beyond `//packages/pycompat`) that
+streams AI coding metrics and traces from Antigravity, the `agy` CLI and Claude
+Code to the homelab collector.
+
+> **Vitruvian Atrium distribution:** On macOS nodes running Vitruvian Atrium,
+> install the [Vitruvian Telemetry](../../apps/extensions/atrium/vitruvian-telemetry/README.md)
+> Atrium extension (`dev.vitruvian.telemetry`), which embeds this library
+> directly (`onLaunch`), retires any legacy `session_exporter.py` LaunchAgent
+> automatically, and exposes live status and controls in the Dynamic Island.
 
 > **How telemetry actually gets out.** `agy` has no OTLP exporter and reads no
 > telemetry settings — verified against agy 1.2.7: its binary contains no
@@ -44,7 +51,7 @@ flowchart TD
         AGY["agy CLI<br/>(~/.gemini/antigravity-cli/brain/)"]
         IDE["Antigravity 2.0 / IDE<br/>(~/.gemini/antigravity{,-ide}/brain/)"]
         CC["Claude Code<br/>(~/.claude/projects/)"]
-        Exporter["session_exporter.py<br/>(launchd: com.google.antigravity.telemetry)"]
+        Exporter["antigravity-telemetry-rs<br/>(Atrium extension or launchd: com.google.antigravity.telemetry)"]
 
         AGY -->|"transcript.jsonl"| Exporter
         IDE -->|"transcript.jsonl"| Exporter
@@ -85,7 +92,8 @@ split them:
 bazel run //tools/antigravity-telemetry -- setup
 ```
 
-This installs `session_exporter.py` to `~/.gemini/hooks/`, writes and loads the
+This installs `antigravity-telemetry-rs` to `~/.gemini/hooks/`, removes any
+legacy `session_exporter.py`, writes and loads the
 `com.google.antigravity.telemetry` launchd job (KeepAlive, so it survives
 reboots and crashes), and strips any dead telemetry hooks left in Gemini CLI's
 `settings.json`.
@@ -110,7 +118,7 @@ bazel run //tools/antigravity-telemetry -- emit \
 ### Backfill history
 
 ```bash
-python3 ~/.gemini/hooks/session_exporter.py --backfill
+~/.gemini/hooks/antigravity-telemetry-rs session-exporter --backfill
 ```
 
 ---

@@ -227,6 +227,100 @@ public struct MergeQueue: Sendable, Equatable {
     }
 }
 
+/// One environment waiting for review on a paused workflow run.
+public struct PendingDeployment: Sendable, Equatable {
+    public let environmentID: Int64
+    public let environmentName: String
+    public let currentUserCanApprove: Bool
+    public let waitTimer: Int
+    public let htmlURL: URL?
+
+    public init(environmentID: Int64, environmentName: String, currentUserCanApprove: Bool,
+                waitTimer: Int = 0, htmlURL: URL? = nil) {
+        self.environmentID = environmentID
+        self.environmentName = environmentName
+        self.currentUserCanApprove = currentUserCanApprove
+        self.waitTimer = waitTimer
+        self.htmlURL = htmlURL
+    }
+}
+
+/// A workflow run paused at a deployment protection rule (`status = waiting`).
+public struct WaitingDeploymentRun: Sendable, Equatable {
+    public let repo: RepoKey
+    public let runID: Int64
+    public let name: String
+    public let headBranch: String?
+    public let headSHA: String
+    public let event: String?
+    public let htmlURL: URL?
+    public let deployments: [PendingDeployment]
+
+    public init(repo: RepoKey, runID: Int64, name: String, headBranch: String? = nil, headSHA: String,
+                event: String? = nil, htmlURL: URL? = nil, deployments: [PendingDeployment] = []) {
+        self.repo = repo
+        self.runID = runID
+        self.name = name
+        self.headBranch = headBranch
+        self.headSHA = headSHA
+        self.event = event
+        self.htmlURL = htmlURL
+        self.deployments = deployments
+    }
+
+    public var approvableEnvironmentIDs: [Int64] {
+        deployments.filter(\.currentUserCanApprove).map(\.environmentID)
+    }
+
+    public var canApprove: Bool {
+        !approvableEnvironmentIDs.isEmpty
+    }
+
+    public var environmentSummary: String {
+        deployments.map(\.environmentName).joined(separator: ", ")
+    }
+}
+
+/// One comment on a pull request's conversation thread.
+public struct PullRequestComment: Sendable, Equatable {
+    public let id: Int64
+    public let author: String
+    public let body: String
+    public let createdAt: String?
+
+    public init(id: Int64, author: String, body: String, createdAt: String? = nil) {
+        self.id = id
+        self.author = author
+        self.body = body
+        self.createdAt = createdAt
+    }
+}
+
+/// On-demand details for one pull request, fetched when the person opens it.
+public struct PullRequestDetail: Sendable, Equatable {
+    public var body: String?
+    public var additions: Int?
+    public var deletions: Int?
+    public var changedFiles: Int?
+    public var mergeable: Bool?
+    public var mergeableState: String?
+    public var comments: [PullRequestComment]
+    public var failedWorkflowRunIDs: [Int64]
+
+    public init(body: String? = nil, additions: Int? = nil, deletions: Int? = nil, changedFiles: Int? = nil,
+                mergeable: Bool? = nil, mergeableState: String? = nil, comments: [PullRequestComment] = [],
+                failedWorkflowRunIDs: [Int64] = []) {
+        self.body = body
+        self.additions = additions
+        self.deletions = deletions
+        self.changedFiles = changedFiles
+        self.mergeable = mergeable
+        self.mergeableState = mergeableState
+        self.comments = comments
+        self.failedWorkflowRunIDs = failedWorkflowRunIDs
+    }
+}
+
 /// An open pull request the signed-in person wrote or was asked to review.
 public struct PullRequest: Sendable, Equatable {
     public let number: Int
@@ -235,6 +329,11 @@ public struct PullRequest: Sendable, Equatable {
     public var headSHA: String
     public var isDraft: Bool
     public var htmlURL: URL?
+    /// GraphQL node id, used for mutations (ready for review, merge queue, auto-merge).
+    public var nodeID: String?
+    public var autoMergeEnabled: Bool
+    public var headRef: String?
+    public var baseRef: String?
     /// Logins, lowercased.
     public var requestedReviewers: Set<String>
     /// Team slugs in the repository's organisation, lowercased.
@@ -249,13 +348,18 @@ public struct PullRequest: Sendable, Equatable {
     public init(number: Int, title: String, author: String, headSHA: String, isDraft: Bool,
                 htmlURL: URL?, requestedReviewers: Set<String>, requestedTeams: Set<String>,
                 reviews: [String: ReviewState] = [:], checks: [String: CheckRun] = [:],
-                mergeQueue: MergeQueueState? = nil) {
+                mergeQueue: MergeQueueState? = nil, nodeID: String? = nil, autoMergeEnabled: Bool = false,
+                headRef: String? = nil, baseRef: String? = nil) {
         self.number = number
         self.title = title
         self.author = author
         self.headSHA = headSHA
         self.isDraft = isDraft
         self.htmlURL = htmlURL
+        self.nodeID = nodeID
+        self.autoMergeEnabled = autoMergeEnabled
+        self.headRef = headRef
+        self.baseRef = baseRef
         self.requestedReviewers = Set(requestedReviewers.map { $0.lowercased() })
         self.requestedTeams = Set(requestedTeams.map { $0.lowercased() })
         self.reviews = reviews
@@ -289,18 +393,22 @@ public struct RepoState: Sendable, Equatable {
     /// The default branch's merge queue; nil when the branch has none, or
     /// GitHub did not say.
     public var mergeQueue: MergeQueue?
+    /// Workflow runs paused for deployment environment approval.
+    public var pendingDeployments: [WaitingDeploymentRun]
     /// When the snapshot was taken, by the clock the caller gave.
     public var updatedAt: Date?
 
     public init(repo: RepoKey, defaultBranch: String, headSHA: String?,
                 checks: [String: CheckRun] = [:], pullRequests: [Int: PullRequest] = [:],
-                mergeQueue: MergeQueue? = nil, updatedAt: Date? = nil) {
+                mergeQueue: MergeQueue? = nil, pendingDeployments: [WaitingDeploymentRun] = [],
+                updatedAt: Date? = nil) {
         self.repo = repo
         self.defaultBranch = defaultBranch
         self.headSHA = headSHA
         self.checks = checks
         self.pullRequests = pullRequests
         self.mergeQueue = mergeQueue
+        self.pendingDeployments = pendingDeployments
         self.updatedAt = updatedAt
     }
 }
@@ -355,12 +463,25 @@ public enum Verdicts {
         checks.contains { $0.status.isAwaitingApproval }
     }
 
-    /// Whether the default branch's head or a pull request's head has a check
-    /// paused for approval; false for a repository with no state.
+    /// Whether the default branch's head, a pull request's head, or a pending
+    /// deployment has a check paused for approval; false for a repository with no state.
     public static func awaitsApproval(_ state: RepoState?) -> Bool {
         guard let state else { return false }
-        return awaitsApproval(state.checks.values)
+        return !state.pendingDeployments.isEmpty
+            || awaitsApproval(state.checks.values)
             || state.pullRequests.values.contains { awaitsApproval($0.checks.values) }
+    }
+
+    /// Whether the signed-in person's review is actively needed on this pull request:
+    /// not a draft, not their own PR, not already approved by them, and requested directly
+    /// or via one of their teams in the repository's organisation.
+    public static func needsReview(by identity: GitHubIdentity, for pullRequest: PullRequest, in repo: RepoKey) -> Bool {
+        guard !pullRequest.isDraft,
+              pullRequest.author.lowercased() != identity.login,
+              pullRequest.reviews[identity.login] != .approved else { return false }
+        if pullRequest.requestedReviewers.contains(identity.login) { return true }
+        let owner = repo.owner.lowercased()
+        return pullRequest.requestedTeams.contains { identity.teams.contains("\(owner)/\($0)") }
     }
 
     /// Whether a pull request is the person's: written by them, or their
@@ -421,27 +542,40 @@ public struct GitHubSummary: Sendable, Equatable {
         public let repo: RepoKey
         public let pullRequest: PullRequest
         public let verdict: Verdict
+        public let needsMyReview: Bool
 
-        public init(repo: RepoKey, pullRequest: PullRequest, verdict: Verdict) {
+        public init(repo: RepoKey, pullRequest: PullRequest, verdict: Verdict, needsMyReview: Bool = false) {
             self.repo = repo
             self.pullRequest = pullRequest
             self.verdict = verdict
+            self.needsMyReview = needsMyReview
         }
     }
 
     public let repositories: [Repository]
     /// Newest number first within a repository, repositories in watch order.
     public let pullRequests: [PullRequestRow]
+    /// Workflow runs waiting for deployment approval across watched repositories.
+    public let pendingDeployments: [WaitingDeploymentRun]
     public let aggregate: Verdict
     /// Whether a check on a watched repository's default branch, or on one of
     /// the pull request rows, is paused for approval.
     public let awaitingApproval: Bool
 
+    public var reviewsRequested: [PullRequestRow] {
+        pullRequests.filter(\.needsMyReview)
+    }
+
+    public var otherPullRequests: [PullRequestRow] {
+        pullRequests.filter { !$0.needsMyReview }
+    }
+
     /// `watched` gives the order and the set; a watched repository with no
     /// state yet is grey, and a state for an unwatched one is left out.
-    public init(states: [RepoKey: RepoState], watched: [RepoKey]) {
+    public init(states: [RepoKey: RepoState], watched: [RepoKey], identity: GitHubIdentity? = nil) {
         var repositories: [Repository] = []
         var rows: [PullRequestRow] = []
+        var deployments: [WaitingDeploymentRun] = []
         var awaitingApproval = false
         for repo in watched {
             let state = states[repo]
@@ -456,19 +590,28 @@ public struct GitHubSummary: Sendable, Equatable {
                 updatedAt: state?.updatedAt,
                 failedRunIDs: checks.filter { $0.conclusion?.isFailing == true }.compactMap(\.workflowRunID).sorted(),
                 defaultBranch: state?.defaultBranch, headSHA: state?.headSHA, mergeQueue: state?.mergeQueue))
+            if let state {
+                deployments.append(contentsOf: state.pendingDeployments.sorted { $0.runID > $1.runID })
+            }
             for pr in (state?.pullRequests.values.sorted { $0.number > $1.number } ?? []) {
-                rows.append(PullRequestRow(repo: repo, pullRequest: pr, verdict: Verdicts.verdict(for: pr)))
+                let needsReview = identity.map { Verdicts.needsReview(by: $0, for: pr, in: repo) } ?? false
+                rows.append(PullRequestRow(repo: repo, pullRequest: pr, verdict: Verdicts.verdict(for: pr),
+                                           needsMyReview: needsReview))
             }
         }
         self.repositories = repositories
         self.pullRequests = rows
+        self.pendingDeployments = deployments
         self.aggregate = Verdicts.aggregate(repositories.map(\.verdict))
         self.awaitingApproval = awaitingApproval
     }
 
     /// What the badge shows: the number of pull requests whose checks are
-    /// red, plus the watched repositories whose default branch is red.
+    /// red, plus the watched repositories whose default branch is red, plus
+    /// actionable pending deployments.
     public var badgeCount: Int {
-        pullRequests.filter { $0.verdict == .red }.count + repositories.filter { $0.verdict == .red }.count
+        pullRequests.filter { $0.verdict == .red }.count
+            + repositories.filter { $0.verdict == .red }.count
+            + pendingDeployments.filter { $0.canApprove || $0.deployments.isEmpty }.count
     }
 }

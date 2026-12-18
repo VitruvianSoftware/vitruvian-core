@@ -105,7 +105,8 @@ public final class RemoteToolController: @unchecked Sendable {
     private var bannerCount = 0
     public static let maxBannerTargets = 64
     /// Phone mirroring (docs/phone-mirror.md); its log sits beside the agent's.
-    /// Under the fake status the tests use, it finds no scrcpy, so pressing
+    /// Under the fake status the tests use, it finds neither adb nor the mirror
+    /// window, so pressing
     /// Mirror Phone in a test never reaches a real phone (on 2026-12-16 the
     /// conformance checker's tap opened two real mirror windows).
     public private(set) lazy var mirror: PhoneMirror = {

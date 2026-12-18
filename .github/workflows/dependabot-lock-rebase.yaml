@@ -115,19 +115,64 @@ jobs:
         with:
           private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
 
+      # Built with the runner's rustc (about a second), so the preflight below
+      # can answer before any Bazel or LLVM setup, and the rebase step reuses
+      # the same binary instead of having Bazel compile it again.
+      - name: Build dependabot_lock_rebase
+        id: tool
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: dependabot_lock_rebase
+
+      # Most lock changes on main leave no open Dependabot npm PR behind. Ask
+      # GitHub first and skip everything heavy when there is nothing to
+      # rebase. A failed listing fails the job rather than reading as "none".
+      - name: Check for open Dependabot npm PRs
+        id: preflight
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          TOOL_BIN: ${{ steps.tool.outputs.path }}
+        run: '"$TOOL_BIN" --check-pending'
+
       # Full history: each PR branch is merged with main below, so both sides
       # must be present. The App token is what makes the later push work.
       # persist-credentials: allow (elevated App token for git push)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.preflight.outputs.has_pending == 'true'
         with:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
 
       - name: Set up Bazel
+        if: steps.preflight.outputs.has_pending == 'true'
         uses: ./.github/actions/setup-bazel
 
+      # Restore the extracted LLVM toolchain (#1039) and pair it with the
+      # tripwire at the end of this job. RESTORE-ONLY: ci.yaml's build-test
+      # owns the save, so reading the entry here adds nothing to the Actions
+      # cache budget. See the llvm-cache-restore composite for the rationale.
+      - name: Restore the extracted LLVM toolchain
+        id: llvm-contents
+        if: steps.preflight.outputs.has_pending == 'true'
+        uses: ./.github/actions/llvm-cache-restore
+        with:
+          restore-only: "true"
+
       - name: Rebase open Dependabot npm PRs onto the new root lock
+        if: steps.preflight.outputs.has_pending == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
-        run: bazel run //tools/ci:dependabot_lock_rebase
+          TOOL_BIN: ${{ steps.tool.outputs.path }}
+        run: '"$TOOL_BIN"'
+
+      # Tripwire: see the llvm-cache-tripwire composite for the rationale.
+      - name: LLVM cache tripwire
+        if: always() && steps.preflight.outputs.has_pending == 'true'
+        uses: ./.github/actions/llvm-cache-tripwire
+        with:
+          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
+          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
+          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
+          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}

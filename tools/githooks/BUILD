@@ -26,8 +26,15 @@ load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 
 exports_files([
+    "post-checkout",
     "pre-commit",
 ])
+
+sh_binary(
+    name = "post-checkout-sh",
+    srcs = ["post-checkout"],
+    visibility = ["//visibility:public"],
+)
 
 sh_binary(
     name = "pre-commit-sh",

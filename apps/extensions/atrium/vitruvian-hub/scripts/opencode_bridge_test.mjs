@@ -74,13 +74,20 @@ if (${JSON.stringify(relayDecisionPath)} && existsSync(${JSON.stringify(relayDec
   };
 }
 
-async function waitFor(predicate, timeoutMs = 4000) {
+// Polls `stillMissing`, which returns the names of what has not happened yet,
+// until it returns none. On timeout the failure names what never arrived.
+async function waitForAll(stillMissing, timeoutMs = 20000) {
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
+  for (;;) {
+    const missing = stillMissing();
+    if (missing.length === 0) return;
+    if (Date.now() >= deadline) {
+      assert.fail(
+        `Timed out after ${timeoutMs} ms waiting for: ${missing.join(", ")}`,
+      );
+    }
     await new Promise((r) => setTimeout(r, 25));
   }
-  assert.fail("Timed out waiting for expected relay events");
 }
 
 function readRelayEvents(logPath) {
@@ -325,89 +332,53 @@ test("OpenCode V2 setup() bridges events, tool hooks, permissions, forms, diffs,
       status: "completed",
     });
 
-    await waitFor(
-      () =>
-        permissionReplies.length === 1 &&
-        formReplies.length === 1 &&
-        readRelayEvents(logPath).some(
-          (e) => e.hook_event_name === "SessionDiff",
-        ) &&
-        readRelayEvents(logPath).some(
-          (e) => e.hook_event_name === "PostToolUse",
-        ),
-    );
-
-    const events = readRelayEvents(logPath);
-    assert.ok(
-      events.some(
-        (e) =>
-          e.hook_event_name === "SessionStart" && e.session_id === "ses_root",
-      ),
-    );
-    assert.ok(
-      events.some(
-        (e) =>
-          e.hook_event_name === "SessionUpdate" && e.title === "Fix plugins",
-      ),
-    );
-    assert.ok(
-      events.some(
-        (e) =>
-          e.hook_event_name === "SessionUpdate" &&
-          e.model === "gemini-4" &&
-          e.cost === 0.12,
-      ),
-    );
-    assert.ok(
-      events.some(
-        (e) =>
-          e.hook_event_name === "SubagentStart" &&
-          e.session_id === "ses_root" &&
-          e.agent_id === "ses_child",
-      ),
-    );
-    assert.ok(
-      events.some(
-        (e) =>
-          e.hook_event_name === "SubagentStop" &&
-          e.session_id === "ses_root" &&
-          e.agent_id === "ses_child",
-      ),
-    );
-    assert.ok(
-      events.some(
-        (e) => e.hook_event_name === "PreCompact" && e.trigger === "auto",
-      ),
-    );
-    assert.ok(
-      events.some(
-        (e) =>
-          e.hook_event_name === "PostCompact" && e.session_id === "ses_root",
-      ),
-    );
-    assert.ok(
-      events.some(
-        (e) =>
-          e.hook_event_name === "PreToolUse" &&
-          e.tool_name === "read" &&
-          e.tool_use_id === "call_1",
-      ),
-    );
-    assert.ok(
-      events.some(
-        (e) =>
-          e.hook_event_name === "PostToolUse" &&
-          e.tool_name === "read" &&
-          e.tool_input?.path === "README.md",
-      ),
-    );
-    assert.ok(
-      events.some(
-        (e) =>
-          e.hook_event_name === "SessionDiff" &&
-          e.files?.[0]?.file === "src/app.ts",
-      ),
-    );
+    // The bridge starts one relay process per event and does not wait for it
+    // (`run` in opencode.js), so the log fills in any order, some of it after
+    // the replies below have arrived. Wait for every event this test expects,
+    // not a sample of them: an event the wait leaves out is one the test can
+    // look for before its relay has written it.
+    const expectedEvents = {
+      "SessionStart for ses_root": (e) =>
+        e.hook_event_name === "SessionStart" && e.session_id === "ses_root",
+      "SessionUpdate with the new title": (e) =>
+        e.hook_event_name === "SessionUpdate" && e.title === "Fix plugins",
+      "SessionUpdate with model and cost": (e) =>
+        e.hook_event_name === "SessionUpdate" &&
+        e.model === "gemini-4" &&
+        e.cost === 0.12,
+      "SubagentStart for ses_child": (e) =>
+        e.hook_event_name === "SubagentStart" &&
+        e.session_id === "ses_root" &&
+        e.agent_id === "ses_child",
+      "SubagentStop for ses_child": (e) =>
+        e.hook_event_name === "SubagentStop" &&
+        e.session_id === "ses_root" &&
+        e.agent_id === "ses_child",
+      "PreCompact (auto)": (e) =>
+        e.hook_event_name === "PreCompact" && e.trigger === "auto",
+      "PostCompact for ses_root": (e) =>
+        e.hook_event_name === "PostCompact" && e.session_id === "ses_root",
+      "PreToolUse for call_1": (e) =>
+        e.hook_event_name === "PreToolUse" &&
+        e.tool_name === "read" &&
+        e.tool_use_id === "call_1",
+      "PostToolUse with the call's input": (e) =>
+        e.hook_event_name === "PostToolUse" &&
+        e.tool_name === "read" &&
+        e.tool_input?.path === "README.md",
+      "SessionDiff with src/app.ts": (e) =>
+        e.hook_event_name === "SessionDiff" &&
+        e.files?.[0]?.file === "src/app.ts",
+    };
+    await waitForAll(() => {
+      const events = readRelayEvents(logPath);
+      const missing = Object.entries(expectedEvents)
+        .filter(([, matches]) => !events.some(matches))
+        .map(([name]) => name);
+      if (permissionReplies.length === 0) missing.push("the permission reply");
+      if (formReplies.length === 0) missing.push("the form reply");
+      return missing;
+    });
 
     assert.deepEqual(permissionReplies, [
       { sessionID: "ses_root", requestID: "perm_1", decision: "once" },

@@ -21,15 +21,16 @@
 //! Background metrics sampler, fixed tool argv builders, and screen capture helpers.
 
 use std::collections::{BTreeMap, HashMap};
+use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{mpsc, Arc, RwLock};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use vitruvian_remote_macagent_metrics::{
     count_processes_named, cpu_percent_from_ticks, cwd_from_transcript, is_loopback_omlx_host,
@@ -39,9 +40,10 @@ use vitruvian_remote_macagent_metrics::{
     parse_nested_battery_temperature, parse_netstat, parse_ollama_list, parse_ollama_ps,
     parse_omlx_models, parse_omlx_settings, parse_omlx_stats, parse_podman_ps, parse_processes,
     parse_therm, parse_transcript_tail, parse_vm_stat, parse_womp, pr_checks_verdict,
-    project_from_dir_name, trim_runes, Antigravity, ArgoApps, Audio, ClaudeSessions, Containers,
-    CpuTicks, Host, K8s, Network, Ollama, Omlx, PRRef, PRs, Processes, Session, Sessions, Snapshot,
-    Timestamp, Tool, Tools, VMs, PR, STATE_IDLE, STATE_WAITING_FOR_PERMISSION, STATE_WORKING,
+    project_from_dir_name, trim_runes, Antigravity, ArgoApps, Audio, Battery, ClaudeSession,
+    ClaudeSessions, Containers, CpuTicks, Disk, Host, K8s, Memory, Network, Ollama, Omlx, PRRef,
+    PRs, Processes, Session, Sessions, Snapshot, Thermal, Timestamp, Tool, Tools, VMs,
+    PERMISSION_AFTER, PR, STATE_IDLE, STATE_WAITING_FOR_PERMISSION, STATE_WORKING,
 };
 
 use crate::http_util::{agent_log, read_client_response, CancelToken};
@@ -298,10 +300,19 @@ pub const CPU_BASELINE: Duration = Duration::from_secs(1);
 /// Reads the kernel's cumulative CPU tick counters for the whole machine
 /// (`host_statistics(HOST_CPU_LOAD_INFO)`): the numbers `top` itself differences.
 /// A Mach call into libSystem, so no process is spawned and nothing is walked.
+/// Shared Mach host port for the lifetime of the process (each `mach_host_self()`
+/// adds a port reference).
+#[cfg(target_os = "macos")]
+fn mach_host_port() -> u32 {
+    extern "C" {
+        fn mach_host_self() -> u32;
+    }
+    static HOST: OnceLock<u32> = OnceLock::new();
+    *HOST.get_or_init(|| unsafe { mach_host_self() })
+}
+
 #[cfg(target_os = "macos")]
 pub fn read_cpu_ticks() -> Option<CpuTicks> {
-    use std::sync::OnceLock;
-
     // <mach/host_info.h> and <mach/machine.h>.
     const HOST_CPU_LOAD_INFO: i32 = 3;
     const CPU_STATE_MAX: u32 = 4;
@@ -312,15 +323,10 @@ pub fn read_cpu_ticks() -> Option<CpuTicks> {
     const KERN_SUCCESS: i32 = 0;
 
     extern "C" {
-        fn mach_host_self() -> u32;
         fn host_statistics(host: u32, flavor: i32, info: *mut i32, count: *mut u32) -> i32;
     }
 
-    // Each mach_host_self() call adds a reference to the host port, so take
-    // one for the life of the process instead of one per sample.
-    static HOST: OnceLock<u32> = OnceLock::new();
-    // SAFETY: mach_host_self takes no arguments and returns a port name.
-    let host = *HOST.get_or_init(|| unsafe { mach_host_self() });
+    let host = mach_host_port();
 
     let mut ticks = [0u32; CPU_STATE_MAX as usize];
     let mut count = CPU_STATE_MAX;
@@ -348,6 +354,327 @@ pub fn read_cpu_ticks() -> Option<CpuTicks> {
 /// Off macOS (the Linux CI runner) there are no Mach counters; CPU stays not ready.
 #[cfg(not(target_os = "macos"))]
 pub fn read_cpu_ticks() -> Option<CpuTicks> {
+    None
+}
+
+/// Reads VM page statistics in-process via `host_statistics64(HOST_VM_INFO64)`.
+/// Kernel `free_count` already includes `speculative_count`, so `free_count + inactive_count`
+/// matches `vm_stat`'s `Pages free + Pages inactive + Pages speculative`.
+#[cfg(target_os = "macos")]
+pub fn read_memory_native(total_bytes: i64) -> Option<Memory> {
+    // <mach/host_info.h> & <mach/vm_statistics.h> (arm64/x86_64 macOS ABI).
+    const HOST_VM_INFO64: i32 = 4;
+    const HOST_VM_INFO64_COUNT: u32 = 104;
+    const KERN_SUCCESS: i32 = 0;
+    const IDX_FREE: usize = 0;
+    const IDX_ACTIVE: usize = 1;
+    const IDX_INACTIVE: usize = 2;
+    const IDX_WIRE: usize = 3;
+    const IDX_COMPRESSED: usize = 32; // offset 128 / 4
+
+    extern "C" {
+        fn host_page_size(host: u32, page_size: *mut usize) -> i32;
+        fn host_statistics64(host: u32, flavor: i32, info: *mut i32, count: *mut u32) -> i32;
+    }
+
+    let host = mach_host_port();
+    let mut ps: usize = 0;
+    if unsafe { host_page_size(host, &mut ps) } != KERN_SUCCESS || ps == 0 {
+        return None;
+    }
+    let mut stats = [0u32; HOST_VM_INFO64_COUNT as usize];
+    let mut count = HOST_VM_INFO64_COUNT;
+    let kr = unsafe {
+        host_statistics64(
+            host,
+            HOST_VM_INFO64,
+            stats.as_mut_ptr().cast::<i32>(),
+            &mut count,
+        )
+    };
+    if kr != KERN_SUCCESS || (count as usize) <= IDX_COMPRESSED {
+        return None;
+    }
+
+    let page_size = ps as i64;
+    let active = (stats[IDX_ACTIVE] as i64) * page_size;
+    let wired = (stats[IDX_WIRE] as i64) * page_size;
+    let compressed = (stats[IDX_COMPRESSED] as i64) * page_size;
+    let free = (stats[IDX_FREE] as i64) * page_size;
+    let inactive = (stats[IDX_INACTIVE] as i64) * page_size;
+    let used = active + wired + compressed;
+
+    let mut m = Memory {
+        ready: true,
+        total_bytes,
+        used_bytes: used,
+        wired_bytes: wired,
+        active_bytes: active,
+        compressed_bytes: compressed,
+        free_bytes: free + inactive,
+        swap_used_bytes: 0,
+        used_percent: 0.0,
+    };
+    if total_bytes > 0 {
+        m.free_bytes = (total_bytes - used).max(0);
+        m.used_percent = (used as f64 / total_bytes as f64) * 100.0;
+    }
+    Some(m)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn read_memory_native(_total_bytes: i64) -> Option<Memory> {
+    None
+}
+
+/// Reads volume usage in-process via `statvfs` + `getattrlist(ATTR_VOL_SPACEUSED)` (matching
+/// APFS `df -k` `Used` without forking `df`).
+#[cfg(target_os = "macos")]
+pub fn read_disk_native(mount: &str) -> Option<Disk> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Statvfs {
+        f_bsize: u64,
+        f_frsize: u64,
+        f_blocks: u32,
+        f_bfree: u32,
+        f_bavail: u32,
+        f_files: u32,
+        f_ffree: u32,
+        f_favail: u32,
+        f_fsid: u64,
+        f_flag: u64,
+        f_namemax: u64,
+    }
+
+    #[repr(C)]
+    struct AttrList {
+        bitmapcount: u16,
+        reserved: u16,
+        commonattr: u32,
+        volattr: u32,
+        dirattr: u32,
+        fileattr: u32,
+        forkattr: u32,
+    }
+
+    #[repr(C, packed)]
+    #[derive(Default)]
+    struct AttrSpaceUsed {
+        length: u32,
+        spaceused: u64,
+    }
+
+    const ATTR_BIT_MAP_COUNT: u16 = 5;
+    const ATTR_VOL_INFO: u32 = 0x8000_0000;
+    const ATTR_VOL_SPACEUSED: u32 = 0x0080_0000;
+
+    extern "C" {
+        fn statvfs(path: *const std::ffi::c_char, buf: *mut Statvfs) -> i32;
+        fn getattrlist(
+            path: *const std::ffi::c_char,
+            attrList: *const AttrList,
+            attrBuf: *mut std::ffi::c_void,
+            attrBufSize: usize,
+            options: u64,
+        ) -> i32;
+    }
+
+    let c_mount = CString::new(mount).ok()?;
+    let mut st = Statvfs::default();
+    if unsafe { statvfs(c_mount.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    let fr = if st.f_frsize > 0 {
+        st.f_frsize as i64
+    } else {
+        st.f_bsize as i64
+    };
+    if st.f_blocks == 0 || fr <= 0 {
+        return None;
+    }
+    let total = (st.f_blocks as i64).saturating_mul(fr);
+    let avail = (st.f_bavail as i64).saturating_mul(fr);
+
+    let al = AttrList {
+        bitmapcount: ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: 0,
+        volattr: ATTR_VOL_INFO | ATTR_VOL_SPACEUSED,
+        dirattr: 0,
+        fileattr: 0,
+        forkattr: 0,
+    };
+    let mut attrbuf = AttrSpaceUsed::default();
+    let used = if unsafe {
+        getattrlist(
+            c_mount.as_ptr(),
+            &al,
+            (&mut attrbuf as *mut AttrSpaceUsed).cast::<std::ffi::c_void>(),
+            std::mem::size_of::<AttrSpaceUsed>(),
+            0,
+        )
+    } == 0
+        && attrbuf.length >= 12
+    {
+        attrbuf.spaceused as i64
+    } else {
+        total.saturating_sub((st.f_bfree as i64).saturating_mul(fr))
+    };
+
+    let used_percent = if used + avail > 0 {
+        (used as f64 / (used + avail) as f64) * 100.0
+    } else {
+        0.0
+    };
+    Some(Disk {
+        ready: true,
+        mount: mount.to_string(),
+        total_bytes: total,
+        used_bytes: used,
+        avail_bytes: avail,
+        used_percent,
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn read_disk_native(_mount: &str) -> Option<Disk> {
+    None
+}
+
+/// Reads and caches `CTL_KERN / KERN_BOOTTIME` once per process.
+#[cfg(target_os = "macos")]
+pub fn read_boottime_native(now: Timestamp) -> Option<i64> {
+    const CTL_KERN: i32 = 1;
+    const KERN_BOOTTIME: i32 = 21;
+
+    extern "C" {
+        fn sysctl(
+            name: *const i32,
+            namelen: u32,
+            oldp: *mut std::ffi::c_void,
+            oldlenp: *mut usize,
+            newp: *const std::ffi::c_void,
+            newlen: usize,
+        ) -> i32;
+    }
+
+    static BOOT_SEC: OnceLock<Option<i64>> = OnceLock::new();
+    let boot_sec = (*BOOT_SEC.get_or_init(|| {
+        let mib = [CTL_KERN, KERN_BOOTTIME];
+        let mut tv = [0i64; 2];
+        let mut len = std::mem::size_of_val(&tv);
+        let rc = unsafe {
+            sysctl(
+                mib.as_ptr(),
+                2,
+                tv.as_mut_ptr().cast::<std::ffi::c_void>(),
+                &mut len,
+                std::ptr::null(),
+                0,
+            )
+        };
+        if rc == 0 && len >= std::mem::size_of::<i64>() && tv[0] > 0 {
+            Some(tv[0])
+        } else {
+            None
+        }
+    }))?;
+    let now_sec = now.unix_secs();
+    if now_sec < boot_sec {
+        return None;
+    }
+    Some(now_sec - boot_sec)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn read_boottime_native(_now: Timestamp) -> Option<i64> {
+    None
+}
+
+/// Reads 1/5/15m load averages in-process via `getloadavg`.
+#[cfg(target_os = "macos")]
+pub fn read_load_avg_native() -> Option<(f64, f64, f64)> {
+    extern "C" {
+        fn getloadavg(loadavg: *mut f64, nelem: i32) -> i32;
+    }
+    let mut avg = [0.0f64; 3];
+    let n = unsafe { getloadavg(avg.as_mut_ptr(), 3) };
+    if n == 3 {
+        Some((avg[0], avg[1], avg[2]))
+    } else {
+        None
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn read_load_avg_native() -> Option<(f64, f64, f64)> {
+    None
+}
+
+/// Reads full 64-bit `(rx_bytes, tx_bytes)` for `iface` via `sysctl(IFMIB_IFDATA)`
+/// (same counters `netstat -ibn` displays, avoiding 32-bit `if_data` wrap).
+#[cfg(target_os = "macos")]
+pub fn read_net_counters_native(iface: &str) -> Option<(u64, u64)> {
+    if iface.is_empty() {
+        return None;
+    }
+    const CTL_NET: i32 = 4;
+    const PF_LINK: i32 = 18;
+    const NETLINK_GENERIC: i32 = 0;
+    const IFMIB_IFDATA: i32 = 2;
+    const IFDATA_GENERAL: i32 = 1;
+    const IFMIBDATA_SIZE: usize = 180;
+    const OFF_IBYTES: usize = 116;
+    const OFF_OBYTES: usize = 124;
+
+    extern "C" {
+        fn if_nametoindex(ifname: *const std::ffi::c_char) -> u32;
+        fn sysctl(
+            name: *const i32,
+            namelen: u32,
+            oldp: *mut std::ffi::c_void,
+            oldlenp: *mut usize,
+            newp: *const std::ffi::c_void,
+            newlen: usize,
+        ) -> i32;
+    }
+
+    let c_iface = CString::new(iface).ok()?;
+    let idx = unsafe { if_nametoindex(c_iface.as_ptr()) };
+    if idx == 0 {
+        return None;
+    }
+    let mib = [
+        CTL_NET,
+        PF_LINK,
+        NETLINK_GENERIC,
+        IFMIB_IFDATA,
+        idx as i32,
+        IFDATA_GENERAL,
+    ];
+    let mut buf = [0u8; IFMIBDATA_SIZE];
+    let mut len = buf.len();
+    let rc = unsafe {
+        sysctl(
+            mib.as_ptr(),
+            mib.len() as u32,
+            buf.as_mut_ptr().cast::<std::ffi::c_void>(),
+            &mut len,
+            std::ptr::null(),
+            0,
+        )
+    };
+    if rc != 0 || len < OFF_OBYTES + 8 {
+        return None;
+    }
+    let rx = u64::from_ne_bytes(buf[OFF_IBYTES..OFF_IBYTES + 8].try_into().ok()?);
+    let tx = u64::from_ne_bytes(buf[OFF_OBYTES..OFF_OBYTES + 8].try_into().ok()?);
+    Some((rx, tx))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn read_net_counters_native(_iface: &str) -> Option<(u64, u64)> {
     None
 }
 
@@ -922,6 +1249,25 @@ pub fn screenshot_jpeg(width: i32, region: ScreenRegion) -> Result<Vec<u8>, Stri
     result
 }
 
+pub const TOOLS_ACTIVE_INTERVAL: Duration = Duration::from_secs(10);
+pub const TOOLS_IDLE_INTERVAL: Duration = Duration::from_secs(60);
+pub const CLIENT_ACTIVE_WINDOW: Duration = Duration::from_secs(60);
+pub const TOOLS_MIN_GAP: Duration = Duration::from_secs(5);
+pub const SLOW_FAST_ACTIVE_INTERVAL: Duration = Duration::from_secs(10);
+pub const SLOW_FAST_IDLE_INTERVAL: Duration = Duration::from_secs(30);
+
+struct ClientWakeState {
+    last_query: Option<Instant>,
+    seq: u64,
+}
+
+struct FastCliCache {
+    last_refresh: Option<Instant>,
+    battery: Battery,
+    thermal: Thermal,
+    default_iface: String,
+}
+
 struct SamplerState {
     snap: Snapshot,
     host: Host,
@@ -951,6 +1297,9 @@ pub struct Sampler {
     interval: Duration,
     kubeconfig: String,
     kube_context: String,
+    client_wake_lock: Mutex<ClientWakeState>,
+    client_wake_cv: Arc<Condvar>,
+    fast_cli_cache: Mutex<FastCliCache>,
 }
 
 impl Sampler {
@@ -1029,7 +1378,88 @@ impl Sampler {
             interval,
             kubeconfig,
             kube_context,
+            client_wake_lock: Mutex::new(ClientWakeState {
+                last_query: None,
+                seq: 0,
+            }),
+            client_wake_cv: Arc::new(Condvar::new()),
+            fast_cli_cache: Mutex::new(FastCliCache {
+                last_refresh: None,
+                battery: Battery::default(),
+                thermal: Thermal::default(),
+                default_iface: String::new(),
+            }),
         })
+    }
+
+    /// Notes an HTTP client request on a `/v1/*` data endpoint so `tools_loop`
+    /// wakes promptly when cold and polls at active cadence while a client is reading.
+    pub fn note_client_activity(&self) {
+        if let Ok(mut guard) = self.client_wake_lock.lock() {
+            guard.last_query = Some(Instant::now());
+            guard.seq = guard.seq.wrapping_add(1);
+            self.client_wake_cv.notify_all();
+        }
+    }
+
+    pub fn has_recent_client_activity(&self, window: Duration) -> bool {
+        self.client_wake_lock
+            .lock()
+            .ok()
+            .and_then(|g| g.last_query)
+            .is_some_and(|t| t.elapsed() < window)
+    }
+
+    fn client_wake_seq(&self) -> u64 {
+        self.client_wake_lock.lock().map(|g| g.seq).unwrap_or(0)
+    }
+
+    /// Adaptive sleep for `tools_loop`: 60s when idle, 10s when active, waking
+    /// immediately on client query (debounced by `TOOLS_MIN_GAP`) or cancellation.
+    fn wait_tools_interval(
+        &self,
+        cancel: &CancelToken,
+        seq_at_start: u64,
+        last_run_done: Instant,
+    ) -> bool {
+        let Ok(mut guard) = self.client_wake_lock.lock() else {
+            return true;
+        };
+        let min_next = last_run_done + TOOLS_MIN_GAP;
+        loop {
+            if cancel.is_cancelled() {
+                return true;
+            }
+            let now = Instant::now();
+            if guard.seq != seq_at_start {
+                if now >= min_next {
+                    return false;
+                }
+                let rem = min_next.saturating_duration_since(now);
+                let Ok((next, _)) = self.client_wake_cv.wait_timeout(guard, rem) else {
+                    return true;
+                };
+                guard = next;
+                continue;
+            }
+            let poll_interval = if guard
+                .last_query
+                .is_some_and(|t| now.saturating_duration_since(t) < CLIENT_ACTIVE_WINDOW)
+            {
+                TOOLS_ACTIVE_INTERVAL
+            } else {
+                TOOLS_IDLE_INTERVAL
+            };
+            let deadline = last_run_done + poll_interval;
+            if now >= deadline {
+                return false;
+            }
+            let rem = deadline.saturating_duration_since(now);
+            let Ok((next, _)) = self.client_wake_cv.wait_timeout(guard, rem) else {
+                return true;
+            };
+            guard = next;
+        }
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -1316,9 +1746,12 @@ impl Sampler {
     }
 
     fn tools_loop(&self, cancel: CancelToken) {
+        cancel.register_wake_condvar(Arc::clone(&self.client_wake_cv));
         while !cancel.is_cancelled() {
+            let seq_at_start = self.client_wake_seq();
             self.read_tools();
-            if cancel.wait_timeout(self.interval) {
+            let done = Instant::now();
+            if self.wait_tools_interval(&cancel, seq_at_start, done) {
                 break;
             }
         }
@@ -1381,8 +1814,9 @@ impl Sampler {
     }
 
     fn claude_loop(&self, cancel: CancelToken) {
+        let mut cache = HashMap::new();
         while !cancel.is_cancelled() {
-            let sessions = self.read_claude_sessions();
+            let sessions = self.read_claude_sessions_cached(&mut cache);
             self.state.write().unwrap().claude = sessions.clone();
             self.notify_session_transitions(&sessions);
             if cancel.wait_timeout(Duration::from_secs(5)) {
@@ -1434,80 +1868,135 @@ impl Sampler {
         let mut next = Snapshot::default();
         let mem_bytes = self.state.read().unwrap().host.memory_bytes;
 
-        if let Ok(out) = run_cmd("vm_stat", &[]) {
+        if let Some(mem) = read_memory_native(mem_bytes) {
+            next.memory = mem;
+        } else if let Ok(out) = run_cmd("vm_stat", &[]) {
             next.memory = parse_vm_stat(&out, mem_bytes);
         }
-        if let Ok(out) = run_cmd("ioreg", &["-r", "-c", "AppleSmartBattery", "-d", "1"]) {
-            let mut b = parse_battery(&out);
-            if b.present && b.temperature_c.is_none() {
-                if let Ok(full) = run_cmd("ioreg", &["-r", "-c", "AppleSmartBattery", "-l"]) {
-                    if let Some(t) = parse_nested_battery_temperature(&full) {
-                        b.temperature_c = Some(t);
-                    }
-                }
-            }
-            next.battery = b;
-        }
+
         let disk_mount = if Path::new(DATA_VOLUME).exists() {
             DATA_VOLUME
         } else {
             "/"
         };
-        if let Ok(out) = run_cmd("df", &["-k", disk_mount]) {
+        if let Some(disk) = read_disk_native(disk_mount) {
+            next.disk = disk;
+        } else if let Ok(out) = run_cmd("df", &["-k", disk_mount]) {
             next.disk = parse_df(&out);
         }
-        if let Ok(out) = run_cmd("pmset", &["-g", "therm"]) {
-            next.thermal = parse_therm(&out);
-        }
-        if let Ok(out) = run_cmd("sysctl", &["-n", "kern.boottime"]) {
+
+        if let Some(up) = read_boottime_native(now) {
+            next.uptime_seconds = up;
+        } else if let Ok(out) = run_cmd("sysctl", &["-n", "kern.boottime"]) {
             if let Some(up) = parse_boottime(&out, now) {
                 next.uptime_seconds = up;
             }
         }
-        let iface = run_cmd("route", &["-n", "get", "default"])
-            .ok()
-            .map(|out| parse_default_interface(&out))
-            .unwrap_or_default();
-        if !iface.is_empty() {
-            if let Ok(out) = run_cmd("netstat", &["-ibn"]) {
-                if let Some((rx, tx)) = parse_netstat(&out, &iface) {
-                    let mut n = Network {
-                        ready: true,
-                        interface: iface.clone(),
-                        rx_bytes: rx,
-                        tx_bytes: tx,
-                        rx_bytes_per_sec: 0.0,
-                        tx_bytes_per_sec: 0.0,
-                    };
-                    let mut st = self.state.write().unwrap();
-                    if st.prev_net.interface == iface && !st.prev_at.is_zero() {
-                        let dt = now.duration_since(st.prev_at).as_secs_f64();
-                        if dt > 0.0
-                            && n.rx_bytes >= st.prev_net.rx_bytes
-                            && n.tx_bytes >= st.prev_net.tx_bytes
-                        {
-                            n.rx_bytes_per_sec = ((n.rx_bytes - st.prev_net.rx_bytes) as f64) / dt;
-                            n.tx_bytes_per_sec = ((n.tx_bytes - st.prev_net.tx_bytes) as f64) / dt;
+
+        // Battery (`ioreg`), thermal (`pmset`), and default route interface (`route`)
+        // change slowly and require subprocesses; throttle them to 30s idle / 10s active.
+        let slow_interval = if self.has_recent_client_activity(CLIENT_ACTIVE_WINDOW) {
+            SLOW_FAST_ACTIVE_INTERVAL
+        } else {
+            SLOW_FAST_IDLE_INTERVAL
+        };
+        let cached = {
+            let cache = self.fast_cli_cache.lock().unwrap();
+            let due = cache
+                .last_refresh
+                .map_or(true, |t| t.elapsed() >= slow_interval);
+            if !due {
+                Some((
+                    cache.battery.clone(),
+                    cache.thermal.clone(),
+                    cache.default_iface.clone(),
+                ))
+            } else {
+                None
+            }
+        };
+        let (battery, thermal, iface) = if let Some(cached) = cached {
+            cached
+        } else {
+            let batt = if let Ok(out) =
+                run_cmd("ioreg", &["-r", "-c", "AppleSmartBattery", "-d", "1"])
+            {
+                let mut b = parse_battery(&out);
+                if b.present && b.temperature_c.is_none() {
+                    if let Ok(full) = run_cmd("ioreg", &["-r", "-c", "AppleSmartBattery", "-l"]) {
+                        if let Some(t) = parse_nested_battery_temperature(&full) {
+                            b.temperature_c = Some(t);
                         }
                     }
-                    st.prev_net = n.clone();
-                    st.prev_at = now;
-                    next.network = n;
                 }
+                b
+            } else {
+                Battery::default()
+            };
+            let therm = if let Ok(out) = run_cmd("pmset", &["-g", "therm"]) {
+                parse_therm(&out)
+            } else {
+                Thermal::default()
+            };
+            let iface = run_cmd("route", &["-n", "get", "default"])
+                .ok()
+                .map(|out| parse_default_interface(&out))
+                .unwrap_or_default();
+            let mut cache = self.fast_cli_cache.lock().unwrap();
+            cache.last_refresh = Some(Instant::now());
+            cache.battery = batt.clone();
+            cache.thermal = therm.clone();
+            cache.default_iface = iface.clone();
+            (batt, therm, iface)
+        };
+        next.battery = battery;
+        next.thermal = thermal;
+
+        if !iface.is_empty() {
+            let counters = read_net_counters_native(&iface).or_else(|| {
+                run_cmd("netstat", &["-ibn"])
+                    .ok()
+                    .and_then(|out| parse_netstat(&out, &iface))
+            });
+            if let Some((rx, tx)) = counters {
+                let mut n = Network {
+                    ready: true,
+                    interface: iface.clone(),
+                    rx_bytes: rx,
+                    tx_bytes: tx,
+                    rx_bytes_per_sec: 0.0,
+                    tx_bytes_per_sec: 0.0,
+                };
+                let mut st = self.state.write().unwrap();
+                if st.prev_net.interface == iface && !st.prev_at.is_zero() {
+                    let dt = now.duration_since(st.prev_at).as_secs_f64();
+                    if dt > 0.0
+                        && n.rx_bytes >= st.prev_net.rx_bytes
+                        && n.tx_bytes >= st.prev_net.tx_bytes
+                    {
+                        n.rx_bytes_per_sec = ((n.rx_bytes - st.prev_net.rx_bytes) as f64) / dt;
+                        n.tx_bytes_per_sec = ((n.tx_bytes - st.prev_net.tx_bytes) as f64) / dt;
+                    }
+                }
+                st.prev_net = n.clone();
+                st.prev_at = now;
+                next.network = n;
             }
         }
 
         next.sampled_at = Timestamp::now();
 
-        let load_out = run_cmd("sysctl", &["-n", "vm.loadavg"]).ok();
+        let load_avg = read_load_avg_native().or_else(|| {
+            run_cmd("sysctl", &["-n", "vm.loadavg"])
+                .ok()
+                .and_then(|out| parse_load_avg(&out))
+        });
         let mut st = self.state.write().unwrap();
         next.cpu = st.snap.cpu.clone();
-        if let Some(ref out) = load_out {
-            if let Some((l1, l5, l15)) = parse_load_avg(out) {
-                next.cpu.load_avg_1 = l1;
-                next.cpu.load_avg_5 = l5;
-                next.cpu.load_avg_15 = l15;
-            }
+        if let Some((l1, l5, l15)) = load_avg {
+            next.cpu.load_avg_1 = l1;
+            next.cpu.load_avg_5 = l5;
+            next.cpu.load_avg_15 = l15;
         }
         st.snap = next;
     }
@@ -1860,77 +2349,18 @@ impl Sampler {
         out
     }
 
-    fn read_claude_sessions(&self) -> ClaudeSessions {
-        let mut out = ClaudeSessions {
-            running: 0,
-            sessions: Vec::new(),
-        };
+    fn read_claude_sessions_cached(
+        &self,
+        cache: &mut HashMap<PathBuf, (SystemTime, ClaudeSession)>,
+    ) -> ClaudeSessions {
         let Ok(home) = std::env::var("HOME") else {
-            return out;
+            return ClaudeSessions {
+                running: 0,
+                sessions: Vec::new(),
+            };
         };
         let root = Path::new(&home).join(".claude").join("projects");
-        let Ok(entries) = fs::read_dir(&root) else {
-            return out;
-        };
-        let now_sys = SystemTime::now();
-        let now_ts = Timestamp::now();
-        let cutoff = now_sys
-            .checked_sub(CLAUDE_SESSION_WINDOW)
-            .unwrap_or(UNIX_EPOCH);
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-            let Ok(files) = fs::read_dir(&path) else {
-                continue;
-            };
-            let mut newest: Option<SystemTime> = None;
-            let mut newest_file: Option<PathBuf> = None;
-            for f in files.flatten() {
-                let fp = f.path();
-                if fp.extension().and_then(|s| s.to_str()) != Some("jsonl") {
-                    continue;
-                }
-                let Ok(meta) = f.metadata() else {
-                    continue;
-                };
-                let Ok(mtime) = meta.modified() else {
-                    continue;
-                };
-                if newest.map_or(true, |cur| mtime > cur) {
-                    newest = Some(mtime);
-                    newest_file = Some(fp);
-                }
-            }
-            let (Some(newest_mtime), Some(newest_fp)) = (newest, newest_file) else {
-                continue;
-            };
-            if newest_mtime < cutoff {
-                continue;
-            }
-            let tail = read_tail(&newest_fp, TRANSCRIPT_TAIL);
-            let mut sess = parse_transcript_tail(&tail, now_ts);
-            let dir_name = entry.file_name().to_string_lossy().into_owned();
-            if sess.project.is_empty() {
-                sess.project = project_from_dir_name(&dir_name);
-            }
-            if sess.updated_at.is_zero() {
-                let nanos = newest_mtime
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_nanos() as i128;
-                sess.updated_at = Timestamp::from_unix_nanos(nanos);
-            }
-            sess.session_id = newest_fp
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_string();
-            out.sessions.push(sess);
-        }
-        out.sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-        out
+        read_claude_sessions_in(&root, cache, Timestamp::now())
     }
 
     fn read_prs(&self) -> PRs {
@@ -1998,6 +2428,126 @@ impl Sampler {
             Err(e) => (Vec::new(), e),
         }
     }
+}
+
+/// Walks `~/.claude/projects`, caching parsed `ClaudeSession` values by
+/// transcript path + file `mtime` so idle 5s ticks skip reading/parsing unchanged `.jsonl` files.
+pub fn read_claude_sessions_in(
+    root: &Path,
+    cache: &mut HashMap<PathBuf, (SystemTime, ClaudeSession)>,
+    now_ts: Timestamp,
+) -> ClaudeSessions {
+    let mut out = ClaudeSessions {
+        running: 0,
+        sessions: Vec::new(),
+    };
+    let Ok(entries) = fs::read_dir(root) else {
+        cache.clear();
+        return out;
+    };
+    let now_sys = SystemTime::now();
+    let cutoff = now_sys
+        .checked_sub(CLAUDE_SESSION_WINDOW)
+        .unwrap_or(UNIX_EPOCH);
+    let mut seen_paths = HashMap::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Ok(files) = fs::read_dir(&path) else {
+            continue;
+        };
+        let mut newest: Option<SystemTime> = None;
+        let mut newest_file: Option<PathBuf> = None;
+        for f in files.flatten() {
+            let fp = f.path();
+            if fp.extension().and_then(|s| s.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let Ok(meta) = f.metadata() else {
+                continue;
+            };
+            let Ok(mtime) = meta.modified() else {
+                continue;
+            };
+            if newest.map_or(true, |cur| mtime > cur) {
+                newest = Some(mtime);
+                newest_file = Some(fp);
+            }
+        }
+        let (Some(newest_mtime), Some(newest_fp)) = (newest, newest_file) else {
+            continue;
+        };
+        if newest_mtime < cutoff {
+            continue;
+        }
+        let sess = if let Some((cached_mtime, cached_sess)) = cache.get(&newest_fp) {
+            if *cached_mtime == newest_mtime {
+                let mut cloned = cached_sess.clone();
+                if cloned.state == STATE_WORKING
+                    && !cloned.last_tool.is_empty()
+                    && !cloned.updated_at.is_zero()
+                    && now_ts.duration_since(cloned.updated_at) >= PERMISSION_AFTER
+                {
+                    cloned.state = STATE_WAITING_FOR_PERMISSION.to_string();
+                }
+                cloned
+            } else {
+                let s = parse_session_file(
+                    &newest_fp,
+                    newest_mtime,
+                    &entry.file_name().to_string_lossy(),
+                    now_ts,
+                );
+                cache.insert(newest_fp.clone(), (newest_mtime, s.clone()));
+                s
+            }
+        } else {
+            let s = parse_session_file(
+                &newest_fp,
+                newest_mtime,
+                &entry.file_name().to_string_lossy(),
+                now_ts,
+            );
+            cache.insert(newest_fp.clone(), (newest_mtime, s.clone()));
+            s
+        };
+        if let Some((_, cached_sess)) = cache.get_mut(&newest_fp) {
+            cached_sess.state = sess.state.clone();
+        }
+        seen_paths.insert(newest_fp, ());
+        out.sessions.push(sess);
+    }
+    cache.retain(|k, _| seen_paths.contains_key(k));
+    out.sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    out
+}
+
+fn parse_session_file(
+    newest_fp: &Path,
+    newest_mtime: SystemTime,
+    dir_name: &str,
+    now_ts: Timestamp,
+) -> ClaudeSession {
+    let tail = read_tail(newest_fp, TRANSCRIPT_TAIL);
+    let mut sess = parse_transcript_tail(&tail, now_ts);
+    if sess.project.is_empty() {
+        sess.project = project_from_dir_name(dir_name);
+    }
+    if sess.updated_at.is_zero() {
+        let nanos = newest_mtime
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos() as i128;
+        sess.updated_at = Timestamp::from_unix_nanos(nanos);
+    }
+    sess.session_id = newest_fp
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string();
+    sess
 }
 
 /// Probes a local oMLX instance configured under `omlx_dir` (`settings.json` + optional `stats.json`).
@@ -2553,5 +3103,160 @@ PID    #PORTS
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_claude_sessions_mtime_cache_and_permission_promotion() {
+        let dir = std::env::temp_dir().join(format!(
+            "vitruvian-claude-cache-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let proj = dir.join("-Users-alice-proj");
+        fs::create_dir_all(&proj).unwrap();
+        let fp = proj.join("sess-1.jsonl");
+        let ts = "2026-09-07T12:00:00Z";
+        let working_line = format!(
+            r#"{{"type":"assistant","sessionId":"sess-1","cwd":"/Users/alice/proj","timestamp":"{}","message":{{"role":"assistant","content":[{{"type":"tool_use","id":"t1","name":"Bash","input":{{}}}}]}}}}"#,
+            ts
+        );
+        fs::write(&fp, format!("{}\n", working_line)).unwrap();
+
+        let mut cache = HashMap::new();
+        let t0 = Timestamp::from_ymd_hms(2026, 9, 7, 12, 0, 10);
+        let s0 = read_claude_sessions_in(&dir, &mut cache, t0);
+        assert_eq!(s0.sessions.len(), 1);
+        assert_eq!(s0.sessions[0].state, STATE_WORKING);
+        assert!(cache.contains_key(&fp));
+
+        // Unchanged mtime + elapsed >= PERMISSION_AFTER promotes working -> waiting_for_permission.
+        let t1 = Timestamp::from_unix_nanos(
+            t0.unix_nanos() + (PERMISSION_AFTER.as_nanos() as i128) + 1_000_000_000,
+        );
+        let s1 = read_claude_sessions_in(&dir, &mut cache, t1);
+        assert_eq!(s1.sessions.len(), 1);
+        assert_eq!(s1.sessions[0].state, STATE_WAITING_FOR_PERMISSION);
+
+        // Changing file contents & mtime invalidates cache even when now_ts is old.
+        thread::sleep(Duration::from_millis(20));
+        let idle_line = r#"{"type":"assistant","sessionId":"sess-1","cwd":"/Users/alice/proj","timestamp":"2026-09-07T12:05:00Z","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}"#;
+        fs::write(&fp, format!("{}\n", idle_line)).unwrap();
+        let s2 = read_claude_sessions_in(&dir, &mut cache, t1);
+        assert_eq!(s2.sessions.len(), 1);
+        assert_eq!(s2.sessions[0].state, STATE_IDLE);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_tools_wait_wakes_on_client_activity_and_cancel() {
+        let sampler = Sampler::new(Duration::from_secs(2), "", "", Vec::new(), None);
+        assert!(!sampler.has_recent_client_activity(CLIENT_ACTIVE_WINDOW));
+
+        let cancel = CancelToken::new();
+        cancel.register_wake_condvar(Arc::clone(&sampler.client_wake_cv));
+
+        let s_wake = Arc::clone(&sampler);
+        let c_wake = cancel.clone();
+        let seq0 = sampler.client_wake_seq();
+        // Fake a previous run > TOOLS_MIN_GAP ago so wakeup returns immediately.
+        let past_done = Instant::now() - Duration::from_secs(10);
+        let handle = thread::spawn(move || {
+            let start = Instant::now();
+            let cancelled = s_wake.wait_tools_interval(&c_wake, seq0, past_done);
+            (cancelled, start.elapsed())
+        });
+        thread::sleep(Duration::from_millis(30));
+        sampler.note_client_activity();
+        let (cancelled, elapsed) = handle.join().unwrap();
+        assert!(!cancelled);
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "expected prompt client wakeup, waited {:?}",
+            elapsed
+        );
+        assert!(sampler.has_recent_client_activity(CLIENT_ACTIVE_WINDOW));
+
+        // Cancellation wakes wait_tools_interval promptly even during active window.
+        let s_cancel = Arc::clone(&sampler);
+        let c_cancel = cancel.clone();
+        let seq1 = sampler.client_wake_seq();
+        let done_now = Instant::now();
+        let handle2 = thread::spawn(move || {
+            let start = Instant::now();
+            let cancelled = s_cancel.wait_tools_interval(&c_cancel, seq1, done_now);
+            (cancelled, start.elapsed())
+        });
+        thread::sleep(Duration::from_millis(30));
+        cancel.cancel();
+        let (cancelled2, elapsed2) = handle2.join().unwrap();
+        assert!(cancelled2);
+        assert!(
+            elapsed2 < Duration::from_secs(2),
+            "expected prompt cancel wakeup, waited {:?}",
+            elapsed2
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn test_native_samplers_parity_with_cli() {
+        let mem_bytes: i64 = run_cmd("/usr/sbin/sysctl", &["-n", "hw.memsize"])
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0);
+        assert!(mem_bytes > 0);
+        let native_mem = read_memory_native(mem_bytes).expect("native vm_statistics64");
+        assert!(native_mem.ready);
+        assert!(native_mem.used_bytes > 0);
+        let vm_out = run_cmd("/usr/bin/vm_stat", &[]).expect("vm_stat");
+        let parsed_mem = parse_vm_stat(&vm_out, mem_bytes);
+        let mem_diff = (native_mem.used_bytes - parsed_mem.used_bytes).abs();
+        assert!(
+            mem_diff < 512 * 1024 * 1024,
+            "native vs vm_stat used_bytes diverged: {} vs {}",
+            native_mem.used_bytes,
+            parsed_mem.used_bytes
+        );
+
+        let disk_mount = if Path::new(DATA_VOLUME).exists() {
+            DATA_VOLUME
+        } else {
+            "/"
+        };
+        let native_disk = read_disk_native(disk_mount).expect("native statvfs");
+        let df_out = run_cmd("/bin/df", &["-k", disk_mount]).expect("df");
+        let parsed_disk = parse_df(&df_out);
+        assert_eq!(native_disk.total_bytes, parsed_disk.total_bytes);
+        assert!((native_disk.avail_bytes - parsed_disk.avail_bytes).abs() < 64 * 1024 * 1024);
+        assert!((native_disk.used_bytes - parsed_disk.used_bytes).abs() < 256 * 1024 * 1024);
+
+        let now = Timestamp::now();
+        let native_up = read_boottime_native(now).expect("native kern.boottime");
+        let boot_out =
+            run_cmd("/usr/sbin/sysctl", &["-n", "kern.boottime"]).expect("sysctl boottime");
+        let parsed_up = parse_boottime(&boot_out, now).expect("parsed boottime");
+        assert!((native_up - parsed_up).abs() <= 1);
+
+        let (l1, l5, l15) = read_load_avg_native().expect("native getloadavg");
+        assert!(l1 >= 0.0 && l5 >= 0.0 && l15 >= 0.0);
+
+        let iface = run_cmd("/sbin/route", &["-n", "get", "default"])
+            .ok()
+            .map(|o| parse_default_interface(&o))
+            .unwrap_or_default();
+        if !iface.is_empty() {
+            let (nrx, ntx) = read_net_counters_native(&iface).expect("native net counters");
+            let net_out = run_cmd("/usr/sbin/netstat", &["-ibn"]).expect("netstat");
+            let (prx, ptx) = parse_netstat(&net_out, &iface).expect("parsed netstat");
+            assert!(
+                nrx.abs_diff(prx) < 100 * 1024 * 1024 && ntx.abs_diff(ptx) < 100 * 1024 * 1024,
+                "64-bit net counter mismatch: native=({}, {}) netstat=({}, {})",
+                nrx,
+                ntx,
+                prx,
+                ptx
+            );
+        }
     }
 }

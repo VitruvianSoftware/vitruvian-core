@@ -27,6 +27,8 @@ use std::process::{Command, Output};
 
 const ROUTED: &str = "runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}";
 const ROUTED_QUEUE_ONLY: &str = "runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}";
+const ROUTED_LIGHT: &str = "runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}";
+const ROUTED_LIGHT_QUEUE_ONLY: &str = "runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}";
 
 fn binary() -> PathBuf {
     let rel = std::env::var("QUEUE_RUNNER_ROUTING_BIN").expect("set by Bazel");
@@ -106,6 +108,35 @@ fn the_queue_only_rule_is_allowed() {
     allowed(
         "queueonly",
         &format!("jobs:\n  a:\n    {ROUTED_QUEUE_ONLY}"),
+    );
+}
+
+#[test]
+fn the_light_rules_are_allowed() {
+    allowed("light", &format!("jobs:\n  a:\n    {ROUTED_LIGHT}"));
+    allowed(
+        "light-queueonly",
+        &format!("jobs:\n  a:\n    {ROUTED_LIGHT_QUEUE_ONLY}"),
+    );
+}
+
+#[test]
+fn naming_the_light_runner_directly_or_without_guards_is_refused() {
+    refused(
+        "light-direct",
+        "jobs:\n  a:\n    runs-on: vitruvian-queue-light",
+    );
+    refused(
+        "light-nofallback",
+        "jobs:\n  a:\n    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}",
+    );
+    refused(
+        "light-pr",
+        "jobs:\n  a:\n    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}",
+    );
+    refused(
+        "light-negated",
+        "jobs:\n  a:\n    runs-on: ${{ github.event_name != 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}",
     );
 }
 
@@ -239,10 +270,9 @@ fn non_bazel_gate_and_lint_workflows_stay_on_hosted_runners() {
             .collect::<Vec<_>>()
             .join("\n");
         assert!(
-            active.contains("runs-on: ubuntu-26.04")
-                && !active.contains("vitruvian-queue")
-                && !active.contains("QUEUE_RUNNER"),
-            "{wf} has no Bazel and must stay on ubuntu-26.04 so it does not consume the 8 Bazel queue runner slots"
+            (active.contains("runs-on: ubuntu-26.04") || active.contains("'vitruvian-queue-light'"))
+                && !active.contains("'vitruvian-queue'"),
+            "{wf} has no Bazel and must stay off 'vitruvian-queue' so it does not consume the Bazel queue runner slots"
         );
     }
 
@@ -251,6 +281,9 @@ fn non_bazel_gate_and_lint_workflows_stay_on_hosted_runners() {
         "detect-macos:",
         "build-macos:",
         "changes:",
+        // Bazel-free checks that must stay on hosted runners.
+        "license-check:",
+        "lint-naming:",
         // The lint checks that moved here from their own workflows.
         "gitops-validate:",
         "migration-safety:",
@@ -266,10 +299,51 @@ fn non_bazel_gate_and_lint_workflows_stay_on_hosted_runners() {
             .collect::<Vec<_>>()
             .join("\n");
         assert!(
-            active.contains("runs-on: ubuntu-26.04")
-                && !active.contains("vitruvian-queue")
-                && !active.contains("QUEUE_RUNNER"),
-            "ci.yaml job {job} has no Bazel and must stay on ubuntu-26.04 to avoid merge-queue priority inversion"
+            (active.contains("runs-on: ubuntu-26.04") || active.contains("'vitruvian-queue-light'"))
+                && !active.contains("'vitruvian-queue'"),
+            "ci.yaml job {job} has no Bazel and must stay off 'vitruvian-queue' to avoid merge-queue priority inversion"
+        );
+    }
+}
+
+#[test]
+fn queue_runner_watch_dedup_and_watch_stay_on_hosted_runners_and_fail_safe() {
+    let all = std::env::var("WORKFLOW_FILES").expect("set by Bazel");
+    let first = std::env::current_dir()
+        .unwrap()
+        .join(all.split_whitespace().next().unwrap());
+    let dir = first.parent().unwrap();
+    let wf = std::fs::read_to_string(dir.join("queue-runner-watch.yaml")).unwrap();
+
+    for job in ["dedup:", "watch:"] {
+        let start = wf.find(&format!("  {job}\n")).expect(job);
+        let active: String = wf[start..]
+            .lines()
+            .skip(1)
+            .take_while(|l| l.is_empty() || l.starts_with("    "))
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            active.contains("runs-on: ubuntu-26.04") && !active.contains("vitruvian-queue"),
+            "queue-runner-watch.yaml job {job} must stay on ubuntu-26.04: {active}"
+        );
+    }
+
+    for job in ["canary:", "watch:"] {
+        let start = wf.find(&format!("  {job}\n")).expect(job);
+        let block: String = wf[start..]
+            .lines()
+            .skip(1)
+            .take_while(|l| l.is_empty() || l.starts_with("    "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            block.contains("needs: dedup")
+                && block.contains("github.event_name == 'workflow_dispatch'")
+                && block.contains("needs.dedup.result != 'success'")
+                && block.contains("needs.dedup.outputs.run == 'true'"),
+            "queue-runner-watch.yaml job {job} must depend on dedup, fail-safe on dedup errors, and always run on workflow_dispatch: {block}"
         );
     }
 }

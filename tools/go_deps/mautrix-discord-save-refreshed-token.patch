@@ -1,0 +1,44 @@
+Vitruvian Courier (apps/desktop/vitruvian-courier): persist Discord's rotated
+auth_token from READY into UserLogin metadata (backport of mautrix/discord#319,
+8457bd89).
+
+Discord sessions advertise AUTH_TOKEN_REFRESH (bit 8) in IDENTIFY. When Discord
+returns a new auth_token in READY, beeper/discordgo#16 updates the live session,
+and this saves it to login metadata so reconnects and restarts do not reuse the
+superseded token and trigger gateway close 4004.
+
+--- a/pkg/connector/client.go	2026-12-17 08:26:32
++++ b/pkg/connector/client.go	2026-12-17 08:26:32
+@@ -265,6 +265,19 @@
+ 	}
+ }
+ 
++func (d *DiscordClient) saveRefreshedToken(ctx context.Context, token string) {
++	meta := d.UserLogin.Metadata.(*discordid.UserLoginMetadata)
++	if meta.Token == token {
++		return
++	}
++	log := zerolog.Ctx(ctx)
++	log.Info().Msg("Discord sent a refreshed token in READY, saving it")
++	meta.Token = token
++	if err := d.UserLogin.Save(ctx); err != nil {
++		log.Err(err).Msg("Failed to save refreshed token")
++	}
++}
++
+ func (d *DiscordClient) connectRetrying(ctx context.Context, retryCount int) {
+ 	retryCtx, cancel := context.WithCancel(ctx)
+ 	oldStop := d.stopConnecting.Swap(&cancel)
+
+--- a/pkg/connector/handlediscord.go	2026-12-17 08:26:32
++++ b/pkg/connector/handlediscord.go	2026-12-17 08:26:32
+@@ -741,6 +741,9 @@
+ 	case *discordgo.Ready:
+ 		readiedBefore := d.seenReady.Swap(true)
+ 
++		if evt.AuthToken != "" {
++			d.saveRefreshedToken(ctx, evt.AuthToken)
++		}
+ 		d.applyReadyPayload(ctx, evt)
+ 		// A READY after the first one means the gateway handed us a fresh
+ 		// session instead of resuming (our resume was refused or the session

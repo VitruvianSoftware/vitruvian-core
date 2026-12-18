@@ -80,7 +80,7 @@ use crate::speaker::VitruvianSpeaker;
 use crate::stream::handle_exec_stream;
 use crate::tv::{handle_tv_get, handle_tv_post, TVController};
 
-pub const VERSION: &str = "0.1.89"; // x-release-please-version
+pub const VERSION: &str = "0.1.90"; // x-release-please-version
 pub const DEFAULT_PORT: &str = "7411";
 
 /// Where the agent listens unless `--listen` says otherwise. The permission
@@ -341,6 +341,9 @@ impl Server {
             if let Some(resp) = self.require_lan_auth(req, path) {
                 return resp;
             }
+        }
+        if path.starts_with("/v1/") && !matches!(path, "/v1/pair" | "/v1/permissions") {
+            self.sampler.note_client_activity();
         }
         match path {
             // --- read ---
@@ -3110,6 +3113,32 @@ mod tests {
                 .with_header("Authorization", &format!("Bearer {tok}")),
         );
         assert_eq!(disc_kbd.status, 503);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_healthz_does_not_wake_tools_while_data_routes_do() {
+        let (_, _, srv, dir) = new_test_agent("client-activity-scope");
+        assert!(!srv
+            .sampler
+            .has_recent_client_activity(Duration::from_secs(60)));
+
+        let hz = srv.handle(&HttpRequest::new_test("GET", "/healthz", ""));
+        assert!(hz.status == 200 || hz.status == 503);
+        assert!(
+            !srv.sampler
+                .has_recent_client_activity(Duration::from_secs(60)),
+            "/healthz must not mark client activity"
+        );
+
+        let metrics = srv.handle(&HttpRequest::new_test("GET", "/v1/metrics", ""));
+        assert_eq!(metrics.status, 200);
+        assert!(
+            srv.sampler
+                .has_recent_client_activity(Duration::from_secs(60)),
+            "/v1/metrics should mark client activity"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

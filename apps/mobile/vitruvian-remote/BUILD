@@ -66,6 +66,7 @@ kt_android_library(
         exclude = [
             "src/main/kotlin/dev/vitruvian/remote/hid/HidCodes.kt",
             "src/main/kotlin/dev/vitruvian/remote/mirror/MirrorApps.kt",
+            "src/main/kotlin/dev/vitruvian/remote/mirror/MirrorBridgeWire.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/AppInfo.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/BridgePolicy.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/BridgeRestartPolicy.kt",
@@ -100,6 +101,7 @@ kt_android_library(
         ":format",
         ":hid_codes",
         ":mirror_apps",
+        ":mirror_bridge_wire",
         ":tuning",
         ":update",
         ":wake_on_lan",
@@ -148,7 +150,7 @@ _MANIFEST_BASE = {
     # exactly as ANDROID.md prescribes.
     "minSdkVersion": "26",
     "targetSdkVersion": "35",
-    "versionName": "0.1.89",  # x-release-please-version
+    "versionName": "0.1.90",  # x-release-please-version
 }
 
 _VERSION_PARTS = [int(p) for p in _MANIFEST_BASE["versionName"].split(".")]
@@ -398,6 +400,48 @@ kt_jvm_test(
         ":mirror_apps",
         "@maven//:junit_junit",
     ],
+)
+
+# The mirror bridge's wire format (mirror/MirrorBridgeWire.kt), split out like
+# :mirror_apps so its test runs on the JVM. Must match MirrorBridgeWire.swift.
+kt_jvm_library(
+    name = "mirror_bridge_wire",
+    srcs = ["src/main/kotlin/dev/vitruvian/remote/mirror/MirrorBridgeWire.kt"],
+)
+
+kt_jvm_test(
+    name = "mirror_bridge_wire_test",
+    srcs = ["src/test/kotlin/dev/vitruvian/remote/mirror/MirrorBridgeWireTest.kt"],
+    test_class = "dev.vitruvian.remote.mirror.MirrorBridgeWireTest",
+    deps = [
+        ":mirror_bridge_wire",
+        "@maven//:junit_junit",
+    ],
+)
+
+# A side-by-side copy of the app for trying phone-side changes on a phone that
+# runs the release (docs/phone-mirror.md): a debug-signed build cannot update
+# a release, and replacing it would lose the phone's pairing.
+# The manifest with every ".Name" spelled out: Android resolves a leading dot
+# against the application id, which here is not the classes' package.
+genrule(
+    name = "app_dev_manifest",
+    srcs = ["src/main/AndroidManifest.xml"],
+    outs = ["dev/AndroidManifest.xml"],
+    cmd = "sed 's/android:name=\"\\./android:name=\"dev.vitruvian.remote./' $< > $@",
+    tags = ["manual"],
+)
+
+android_binary(
+    name = "app_dev",
+    custom_package = "dev.vitruvian.remote",
+    manifest = ":app_dev_manifest",
+    manifest_values = dict(
+        _MANIFEST_VALUES,
+        applicationId = "dev.vitruvian.remote.dev",
+    ),
+    tags = ["manual"],
+    deps = [":lib"],
 )
 
 kt_jvm_library(

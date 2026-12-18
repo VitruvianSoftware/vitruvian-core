@@ -1,0 +1,140 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# The lightweight runner scale set "vitruvian-queue-light": non-Bazel
+# merge-queue and push-to-main jobs for vitruvian-core (gates, lints, path
+# filters, fan-in verdicts), one fresh pod per job, deleted when the job ends.
+#
+# Kept separate from "vitruvian-queue" (the heavy Bazel pool) so small jobs
+# never contend for Bazel runner slots or mount the shared Bazel NFS cache PVC,
+# while taking merge_group and main-branch Linux jobs off GitHub-hosted
+# ubuntu-26.04 runners.
+#
+# Credentials & isolation: shares vitruvian-arc-github-app, namespace
+# arc-runners (Pod Security "baseline", Cilium egress policy allowing DNS and
+# public internet only, no service-account token), and the pinned
+# vitruvian-ci-runner image.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: actions-runners-light
+  namespace: argocd
+  labels:
+    environment: actions-runners-light
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=zero"]
+  generators:
+    - clusters: {}
+  template:
+    metadata:
+      name: actions-runners-light
+      labels:
+        app: actions-runners-light
+      annotations:
+        # After the controller's CRDs (wave 1) and the namespace + egress
+        # policy (actions-runners-manifests, wave 1).
+        argocd.argoproj.io/sync-wave: "2"
+    spec:
+      project: platform-project
+      source:
+        repoURL: ghcr.io/actions/actions-runner-controller-charts
+        chart: gha-runner-scale-set
+        targetRevision: "0.15.1"
+        helm:
+          version: v3
+          releaseName: vitruvian-queue-light
+          values: |
+            githubConfigUrl: https://github.com/VitruvianSoftware/vitruvian-core
+            githubConfigSecret: vitruvian-arc-github-app
+            # The runs-on label workflows name.
+            runnerScaleSetName: vitruvian-queue-light
+            minRunners: 0
+            # Lightweight non-Bazel jobs (250m CPU / 1Gi mem request); up to 30
+            # concurrent pods fit across fedora and nuc9i9 without starving Bazel.
+            maxRunners: 30
+            controllerServiceAccount:
+              namespace: arc-system
+              name: arc-gha-rs-controller
+            # Keep the long-polling listener on always-on control-plane nodes.
+            listenerTemplate:
+              spec:
+                affinity:
+                  nodeAffinity:
+                    requiredDuringSchedulingIgnoredDuringExecution:
+                      nodeSelectorTerms:
+                        - matchExpressions:
+                            - key: node-role.kubernetes.io/control-plane
+                              operator: Exists
+                containers:
+                  - name: listener
+            template:
+              spec:
+                automountServiceAccountToken: false
+                affinity:
+                  nodeAffinity:
+                    requiredDuringSchedulingIgnoredDuringExecution:
+                      nodeSelectorTerms:
+                        - matchExpressions:
+                            - key: kubernetes.io/hostname
+                              operator: In
+                              values: [fedora, nuc9i9]
+                    preferredDuringSchedulingIgnoredDuringExecution:
+                      - weight: 80
+                        preference:
+                          matchExpressions:
+                            - key: kubernetes.io/hostname
+                              operator: In
+                              values: [fedora]
+                      - weight: 20
+                        preference:
+                          matchExpressions:
+                            - key: kubernetes.io/hostname
+                              operator: In
+                              values: [nuc9i9]
+                containers:
+                  - name: runner
+                    image: ghcr.io/vitruviansoftware/vitruvian-ci-runner@sha256:21204b68f1a2f7b646d1b72e7beb14ee3847421e96b2c334c99735815a98e347
+                    command: ["/home/runner/run.sh"]
+                    resources:
+                      requests:
+                        cpu: "250m"
+                        memory: 1Gi
+                        ephemeral-storage: 4Gi
+                      limits:
+                        cpu: "4"
+                        memory: 6Gi
+                        ephemeral-storage: 15Gi
+                    securityContext:
+                      runAsNonRoot: true
+                      runAsUser: 1001
+                      privileged: false
+                      # setup-bazel/apt helpers may invoke sudo if needed.
+                      allowPrivilegeEscalation: true
+      destination:
+        server: '{{.server}}'
+        namespace: arc-runners
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true
+          - ServerSideApply=true

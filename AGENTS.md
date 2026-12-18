@@ -160,7 +160,8 @@ prints the command to use instead. If no target fits, stop and say which one is 
 
 | To | Run |
 |---|---|
-| Start work on a branch | `bazel run //tools/worktree -- <branch>`, then work inside it |
+| Start work on a branch (from primary checkout, or for extra parallel trees) | `bazel run //tools/worktree -- <branch>`, then work inside it |
+| Initialize Bazel isolation in a harness-created worktree | Stay in the linked worktree; run `./tools/worktree/init-worktree.sh` (or `bazel run //tools/worktree -- --init`) if `user.bazelrc` is missing |
 | Look at a commit without a branch | `bazel run //tools/worktree -- --detach <ref> <name>` |
 | Keep a worktree safe from pruners | `bazel run //tools/worktree -- --lock [reason]` (and `--unlock`) |
 | Commit | `bazel run //tools/git:commit -- --agent <you> -m "fix(scope): …" <paths>` (or `--all`; `--fixup <sha>`) |
@@ -195,7 +196,7 @@ instead of running linters; `bazel run //tools/agent-app -- pr-create` instead o
 **Reads of live systems go through targets too.** Anything that queries GitHub, the
 cluster, Helm releases or Pulumi state runs through a Bazel target, not the raw CLI:
 `bazel run //tools/agent-app -- read pr view <n>` (any `gh` read: PR, checks, runs,
-workflows, `api` GETs and GraphQL queries), `bazel run //tools/gitops:{get,describe,logs,events,status,helm}`,
+workflows, `api` GETs and GraphQL queries), `bazel run //tools/gitops:{get,describe,logs,events,status,helm,prom-query}`,
 `bazel run //infrastructure/pulumi/<project>:stack`. Building or running a repo image with
 `docker` has no target yet. The same applies to **commands you hand to James**: give him
 the Bazel target, never a raw `gh`/`kubectl`/`gcloud`/`pulumi` line. Where this guide still

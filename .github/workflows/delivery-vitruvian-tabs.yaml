@@ -231,9 +231,20 @@ jobs:
         uses: ./.github/actions/llvm-cache-restore
         with:
           restore-only: "true"
+      - name: Build resolve_deploy_base (rustc, no Bazel)
+        id: resolve-deploy-base-bin
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: resolve_deploy_base
+      - name: Build resolve_unit_bases (rustc, no Bazel)
+        id: resolve-unit-bases-bin
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: resolve_unit_bases
       - name: Resolve the durable diff base (#1351)
         id: durable-base
         env:
+          RESOLVE_DEPLOY_BASE_BIN: ${{ steps.resolve-deploy-base-bin.outputs.path }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WORKFLOW_FILE: delivery-vitruvian-tabs.yaml
           LEGACY_WORKFLOW_FILE: delivery.yaml
@@ -244,10 +255,11 @@ jobs:
         # delivered it before the per-app split). Always exits 0: an empty
         # base_sha means "could not determine", and the step below falls
         # back.
-        run: bazel run //tools/ci:resolve_deploy_base
+        run: "$RESOLVE_DEPLOY_BASE_BIN"
       - name: Resolve per-unit durable bases (#1842)
         id: unit-bases
         env:
+          RESOLVE_UNIT_BASES_BIN: ${{ steps.resolve-unit-bases-bin.outputs.path }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WORKFLOW_FILE: delivery-vitruvian-tabs.yaml
           LEGACY_WORKFLOW_FILE: delivery.yaml
@@ -258,7 +270,7 @@ jobs:
         # This resolves each unit's own laggiest last delivery instead.
         # Always exits 0; an empty object means every unit keeps the single
         # base, which is exactly the previous behaviour.
-        run: bazel run //tools/ci:resolve_unit_bases
+        run: "$RESOLVE_UNIT_BASES_BIN"
       - name: Compute the delivery manifest
         id: manifest
         env:

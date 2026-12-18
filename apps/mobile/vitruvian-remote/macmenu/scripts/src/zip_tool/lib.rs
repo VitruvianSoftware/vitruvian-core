@@ -22,8 +22,9 @@
 //!
 //! The Vitruvian Remote extension for the Vitruvian app, as the app installs it
 //! from the catalog: a zip of the extension's folder with `vitruvian-tool.json`
-//! at the top, `bin/tool`, and `bin/vitruvian-remote-agent`, no folder of its
-//! own, no links. Named `VitruvianRemote-<version>-tool.zip`.
+//! at the top, `bin/tool`, `bin/vitruvian-remote-agent`, the phone mirror
+//! window `bin/vitruvian-phone-mirror` with its `share/` files (the pinned
+//! scrcpy-server jar and its licence), no folder of its own, no links. Named `VitruvianRemote-<version>-tool.zip`.
 //!
 //! ```text
 //! zip-tool <remote-tool binary> <vitruvian-remote-agent binary> <version> <dist dir>
@@ -49,6 +50,10 @@ pub const PKG: &str = "apps/mobile/vitruvian-remote/macmenu";
 pub struct Options {
     pub tool: PathBuf,
     pub agent: PathBuf,
+    /// The phone mirror window, packaged as `bin/vitruvian-phone-mirror`.
+    pub mirror: Option<PathBuf>,
+    /// Data files for `share/`, kept under their own names.
+    pub share: Vec<PathBuf>,
     pub version: String,
     pub dist: PathBuf,
     pub manifest: PathBuf,
@@ -168,10 +173,13 @@ fn sha256_of(path: &Path) -> Result<String, String> {
 /// Checks the programs, stages the extension's folder, and zips it into
 /// `dist`. Returns the zip's path.
 pub fn package(opts: &Options) -> Result<PathBuf, String> {
-    let programs = [&opts.tool, &opts.agent];
+    let mut programs = vec![&opts.tool, &opts.agent];
+    if let Some(mirror) = &opts.mirror {
+        programs.push(mirror);
+    }
 
     if opts.require_universal {
-        for binary in programs {
+        for binary in &programs {
             let archs = archs_of(&opts.lipo, binary)?;
             if !(archs.contains("arm64") && archs.contains("x86_64")) {
                 return Err(format!(
@@ -183,7 +191,7 @@ pub fn package(opts: &Options) -> Result<PathBuf, String> {
     }
 
     if let Some(max) = opts.max_minos.as_deref().filter(|m| !m.is_empty()) {
-        for binary in programs {
+        for binary in &programs {
             let out = Command::new(&opts.vtool)
                 .arg("-show-build")
                 .arg(binary)
@@ -244,6 +252,19 @@ fn stage_and_zip(opts: &Options, stage: &Path) -> Result<PathBuf, String> {
     copy(&opts.manifest, &folder.join("vitruvian-tool.json"), 0o644)?;
     copy(&opts.tool, &bin.join("tool"), 0o755)?;
     copy(&opts.agent, &bin.join("vitruvian-remote-agent"), 0o755)?;
+    if let Some(mirror) = &opts.mirror {
+        copy(mirror, &bin.join("vitruvian-phone-mirror"), 0o755)?;
+    }
+    if !opts.share.is_empty() {
+        let share = folder.join("share");
+        fs::create_dir_all(&share).map_err(|e| format!("failed to stage: {e}"))?;
+        for file in &opts.share {
+            let name = file
+                .file_name()
+                .ok_or_else(|| format!("{} has no file name", file.display()))?;
+            copy(file, &share.join(name), 0o644)?;
+        }
+    }
 
     // The zip is made from inside the staging folder, so the dist folder is
     // made whole first: `./dist` would otherwise name a folder in the staging one.
@@ -290,6 +311,8 @@ pub fn run(args: &[String]) -> i32 {
     let opts = Options {
         tool: PathBuf::from(&args[1]),
         agent: PathBuf::from(&args[2]),
+        mirror: None,
+        share: Vec::new(),
         version: args[3].clone(),
         dist: PathBuf::from(&args[4]),
         manifest: env::var("REMOTE_TOOL_MANIFEST")
@@ -358,6 +381,8 @@ mod tests {
         let opts = Options {
             tool: dir.join("tool"),
             agent: dir.join("agent"),
+            mirror: None,
+            share: Vec::new(),
             version: "3.0.0".to_string(),
             dist: dir.join("dist"),
             manifest: dir.join("vitruvian-tool.json"),
@@ -443,6 +468,45 @@ mod tests {
         f.opts.version = "9.9.9".to_string();
         let err = package(&f.opts).unwrap_err();
         assert!(err.contains("says 3.0.0, the release is 9.9.9"), "{err}");
+        let _ = fs::remove_dir_all(&f.dir);
+    }
+
+    #[test]
+    fn zip_holds_the_mirror_window_and_its_share_files() {
+        if !have("zip") || !have("unzip") {
+            eprintln!("skipping: zip/unzip not available");
+            return;
+        }
+        let mut f = fixture("mirror", "arm64 x86_64", FAT_14);
+        fs::write(f.dir.join("vitruvian-phone-mirror"), "mirror").unwrap();
+        fs::write(f.dir.join("scrcpy-server"), "jar").unwrap();
+        fs::write(f.dir.join("scrcpy-LICENSE"), "apache").unwrap();
+        f.opts.mirror = Some(f.dir.join("vitruvian-phone-mirror"));
+        f.opts.share = vec![f.dir.join("scrcpy-server"), f.dir.join("scrcpy-LICENSE")];
+        f.opts.require_universal = true;
+        let asset = package(&f.opts).expect("package");
+        let listing = Command::new("unzip")
+            .arg("-Z1")
+            .arg(&asset)
+            .output()
+            .unwrap();
+        let mut names: Vec<String> = String::from_utf8_lossy(&listing.stdout)
+            .lines()
+            .map(str::to_string)
+            .filter(|n| !n.ends_with('/'))
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            vec![
+                "bin/tool".to_string(),
+                "bin/vitruvian-phone-mirror".to_string(),
+                "bin/vitruvian-remote-agent".to_string(),
+                "share/scrcpy-LICENSE".to_string(),
+                "share/scrcpy-server".to_string(),
+                "vitruvian-tool.json".to_string()
+            ]
+        );
         let _ = fs::remove_dir_all(&f.dir);
     }
 
