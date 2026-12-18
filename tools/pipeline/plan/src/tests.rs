@@ -28,6 +28,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod scope_qa;
+
 struct Mock {
     rdeps: HashMap<String, Vec<String>>,
     should_err: bool,
