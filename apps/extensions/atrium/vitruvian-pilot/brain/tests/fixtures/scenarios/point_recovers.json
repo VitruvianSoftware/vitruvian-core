@@ -213,7 +213,7 @@
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -242,7 +242,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -256,7 +256,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -270,7 +270,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
       "ts": 0.1,
       "data": {
         "text": "press the save control"
@@ -279,7 +279,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
       "ts": 0.1,
       "data": {
         "results": [
@@ -296,7 +296,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c6",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
       "ts": 0.1,
       "data": {
         "results": [
@@ -317,31 +317,32 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_2735799ab88c4991994d771bdb036dd6",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
-      "ts": 0.00034491700353100896,
+      "id": "evt_799da35c5711483e85061fb84e741da8",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
+      "ts": 0.00020333300926722586,
       "data": {
-        "session": "s_25ac618870d84982885b4e206fb09de4",
+        "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_d69a3e2170e54c6793d62714dc5211d2",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
-      "ts": 0.00037929200334474444,
+      "id": "evt_0a6ea8f17cc74952b71a08f0b5cfa6ae",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
+      "ts": 0.0002446669968776405,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_4c4b61ee8fdb4e888c24494bc79e22bb",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
-      "ts": 0.011037833988666534,
+      "id": "evt_02616a5859a3459c9b7fc112dd398e63",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
+      "ts": 0.0007345420017372817,
       "data": {
         "task_id": 1,
         "title": "press the save control",
@@ -352,18 +353,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_38d2dd39cd284b9baf1bad69b206946b",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
-      "ts": 0.011059833981562406,
+      "id": "evt_c5a2c3dda3f04f33a806a35b67212ec6",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
+      "ts": 0.0007495000027120113,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_34bd3fe7513c43ab99265e289700e4c2",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
-      "ts": 0.023632958997040987,
+      "id": "evt_34cadf87e99e40b98de12fb462c12d1c",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
+      "ts": 0.0028175000043120235,
       "data": {
         "cmd_id": "c_000000000001",
         "target": {
@@ -376,9 +377,9 @@
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_302a7c7e935a49dcab4dd1cb87592881",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
-      "ts": 0.023737833980703726,
+      "id": "evt_b1bf9b0636a94334a6d073eb3b666f7a",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
+      "ts": 0.002906083012931049,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -388,18 +389,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_7720c13225bc427e8cc96f5a823ea0bd",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
-      "ts": 0.02376499999081716,
+      "id": "evt_57af0f5b9bc249a5adea1c830e853c20",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
+      "ts": 0.002929417008999735,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_fcc8c688657944678399c34184c76800",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
-      "ts": 0.023776958987582475,
+      "id": "evt_9c53a4066282450d85389bf10faf2d3d",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
+      "ts": 0.0029396250029094517,
       "data": {
         "cmds": [
           {
@@ -419,12 +420,12 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_c4c2c5f3f7f2479bb7cff0eab9075715",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
-      "ts": 0.023879416985437274,
+      "id": "evt_0656946bb5c34997b87800cfe4991a14",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
+      "ts": 0.003016292001120746,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 15.3,
+        "obs": 2.4,
         "net": 0.0,
         "inf": 0.0,
         "line": 0.0,
@@ -435,18 +436,18 @@
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_ad8df211452e4f0e9384cb660c8352b7",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
-      "ts": 0.05861124998773448,
+      "id": "evt_410d750a29b34717969152e0836fe61c",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
+      "ts": 0.037105249997694045,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_3909962cfb37457bbb4e3e102b7b9602",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
-      "ts": 0.05866716700256802,
+      "id": "evt_fede25103bad47d992b5f5278539f539",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
+      "ts": 0.03716495799017139,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "allow",
@@ -456,9 +457,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_49b3c112058e4f9ab05210a2f4ab325f",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
-      "ts": 0.05868833398562856,
+      "id": "evt_e166439249f640ba8d9dcd498cd967a1",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
+      "ts": 0.03719787500449456,
       "data": {
         "cmds": [
           {
@@ -473,12 +474,12 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_49cebe3961fd4cd5b420eae9c0207c3b",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
-      "ts": 0.05878179200226441,
+      "id": "evt_91458fb040a64b0abd97eb2c9dc1279b",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
+      "ts": 0.037291666987584904,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 50.1,
+        "obs": 36.5,
         "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
@@ -489,9 +490,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_c08c3881474d4fe192856349724d0686",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
-      "ts": 0.05897666700184345,
+      "id": "evt_5a1f12d6ed8347a1bc81b60c8f77c329",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
+      "ts": 0.03751304201432504,
       "data": {
         "task_id": 1,
         "title": "press the save control",
@@ -502,9 +503,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_df3c3ed40cb741adb34db6006bbaa755",
-      "session": "s_25ac618870d84982885b4e206fb09de4",
-      "ts": 0.05899374998989515,
+      "id": "evt_e70c652851be489198ab55fdfaaa2dda",
+      "session": "s_e24f9dfd6bf24a5eaa67865d50ec750b",
+      "ts": 0.0375390000117477,
       "data": {
         "label": "Listening"
       }
@@ -519,7 +520,7 @@
         },
         {
           "role": "user",
-          "content": "Task: press the save control\nTasks:\n#1 [active] press the save control\nScreenshot: 128x96 px, captured at t=0.01s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 1 of 6. Reply with command lines only."
+          "content": "Task: press the save control\nTasks:\n#1 [active] press the save control\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 1 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -539,7 +540,7 @@
         },
         {
           "role": "user",
-          "content": "Task: press the save control\nTasks:\n#1 [active] press the save control\nScreenshot: 128x96 px, captured at t=0.01s\nHeld modifiers: none\nConfirmed commands: click 38 29 (error: no_target_app: nothing is receiving input); point \"Click Save\" (pointer stopped (command not run: click 38 29), 1 steps, step median 0 ms, max 0 ms, inference median 12 ms, setup 12 ms)\nFeedback: click 38 29 failed: no_target_app: nothing is receiving input | click 38 29 did not run (no_target_app): no app is receiving input yet. Write open \"App name\" for the app you need, or click inside one of its windows first; system-wide shortcuts such as Spotlight do not work here. | point \"Click Save\" ended: stopped command not run: click 38 29 | The user interrupted; re-check the screen before acting.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
+          "content": "Task: press the save control\nTasks:\n#1 [active] press the save control\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 38 29 (error: no_target_app: nothing is receiving input); point \"Click Save\" (pointer stopped (command not run: click 38 29), 1 steps, step median 0 ms, max 0 ms, inference median 12 ms, setup 2 ms)\nFeedback: click 38 29 failed: no_target_app: nothing is receiving input | click 38 29 did not run (no_target_app): no app is receiving input yet. Write open \"App name\" for the app you need, or click inside one of its windows first; system-wide shortcuts such as Spotlight do not work here. | point \"Click Save\" ended: stopped command not run: click 38 29 | The user interrupted; re-check the screen before acting.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -550,6 +551,13 @@
           "label": ""
         }
       ]
+    }
+  ],
+  "decisions": [
+    {
+      "questions": ["step_done"],
+      "text": "Task: press the save control\nExpected effect: ok",
+      "images": 1
     }
   ]
 }

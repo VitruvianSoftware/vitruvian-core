@@ -243,15 +243,14 @@ pub fn assess(
     plan: &Plan,
 ) -> Assessment {
     let g = gate_command(cmd);
-    // gate.py's rule_check reads text_rules first; the crate's has only the
-    // plain deny rule, so the continuation and agent rules go first here.
+    // gate.py's rule_check reads text_rules first.
     if TEXT_VERBS.contains(&g.verb.as_str())
         && let Some((action, reason)) = text_rules(rules.platform, g.text.as_deref().unwrap_or(""))
     {
         return Assessment {
             outcome: outcome(action),
             risk: None,
-            reason: reason.into(),
+            reason,
             fast: false,
         };
     }

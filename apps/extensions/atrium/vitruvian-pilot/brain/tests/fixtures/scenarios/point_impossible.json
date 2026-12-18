@@ -39,7 +39,7 @@
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -68,7 +68,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_aecf0a240c984fdf8125d6e2e0b98c3a",
+      "session": "s_8c7e6f0ca12d4589a00b57290f43076e",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -82,7 +82,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_aecf0a240c984fdf8125d6e2e0b98c3a",
+      "session": "s_8c7e6f0ca12d4589a00b57290f43076e",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -96,7 +96,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_aecf0a240c984fdf8125d6e2e0b98c3a",
+      "session": "s_8c7e6f0ca12d4589a00b57290f43076e",
       "ts": 0.1,
       "data": {
         "text": "press the missing control"
@@ -105,7 +105,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_aecf0a240c984fdf8125d6e2e0b98c3a",
+      "session": "s_8c7e6f0ca12d4589a00b57290f43076e",
       "ts": 0.1,
       "data": {
         "results": [
@@ -126,31 +126,32 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_b301d2301e2345038db9b80611e1c4a2",
-      "session": "s_aecf0a240c984fdf8125d6e2e0b98c3a",
-      "ts": 0.0002077080134768039,
+      "id": "evt_4b6a0cf681c5483185585bb5d211af2e",
+      "session": "s_8c7e6f0ca12d4589a00b57290f43076e",
+      "ts": 0.00043004099279642105,
       "data": {
-        "session": "s_aecf0a240c984fdf8125d6e2e0b98c3a",
+        "session": "s_8c7e6f0ca12d4589a00b57290f43076e",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_8d5e986cc2464849b3bac4ab1f2a3e1f",
-      "session": "s_aecf0a240c984fdf8125d6e2e0b98c3a",
-      "ts": 0.00023591599892824888,
+      "id": "evt_732c664e34e64b2da2c7d14b8b8d9ac9",
+      "session": "s_8c7e6f0ca12d4589a00b57290f43076e",
+      "ts": 0.00047970798914320767,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_774d126e01ac49a2ad91736dc55256ed",
-      "session": "s_aecf0a240c984fdf8125d6e2e0b98c3a",
-      "ts": 0.0008685830107424408,
+      "id": "evt_bade8ecbbc8142f399bb848095657207",
+      "session": "s_8c7e6f0ca12d4589a00b57290f43076e",
+      "ts": 0.0016731249925214797,
       "data": {
         "task_id": 1,
         "title": "press the missing control",
@@ -161,27 +162,27 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_0da27f138e7446d1994a19d702a9d6de",
-      "session": "s_aecf0a240c984fdf8125d6e2e0b98c3a",
-      "ts": 0.0008844580152072012,
+      "id": "evt_c90f64e9997943018895ce0d184b262a",
+      "session": "s_8c7e6f0ca12d4589a00b57290f43076e",
+      "ts": 0.0017151659994851798,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_43aaa6967ff340ea812fa359e9889aa6",
-      "session": "s_aecf0a240c984fdf8125d6e2e0b98c3a",
-      "ts": 0.17052179100573994,
+      "id": "evt_50201a4cf21a466880976d4afb6dfaf6",
+      "session": "s_8c7e6f0ca12d4589a00b57290f43076e",
+      "ts": 0.17323529100394808,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_d65e55f7acc0454ebfc05068d66a9f1e",
-      "session": "s_aecf0a240c984fdf8125d6e2e0b98c3a",
-      "ts": 0.17057429099804722,
+      "id": "evt_499fe7fe10b7422d86eec46a439c4476",
+      "session": "s_8c7e6f0ca12d4589a00b57290f43076e",
+      "ts": 0.17331924999598414,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -191,18 +192,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_951f9af762ac4bd99d4955d786b8631c",
-      "session": "s_aecf0a240c984fdf8125d6e2e0b98c3a",
-      "ts": 0.17059441600576974,
+      "id": "evt_c8ee0e07ec7d4351bd8ec3fe5f940cce",
+      "session": "s_8c7e6f0ca12d4589a00b57290f43076e",
+      "ts": 0.17335483300848864,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_523b39ce6f6747f7b2e9c44c4de1828c",
-      "session": "s_aecf0a240c984fdf8125d6e2e0b98c3a",
-      "ts": 0.1706038330157753,
+      "id": "evt_18b9502462c04b2895eb95e7fe13e12b",
+      "session": "s_8c7e6f0ca12d4589a00b57290f43076e",
+      "ts": 0.1733736660098657,
       "data": {
         "cmds": [
           {
@@ -217,25 +218,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_a630bd56068749d7979da9bbbe2b4556",
-      "session": "s_aecf0a240c984fdf8125d6e2e0b98c3a",
-      "ts": 0.17068229100550525,
+      "id": "evt_ac60dfd70d454c5dace6f06b3048152a",
+      "session": "s_8c7e6f0ca12d4589a00b57290f43076e",
+      "ts": 0.1735751660016831,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 169.9,
-        "net": 0.1,
+        "obs": 172.1,
+        "net": 0.2,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.2,
+        "disp": 0.4,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_eb975876f3aa41079953bacc1c6ad1f5",
-      "session": "s_aecf0a240c984fdf8125d6e2e0b98c3a",
-      "ts": 0.17085104100988247,
+      "id": "evt_3ce6a0c843cc42c9a8cb714257c43046",
+      "session": "s_8c7e6f0ca12d4589a00b57290f43076e",
+      "ts": 0.1740290829911828,
       "data": {
         "task_id": 1,
         "title": "press the missing control",
@@ -246,9 +247,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_9dd78682cc8342b68ed709ee51457d35",
-      "session": "s_aecf0a240c984fdf8125d6e2e0b98c3a",
-      "ts": 0.1708652079978492,
+      "id": "evt_d422448282f0448bb30b4391f0905fd9",
+      "session": "s_8c7e6f0ca12d4589a00b57290f43076e",
+      "ts": 0.17406391599797644,
       "data": {
         "label": "Listening"
       }
@@ -283,7 +284,7 @@
         },
         {
           "role": "user",
-          "content": "Task: press the missing control\nTasks:\n#1 [active] press the missing control\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: point \"Click the missing button\" (pointer impossible, 2 steps, step median 0 ms, max 0 ms, inference median 12 ms, setup 1 ms)\nFeedback: point \"Click the missing button\" ended: impossible\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
+          "content": "Task: press the missing control\nTasks:\n#1 [active] press the missing control\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: point \"Click the missing button\" (pointer impossible, 2 steps, step median 1 ms, max 1 ms, inference median 12 ms, setup 3 ms)\nFeedback: point \"Click the missing button\" ended: impossible\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -294,6 +295,13 @@
           "label": ""
         }
       ]
+    }
+  ],
+  "decisions": [
+    {
+      "questions": ["step_done"],
+      "text": "Task: press the missing control\nExpected effect: not found",
+      "images": 1
     }
   ]
 }

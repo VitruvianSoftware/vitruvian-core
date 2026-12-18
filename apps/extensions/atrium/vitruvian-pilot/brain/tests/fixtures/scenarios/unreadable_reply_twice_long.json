@@ -14,7 +14,7 @@
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -41,7 +41,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_b7b003dc9d1c45e59be98da1123d450d",
+      "session": "s_bbf39918afe341ddb0ae29b93d2df737",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -55,7 +55,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_b7b003dc9d1c45e59be98da1123d450d",
+      "session": "s_bbf39918afe341ddb0ae29b93d2df737",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -69,7 +69,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_b7b003dc9d1c45e59be98da1123d450d",
+      "session": "s_bbf39918afe341ddb0ae29b93d2df737",
       "ts": 0.1,
       "data": {
         "text": "click the button"
@@ -79,31 +79,32 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_97fc88b800114a808841323046bb0d11",
-      "session": "s_b7b003dc9d1c45e59be98da1123d450d",
-      "ts": 0.00031224999111145735,
+      "id": "evt_1d8bf66067984ebe96dd1a59ad0f2f84",
+      "session": "s_bbf39918afe341ddb0ae29b93d2df737",
+      "ts": 0.0009517500002402812,
       "data": {
-        "session": "s_b7b003dc9d1c45e59be98da1123d450d",
+        "session": "s_bbf39918afe341ddb0ae29b93d2df737",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_9fab39954c5b4529bca447ff3c7212e1",
-      "session": "s_b7b003dc9d1c45e59be98da1123d450d",
-      "ts": 0.00034345799940638244,
+      "id": "evt_903df277c1a04b71ac883f5bec22aa5f",
+      "session": "s_bbf39918afe341ddb0ae29b93d2df737",
+      "ts": 0.0010101249790750444,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_3bc328616bdf48a6b25ebd1d7c02e51a",
-      "session": "s_b7b003dc9d1c45e59be98da1123d450d",
-      "ts": 0.010914792015682906,
+      "id": "evt_31a0b69bb76b44759b4bffcd7a4d75b8",
+      "session": "s_bbf39918afe341ddb0ae29b93d2df737",
+      "ts": 0.002416707982774824,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -114,18 +115,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_20103766078d49be9e47aab133d6b642",
-      "session": "s_b7b003dc9d1c45e59be98da1123d450d",
-      "ts": 0.010936542006675154,
+      "id": "evt_1f914c7cd5ce457893e8edbfe87339f5",
+      "session": "s_bbf39918afe341ddb0ae29b93d2df737",
+      "ts": 0.002490207989467308,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "error",
-      "id": "evt_192db9d7185e45dcbf41e51a00ab73ab",
-      "session": "s_b7b003dc9d1c45e59be98da1123d450d",
-      "ts": 0.015453875006642193,
+      "id": "evt_0b0f77e247704612bef91ded428b969a",
+      "session": "s_bbf39918afe341ddb0ae29b93d2df737",
+      "ts": 0.006565291987499222,
       "data": {
         "code": "error",
         "message": "Model call failed (fake:script): the model server could not read the model's reply twice in a row, so the task stopped (XML syntax error on line 3: unexpected EOF while reading the model's reply <tool_call0> <tool_call1> <tool_call2> <tool_call3> <tool_call4> <tool_call5> <tool_call6> <tool_call7> <"
@@ -133,9 +134,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_7b01192e9eb640b18e6749fe47d077b4",
-      "session": "s_b7b003dc9d1c45e59be98da1123d450d",
-      "ts": 0.015539082989562303,
+      "id": "evt_d2246ec0cc0044e5b29e56b85d51f1cf",
+      "session": "s_bbf39918afe341ddb0ae29b93d2df737",
+      "ts": 0.0067534580011852086,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -148,9 +149,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_001a892dbfcc4dd89970e555c787604d",
-      "session": "s_b7b003dc9d1c45e59be98da1123d450d",
-      "ts": 0.015558500017505139,
+      "id": "evt_fc298eccbec148359b8ce7edb88dfb13",
+      "session": "s_bbf39918afe341ddb0ae29b93d2df737",
+      "ts": 0.006790374987758696,
       "data": {
         "label": "Listening"
       }
@@ -165,7 +166,7 @@
         },
         {
           "role": "user",
-          "content": "Task: click the button\nTasks:\n#1 [active] click the button\nScreenshot: 128x96 px, captured at t=0.01s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 1 of 6. Reply with command lines only."
+          "content": "Task: click the button\nTasks:\n#1 [active] click the button\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 1 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -185,7 +186,7 @@
         },
         {
           "role": "user",
-          "content": "Task: click the button\nTasks:\n#1 [active] click the button\nScreenshot: 128x96 px, captured at t=0.01s\nHeld modifiers: none\nConfirmed commands: none\nFeedback: Your last reply could not be read by the model server. Answer in plain command lines only, one per line, with no XML or tool-call markup.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 1 of 6. Reply with command lines only."
+          "content": "Task: click the button\nTasks:\n#1 [active] click the button\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nFeedback: Your last reply could not be read by the model server. Answer in plain command lines only, one per line, with no XML or tool-call markup.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 1 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -197,5 +198,6 @@
         }
       ]
     }
-  ]
+  ],
+  "decisions": []
 }

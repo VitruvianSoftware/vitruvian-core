@@ -44,8 +44,9 @@ pub const AGENT_NAME: &str = "Vitruvian Pilot";
 /// front.
 pub const BACKGROUND_HINT: &str = "Mode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. \
 Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, \
-Mission Control) do nothing: open or switch apps with open \"Name\", and click inside a window before \
-typing or pressing keys there.";
+Mission Control) do nothing: open an app with open \"Name\", and click inside a window before typing or \
+pressing keys there. An app you open stays behind the window in front in this mode (it never comes to \
+the front), and keys go to it all the same: never open it again to bring it forward.";
 
 /// Marker sequences a note could use to pass for something other than the
 /// user's words: code fences, chat-template tokens and role tags, headings
@@ -91,6 +92,7 @@ const WINDOWS_SHORTCUTS: &str = "- Press win to open Start, ctrl+l for the brows
 - On this computer ctrl is the shortcut key. win (also called cmd) is the Windows key: press it alone, never in a shortcut.
 - Use app menus by keyboard, never by clicking the menu bar: press the item's shortcut (ctrl+o, ctrl+s), or press alt to reach the menu bar, then the arrow keys and return.
 - Use ctrl+c and ctrl+v for the clipboard. press del removes the next character, press backspace the previous one.
+- In type \"...\", write each backslash of a path twice: type \"C:\\\\Temp\\\\new.txt\". A single \\n is a new line and \\t a tab.
 - Shift+Delete deletes files permanently and asks for confirmation. Never use destructive cmd or PowerShell commands.";
 
 const LINUX_SHORTCUTS: &str = "- Press win (the Super key) to open the app search, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps.

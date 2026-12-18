@@ -4,9 +4,9 @@
 
 - **Upstream repository:** https://github.com/walidboulanouar/freefall
 - **License:** MIT (Copyright (c) 2026 Freefall contributors)
-- **Pinned commit:** `9f629e494186bab87a19731037c3d03981a15d91` (2026-12-16, `Safety: Return in a focused chat or text field asks first, …`)
-- **Pinned tree:** `292cc087fa3d002fc235d3c7cf8f8aa1326454f0`
-- **Last synced:** `2026-12-16`
+- **Pinned commit:** `67d375713405aab12cea4bc5eadab121d822af71` (2026-12-18, `Background open tells the model the app stays behind; an everyday requests bench`, Freefall 0.3.0 and after)
+- **Pinned tree:** `cc471f8651800bd681e913bd4a319c10b3659d6a`
+- **Last synced:** `2026-12-18`
 
 ### What Freefall is, and what Pilot keeps
 

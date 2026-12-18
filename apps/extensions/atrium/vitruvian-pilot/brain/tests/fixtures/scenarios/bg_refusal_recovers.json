@@ -18,7 +18,7 @@
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -46,7 +46,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -60,7 +60,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -74,7 +74,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
       "ts": 0.1,
       "data": {
         "text": "find my shopping list"
@@ -83,7 +83,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
       "ts": 0.1,
       "data": {
         "results": [
@@ -100,7 +100,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c6",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
       "ts": 0.1,
       "data": {
         "results": [
@@ -121,31 +121,32 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_af2642ccd4bc448e80d92a597a9dd55b",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
-      "ts": 0.00021737502538599074,
+      "id": "evt_8b338878f9cd4c998c46bf14bab88138",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
+      "ts": 0.00045029199100099504,
       "data": {
-        "session": "s_7718ba0587b74256acbd75a2dd9c5703",
+        "session": "s_dae021aaef9043789fa69c27b763b258",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_4d2e4d95d29647719de4cb5e8739e86b",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
-      "ts": 0.00024108300567604601,
+      "id": "evt_2080dc5a009b470c8a1b6025d4148edb",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
+      "ts": 0.0005024999845772982,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_c2a21d2a10b74018897445f1d3b00866",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
-      "ts": 0.000726792000932619,
+      "id": "evt_6ba9a6093de24b9a8b4070091d12041a",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
+      "ts": 0.0016032499843277037,
       "data": {
         "task_id": 1,
         "title": "find my shopping list",
@@ -156,27 +157,27 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_2464811c43954a6dbc0dc4f11e659a08",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
-      "ts": 0.0007437080203089863,
+      "id": "evt_e020a90155bb4f1fb74a69fc7070efc7",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
+      "ts": 0.001636041997699067,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_73ad7b5d961945c3b0d208ec7efc445d",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
-      "ts": 0.0010243750002700835,
+      "id": "evt_9522ec865854482ab8e910e2b56f9e7d",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
+      "ts": 0.002235416992334649,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_2e2a58168bd6444bad45dffad55049b0",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
-      "ts": 0.0010923330264631659,
+      "id": "evt_992d97e76c474470b6b6b26f205c2776",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
+      "ts": 0.00236529199173674,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -186,18 +187,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_96ca3f3abd5f4d3baaec6359e0dcb7aa",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
-      "ts": 0.0011136670073028654,
+      "id": "evt_07efe4b49561479eb1bf826a8ab31ace",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
+      "ts": 0.002408374974038452,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_1411862d9cfe4ecab0645ffd1e939f26",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
-      "ts": 0.0011229579977225512,
+      "id": "evt_1bdbad234f2947a7b756e7cd4f53fb48",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
+      "ts": 0.0024299999931827188,
       "data": {
         "cmds": [
           {
@@ -212,34 +213,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_9d3ae3c9bbc14218b7e410586d1c4199",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
-      "ts": 0.001195208024000749,
+      "id": "evt_71523eb654064d9d89dbaa426d5b181c",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
+      "ts": 0.002563083980930969,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 0.5,
-        "net": 0.1,
+        "obs": 1.0,
+        "net": 0.2,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.2,
+        "disp": 0.4,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_df0171e1c7654d10b6e7e66a2cba1060",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
-      "ts": 1.5033298750058748,
+      "id": "evt_27f35a8ffb5e45b8aaa974ff27dd521e",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
+      "ts": 1.5042116669937968,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_77a067db5131405e9befd1a37cb76cbf",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
-      "ts": 1.5035405420057941,
+      "id": "evt_35f0a6807aa04d5a815c3001d2cf52f8",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
+      "ts": 1.5043088339734823,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "allow",
@@ -249,9 +250,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_fcb9351c40f84e95b6f061e76711e5f2",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
-      "ts": 1.5037075000000186,
+      "id": "evt_4bda8362095b43feac3fca224c05c359",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
+      "ts": 1.5043482499895617,
       "data": {
         "cmds": [
           {
@@ -266,25 +267,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_abfb5f7fc64d4d4d844d815de6bb9494",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
-      "ts": 1.5040618750208523,
+      "id": "evt_201bf194543841b0abd7a3b4c373f594",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
+      "ts": 1.504481374984607,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 1502.2,
-        "net": 0.5,
+        "obs": 1502.9,
+        "net": 0.3,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.9,
+        "disp": 0.4,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_67109b0a6e43490ab3f501d29b08f851",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
-      "ts": 3.005961542017758,
+      "id": "evt_a2b43222818b4723be33630e28700836",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
+      "ts": 3.0051954589725938,
       "data": {
         "task_id": 1,
         "title": "find my shopping list",
@@ -295,9 +296,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_6eb9ee0a7a1249488f48647019d8d6ac",
-      "session": "s_7718ba0587b74256acbd75a2dd9c5703",
-      "ts": 3.006027042021742,
+      "id": "evt_93ee1d42996e42ba83b4ecac3ce0d1cb",
+      "session": "s_dae021aaef9043789fa69c27b763b258",
+      "ts": 3.005250291986158,
       "data": {
         "label": "Listening"
       }
@@ -312,7 +313,7 @@
         },
         {
           "role": "user",
-          "content": "Task: find my shopping list\nTasks:\n#1 [active] find my shopping list\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nMode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, Mission Control) do nothing: open or switch apps with open \"Name\", and click inside a window before typing or pressing keys there.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nTurn 1 of 6. Reply with command lines only."
+          "content": "Task: find my shopping list\nTasks:\n#1 [active] find my shopping list\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nMode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, Mission Control) do nothing: open an app with open \"Name\", and click inside a window before typing or pressing keys there. An app you open stays behind the window in front in this mode (it never comes to the front), and keys go to it all the same: never open it again to bring it forward.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nTurn 1 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -332,7 +333,7 @@
         },
         {
           "role": "user",
-          "content": "Task: find my shopping list\nTasks:\n#1 [active] find my shopping list\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: open \"Notez\" (error: open_not_found: no app or folder by that name)\nFeedback: open \"Notez\" failed: open_not_found: no app or folder by that name | open \"Notez\" did not run (open_not_found): no app or folder has that name on this computer. Use the exact app name, or do the job in an app that is already open. | The user interrupted; re-check the screen before acting.\nMode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, Mission Control) do nothing: open or switch apps with open \"Name\", and click inside a window before typing or pressing keys there.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nTurn 2 of 6. Reply with command lines only."
+          "content": "Task: find my shopping list\nTasks:\n#1 [active] find my shopping list\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: open \"Notez\" (error: open_not_found: no app or folder by that name)\nFeedback: open \"Notez\" failed: open_not_found: no app or folder by that name | open \"Notez\" did not run (open_not_found): no app or folder has that name on this computer. Use the exact app name, or do the job in an app that is already open. | The user interrupted; re-check the screen before acting.\nMode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, Mission Control) do nothing: open an app with open \"Name\", and click inside a window before typing or pressing keys there. An app you open stays behind the window in front in this mode (it never comes to the front), and keys go to it all the same: never open it again to bring it forward.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nTurn 2 of 6. Reply with command lines only."
         }
       ],
       "images": [

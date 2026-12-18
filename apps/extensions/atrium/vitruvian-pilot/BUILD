@@ -355,7 +355,10 @@ rust_library(
 rust_test(
     name = "freefall_gate_unit_test",
     size = "small",
+    # deny.rs's tests read the decoy fixture (include_str!) with serde_json.
+    compile_data = ["upstream/clients/brain/gate/tests/fixtures/decoys.json"],
     crate = ":freefall_gate",
+    deps = ["@crates//:serde_json"],
 )
 
 [rust_test(

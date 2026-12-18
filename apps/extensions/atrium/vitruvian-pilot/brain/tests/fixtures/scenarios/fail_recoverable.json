@@ -8,11 +8,12 @@
       "1": "open_not_found: no app named Notez"
     }
   },
+  "app_notes_file": null,
   "client": [
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -39,7 +40,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -53,7 +54,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -67,7 +68,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
       "ts": 0.1,
       "data": {
         "text": "help me with my notes"
@@ -76,7 +77,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
       "ts": 0.1,
       "data": {
         "results": [
@@ -87,12 +88,13 @@
             "error": "open_not_found: no app named Notez"
           }
         ]
-      }
+      },
+      "after_brain": 8
     },
     {
       "type": "computer.command.results",
       "id": "evt_c6",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
       "ts": 0.1,
       "data": {
         "results": [
@@ -106,12 +108,13 @@
             }
           }
         ]
-      }
+      },
+      "after_brain": 12
     },
     {
       "type": "computer.command.results",
       "id": "evt_c7",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
       "ts": 0.1,
       "data": {
         "results": [
@@ -125,37 +128,39 @@
             }
           }
         ]
-      }
+      },
+      "after_brain": 16
     }
   ],
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_c801886888fb4e2a927081b650fd0758",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.0004054580058436841,
+      "id": "evt_0e07d07e20914ae7b4a8211a06bfb158",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.000659125013044104,
       "data": {
-        "session": "s_184e492d3714429c9f14779ce7a0ffd9",
+        "session": "s_e685501646484ddfb79a264c03e40cff",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_469160a5dd444913bf9c444eb584b3ca",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.00046462500176858157,
+      "id": "evt_1920d87596944824a56567b6d698106a",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.000731875014025718,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_38cb8137490b48dcba648d5c02d807b3",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.0015616669988958165,
+      "id": "evt_8960a55d7bdd45c98c2bb88d0527defa",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.002135916001861915,
       "data": {
         "task_id": 1,
         "title": "help me with my notes",
@@ -166,27 +171,27 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_9b4237174ff345cb983585af0a39c866",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.0016332920058630407,
+      "id": "evt_836f10c05f084207a8e5eb976e3475cd",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.002173583023250103,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_0a2752b2a9544f549ffa45299dfe5b08",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.00227387499762699,
+      "id": "evt_689cfa6928fa47cdb3ece71d052c420f",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.002733000001171604,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_fc51171512a04e598555f70dda85d9c1",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.0023962080013006926,
+      "id": "evt_32282e674d1c476c939893d3dffcbd19",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.002862083027139306,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -196,18 +201,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_71128888dfb1464080b4a341ca10717f",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.0024387080047745258,
+      "id": "evt_94b3f8806f3847c899cb778611452e98",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.002908082999056205,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_79b84f8bdd014c1188bce627d30e497c",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.002457208000123501,
+      "id": "evt_00842368aa9144aaa9cbd5ce3cd001a2",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.002930125017883256,
       "data": {
         "cmds": [
           {
@@ -222,34 +227,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_5c3289ea08ca46a0a8e6fb7154b5e182",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.002706999992369674,
+      "id": "evt_86b5f34d838648b180a5b2eb8f4d81f5",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.003066458011744544,
       "data": {
         "cmd_id": "c_000000000001",
         "obs": 1.1,
-        "net": 0.2,
+        "net": 0.3,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.6,
+        "disp": 0.5,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_e0d229bf96b747408943e9527c4d3c93",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.00450141700275708,
+      "id": "evt_391ac234af1e45c5a607d6ec92e6c401",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.0036081250000279397,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_5a3d868f736f45ec85f6245e955d08e6",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.004685332998633385,
+      "id": "evt_15f3f0bcf6bf464a9896480623c668ab",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.0037247500149533153,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "allow",
@@ -259,9 +264,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_c3f5f4aeeb9345c6b6993a3e3efe61d9",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.004746499995235354,
+      "id": "evt_d3c5d55def5b4758b614863028c9c2e1",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.0037737500097136945,
       "data": {
         "cmds": [
           {
@@ -276,34 +281,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_9aecce7c882447afa21d9ef8a8770a19",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.004904417000943795,
+      "id": "evt_174a9900e0bc452bb2af1f5b7743d550",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.003925708006136119,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 2.2,
-        "net": 1.1,
+        "obs": 2.1,
+        "net": 0.3,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.8,
+        "disp": 0.4,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_d6a700957fce49a4a0086101d8aa8f16",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.004944083004374988,
+      "id": "evt_e4483fab818c40bd95e1bfc8bc361258",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.003970416000811383,
       "data": {
         "cmd_id": "c_000000000003"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_540dabfbfb9440d8bc066f8f0650c769",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.00496704199758824,
+      "id": "evt_5a08834b0cc14882ad664ac28cc882ca",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.004000291024567559,
       "data": {
         "cmd_id": "c_000000000003",
         "outcome": "allow",
@@ -313,9 +318,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_4cce43ab22cb414284def89ae32df4c8",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.004993708003894426,
+      "id": "evt_b166a0ebbdac49d0a7215df84cb99dd6",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.00405016602599062,
       "data": {
         "cmds": [
           {
@@ -330,25 +335,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_8cec136e58bf4b5e84e4ab95c5b1b1cb",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.008437500000582077,
+      "id": "evt_eb2287b02f554196b15f4d74f9763b8d",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.004199625022010878,
       "data": {
         "cmd_id": "c_000000000003",
-        "obs": 2.2,
-        "net": 1.1,
+        "obs": 2.1,
+        "net": 0.3,
         "inf": 0.0,
-        "line": 0.3,
-        "disp": 4.0,
+        "line": 0.1,
+        "disp": 0.6,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_bf99971c5d254173a541cf742778e9cf",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.012430874994606711,
+      "id": "evt_9124869735dc48a69de2f5726b581604",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.004684666026150808,
       "data": {
         "task_id": 1,
         "title": "help me with my notes",
@@ -359,9 +364,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_2635210a211247328d8c273f0605fdf3",
-      "session": "s_184e492d3714429c9f14779ce7a0ffd9",
-      "ts": 0.012531625005067326,
+      "id": "evt_46e7940ac21043cd9bc3dace489323c1",
+      "session": "s_e685501646484ddfb79a264c03e40cff",
+      "ts": 0.0047170410107355565,
       "data": {
         "label": "Listening"
       }
@@ -396,7 +401,7 @@
         },
         {
           "role": "user",
-          "content": "Task: help me with my notes\nTasks:\n#1 [active] help me with my notes\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: open \"Notez\" (error: open_not_found: no app named Notez)\nFeedback: open \"Notez\" failed: open_not_found: no app named Notez | open \"Notez\" did not run (open_not_found): no app or folder has that name on this computer. Use the exact app name, or do the job in an app that is already open. | The user interrupted; re-check the screen before acting.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
+          "content": "Task: help me with my notes\nTasks:\n#1 [active] help me with my notes\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: open \"Notez\" (error: open_not_found: no app named Notez); move 1 1 (skipped: interrupted)\nFeedback: open \"Notez\" failed: open_not_found: no app named Notez | open \"Notez\" did not run (open_not_found): no app or folder has that name on this computer. Use the exact app name, or do the job in an app that is already open. | The user interrupted; re-check the screen before acting.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -407,6 +412,13 @@
           "label": ""
         }
       ]
+    }
+  ],
+  "decisions": [
+    {
+      "questions": ["step_done"],
+      "text": "Task: help me with my notes\nExpected effect: opened",
+      "images": 1
     }
   ]
 }

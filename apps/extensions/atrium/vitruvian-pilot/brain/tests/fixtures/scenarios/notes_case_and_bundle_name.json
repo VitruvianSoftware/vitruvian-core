@@ -16,7 +16,7 @@
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -43,7 +43,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_d2298d7199d54f3f82697ee85794366b",
+      "session": "s_ac6de47c9d894b68a97eb9778125329d",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -57,7 +57,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_d2298d7199d54f3f82697ee85794366b",
+      "session": "s_ac6de47c9d894b68a97eb9778125329d",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -71,7 +71,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_d2298d7199d54f3f82697ee85794366b",
+      "session": "s_ac6de47c9d894b68a97eb9778125329d",
       "ts": 0.1,
       "data": {
         "text": "write a reply"
@@ -80,7 +80,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_d2298d7199d54f3f82697ee85794366b",
+      "session": "s_ac6de47c9d894b68a97eb9778125329d",
       "ts": 0.1,
       "data": {
         "results": [
@@ -101,31 +101,32 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_dcfff300e18d44148de890d4d6b1eb68",
-      "session": "s_d2298d7199d54f3f82697ee85794366b",
-      "ts": 0.00033462498686276376,
+      "id": "evt_ff3fff9a9cb04778917bf24d9e16c048",
+      "session": "s_ac6de47c9d894b68a97eb9778125329d",
+      "ts": 0.00019958300981670618,
       "data": {
-        "session": "s_d2298d7199d54f3f82697ee85794366b",
+        "session": "s_ac6de47c9d894b68a97eb9778125329d",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_49927359313b4ca885e33f251f7dd7b5",
-      "session": "s_d2298d7199d54f3f82697ee85794366b",
-      "ts": 0.0003841250145342201,
+      "id": "evt_ec26e6c8737a4876a33cdfc092c73c0a",
+      "session": "s_ac6de47c9d894b68a97eb9778125329d",
+      "ts": 0.00022187500144355,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_d26fcdb241fb4c398e6271d8f43b637d",
-      "session": "s_d2298d7199d54f3f82697ee85794366b",
-      "ts": 0.0014258330047596246,
+      "id": "evt_e45fe4331b7441b3b6a60692b801b4ee",
+      "session": "s_ac6de47c9d894b68a97eb9778125329d",
+      "ts": 0.0006863750168122351,
       "data": {
         "task_id": 1,
         "title": "write a reply",
@@ -136,27 +137,27 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_bcea82157a0345abb336709c17342427",
-      "session": "s_d2298d7199d54f3f82697ee85794366b",
-      "ts": 0.0014649170043412596,
+      "id": "evt_b7691e07d66e40e8902c611421f7fa31",
+      "session": "s_ac6de47c9d894b68a97eb9778125329d",
+      "ts": 0.0007010410190559924,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_d89eb764d2c54925af573e1f3eb4ff07",
-      "session": "s_d2298d7199d54f3f82697ee85794366b",
-      "ts": 0.0019493750005494803,
+      "id": "evt_9e86d201a1a2423fb48fd428c165c59e",
+      "session": "s_ac6de47c9d894b68a97eb9778125329d",
+      "ts": 0.0010437500022817403,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_641ff3943b2540dcb885ec6689280148",
-      "session": "s_d2298d7199d54f3f82697ee85794366b",
-      "ts": 0.0020183330052532256,
+      "id": "evt_2eac483e5c9648d8b256d2351d7bc80f",
+      "session": "s_ac6de47c9d894b68a97eb9778125329d",
+      "ts": 0.0010830830142367631,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -166,18 +167,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_b405c9d821c04747a9fff78715be1e75",
-      "session": "s_d2298d7199d54f3f82697ee85794366b",
-      "ts": 0.0020530000037979335,
+      "id": "evt_96114f31b91b4805bd6eac866abbe1a4",
+      "session": "s_ac6de47c9d894b68a97eb9778125329d",
+      "ts": 0.0010989160218741745,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_d1d4e3a466d64116852d18d19d097396",
-      "session": "s_d2298d7199d54f3f82697ee85794366b",
-      "ts": 0.002071958006126806,
+      "id": "evt_6f41b82c12f847929f4823ac1dec1b82",
+      "session": "s_ac6de47c9d894b68a97eb9778125329d",
+      "ts": 0.001107625022996217,
       "data": {
         "cmds": [
           {
@@ -192,13 +193,13 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_01fa75e4af6e4c2784190d6566dbc39b",
-      "session": "s_d2298d7199d54f3f82697ee85794366b",
-      "ts": 0.002210000006016344,
+      "id": "evt_39453171a7bd4acebb64a14845a3ed78",
+      "session": "s_ac6de47c9d894b68a97eb9778125329d",
+      "ts": 0.0011829160212073475,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 0.8,
-        "net": 0.2,
+        "obs": 0.4,
+        "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
         "disp": 0.3,
@@ -208,9 +209,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_09eeea3baee24ad481aadc9d2e4c65ae",
-      "session": "s_d2298d7199d54f3f82697ee85794366b",
-      "ts": 0.002505250013200566,
+      "id": "evt_a3e45b30d34d41219e3e1a5dd7b0d24b",
+      "session": "s_ac6de47c9d894b68a97eb9778125329d",
+      "ts": 0.0013217080268077552,
       "data": {
         "task_id": 1,
         "title": "write a reply",
@@ -221,9 +222,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_7a613134f4fa43aa85ecf997ad737c11",
-      "session": "s_d2298d7199d54f3f82697ee85794366b",
-      "ts": 0.002533666993258521,
+      "id": "evt_fee8a8672f684b27abaabedc35906057",
+      "session": "s_ac6de47c9d894b68a97eb9778125329d",
+      "ts": 0.0013327910273801535,
       "data": {
         "label": "Listening"
       }
@@ -249,6 +250,13 @@
           "label": ""
         }
       ]
+    }
+  ],
+  "decisions": [
+    {
+      "questions": ["step_done"],
+      "text": "Task: write a reply\nExpected effect: ok",
+      "images": 1
     }
   ]
 }

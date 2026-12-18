@@ -94,7 +94,7 @@
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -128,7 +128,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_1b234b5addb748099a637a7eef10a0b1",
+      "session": "s_84dc870c1ea34e54847a79dc609b0e63",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -142,7 +142,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_1b234b5addb748099a637a7eef10a0b1",
+      "session": "s_84dc870c1ea34e54847a79dc609b0e63",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -156,7 +156,7 @@
     {
       "type": "ax.elements",
       "id": "evt_c4",
-      "session": "s_1b234b5addb748099a637a7eef10a0b1",
+      "session": "s_84dc870c1ea34e54847a79dc609b0e63",
       "ts": 0.1,
       "data": {
         "table": "t1",
@@ -215,7 +215,7 @@
     {
       "type": "routines.set",
       "id": "evt_c5",
-      "session": "s_1b234b5addb748099a637a7eef10a0b1",
+      "session": "s_84dc870c1ea34e54847a79dc609b0e63",
       "ts": 0.1,
       "data": {
         "routines": [
@@ -239,7 +239,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c6",
-      "session": "s_1b234b5addb748099a637a7eef10a0b1",
+      "session": "s_84dc870c1ea34e54847a79dc609b0e63",
       "ts": 0.1,
       "data": {
         "text": "run archive"
@@ -249,37 +249,39 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_87bd0e8a95b34d8da8a93ddcfd8798ac",
-      "session": "s_1b234b5addb748099a637a7eef10a0b1",
-      "ts": 0.0003555830044206232,
+      "id": "evt_f2ea6305042048688e34ef4506acfe49",
+      "session": "s_84dc870c1ea34e54847a79dc609b0e63",
+      "ts": 0.0001849160180427134,
       "data": {
-        "session": "s_1b234b5addb748099a637a7eef10a0b1",
+        "session": "s_84dc870c1ea34e54847a79dc609b0e63",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false,
         "routines": true
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_f9fdfefe36394778a052546949bde834",
-      "session": "s_1b234b5addb748099a637a7eef10a0b1",
-      "ts": 0.00039545801701024175,
+      "id": "evt_ba7cb5c545074863a0e0cc55fcd9beb8",
+      "session": "s_84dc870c1ea34e54847a79dc609b0e63",
+      "ts": 0.00020879102521575987,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "error",
-      "id": "evt_a25ba31b09ec4300859c3b9506d28da4",
-      "session": "s_1b234b5addb748099a637a7eef10a0b1",
-      "ts": 0.002467833022819832,
+      "id": "evt_8e5321f4c3b5450fa366adcaaddde8ef",
+      "session": "s_84dc870c1ea34e54847a79dc609b0e63",
+      "ts": 0.0010901660134550184,
       "data": {
         "code": "bad_event",
         "message": "Invalid event or busy session"
       }
     }
   ],
-  "model_calls": []
+  "model_calls": [],
+  "decisions": []
 }
