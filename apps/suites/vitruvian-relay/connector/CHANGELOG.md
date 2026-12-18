@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.18](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.17...vitruvian-relay-connector-v0.1.18) (2026-12-18)
+
+
+### Bug Fixes
+
+* **vitruvian-relay:** refuse a reviewed run the dialog would cut, re-check its code, reserve cap places ([#6967](https://github.com/VitruvianSoftware/vitruvian-core/issues/6967)) ([24a3e33](https://github.com/VitruvianSoftware/vitruvian-core/commit/24a3e33f5e59c36333a45ec3d735071c6ae599ac))
+
 ## [0.1.17](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.16...vitruvian-relay-connector-v0.1.17) (2026-12-18)
 
 
