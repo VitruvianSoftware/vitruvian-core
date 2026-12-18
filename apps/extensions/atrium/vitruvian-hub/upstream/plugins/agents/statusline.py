@@ -1,10 +1,10 @@
 import base64
+import http.client
 import json
 import os
 import shutil
 import subprocess
 import sys
-import urllib.request
 from pathlib import Path
 
 
@@ -35,11 +35,16 @@ def chained(raw):
 
 raw = sys.stdin.read()
 port = sys.argv[1] if len(sys.argv) > 1 else "47615"
+conn = None
 try:
-    request = urllib.request.Request(f"http://127.0.0.1:{port}/p/agents/statusline", raw.encode("utf-8"), {"Content-Type": "application/json"})
-    urllib.request.urlopen(request, timeout=1)
+    conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=1)
+    conn.request("POST", "/p/agents/statusline", body=raw.encode("utf-8"), headers={"Content-Type": "application/json"})
+    conn.getresponse().read()
 except Exception:
     pass
+finally:
+    if conn is not None:
+        conn.close()
 
 if not chained(raw):
     try:

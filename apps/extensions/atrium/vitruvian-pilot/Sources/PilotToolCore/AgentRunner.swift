@@ -249,7 +249,11 @@ public final class AgentRunner {
                                        attributes: [.posixPermissions: 0o600])
         sessionLog = try? FileHandle(forWritingTo: sessionLogURL)
         note("session \(config.mode.rawValue) model \(state.model)\(selfTest ? " (self-test)" : "")")
-        let overlay = selfTest ? nil : OverlayController()
+        // No companion overlay yet: upstream's names Freefall in its labels,
+        // bubbles, cards and VoiceOver, and UPSTREAM.md ("Branding") keeps
+        // that UI off until a patch takes the name from one place. The steps
+        // list in the panel shows what a dry run would do instead.
+        let overlay: OverlayController? = nil
         let s = ClientSession(config: config, overlay: overlay)
         s.events.connected = { [weak self] _ in
             guard let self else { return }

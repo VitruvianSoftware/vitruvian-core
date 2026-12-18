@@ -122,7 +122,7 @@ filegroup(
 vitruvian_pilot_folder(
     name = "tool-folder",
     binary = ":pilot-tool",
-    brain = ":pilot-brain",
+    helpers = [":pilot-brain"],
     license_file = "LICENSE",
     manifest = "vitruvian-tool.json",
     notices_file = "THIRD_PARTY_NOTICES.md",
@@ -158,7 +158,7 @@ rust_test(
     target_compatible_with = MACOS_ONLY,
 )
 
-# Holds bin/tool's LC_BUILD_VERSION minos <= Vitruvian Atrium's LSMinimumSystemVersion.
+# Holds bin/tool's and bin/pilot-brain's LC_BUILD_VERSION minos <= Vitruvian Atrium's LSMinimumSystemVersion.
 rust_test(
     name = "minos_test",
     size = "small",
@@ -174,7 +174,10 @@ rust_test(
     },
     tags = ["manual"],
     target_compatible_with = MACOS_ONLY,
-    deps = ["//packages/atrium-extension-scripts:atrium_extension_scripts"],
+    deps = [
+        "//catalog:catalog_lib",
+        "//packages/atrium-extension-scripts:atrium_extension_scripts",
+    ],
 )
 
 # Linux-safe: checks vitruvian-tool.json release-please layout + lockstep with

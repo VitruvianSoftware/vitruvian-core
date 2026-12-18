@@ -19,7 +19,15 @@ those tests fail now and then.
 
 In a script or CLI whose unit tests need to control what it reads from the
 environment, or which tools it finds on `PATH`. Today: Vitruvian Courier's
-release scripts (`apps/desktop/vitruvian-courier/app/scripts`).
+release scripts (`apps/desktop/vitruvian-courier/app/scripts`) and Vitruvian
+Code's packaging scripts (`apps/desktop/vitruvian-code/macos/scripts`).
+
+It uses the standard library only, so it also builds with plain `rustc`:
+Vitruvian Code's standalone mirror gets a copy at `script-env/` (Copybara's
+`extra_exports`) and its release workflow compiles it first with
+`rustc --crate-type lib --crate-name script_env script-env/src/lib.rs`, then
+passes it to the scripts with `--extern script_env=...`. Keep it that way: no
+other crate, no build script.
 
 ## When not to use it
 
@@ -27,9 +35,6 @@ release scripts (`apps/desktop/vitruvian-courier/app/scripts`).
   `&dyn Fn(&str) -> Option<String>` lookup instead.
 - When only a child process needs the variable: set it on the `Command`
   (`.env`, `.env_remove`).
-- In code that must build with plain `rustc` and no other crate, such as
-  Vitruvian Code's release scripts, which its standalone mirror compiles that
-  way.
 
 ## Example
 

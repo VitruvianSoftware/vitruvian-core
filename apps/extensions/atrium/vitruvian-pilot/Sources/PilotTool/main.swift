@@ -56,8 +56,10 @@ func withAgent(_ body: @escaping (AgentRunner) -> Void) {
 func show(_ app: App, _ island: Panel) {
     _ = island.render(pilot.islandPage(agent: agentState, composer: app.supports(.composer)))
     let status = pilot.islandStatus()
+    // While a task runs, the closed island says what Pilot is doing.
+    let activity: UIText? = agentState.busy ? .plain(agentState.label.isEmpty ? "Working" : agentState.label) : nil
     do {
-        try app.status(status.state, text: .plain(status.text))
+        try app.status(status.state, text: .plain(status.text), activity: activity)
     } catch {
         app.log("no status: \(error)")
     }
@@ -118,6 +120,15 @@ func startOverlay(_ app: App, _ panel: Panel) {
 
 tool.command("checkScreen") { app in startScreen(app, island) }
 tool.command("showOverlay") { app in startOverlay(app, island) }
+tool.command("stop") { app in
+    withAgent { $0.stopTask() }
+    show(app, island)
+}
+/// Ends the brain; the next task starts a fresh one.
+tool.command("reconnect") { app in
+    withAgent { $0.shutdown() }
+    show(app, island)
+}
 
 /// Freefall's self-test: the scripted Demo model in dry-run on blank frames,
 /// through the real brain and session, with no permission needed.

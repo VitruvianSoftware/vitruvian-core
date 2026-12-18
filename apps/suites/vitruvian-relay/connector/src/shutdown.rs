@@ -83,6 +83,8 @@ pub fn answer(saved: std::result::Result<(), String>) -> BridgeOutput {
         content: json!([{"type": "text", "text": text}]),
         is_error: false,
         truncated: false,
+        structured_content: None,
+        meta: None,
     }
 }
 

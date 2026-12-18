@@ -15,6 +15,7 @@ go_test(
 go_test(
     name = "networks_test",
     srcs = [
+        "discord_auth_test.go",
         "gchat_link_test.go",
         "gmessages_routing_test.go",
         "networks_test.go",
@@ -37,6 +38,10 @@ go_test(
         "//apps/desktop/vitruvian-courier/engine/internal/media",
         "//apps/desktop/vitruvian-courier/engine/internal/richtext",
         "//apps/desktop/vitruvian-courier/engine/internal/store",
+        "@com_github_bwmarrin_discordgo//:discordgo",
+        "@com_github_coder_websocket//:websocket",
+        "@com_github_coder_websocket//wsjson",
+        "@com_github_refraction_networking_utls//:utls",
         "@com_github_rs_zerolog//:zerolog",
         "@com_github_stretchr_testify//require",
         "@fi_mau_go_mautrix_bluesky//pkg/connector",

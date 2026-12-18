@@ -14,8 +14,32 @@ public enum Pages {
     public static let backButton = "back"
     public static let refreshButton = "refresh"
     public static let rerunButton = "rerun"
+    public static let repoRerunButton = "repoRerun"
     public static let pullsList = "pulls"
+    public static let reviewsList = "reviews"
+    public static let deploymentsList = "deployments"
     public static let checksList = "checks"
+    public static let islandActionsBar = "islandActions"
+    public static let deploymentActionsBar = "deploymentActions"
+    public static let deploymentCommentField = "deploymentComment"
+    public static let approveDeploymentButton = "approveDeployment"
+    public static let rejectDeploymentButton = "rejectDeployment"
+    public static let confirmRejectDeploymentButton = "confirmRejectDeployment"
+    public static let cancelRejectDeploymentButton = "cancelRejectDeployment"
+    public static let openDeploymentButton = "openDeployment"
+    public static let pullActionsBar = "pullActions"
+    public static let pullCommentField = "pullComment"
+    public static let approvePullButton = "approvePull"
+    public static let requestChangesButton = "requestChanges"
+    public static let markReadyButton = "markReady"
+    public static let enqueuePullButton = "enqueuePull"
+    public static let autoMergePullButton = "autoMergePull"
+    public static let mergePullButton = "mergePull"
+    public static let confirmMergePullButton = "confirmMergePull"
+    public static let cancelMergePullButton = "cancelMergePull"
+    public static let rerunPullButton = "rerunPull"
+    public static let openPullFilesButton = "openPullFiles"
+    public static let openPullGitHubButton = "openPullGitHub"
     public static let useCLIButton = "useCLI"
     public static let tokenField = "token"
     public static let useCodeButton = "useCode"
@@ -115,6 +139,32 @@ public enum Pages {
               let repo = RepoKey(fullName: "\(owner)/\(name)"), let number = Int(parts[3]),
               let runID = written(parts[4]) else { return nil }
         return (repo, number, runID)
+    }
+
+    /// A deployment approval row's id, and what it names.
+    public static func deploymentRow(_ repo: RepoKey, _ runID: Int64) -> String {
+        named("deploy.\(part(repo.owner)).\(part(repo.name)).\(runID)",
+              else: "deploy.x\(mark(repo.fullName)).\(runID)")
+    }
+
+    public static func deployment(ofRow id: String) -> (repo: RepoKey, runID: Int64)? {
+        let parts = id.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4, parts[0] == "deploy", let owner = written(parts[1]), let name = written(parts[2]),
+              let repo = RepoKey(fullName: "\(owner)/\(name)"), let runID = Int64(parts[3]) else { return nil }
+        return (repo, runID)
+    }
+
+    /// A deployment detail header row's id, and what it names.
+    public static func deploymentDetailRow(_ repo: RepoKey, _ runID: Int64) -> String {
+        named("deploydetail.\(part(repo.owner)).\(part(repo.name)).\(runID)",
+              else: "deploydetail.x\(mark(repo.fullName)).\(runID)")
+    }
+
+    public static func deploymentDetail(ofRow id: String) -> (repo: RepoKey, runID: Int64)? {
+        let parts = id.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4, parts[0] == "deploydetail", let owner = written(parts[1]), let name = written(parts[2]),
+              let repo = RepoKey(fullName: "\(owner)/\(name)"), let runID = Int64(parts[3]) else { return nil }
+        return (repo, runID)
     }
 
     /// A repository's header row on its own page, and the repository it names.
@@ -225,13 +275,19 @@ public enum Pages {
         }
     }
 
-    private static func checkStanding(for verdict: Verdict) -> String? {
+    private static func checkStanding(for check: CheckRun, verdict: Verdict) -> String? {
+        if check.status.isAwaitingApproval, verdict != .red { return "awaitingApproval" }
         switch verdict {
         case .red: return "checkFailed"
         case .amber: return "checkRunning"
         case .green: return "checkPassed"
         case .grey: return nil
         }
+    }
+
+    private static func checkIcon(for check: CheckRun, verdict: Verdict) -> String {
+        if check.status.isAwaitingApproval, verdict != .red { return "hand.raised.fill" }
+        return icon(for: verdict)
     }
 
     private static func checkOrder(_ verdict: Verdict) -> Int {
@@ -282,7 +338,8 @@ public enum Pages {
     /// one repository watched the page offers one. `lastUpdated` is when
     /// GitHub was last read.
     public static func island(summary: GitHubSummary, auth: AuthState, focus: RepoKey? = nil,
-                              offersPicker: Bool = false, lastUpdated: Date? = nil,
+                              offersPicker: Bool = false, offersActions: Bool = false,
+                              offersRichRows: Bool = false, lastUpdated: Date? = nil,
                               timeZone: TimeZone = .current) -> UITree {
         guard auth.isSignedIn else {
             return UITree {
@@ -294,6 +351,7 @@ public enum Pages {
         let pickable = summary.repositories.map(\.repo)
             .filter { $0.fullName.unicodeScalars.count <= UILimits.maxChoiceValueLength }
             .prefix(maxPickerOptions)
+        let hasFailedRuns = summary.repositories.contains(where: { !$0.failedRunIDs.isEmpty })
         return UITree {
             if offersPicker, let focused, pickable.count > 1 {
                 // A value past the choice's limit would cost the whole page,
@@ -310,30 +368,86 @@ public enum Pages {
                     icon: icon(for: repository.verdict),
                     trailing: repository.branchAndHead.map { .plain(String($0.prefix(maxTitleLength))) })
             }
-            if summary.awaitingApproval { text(Words.text("awaitingApproval"), style: .caption) }
+            if !summary.pendingDeployments.isEmpty {
+                heading(Words.format("deploymentApprovalsFormat", String(summary.pendingDeployments.count)))
+                list(deploymentsList, deploymentRows(summary.pendingDeployments, offersRichRows: offersRichRows))
+            } else if summary.awaitingApproval {
+                text(Words.text("awaitingApproval"), style: .caption)
+            }
             if let focused { mergeQueueBlocks(focused.repo, focused.mergeQueue) }
-            heading(Words.text("pullRequests"))
-            if summary.pullRequests.isEmpty {
-                text(Words.text("noPulls"), style: .secondary)
-            } else {
-                list(pullsList, summary.pullRequests.prefix(maxPullRows).map { row in
+            if !summary.reviewsRequested.isEmpty {
+                heading(Words.format("needsYourReviewFormat", String(summary.reviewsRequested.count)))
+                list(reviewsList, summary.reviewsRequested.prefix(maxPullRows).map { row in
                     let pull = row.pullRequest
-                    let standing = reviewStanding(for: pull.reviewState)
                     return UIListRow(id: pullRow(row.repo, pull.number),
                                      title: .plain("#\(pull.number) \(pull.title.prefix(maxTitleLength))"),
                                      subtitle: .plain("\(row.repo.fullName) · @\(pull.author)"),
                                      icon: icon(for: row.verdict),
-                                     trailing: Words.text(pull.isDraft ? "draft" : standing))
+                                     trailing: Words.text("reviewAction"),
+                                     emphasis: offersRichRows ? true : nil)
                 })
             }
-            button(openPullsButton, Words.text("openMyPulls"))
-            button(refreshButton, Words.text("refresh"))
-            if focused != nil { button(openRepoButton, Words.text("openInGitHub")) }
-            if summary.repositories.contains(where: { !$0.failedRunIDs.isEmpty }) {
-                button(rerunButton, Words.text("rerunFailed"), style: .destructive)
+            let remainingPulls = summary.otherPullRequests
+            if summary.reviewsRequested.isEmpty || !remainingPulls.isEmpty {
+                heading(Words.text("pullRequests"))
+                if remainingPulls.isEmpty {
+                    text(Words.text("noPulls"), style: .secondary)
+                } else {
+                    list(pullsList, remainingPulls.prefix(maxPullRows).map { row in
+                        let pull = row.pullRequest
+                        let standing = reviewStanding(for: pull.reviewState)
+                        let queueBadge: UIText? = offersRichRows
+                            ? pull.mergeQueue.flatMap { $0.position.map { .plain("#\($0)") } }
+                            : nil
+                        return UIListRow(id: pullRow(row.repo, pull.number),
+                                         title: .plain("#\(pull.number) \(pull.title.prefix(maxTitleLength))"),
+                                         subtitle: .plain("\(row.repo.fullName) · @\(pull.author)"),
+                                         icon: icon(for: row.verdict),
+                                         trailing: Words.text(pull.isDraft ? "draft" : standing),
+                                         badge: queueBadge)
+                    })
+                }
+            }
+            if offersActions {
+                actions(islandActionsBar, items: islandActionItems(hasFocused: focused != nil,
+                                                                   hasFailedRuns: hasFailedRuns))
+            } else {
+                button(openPullsButton, Words.text("openMyPulls"))
+                button(refreshButton, Words.text("refresh"))
+                if focused != nil { button(openRepoButton, Words.text("openInGitHub")) }
+                if hasFailedRuns { button(rerunButton, Words.text("rerunFailed"), style: .destructive) }
             }
             if let lastUpdated { text(lastUpdatedText(lastUpdated, timeZone: timeZone), style: .caption) }
         }
+    }
+
+    private static func deploymentRows(_ runs: [WaitingDeploymentRun], offersRichRows: Bool) -> [UIListRow] {
+        runs.prefix(maxPullRows).map { run in
+            let context = run.environmentSummary.isEmpty ? (run.headBranch ?? "") : run.environmentSummary
+            let subtitle = context.isEmpty ? run.repo.fullName : "\(run.repo.fullName) · \(context)"
+            return UIListRow(
+                id: deploymentRow(run.repo, run.runID),
+                title: .plain(String(run.name.prefix(maxTitleLength))),
+                subtitle: .plain(String(subtitle.prefix(maxTitleLength))),
+                icon: "hand.raised.fill",
+                trailing: Words.text(run.canApprove ? "approve" : "awaitingApproval"),
+                emphasis: offersRichRows && run.canApprove ? true : nil)
+        }
+    }
+
+    private static func islandActionItems(hasFocused: Bool, hasFailedRuns: Bool) -> [UIAction] {
+        var items = [
+            UIAction(id: refreshButton, title: Words.text("refresh"), icon: "arrow.clockwise"),
+            UIAction(id: openPullsButton, title: Words.text("openMyPulls"), icon: "arrow.triangle.pull"),
+        ]
+        if hasFocused {
+            items.append(UIAction(id: openRepoButton, title: Words.text("openInGitHub"), icon: "arrow.up.right"))
+        }
+        if hasFailedRuns {
+            items.append(UIAction(id: rerunButton, title: Words.text("rerunFailed"), icon: "arrow.clockwise.circle",
+                                  style: .destructive))
+        }
+        return items
     }
 
     /// The picker's value for a repository: its name, or, past what a
@@ -399,8 +513,8 @@ public enum Pages {
     }
 
     /// One repository's default branch, one step in from the island page:
-    /// its head, its merge queue, and its checks, failing first. The header
-    /// row opens the repository's Actions page.
+    /// its head, any pending deployment approvals, its merge queue, and its
+    /// checks, failing first. The header row opens the repository's Actions page.
     public static func repoDetail(repo: RepoKey, state: RepoState?) -> UITree {
         let summary = GitHubSummary(states: state.map { [repo: $0] } ?? [:], watched: [repo]).repositories.first
         let sorted = sortedChecks(state.map { Array($0.checks.values) } ?? [])
@@ -408,8 +522,8 @@ public enum Pages {
             let verdict = Verdicts.verdict(for: [check])
             return UIListRow(id: branchCheckRow(repo, check.key),
                              title: .plain(String(check.name.prefix(maxTitleLength))),
-                             icon: icon(for: verdict),
-                             trailing: checkStanding(for: verdict).map(Words.text))
+                             icon: checkIcon(for: check, verdict: verdict),
+                             trailing: checkStanding(for: check, verdict: verdict).map(Words.text))
         }
         let overflow = sorted.count - maxCheckRows
         if overflow > 0 {
@@ -417,12 +531,17 @@ public enum Pages {
                                   title: Words.format("moreChecksOnGitHubFormat", String(overflow)),
                                   icon: "arrow.up.right"))
         }
+        let pendingDeployments = state?.pendingDeployments ?? []
         return UITree {
             button(backButton, Words.text("back"))
             row(repoDetailRow(repo), .plain(repo.fullName),
                 subtitle: summary?.branchAndHead.map { .plain(String($0.prefix(maxTitleLength))) },
                 icon: icon(for: summary?.verdict ?? .grey),
                 trailing: Words.text("openInGitHub"))
+            if !pendingDeployments.isEmpty {
+                heading(Words.format("deploymentApprovalsFormat", String(pendingDeployments.count)))
+                list(deploymentsList, deploymentRows(pendingDeployments, offersRichRows: false))
+            }
             mergeQueueBlocks(repo, state?.mergeQueue)
             heading(Words.text("checks"))
             if rows.isEmpty {
@@ -430,18 +549,84 @@ public enum Pages {
             } else {
                 list(branchChecksList, rows)
             }
+            if !(summary?.failedRunIDs.isEmpty ?? true) {
+                button(repoRerunButton, Words.text("rerunFailed"), style: .destructive)
+            }
         }
     }
 
-    /// One pull request's check list, one step in from the island page.
-    public static func pullDetail(repo: RepoKey, pull: PullRequest) -> UITree {
+    /// One waiting deployment run's detail & approval controls.
+    public static func deploymentDetail(run: WaitingDeploymentRun, commentDraft: String = "",
+                                        confirmingReject: Bool = false, offersActions: Bool = false) -> UITree {
+        let subtitle = run.headBranch.map { "\(run.repo.fullName) · \($0)" } ?? run.repo.fullName
+        return UITree {
+            button(backButton, Words.text("back"))
+            row(deploymentDetailRow(run.repo, run.runID),
+                .plain(String(run.name.prefix(maxTitleLength))),
+                subtitle: .plain(String(subtitle.prefix(maxTitleLength))),
+                icon: "hand.raised.fill",
+                trailing: Words.text("openInGitHub"))
+            heading(Words.text("environments"))
+            if run.deployments.isEmpty {
+                text(Words.text("awaitingApproval"), style: .secondary)
+            } else {
+                for env in run.deployments {
+                    row(nil, .plain(env.environmentName),
+                        icon: env.currentUserCanApprove ? "checkmark.shield.fill" : "clock.fill",
+                        trailing: Words.text(env.currentUserCanApprove ? "canApprove" : "awaitingApproval"))
+                }
+            }
+            if run.canApprove {
+                field(deploymentCommentField, value: commentDraft,
+                      placeholder: Words.text("deploymentCommentPlaceholder"))
+                if confirmingReject {
+                    text(Words.text("confirmRejectDeployment"), style: .secondary)
+                    if offersActions {
+                        actions(deploymentActionsBar, items: [
+                            UIAction(id: confirmRejectDeploymentButton, title: Words.text("confirmReject"),
+                                     icon: "xmark.circle.fill", style: .destructive),
+                            UIAction(id: cancelRejectDeploymentButton, title: Words.text("cancel"), style: .plain),
+                        ])
+                    } else {
+                        button(confirmRejectDeploymentButton, Words.text("confirmReject"), style: .destructive)
+                        button(cancelRejectDeploymentButton, Words.text("cancel"))
+                    }
+                } else {
+                    if offersActions {
+                        actions(deploymentActionsBar, items: [
+                            UIAction(id: approveDeploymentButton, title: Words.text("approve"),
+                                     icon: "checkmark.circle.fill", style: .prominent),
+                            UIAction(id: rejectDeploymentButton, title: Words.text("reject"),
+                                     icon: "xmark.circle.fill", style: .destructive),
+                            UIAction(id: openDeploymentButton, title: Words.text("openInGitHub"),
+                                     icon: "arrow.up.right", style: .plain),
+                        ])
+                    } else {
+                        button(approveDeploymentButton, Words.text("approve"), style: .prominent)
+                        button(rejectDeploymentButton, Words.text("reject"), style: .destructive)
+                        button(openDeploymentButton, Words.text("openInGitHub"))
+                    }
+                }
+            } else {
+                text(Words.text("cannotApproveDeployment"), style: .secondary)
+                button(openDeploymentButton, Words.text("openInGitHub"))
+            }
+        }
+    }
+
+    /// One pull request's detail, review actions, comments, and check list.
+    public static func pullDetail(repo: RepoKey, pull: PullRequest, detail: PullRequestDetail? = nil,
+                                  currentUserLogin: String? = nil, hasMergeQueue: Bool = false,
+                                  commentDraft: String = "", confirmingMerge: Bool = false,
+                                  offersActions: Bool = false, offersComposer: Bool = false,
+                                  offersMessages: Bool = false) -> UITree {
         let ordered = sortedChecks(pull.checks.values)
         var rows = ordered.prefix(maxCheckRows).map { check in
             let verdict = Verdicts.verdict(for: [check])
             return UIListRow(id: checkRow(repo, pull.number, check.key),
                              title: .plain(String(check.name.prefix(maxTitleLength))),
-                             icon: icon(for: verdict),
-                             trailing: checkStanding(for: verdict).map(Words.text))
+                             icon: checkIcon(for: check, verdict: verdict),
+                             trailing: checkStanding(for: check, verdict: verdict).map(Words.text))
         }
         let overflow = ordered.count - maxCheckRows
         if overflow > 0 {
@@ -450,6 +635,11 @@ public enum Pages {
                                   icon: "arrow.up.right"))
         }
         let standing = reviewStanding(for: pull.reviewState)
+        let approvedReviewers = pull.reviews.filter { $0.value == .approved }.keys.sorted()
+        let pendingReviewers = (pull.requestedReviewers.map { "@\($0)" } + pull.requestedTeams.map { "@\($0)" }).sorted()
+        let actionItems = pullActionItems(pull: pull, detail: detail, currentUserLogin: currentUserLogin,
+                                          hasMergeQueue: hasMergeQueue)
+        let bodyPreview = condensedPreview(detail?.body)
         return UITree {
             button(backButton, Words.text("back"))
             row(pullDetailRow(repo, pull.number),
@@ -463,6 +653,69 @@ public enum Pages {
                         ?? Words.text("mergeQueueQueued"),
                     icon: "arrow.triangle.merge")
             }
+            if detail?.mergeable == false || detail?.mergeableState == "dirty" {
+                row(nil, Words.text("hasMergeConflicts"), icon: "exclamationmark.triangle.fill")
+            }
+            if pull.autoMergeEnabled && pull.mergeQueue == nil {
+                row(nil, Words.text("autoMergeEnabled"), icon: "bolt.circle.fill")
+            }
+            if let additions = detail?.additions, let deletions = detail?.deletions, let files = detail?.changedFiles {
+                text(Words.format("diffStatsFormat", String(additions), String(deletions), String(files)),
+                     style: .caption)
+            }
+            if !approvedReviewers.isEmpty {
+                text(Words.format("reviewersApprovedFormat",
+                                  approvedReviewers.map { "@\($0)" }.joined(separator: ", ")),
+                     style: .caption)
+            }
+            if !pendingReviewers.isEmpty {
+                text(Words.format("reviewersRequestedFormat", pendingReviewers.joined(separator: ", ")),
+                     style: .caption)
+            }
+            if let bodyPreview {
+                text(.plain(bodyPreview), style: .secondary, lines: 3)
+            }
+            if currentUserLogin != nil {
+                if confirmingMerge {
+                    text(Words.text("confirmMergePull"), style: .secondary)
+                    if offersActions {
+                        actions(pullActionsBar, items: [
+                            UIAction(id: confirmMergePullButton, title: Words.text("confirmMerge"),
+                                     icon: "checkmark.circle.fill", style: .prominent),
+                            UIAction(id: cancelMergePullButton, title: Words.text("cancel"), style: .plain),
+                        ])
+                    } else {
+                        button(confirmMergePullButton, Words.text("confirmMerge"), style: .prominent)
+                        button(cancelMergePullButton, Words.text("cancel"))
+                    }
+                } else if !actionItems.isEmpty {
+                    let capped = Array(actionItems.prefix(UILimits.maxActions))
+                    if offersActions {
+                        actions(pullActionsBar, items: capped)
+                    } else {
+                        for item in capped {
+                            button(item.id, item.title, style: item.style)
+                        }
+                    }
+                }
+                field(pullCommentField, value: commentDraft,
+                      placeholder: Words.text("pullCommentPlaceholder"),
+                      submitTitle: offersComposer ? Words.text("commentAction") : nil,
+                      submitIcon: offersComposer ? "paperplane.fill" : nil,
+                      clearOnSubmit: offersComposer ? true : nil)
+            }
+            if let comments = detail?.comments, !comments.isEmpty {
+                heading(Words.text("recentComments"))
+                for comment in comments.suffix(3) {
+                    let snippet = condensedPreview(comment.body) ?? ""
+                    if offersMessages {
+                        message(sender: .plain("@\(comment.author)"), text: .plain(snippet),
+                                outgoing: currentUserLogin.map { comment.author.lowercased() == $0.lowercased() })
+                    } else {
+                        row(nil, .plain("@\(comment.author)"), subtitle: .plain(snippet), icon: "text.bubble")
+                    }
+                }
+            }
             heading(Words.text("checks"))
             if rows.isEmpty {
                 text(Words.text("noChecks"), style: .secondary)
@@ -470,6 +723,56 @@ public enum Pages {
                 list(checksList, rows)
             }
         }
+    }
+
+    private static func pullActionItems(pull: PullRequest, detail: PullRequestDetail?,
+                                        currentUserLogin: String?, hasMergeQueue: Bool) -> [UIAction] {
+        guard let login = currentUserLogin else { return [] }
+        var items: [UIAction] = []
+        if login.lowercased() != pull.author.lowercased() {
+            items.append(UIAction(id: approvePullButton, title: Words.text("approve"),
+                                  icon: "checkmark.circle.fill", style: .prominent))
+            items.append(UIAction(id: requestChangesButton, title: Words.text("requestChanges"),
+                                  icon: "exclamationmark.bubble.fill", style: .destructive))
+        }
+        if pull.isDraft {
+            items.append(UIAction(id: markReadyButton, title: Words.text("markReady"),
+                                  icon: "checkmark.seal", style: .prominent))
+        }
+        if !(detail?.failedWorkflowRunIDs.isEmpty ?? true) {
+            items.append(UIAction(id: rerunPullButton, title: Words.text("rerunFailed"),
+                                  icon: "arrow.clockwise", style: .destructive))
+        }
+        if !pull.isDraft && pull.mergeQueue == nil {
+            if hasMergeQueue {
+                if pull.nodeID != nil {
+                    items.append(UIAction(id: enqueuePullButton, title: Words.text("addToMergeQueue"),
+                                          icon: "arrow.triangle.merge", style: .prominent))
+                    if !pull.autoMergeEnabled {
+                        items.append(UIAction(id: autoMergePullButton, title: Words.text("enableAutoMerge"),
+                                              icon: "bolt.circle", style: .plain))
+                    }
+                }
+            } else if detail?.mergeable != false {
+                items.append(UIAction(id: mergePullButton, title: Words.text("squashAndMerge"),
+                                      icon: "arrow.triangle.merge", style: .prominent))
+            }
+        }
+        if pull.htmlURL != nil {
+            items.append(UIAction(id: openPullFilesButton, title: Words.text("openFiles"),
+                                  icon: "doc.text.magnifyingglass", style: .plain))
+        }
+        return items
+    }
+
+    private static func condensedPreview(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let singleLine = raw
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        guard !singleLine.isEmpty else { return nil }
+        if singleLine.count <= 240 { return singleLine }
+        return String(singleLine.prefix(239)) + "…"
     }
 
     // MARK: Settings

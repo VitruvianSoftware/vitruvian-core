@@ -29,10 +29,11 @@
 # argument for the job: not that people read carelessly, but that reading is not
 # the same instrument as running.
 #
-# NOT A REQUIRED CHECK (none of the three jobs here is), so on pull_request this
-# workflow runs only when a file it reads changes: the gitops tree, a chart, the
-# tools it builds, or this file. The merge queue and main still run it on every
-# change.
+# NOT A REQUIRED CHECK (none of the three jobs here is), so on pull_request and
+# push this workflow triggers only when a file it reads changes: the gitops tree,
+# a chart, the tools it builds, or this file. On merge_group (which has no
+# workflow-level paths: filter), a fast `changes` job gates the three heavy jobs
+# with the identical path list; workflow_dispatch always runs all three.
 #
 # The filter is there because "unconditionally is cheaper" did not hold: over
 # 48 merged PRs (2026-11-13..14) each of the three jobs took a hosted runner
@@ -70,6 +71,17 @@ on:
       - '.github/workflows/chart-render.yaml'
   push:
     branches: [main]
+    paths:
+      - 'gitops/**'
+      - '**/deploy/chart/**'
+      - 'tools/ci/**'
+      - 'tools/shell-compat/**'
+      - '.github/actions/build-ci-tool/**'
+      - '.github/actions/install-pinned-tool/**'
+      - '.github/actions/cache-pip-wheel/**'
+      - 'tools/tools.lock.json'
+      - 'requirements/all.txt'
+      - '.github/workflows/chart-render.yaml'
   merge_group:
 
 permissions:
@@ -84,11 +96,54 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Fast path-gate for merge_group (GitHub Actions does not support paths: on
+  # merge_group). pull_request and push filter before the workflow starts via
+  # their identical paths: lists; workflow_dispatch skips this gate so manual
+  # runs always execute all three checks. Fails safe: if this job errors, the
+  # downstream jobs still run (`needs.changes.result != 'success'`).
+  changes:
+    if: github.event_name == 'merge_group'
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
+    timeout-minutes: 5
+    outputs:
+      relevant: ${{ steps.filter.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Detect chart, gitops, or rule changes
+        id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          base: ${{ github.event.merge_group.base_sha }}
+          filters: |
+            relevant:
+              - 'gitops/**'
+              - '**/deploy/chart/**'
+              - 'tools/ci/**'
+              - 'tools/shell-compat/**'
+              - '.github/actions/build-ci-tool/**'
+              - '.github/actions/install-pinned-tool/**'
+              - '.github/actions/cache-pip-wheel/**'
+              - 'tools/tools.lock.json'
+              - 'requirements/all.txt'
+              - '.github/workflows/chart-render.yaml'
+
   # Job name = the check context, so promoting this to a required check needs no
   # rename. Named `chart-render` rather than a bare `render` so the context is
   # unambiguous in the ruleset.
   chart-render:
-    runs-on: ubuntu-26.04
+    needs: changes
+    if: >-
+      ${{ !cancelled() && (
+        github.event_name != 'merge_group' ||
+        needs.changes.result != 'success' ||
+        needs.changes.outputs.relevant == 'true'
+      ) }}
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -122,7 +177,14 @@ jobs:
   #
   # Job name = the check context, same convention as chart-render above.
   gitops-values-render:
-    runs-on: ubuntu-26.04
+    needs: changes
+    if: >-
+      ${{ !cancelled() && (
+        github.event_name != 'merge_group' ||
+        needs.changes.result != 'success' ||
+        needs.changes.outputs.relevant == 'true'
+      ) }}
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -173,7 +235,14 @@ jobs:
   # quietly. The rules are extracted from the deployed applicationset at run time
   # rather than duplicated, so the test cannot pass against a stale copy.
   prometheus-rule-tests:
-    runs-on: ubuntu-26.04
+    needs: changes
+    if: >-
+      ${{ !cancelled() && (
+        github.event_name != 'merge_group' ||
+        needs.changes.result != 'success' ||
+        needs.changes.outputs.relevant == 'true'
+      ) }}
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

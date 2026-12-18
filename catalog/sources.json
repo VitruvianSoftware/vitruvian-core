@@ -93,6 +93,15 @@
       "releaseWorkflow": "vitruvian-scribe-release"
     },
     {
+      "id": "dev.vitruvian.pilot",
+      "repo": "VitruvianSoftware/vitruvian-core",
+      "tagPrefix": "vitruvian-pilot-v",
+      "asset": "VitruvianPilot-{version}-tool.zip",
+      "uploader": "github-actions[bot]",
+      "universal": false,
+      "releaseWorkflow": "vitruvian-pilot-release"
+    },
+    {
       "id": "dev.vitruvian.courier",
       "repo": "VitruvianSoftware/vitruvian-core",
       "tagPrefix": "vitruvian-courier-v",

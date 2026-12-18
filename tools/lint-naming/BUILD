@@ -58,6 +58,18 @@ alias(
     visibility = ["//visibility:public"],
 )
 
+# The sources and testdata the plain-rustc build of the unit tests reads: CI's
+# lint-naming job runs rustc-build.sh --test on src/lib.rs from the repo root,
+# and packages/pycompat/vitruvian-pycompat:rustc_build_test covers it.
+filegroup(
+    name = "rust_sources",
+    srcs = glob([
+        "src/**/*.rs",
+        "testdata/**/*",
+    ]),
+    visibility = ["//packages/pycompat/vitruvian-pycompat:__pkg__"],
+)
+
 rust_test(
     name = "lint_naming_lib_test",
     size = "small",

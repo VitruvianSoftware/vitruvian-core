@@ -907,17 +907,17 @@ impl Question {
 pub fn permission_entry(p: &PermissionRequest) -> JsonValue {
     let header = ScreenHeader {
         surface_id: &p.id,
-        project: &p.project,
+        project: p.shown_project(),
     };
     entry_json(
         &p.id,
         KIND_PERMISSION,
         &p.session_id,
-        &p.project,
+        p.shown_project(),
         &p.created_at,
         &p.expires_at,
         &p.summary,
-        a2ui::permission_screen(&header, &p.tool, &p.detail),
+        a2ui::permission_screen(&header, &p.asker, &p.tool, &p.detail),
     )
 }
 
@@ -1691,7 +1691,7 @@ mod tests {
     use super::*;
     use crate::http_util::{http_request, HttpRequest};
     use crate::permission::tests::PermAgent;
-    use crate::permission::{permission_detail, permission_summary};
+    use crate::permission::{permission_detail, permission_summary, DEFAULT_ASKER};
     use std::sync::atomic::Ordering;
 
     const PERMISSION_IN: &str = include_str!("../../testdata/questions/permission.input.json");
@@ -1754,7 +1754,12 @@ mod tests {
         assert_golden(
             "permission",
             PERMISSION_A2UI,
-            a2ui::permission_screen(&header, tool, &permission_detail(tool, &raw_input)),
+            a2ui::permission_screen(
+                &header,
+                DEFAULT_ASKER,
+                tool,
+                &permission_detail(tool, &raw_input),
+            ),
         );
         for (name, input, golden) in [
             ("choice", CHOICE_IN, CHOICE_A2UI),
@@ -1820,7 +1825,12 @@ mod tests {
             surface_id: "q-1",
             project: "",
         };
-        let mut screens = vec![a2ui::permission_screen(&header, "Bash", "ls")];
+        let mut screens = vec![a2ui::permission_screen(
+            &header,
+            DEFAULT_ASKER,
+            "Bash",
+            "ls",
+        )];
         for input in [CHOICE_IN, PLAN_IN, FORM_IN] {
             screens.push(a2ui::question_screen(&header, &spec_of(input)));
         }
@@ -2350,6 +2360,43 @@ mod tests {
             &format!(r#"{{"id":"{id}","action":{{"name":"answer","context":{{}}}}}}"#),
         );
         assert_eq!(status, 404);
+    }
+
+    /// Another app that asks through the hook endpoint (Vitruvian Desktop
+    /// Relay) is named on its card instead of Claude, its folder line is left
+    /// out when it only repeats that name, and its card offers no note, since
+    /// only Claude reads one.
+    #[test]
+    fn test_another_app_is_named_on_its_card() {
+        const RELAY_IN: &str = r#"{"hook_event_name":"PermissionRequest","session_id":"vitruvian-desktop-relay","cwd":"/Vitruvian Desktop Relay","asker":"Vitruvian Desktop Relay","tool_name":"start_process","tool_input":{"request":"Run: ls"}}"#;
+        let a = PermAgent::new(Duration::from_secs(5));
+        let _reply = a.ask_at(ASK, RELAY_IN);
+        let old = a.wait_pending(1);
+        assert_eq!(old[0].get_str("asker"), "Vitruvian Desktop Relay");
+        let pending = wait_questions(&a, 1);
+        assert_eq!(pending[0].get_str("project"), "");
+        let screen = pending[0].get("a2ui").unwrap().to_json_string();
+        assert!(
+            screen.contains(r#""text":"Vitruvian Desktop Relay wants to: start_process""#),
+            "{screen}"
+        );
+        assert!(!screen.contains("Claude"), "{screen}");
+        assert!(!screen.contains(r#""id":"project""#), "{screen}");
+        assert!(!screen.contains("TextField"), "{screen}");
+        assert!(!screen.contains("/note"), "{screen}");
+    }
+
+    /// Claude Code's own questions look exactly as before.
+    #[test]
+    fn test_claudes_card_is_unchanged() {
+        let a = PermAgent::new(Duration::from_secs(5));
+        let _reply = a.ask_at(ASK, PERMISSION_IN);
+        let old = a.wait_pending(1);
+        assert_eq!(old[0].get_str("asker"), "Claude");
+        let pending = wait_questions(&a, 1);
+        let screen = pending[0].get("a2ui").unwrap().to_json_string();
+        assert!(screen.contains("Claude wants to: Bash"), "{screen}");
+        assert!(screen.contains("Note for Claude if you deny"), "{screen}");
     }
 
     #[test]
@@ -2886,6 +2933,7 @@ mod tests {
             created_at: Timestamp::now(),
             expires_at: Timestamp::now(),
             expires_instant: Instant::now() + Duration::from_secs(5),
+            asker: DEFAULT_ASKER.to_string(),
         };
         let (p, _rx) = perms.add(req("s")).unwrap();
         assert_eq!(p.id, format!("p-{}", base + 1));

@@ -44,91 +44,11 @@ pub(crate) mod test_dirs {
 // --- The environment a script reads --------------------------------------------
 
 /// The environment variables and working directory a script reads, and hands
-/// to the tools it starts.
-///
-/// The programs use [`ScriptEnv::process`]: this process's own, exactly as if
-/// the scripts read them directly. The unit tests use [`ScriptEnv::given`]
-/// instead, because Rust runs a crate's tests as threads of one process, and
-/// the environment and working directory belong to the whole process: a test
-/// that changed them (to put fake tools first on PATH, say) changed them under
-/// every other test running at the same time.
-#[derive(Debug, Clone)]
-pub struct ScriptEnv {
-    /// `None`: this process's own environment and working directory.
-    given: Option<GivenEnv>,
-}
-
-#[derive(Debug, Clone)]
-struct GivenEnv {
-    vars: std::collections::HashMap<String, std::ffi::OsString>,
-    cwd: std::path::PathBuf,
-}
-
-impl ScriptEnv {
-    /// This process's environment and working directory.
-    pub fn process() -> Self {
-        ScriptEnv { given: None }
-    }
-
-    /// Exactly these variables (nothing from this process) and this working
-    /// directory. Tools started through [`ScriptEnv::command`] get the same.
-    /// The working directory is where a script looks for the files it finds by
-    /// a relative path of its own (its resources, the notices); paths it is
-    /// handed as arguments are used as given, so the tests pass absolute ones.
-    pub fn given<K, V>(
-        vars: impl IntoIterator<Item = (K, V)>,
-        cwd: impl Into<std::path::PathBuf>,
-    ) -> Self
-    where
-        K: Into<String>,
-        V: Into<std::ffi::OsString>,
-    {
-        ScriptEnv {
-            given: Some(GivenEnv {
-                vars: vars
-                    .into_iter()
-                    .map(|(k, v)| (k.into(), v.into()))
-                    .collect(),
-                cwd: cwd.into(),
-            }),
-        }
-    }
-
-    /// The variable `key`, as `std::env::var_os` gives it.
-    pub fn var_os(&self, key: &str) -> Option<std::ffi::OsString> {
-        match &self.given {
-            None => std::env::var_os(key),
-            Some(g) => g.vars.get(key).cloned(),
-        }
-    }
-
-    /// The variable `key` when it is set and valid Unicode, as
-    /// `std::env::var(key).ok()` gives it.
-    pub fn var(&self, key: &str) -> Option<String> {
-        self.var_os(key).and_then(|v| v.into_string().ok())
-    }
-
-    /// `path`, with a relative one taken from the working directory. For this
-    /// process it is `path` unchanged: the system does that already.
-    pub fn path(&self, path: impl AsRef<std::path::Path>) -> std::path::PathBuf {
-        match &self.given {
-            None => path.as_ref().to_path_buf(),
-            Some(g) => g.cwd.join(path),
-        }
-    }
-
-    /// A command to start `program`. A given environment is the child's whole
-    /// environment and its working directory, and its PATH is where a bare
-    /// program name is looked up; for this process the child inherits them as
-    /// any `Command` does.
-    pub fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
-        let mut cmd = std::process::Command::new(program);
-        if let Some(g) = &self.given {
-            cmd.env_clear().envs(&g.vars).current_dir(&g.cwd);
-        }
-        cmd
-    }
-}
+/// to the tools it starts: [`ScriptEnv::process`] in the programs, a given set
+/// in the unit tests, so no test changes the environment every test thread
+/// shares. Shared with Vitruvian Courier from `packages/script-env`; the
+/// mirror gets its own copy at `script-env/` (see `tools/copybara/copy.bara.sky`).
+pub use script_env::ScriptEnv;
 
 // --- Pure-Rust SHA-256 (FIPS 180-4) ------------------------------------------
 
@@ -255,7 +175,7 @@ mod tests {
         for (k, v) in extra {
             vars.push((k.to_string(), v.as_os_str().to_owned()));
         }
-        ScriptEnv::given(vars, cwd)
+        ScriptEnv::given_in(vars, cwd)
     }
 
     /// The test's own working directory, the runfiles tree, where `bundle`

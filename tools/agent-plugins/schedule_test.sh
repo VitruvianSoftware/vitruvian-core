@@ -59,6 +59,7 @@ if run install; then pass "install succeeds"; else fail "install: $(cat "$T/out"
 grep -q "<integer>1800</integer>" "$PLIST" && pass "default interval is 30 minutes" || fail "interval: $(grep -A1 StartInterval "$PLIST")"
 grep -q "main checkout &amp; co/tools/agent-plugins/refresh.sh" "$PLIST" && pass "paths are XML-escaped" || fail "path not escaped"
 grep -q -- '--quiet' "$PLIST" && pass "job runs refresh --quiet" || fail "no --quiet in job"
+grep -q "<key>AGENT_PLUGINS_LOG_FILE</key>" "$PLIST" && pass "job passes log file path for rotation" || fail "missing AGENT_PLUGINS_LOG_FILE in job"
 grep -q "^bootstrap gui/$(id -u) $PLIST" "$T/calls" && pass "install loads the job into launchd" || fail "calls: $(cat "$T/calls")"
 if command -v plutil >/dev/null; then
   plutil -lint "$PLIST" >/dev/null && pass "job file is a valid plist" || fail "plutil rejected the job file"

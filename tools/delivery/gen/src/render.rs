@@ -507,6 +507,9 @@ fn render_charts_publish_steps(b: &mut String, _u: &Unit, _env: &str, opts: &Opt
     b.push_str("          # pre-push tip; the default depth-1 clone has no such commit and\n");
     b.push_str("          # the script would fail open to republishing every chart.\n");
     b.push_str("          fetch-depth: 0\n");
+    b.push_str("          # Tree-only diff + packaging from HEAD only, so historical blobs\n");
+    b.push_str("          # never need to be downloaded.\n");
+    b.push_str("          filter: blob:none\n");
     b.push_str("      - name: Install Helm\n");
     w!(b, "        uses: {}\n", opts.pin("azure/setup-helm")?);
     b.push_str("      - name: Log in to GHCR\n");
@@ -1397,15 +1400,15 @@ fn yaml_single_quoted(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-fn render_resolver_steps(b: &mut String, opts: &Opts, use_build_ci_tool: bool) {
+/// Runs the two resolvers built by `RESOLVER_TOOLS` steps (their ids are the
+/// `steps.<id>.outputs.path` read here), so callers must render those first.
+fn render_resolver_steps(b: &mut String, opts: &Opts) {
     b.push_str("      - name: Resolve the durable diff base (#1351)\n");
     b.push_str("        id: durable-base\n");
     b.push_str("        env:\n");
-    if use_build_ci_tool {
-        b.push_str(
-            "          RESOLVE_DEPLOY_BASE_BIN: ${{ steps.resolve-deploy-base-bin.outputs.path }}\n",
-        );
-    }
+    b.push_str(
+        "          RESOLVE_DEPLOY_BASE_BIN: ${{ steps.resolve-deploy-base-bin.outputs.path }}\n",
+    );
     b.push_str("          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n");
     w!(b, "          WORKFLOW_FILE: {}\n", opts.workflow_file);
     render_legacy_workflow_env(b, &opts.workflow_file);
@@ -1416,20 +1419,14 @@ fn render_resolver_steps(b: &mut String, opts: &Opts, use_build_ci_tool: bool) {
     b.push_str("        # delivered it before the per-app split). Always exits 0: an empty\n");
     b.push_str("        # base_sha means \"could not determine\", and the step below falls\n");
     b.push_str("        # back.\n");
-    if use_build_ci_tool {
-        b.push_str("        run: \"$RESOLVE_DEPLOY_BASE_BIN\"\n");
-    } else {
-        b.push_str("        run: bazel run //tools/ci:resolve_deploy_base\n");
-    }
+    b.push_str("        run: \"$RESOLVE_DEPLOY_BASE_BIN\"\n");
 
     b.push_str("      - name: Resolve per-unit durable bases (#1842)\n");
     b.push_str("        id: unit-bases\n");
     b.push_str("        env:\n");
-    if use_build_ci_tool {
-        b.push_str(
-            "          RESOLVE_UNIT_BASES_BIN: ${{ steps.resolve-unit-bases-bin.outputs.path }}\n",
-        );
-    }
+    b.push_str(
+        "          RESOLVE_UNIT_BASES_BIN: ${{ steps.resolve-unit-bases-bin.outputs.path }}\n",
+    );
     b.push_str("          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n");
     w!(b, "          WORKFLOW_FILE: {}\n", opts.workflow_file);
     render_legacy_workflow_env(b, &opts.workflow_file);
@@ -1440,11 +1437,22 @@ fn render_resolver_steps(b: &mut String, opts: &Opts, use_build_ci_tool: bool) {
     b.push_str("        # This resolves each unit's own laggiest last delivery instead.\n");
     b.push_str("        # Always exits 0; an empty object means every unit keeps the single\n");
     b.push_str("        # base, which is exactly the previous behaviour.\n");
-    if use_build_ci_tool {
-        b.push_str("        run: \"$RESOLVE_UNIT_BASES_BIN\"\n");
-    } else {
-        b.push_str("        run: bazel run //tools/ci:resolve_unit_bases\n");
+    b.push_str("        run: \"$RESOLVE_UNIT_BASES_BIN\"\n");
+}
+
+fn render_build_orchestrate_step(b: &mut String, step_if: Option<&str>) {
+    b.push_str("      - name: Build orchestrate (rustc, no Bazel)\n");
+    b.push_str("        id: orchestrate-bin\n");
+    if let Some(cond) = step_if {
+        w!(b, "        if: {}\n", cond);
     }
+    b.push_str("        run: |\n");
+    b.push_str("          set -euo pipefail\n");
+    b.push_str("          out=\"$RUNNER_TEMP/orchestrate\"\n");
+    b.push_str(
+        "          bash tools/delivery/orchestrate/rustc-build-orchestrate.sh \"$out\" -O\n",
+    );
+    b.push_str("          echo \"path=$out/orchestrate\" >> \"$GITHUB_OUTPUT\"\n");
 }
 
 fn render_manifest_and_upload_steps(
@@ -1459,6 +1467,8 @@ fn render_manifest_and_upload_steps(
         w!(b, "        if: {}\n", cond);
     }
     b.push_str("        env:\n");
+    b.push_str("          ORCHESTRATE_BIN: ${{ steps.orchestrate-bin.outputs.path }}\n");
+    b.push_str("          DEPLOY_AFFECTED_BIN: ${{ steps.deploy-affected-bin.outputs.path }}\n");
     b.push_str("          # Durable base first, github.event.before only as the fallback\n");
     b.push_str("          # (empty is falsy in a GitHub Actions expression). The engine\n");
     b.push_str("          # itself fails open if BOTH are unusable.\n");
@@ -1482,9 +1492,7 @@ fn render_manifest_and_upload_steps(
         "          ORCHESTRATE_UNITS: {}\n",
         unit_names(units).join(" ")
     );
-    b.push_str(
-        "        run: bazel run //tools/delivery/orchestrate -- --out delivery-manifest.json\n",
-    );
+    b.push_str("        run: DEPLOY_AFFECTED_BIN=\"$DEPLOY_AFFECTED_BIN\" \"$ORCHESTRATE_BIN\" --out delivery-manifest.json\n");
     b.push_str("      - name: Upload the delivery manifest\n");
     if let Some(cond) = step_if {
         w!(b, "        if: {}\n", cond);
@@ -1549,43 +1557,42 @@ fn render_orchestrate_job(b: &mut String, units: &[Unit], opts: &Opts) -> R {
     b.push_str("          # perfectly healthy. That is exactly #1763: the gate was not\n");
     b.push_str("          # broken, it could not see.\n");
     b.push_str("          fetch-depth: 0\n");
+    b.push_str("          # Commits and trees only; diffing paths with --no-renames needs\n");
+    b.push_str("          # no historical blobs, and target-determinator fetches on demand.\n");
+    b.push_str("          filter: blob:none\n");
 
     if !path_only {
         w!(b, "      - uses: {}\n", SETUP_BAZEL_ACTION);
         render_llvm_cache_restore(b, None);
-        render_resolver_steps(b, opts, false);
+        // The resolvers and engine only need std + shell_compat, so build them
+        // with the runner's rustc instead of paying extra Bazel analysis/link
+        // invocations before the manifest run.
+        render_build_ci_tool_steps(b, RESOLVER_TOOLS);
+        render_build_ci_tool_steps(
+            b,
+            &[(
+                "Build deploy_affected (rustc, no Bazel)",
+                "deploy-affected-bin",
+                "deploy_affected",
+            )],
+        );
+        render_resolver_steps(b, opts);
+        render_build_orchestrate_step(b, None);
         render_manifest_and_upload_steps(b, units, opts, None)?;
         render_llvm_cache_tripwire(b, None);
         return Ok(());
     }
 
-    b.push_str("          # Path-only units diff tree paths with --no-renames, so historical\n");
-    b.push_str("          # blobs are never needed unless a unit falls through to Bazel.\n");
-    b.push_str("          filter: blob:none\n");
-    for (step_name, id, tool) in [
-        (
-            "Build resolve_deploy_base (no Bazel on fast path)",
-            "resolve-deploy-base-bin",
-            "resolve_deploy_base",
-        ),
-        (
-            "Build resolve_unit_bases (no Bazel on fast path)",
-            "resolve-unit-bases-bin",
-            "resolve_unit_bases",
-        ),
-        (
+    render_build_ci_tool_steps(b, RESOLVER_TOOLS);
+    render_build_ci_tool_steps(
+        b,
+        &[(
             "Build deploy_affected (no Bazel on fast path)",
             "deploy-affected-bin",
             "deploy_affected",
-        ),
-    ] {
-        w!(b, "      - name: {}\n", step_name);
-        w!(b, "        id: {}\n", id);
-        w!(b, "        uses: {}\n", BUILD_CI_TOOL_ACTION);
-        b.push_str("        with:\n");
-        w!(b, "          tool: {}\n", tool);
-    }
-    render_resolver_steps(b, opts, true);
+        )],
+    );
+    render_resolver_steps(b, opts);
 
     let mut fallback_clauses = Vec::with_capacity(units.len());
     for u in units {
@@ -1622,10 +1629,34 @@ fn render_orchestrate_job(b: &mut String, units: &[Unit], opts: &Opts) -> R {
     let fallback_if = fallback_clauses.join(" || ");
     w!(b, "      - if: {}\n", fallback_if);
     w!(b, "        uses: {}\n", SETUP_BAZEL_ACTION);
-    render_llvm_cache_restore(b, Some(&fallback_if));
+    render_build_orchestrate_step(b, Some(&fallback_if));
     render_manifest_and_upload_steps(b, units, opts, Some(&fallback_if))?;
-    render_llvm_cache_tripwire(b, Some(&fallback_if));
     Ok(())
+}
+
+/// (step name, step id, tool) for the two durable-base resolvers every
+/// orchestrate job runs. The ids are what `render_resolver_steps` reads.
+const RESOLVER_TOOLS: &[(&str, &str, &str)] = &[
+    (
+        "Build resolve_deploy_base (rustc, no Bazel)",
+        "resolve-deploy-base-bin",
+        "resolve_deploy_base",
+    ),
+    (
+        "Build resolve_unit_bases (rustc, no Bazel)",
+        "resolve-unit-bases-bin",
+        "resolve_unit_bases",
+    ),
+];
+
+fn render_build_ci_tool_steps(b: &mut String, tools: &[(&str, &str, &str)]) {
+    for (step_name, id, tool) in tools {
+        w!(b, "      - name: {}\n", step_name);
+        w!(b, "        id: {}\n", id);
+        w!(b, "        uses: {}\n", BUILD_CI_TOOL_ACTION);
+        b.push_str("        with:\n");
+        w!(b, "          tool: {}\n", tool);
+    }
 }
 
 fn render_legacy_workflow_env(b: &mut String, workflow_file: &str) {

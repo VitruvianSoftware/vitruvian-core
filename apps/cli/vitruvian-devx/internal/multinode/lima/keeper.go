@@ -34,23 +34,58 @@ const NodeKeeperLabel = "io.devx.node-vm-keeper"
 
 // nodeKeeperScript renders the keeper script. It waits (bounded) for the
 // socket_vmnet socket — whose launchd KeepAlive heals it after a reboot — then
-// starts the Lima node VM only if it is not already Running. Idempotent, so it is
-// safe to run at login and on an interval.
+// starts the Lima node VM if it is not already Running, and recovers a wedged
+// hostagent/guest ("degraded":true in ha.stdout.log + SSH unreachable for 3
+// consecutive ticks). Idempotent and zero-SSH when healthy.
 func nodeKeeperScript(limactlPath, vmName, socketPath string) string {
 	return fmt.Sprintf(`#!/bin/bash
 # devx node-vm-keeper — GENERATED, do not edit by hand.
 # Keeps the Lima k3s node VM running across host reboots/sleep. socket_vmnet's
-# own launchd KeepAlive recovers the bridge; this only waits for its socket, then
-# starts the VM if it is not already running. Idempotent.
+# own launchd KeepAlive recovers the bridge; this only waits for its socket,
+# starts the VM if not running, and restarts a persistently degraded VM after
+# 3 consecutive unreachable ticks. Idempotent.
 set -u
 LIMACTL=%q
 VM=%q
 SOCK=%q
+FAIL_FILE="$HOME/.devx/node-vm-keeper.degraded"
+HA_LOG="$HOME/.lima/$VM/ha.stdout.log"
+SSH_CFG="$HOME/.lima/$VM/ssh.config"
+LOG="$HOME/.devx/node-vm-keeper.log"
+if [ -f "$LOG" ]; then
+  log_bytes=$(wc -c < "$LOG" 2>/dev/null || echo 0)
+  if [ "${log_bytes//[[:space:]]/}" -gt 2097152 ] 2>/dev/null; then
+    cp -f "$LOG" "${LOG}.1" && : > "$LOG"
+  fi
+fi
 for _ in $(seq 1 30); do [ -S "$SOCK" ] && break; sleep 2; done
 status="$("$LIMACTL" list "$VM" --format '{{.Status}}' 2>/dev/null)"
 if [ "$status" != "Running" ]; then
+  rm -f "$FAIL_FILE"
   echo "$(date '+%%Y-%%m-%%dT%%H:%%M:%%S') devx node-keeper: VM $VM is '${status:-absent}', starting"
   "$LIMACTL" start "$VM" --tty=false 2>&1 | tail -3
+  exit 0
+fi
+if [ -f "$HA_LOG" ] && tail -n 20 "$HA_LOG" 2>/dev/null | grep -q '"degraded":true'; then
+  if [ -f "$SSH_CFG" ] && ssh -F "$SSH_CFG" -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=5 -o BatchMode=yes "lima-$VM" true >/dev/null 2>&1; then
+    rm -f "$FAIL_FILE"
+    exit 0
+  fi
+  count=0
+  if [ -f "$FAIL_FILE" ]; then
+    raw="$(cat "$FAIL_FILE" 2>/dev/null || echo 0)"
+    case "$raw" in ''|*[!0-9]*) count=0 ;; *) count="$raw" ;; esac
+  fi
+  count=$((count + 1))
+  printf '%%s\n' "$count" > "$FAIL_FILE"
+  if [ "$count" -ge 3 ]; then
+    rm -f "$FAIL_FILE"
+    echo "$(date '+%%Y-%%m-%%dT%%H:%%M:%%S') devx node-keeper: VM $VM degraded and unreachable ($count/3), restarting"
+    "$LIMACTL" stop "$VM" --force >/dev/null 2>&1 || true
+    "$LIMACTL" start "$VM" --tty=false 2>&1 | tail -3
+  fi
+else
+  rm -f "$FAIL_FILE"
 fi
 `, limactlPath, vmName, socketPath)
 }

@@ -52,17 +52,18 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
 
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
+      # Plain rustc, standard library + vitruvian_pycompat only: no Bazel, no LLVM.
       - name: Bump the pinned Claude Code CLI
         id: update
         run: |
           set -euo pipefail
           summary="$RUNNER_TEMP/claude-cli-pin.txt"
-          bazel run //tools/claude-cli-pin:update > "$summary"
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$RUNNER_TEMP" claude_cli_pin \
+            tools/claude-cli-pin/src/lib.rs tools/claude-cli-pin/src/main.rs
+          BUILD_WORKSPACE_DIRECTORY="$PWD" "$RUNNER_TEMP/claude_cli_pin" > "$summary"
           cat "$summary"
 
           status_lines="$(git status --porcelain=v1 -uall)"

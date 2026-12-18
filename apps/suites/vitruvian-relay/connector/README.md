@@ -362,6 +362,18 @@ terminal, by you. `recent_calls` shows when, which tool and what happened, and o
 *names* of the arguments, never their values (paths, commands and contents stay
 in your own `calls.log`).
 
+**It follows updates.** An agent can keep `vrelay mcp` running for days, and
+vrelay updates itself every 6 hours. Before each message, the server checks
+the program it was started from (`~/.local/share/vrelay/vrelay`, a link into
+the app). Once an update has replaced that program, the server hands over to
+the new one in the same process, with the same connection to the agent, and
+passes on anything it had read but not yet answered. The agent does not see
+any of this, and the tools always answer as the vrelay that is installed.
+Before this, a server started on 0.1.7 still said 0.1.7, and said an update
+was waiting, long after the Mac had installed 0.1.15. A server that
+started before this change (0.1.15 or older) does not hand over: restart the
+agent once, or wait for its next session.
+
 **Claude Desktop extension.** The release also holds `vitruvian-desktop-relay-mcp-<version>.mcpb`,
 for people who would rather click an extension than have a config file edited
 (open it in Claude Desktop). It is a zip of `plugin/claude-desktop/`: a
@@ -697,13 +709,25 @@ desktop-commander (or Courier, for a tool of its own that names one).
   (`approve_reviewed_call` and the like) through the AI app, and those are
   ordinary calls: they go through the same rules and Allow dialogs as any
   other call.
+- **A result carries what the page reads.** The page does not read the tool's
+  text. It reads two other parts of the result, `structuredContent` and
+  `_meta`, and vrelay now sends both to the relay with the text, and the relay
+  passes them to the AI app. That is how the review page shows the command, gets
+  its one-time code and confirms that it ran. Without them it said "The app did
+  not pass the command review details. Nothing ran." Each is sent only when
+  desktop-commander sent a JSON object there. They are never written to
+  `calls.log`: `_meta` can hold a one-time approval code, which is a credential
+  until it is used. If a result is too big for one frame they are dropped
+  first, so the text survives.
 - **The log.** Each read is a line in `calls.log` with the tool name
   `resources/read`, what happened (`ok`, `refused`, `error`, `timed_out`,
   `too_big`) and the address. It holds no page content and no arguments.
 - **Older relays and older vrelay.** A relay from before panels never asks. A
   vrelay from before panels is never asked either: it says what it can do in
   its `hello` (`features`), and the relay asks only one that says it can read
-  pages.
+  pages. Results work the same way: a relay or vrelay from before these parts
+  still works with a new one, only without the pages that need them (the
+  review page then shows its "did not pass the details" notice).
 
 vrelay also says what Mac it runs on (for example "macOS 27.3, arm64") so the
 relay's `list_devices` can show it. That is the system name, version and chip
@@ -747,8 +771,10 @@ The Allow dialog only shows on the Mac, and vrelay is for when you are away
 from it. With [Vitruvian Remote](../../../mobile/vitruvian-remote/README.md)
 installed and its **answer Claude's prompts here** switch on, the same
 question also shows on the phone (and on a paired Vitruvian Hub screen or the
-watch) as a card with **Approve** and **Deny**, under the caption
-*Vitruvian Desktop Relay*. Whichever answers first wins and the other closes.
+watch) as a card titled *Vitruvian Desktop Relay wants to: <tool>*, with
+**Approve** and **Deny**. (A Remote helper older than API v1.32 titles it
+*Claude wants to: <tool>*, with *Vitruvian Desktop Relay* as its caption.)
+Whichever answers first wins and the other closes.
 
 - **Remote's switch is the switch.** vrelay sends the question only while
   Remote's hook entry is in `~/.claude/settings.json`, which is what that

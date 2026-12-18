@@ -64,6 +64,7 @@ understands it, because an old peer logs "bad frame" and drops it. The
 | `features` | `hello` | What the connector can do beyond the base: `read_resource`. Empty (and left out) from an older connector |
 | `read_resource` | relay to connector: `call_id`, `uri`, `deadline_ms` | Ask for one resource (a tool's panel). Sent only to a connector whose `features` has `read_resource` |
 | `resource_result` | connector to relay: `call_id`, `contents`, `is_error` | The MCP `contents` array as the server returned it; when `is_error`, a JSON string saying why. A page is never cut: one over `MAX_FRAME_BYTES` is an error |
+| `structured_content`, `meta` | `result` | The tool's `structuredContent` and `_meta` objects, which a tool panel reads (the review panel's command, one-time code and "it ran" all come from them). Left out of the frame when there is none, so a result without them is byte for byte what it was; an older relay ignores them and an older connector never sends them. The connector drops them first when a result is too big for one frame, before it cuts any text |
 
 Because the number stays 2, a new connector works with an old relay (which
 ignores the new `hello` fields and never sends `read_resource`) and an old

@@ -193,15 +193,15 @@ jobs:
           # perfectly healthy. That is exactly #1763: the gate was not
           # broken, it could not see.
           fetch-depth: 0
-          # Path-only units diff tree paths with --no-renames, so historical
-          # blobs are never needed unless a unit falls through to Bazel.
+          # Commits and trees only; diffing paths with --no-renames needs
+          # no historical blobs, and target-determinator fetches on demand.
           filter: blob:none
-      - name: Build resolve_deploy_base (no Bazel on fast path)
+      - name: Build resolve_deploy_base (rustc, no Bazel)
         id: resolve-deploy-base-bin
         uses: ./.github/actions/build-ci-tool
         with:
           tool: resolve_deploy_base
-      - name: Build resolve_unit_bases (no Bazel on fast path)
+      - name: Build resolve_unit_bases (rustc, no Bazel)
         id: resolve-unit-bases-bin
         uses: ./.github/actions/build-ci-tool
         with:
@@ -252,20 +252,20 @@ jobs:
         run: "$DEPLOY_AFFECTED_BIN"
       - if: steps.fast_tinkerglass.outputs.affected != 'false'
         uses: ./.github/actions/setup-bazel
-      # Restore the extracted LLVM toolchain (#1039) and pair it with the
-      # tripwire at the end of this job. RESTORE-ONLY: ci.yaml's build-test
-      # owns the save, so reading the entry here adds nothing to the Actions
-      # cache budget. See the llvm-cache-restore composite for the rationale.
-      - name: Restore the extracted LLVM toolchain
-        id: llvm-contents
+      - name: Build orchestrate (rustc, no Bazel)
+        id: orchestrate-bin
         if: steps.fast_tinkerglass.outputs.affected != 'false'
-        uses: ./.github/actions/llvm-cache-restore
-        with:
-          restore-only: "true"
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/orchestrate"
+          bash tools/delivery/orchestrate/rustc-build-orchestrate.sh "$out" -O
+          echo "path=$out/orchestrate" >> "$GITHUB_OUTPUT"
       - name: Compute the delivery manifest
         id: manifest
         if: steps.fast_tinkerglass.outputs.affected != 'false'
         env:
+          ORCHESTRATE_BIN: ${{ steps.orchestrate-bin.outputs.path }}
+          DEPLOY_AFFECTED_BIN: ${{ steps.deploy-affected-bin.outputs.path }}
           # Durable base first, github.event.before only as the fallback
           # (empty is falsy in a GitHub Actions expression). The engine
           # itself fails open if BOTH are unusable.
@@ -283,7 +283,7 @@ jobs:
           # one app's workflow never pays for another app's target-determinator
           # sweep. A name the engine cannot find fails the manifest open.
           ORCHESTRATE_UNITS: tinkerglass
-        run: bazel run //tools/delivery/orchestrate -- --out delivery-manifest.json
+        run: DEPLOY_AFFECTED_BIN="$DEPLOY_AFFECTED_BIN" "$ORCHESTRATE_BIN" --out delivery-manifest.json
       - name: Upload the delivery manifest
         if: steps.fast_tinkerglass.outputs.affected != 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -294,15 +294,6 @@ jobs:
           # legacy workflows actually did, which is how each phase is
           # signed off before the legacy path is deleted.
           retention-days: 30
-      # Tripwire: see the llvm-cache-tripwire composite for the rationale.
-      - name: LLVM cache tripwire
-        if: always() && (steps.fast_tinkerglass.outputs.affected != 'false')
-        uses: ./.github/actions/llvm-cache-tripwire
-        with:
-          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
-          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
-          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
-          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
 
   # ======== unit: tinkerglass → beta → production ========
   # Declared in apps/embedded/tinkerglass/BUILD; break-glass target: //apps/embedded/tinkerglass:publish

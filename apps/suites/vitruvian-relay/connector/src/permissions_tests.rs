@@ -2030,8 +2030,12 @@ fn report_sends_sigusr1_not_sighup() {
         .args(["-c", &script])
         .spawn()
         .unwrap();
-    let end = std::time::Instant::now() + Duration::from_secs(10);
-    while !dir.join("ready").exists() && std::time::Instant::now() < end {
+    let end = std::time::Instant::now() + Duration::from_secs(60);
+    while !dir.join("ready").exists() {
+        assert!(
+            std::time::Instant::now() < end,
+            "the stand-in never set its traps"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
     let pid = child.id();
@@ -2049,7 +2053,9 @@ fn report_sends_sigusr1_not_sighup() {
     )
     .unwrap();
 
-    let line = report_json(&SystemStatus { dir: &dir }, &now_unix).unwrap();
+    // Read at the instant the report is dated: by the real clock, a busy Mac
+    // could take the report past its 10 s freshness before reading it.
+    let line = report_json(&SystemStatus { dir: &dir }, &move || now).unwrap();
     let v: Value = serde_json::from_str(&line).unwrap();
     assert!(lines(&v).iter().all(|(_, st)| st == "granted"), "{line}");
     let end = std::time::Instant::now() + Duration::from_secs(10);

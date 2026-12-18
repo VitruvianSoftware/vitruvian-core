@@ -60,4 +60,22 @@ public object MirrorApps {
         .sortedWith(compareBy<MirrorApp>({ it.label.lowercase() }, { it.packageName }))
         .toList()
   }
+
+  /** The phone's own screen. The grid never belongs there: it is the mirror's home. */
+  public const val PHONE_DISPLAY: Int = 0
+
+  /**
+   * Whether the grid should close itself because it is on the phone's own screen: when a mirror
+   * session ends, Android hands the hidden screen's apps to the phone's screen, the grid included,
+   * and a later session's grid could then open there instead of on its hidden screen.
+   */
+  public fun leavesScreen(displayId: Int?): Boolean = displayId == PHONE_DISPLAY
+
+  /** What a tile that failed to open shows, instead of nothing. */
+  public fun launchFailure(label: String, error: Throwable): String {
+    val why =
+        if (error is SecurityException) "Android didn't allow it on the mirror screen"
+        else error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+    return "Couldn't open $label: $why."
+  }
 }

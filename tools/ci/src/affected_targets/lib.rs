@@ -164,24 +164,42 @@ fn jq_lines(json: &[u8], filter: &str) -> Vec<Vec<u8>> {
 
 /// Whether the change reaches everything, by the presubmit planner's own
 /// rule (`plan::check_global_impact`): root build files, and any `tools/` path
-/// that is neither one of the planner's inert tools nor a scoped toolchain.
-/// One list for the planner, this gate and the deploy gate, so they cannot
-/// drift (they did: this gate's copy was shorter than the planner's). A
-/// scoped-toolchain or inert-tool change goes on to the planner, which works
-/// out what it reaches. The reason names the file.
+/// that is not one of the planner's inert tools, runtime wrappers, docs files
+/// or scoped toolchains, nor a graph-scoped tools/ file the dependency graph
+/// accounts for. One list for the planner, this gate and the deploy gate, so
+/// they cannot drift (they did: this gate's copy was shorter than the
+/// planner's). A change that is not global goes on to the planner, which
+/// works out what it reaches. The reason names the file.
+///
+/// The change's own files are judged on the checkout (the working directory,
+/// the revision being tested), as the planner judges them: whether a
+/// graph-scoped BUILD file declares a toolchain or platform takes its
+/// content.
 fn global_impact_reason(changed_files: &[u8]) -> Option<String> {
-    let files: Vec<String> = String::from_utf8_lossy(changed_files)
+    let files = file_list(changed_files);
+    let root = std::env::current_dir()
+        .map(|d| d.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| ".".to_string());
+    let (global, reason) = plan::check_global_impact_in(&root, &files);
+    global.then_some(reason)
+}
+
+/// Whether files that changed between two older commits (the dependency
+/// map's and the diff base) reach everything. Their content at those commits
+/// is not in the checkout, so this is the path-only rule, which counts every
+/// graph-scoped tools/ BUILD file as global: the planner's own
+/// earlier_map_base does the same.
+fn is_global_impact(changed_files: &[u8]) -> bool {
+    plan::check_global_impact(&file_list(changed_files)).0
+}
+
+fn file_list(changed_files: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(changed_files)
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .map(String::from)
-        .collect();
-    let (global, reason) = plan::check_global_impact(&files);
-    global.then_some(reason)
-}
-
-fn is_global_impact(changed_files: &[u8]) -> bool {
-    global_impact_reason(changed_files).is_some()
+        .collect()
 }
 
 fn run_full_sweep(reason: &[u8], class: &[u8], bb_key: &[u8]) -> ! {
@@ -230,6 +248,9 @@ fn run_full_sweep(reason: &[u8], class: &[u8], bb_key: &[u8]) -> ! {
             .arg(os(&remote_header));
         if verb == "test" {
             cmd.arg(SKIP_GO_MODULE_CACHE);
+            if let Some(retry) = queue_retry() {
+                cmd.arg(retry);
+            }
         }
         let rc = status(0, cmd.arg("//..."), false);
         if rc != 0 {
@@ -248,6 +269,22 @@ fn run_full_sweep(reason: &[u8], class: &[u8], bb_key: &[u8]) -> ! {
 /// pulumi_go_test without such a unit, so skipping them here drops nothing.
 /// Defined in .bazelrc (`test:skip-go-module-cache`), test command only.
 pub const SKIP_GO_MODULE_CACHE: &str = "--config=skip-go-module-cache";
+
+/// In the merge queue a failing test runs once more. A test that fails and
+/// then passes on the same code passes the run as FLAKY, and
+/// //tools/ci:flaky_record files it from the run's log once the run ends, so
+/// a flake is recorded, never passed silently (docs/engineering/flaky-tests.md).
+/// A test that fails twice fails the run as before.
+///
+/// Queue runs only: on a pull request a failure stays red at once, and the
+/// flag is left out of every other run. It changes no cache key (measured
+/// 2026-12-18: a test passed without it is served from the cache with it).
+pub const QUEUE_RETRY: &str = "--flaky_test_attempts=2";
+
+/// [`QUEUE_RETRY`] when this run is a merge-queue run, else nothing.
+pub fn queue_retry() -> Option<&'static str> {
+    (env_or_empty("GITHUB_EVENT_NAME") == b"merge_group").then_some(QUEUE_RETRY)
+}
 
 /// Whether `targets` hold at least one test tagged go-module-cache. Asked
 /// only after `bazel test` found no test to run (exit 4), so a yes means the
@@ -408,8 +445,16 @@ md|png|jpg|jpeg|svg|txt)$|(^|/)(catalog-info\\.yaml|OWNERS|CODEOWNERS)$",
             .ok()
             .and_then(|s| s.trim().parse().ok())
     };
+    // A pip lock (requirements/all.txt) ends in .txt but is a lockfile: the
+    // planner's own rule (plan::is_pip_lock) keeps it out of the docs set.
+    let pip_lock = file_list(&changed_files)
+        .into_iter()
+        .find(|f| plan::is_pip_lock(f));
+    if let Some(f) = &pip_lock {
+        out(format!("affected-targets: {f} is a pip lock, not docs\n").as_bytes());
+    }
     match non_doc_count {
-        Some(0) => {
+        Some(0) if pip_lock.is_none() => {
             out(b"::notice::affected-targets: all changed files are docs/gitops/markdown/metadata-only \xe2\x86\x92 nothing to build or test.\n");
             return 0;
         }
@@ -720,6 +765,9 @@ md|png|jpg|jpeg|svg|txt)$|(^|/)(catalog-info\\.yaml|OWNERS|CODEOWNERS)$",
         .arg(os(&remote_header))
         .arg(SKIP_GO_MODULE_CACHE)
         .arg("--skip_incompatible_explicit_targets");
+    if let Some(retry) = queue_retry() {
+        cmd.arg(retry);
+    }
     for a in &test_args {
         cmd.arg(os(a));
     }

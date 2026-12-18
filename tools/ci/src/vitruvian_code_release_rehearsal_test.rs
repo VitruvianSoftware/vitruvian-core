@@ -54,7 +54,7 @@ both run between `swift build` and the ZIP: the build command, what is\n\
 uploaded and where it is downloaded to, the `lipo` step, every bundle.sh call,\n\
 the DMGs and the ZIP. It reads the files as text; nothing is built.\n\
 \n\
-Usage: vitruvian_code_release_rehearsal_test <release.yml> <rehearsal.yaml> <rust-cache-dir/action.yml>\n";
+Usage: vitruvian_code_release_rehearsal_test <release.yml> <rehearsal.yaml> <rust-cache-dir/action.yml> <copy.bara.sky>\n";
 
 /// Release job -> the rehearsal job that stands in for it.
 const JOBS: &[(&str, &str)] = &[("build-macos", "build"), ("package", "package")];
@@ -83,6 +83,15 @@ const REHEARSAL_ONLY: &[&str] = &[
 
 /// Where the package is in this repository. The mirror has it at its root.
 const PACKAGE_PREFIX: &str = "apps/desktop/vitruvian-code/";
+
+/// Folders from outside the package that Copybara copies into the mirror
+/// (`extra_exports` in tools/copybara/copy.bara.sky): where each is here, and
+/// where the mirror has it. A step that names one (rustc compiling
+/// packages/script-env, say) names the mirror's path in release.yml and this
+/// repository's in the rehearsal. Each pair must be in copy.bara.sky, which
+/// `mirror_exports_match_copybara` checks, so the table cannot drift from what
+/// the mirror really gets.
+const MIRROR_EXPORTS: &[(&str, &str)] = &[("packages/script-env/", "script-env/")];
 
 /// Lines the rehearsal may add to a shared step: its artifacts are read once,
 /// minutes later, so they are not kept for the default ninety days.
@@ -289,6 +298,9 @@ pub fn normalise(body: &[String], rehearsal: bool) -> Vec<String> {
                 continue;
             }
             line = line.replace(PACKAGE_PREFIX, "");
+            for (here, mirror) in MIRROR_EXPORTS {
+                line = line.replace(here, mirror);
+            }
         }
         line = normalise_uses_line(&line);
         if line.starts_with("VERSION=\"") && line.ends_with('"') && line.len() >= 10 {
@@ -1688,7 +1700,42 @@ pub fn release_stays_draft_until_files(release_text: &str) -> Vec<String> {
     problems
 }
 
+/// Every [`MIRROR_EXPORTS`] pair is one of Vitruvian Code's `extra_exports`
+/// in copy.bara.sky (`"packages/x": "x"`), so the mirror really has the folder
+/// release.yml names.
+pub fn mirror_exports_match_copybara(sky_text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (here, mirror) in MIRROR_EXPORTS {
+        let entry = format!(
+            "\"{}\": \"{}\"",
+            here.trim_end_matches('/'),
+            mirror.trim_end_matches('/')
+        );
+        if !sky_text.contains(&entry) {
+            problems.push(format!(
+                "the rehearsal maps {here} to the mirror's {mirror}, but copy.bara.sky's \
+                extra_exports has no {entry}: the mirror would not have that folder"
+            ));
+        }
+    }
+    problems
+}
+
 fn run_self_tests() {
+    // MIRROR_EXPORTS: a step naming an exported package matches across the
+    // two files, and a pair missing from copy.bara.sky is caught.
+    {
+        let release = vec!["rustc --crate-name script_env script-env/src/lib.rs".to_string()];
+        let rehearsal =
+            vec!["rustc --crate-name script_env packages/script-env/src/lib.rs".to_string()];
+        assert_eq!(normalise(&release, false), normalise(&rehearsal, true));
+        let sky_with = "\"extra_exports\": {\n    \"packages/script-env\": \"script-env\",\n}";
+        assert!(mirror_exports_match_copybara(sky_with).is_empty());
+        assert_eq!(
+            mirror_exports_match_copybara("\"extra_exports\": {}").len(),
+            1
+        );
+    }
     // 0. release_stays_draft_until_files: a draft created in detect and
     //    published after the upload passes; the v1.55.0 shape does not.
     let draft_wf = "\
@@ -2062,18 +2109,20 @@ fn main() -> ExitCode {
     run_self_tests();
 
     let argv: Vec<String> = std::env::args().collect();
-    if argv.len() != 4 {
+    if argv.len() != 5 {
         print!("{}", DOC);
         return ExitCode::from(2);
     }
     let release_text = fs::read_to_string(&argv[1]).expect("read release workflow");
     let rehearsal_text = fs::read_to_string(&argv[2]).expect("read rehearsal workflow");
     let action_text = fs::read_to_string(&argv[3]).expect("read rust-cache-dir action");
+    let sky_text = fs::read_to_string(&argv[4]).expect("read copy.bara.sky");
 
     let release_jobs: Vec<&str> = JOBS.iter().map(|&(rel, _)| rel).collect();
     let rehearsal_jobs: Vec<&str> = JOBS.iter().map(|&(_, reh)| reh).collect();
 
     let mut problems = Vec::new();
+    problems.extend(mirror_exports_match_copybara(&sky_text));
     problems.extend(looked_at_what_matters(&release_text));
     problems.extend(release_stays_draft_until_files(&release_text));
     problems.extend(per_mac_tool_zips_ok(
@@ -2119,9 +2168,15 @@ fn main() -> ExitCode {
         }
         println!(
             "Make the same change in both files. The rehearsal may differ only \
-            in the path to the package ({}), in pinning actions to commits, \
-            and in the version it packages.",
-            PACKAGE_PREFIX
+            in the path to the package ({}) and to the folders the mirror gets \
+            from outside it ({}), in pinning actions to commits, and in the \
+            version it packages.",
+            PACKAGE_PREFIX,
+            MIRROR_EXPORTS
+                .iter()
+                .map(|(here, mirror)| format!("{here} -> {mirror}"))
+                .collect::<Vec<_>>()
+                .join(", ")
         );
         return ExitCode::from(1);
     }

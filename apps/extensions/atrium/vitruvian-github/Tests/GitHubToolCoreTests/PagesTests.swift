@@ -170,12 +170,13 @@ final class PagesTests: XCTestCase {
             htmlURL: URL(string: "https://github.com/acme/web/pull/12"), requestedReviewers: [], requestedTeams: [],
             reviews: ["ana": .approved], checks: checks, mergeQueue: MergeQueueState(position: 3))
         let page = Pages.pullDetail(repo: Self.repo, pull: queuedWithPos)
-        XCTAssertEqual(page.kinds, ["button", "row", "row", "heading", "list"])
+        XCTAssertEqual(page.kinds, ["button", "row", "row", "text", "heading", "list"])
         XCTAssertEqual(page.ids, ["back", "prdetail.acme.web.12", "checks"])
         XCTAssertEqual(page.english(0), "Back")
         XCTAssertEqual(page.english(1), "#12 Drill down")
         XCTAssertEqual(page.english(2), "In merge queue (#3)")
-        guard case .list(let list) = page.blocks[4].content else { return XCTFail() }
+        XCTAssertEqual(page.english(3), "Approved by @ana")
+        guard case .list(let list) = page.blocks[5].content else { return XCTFail() }
         XCTAssertEqual(list.rows.map { $0.title.text(for: "en") }, ["a-fail", "b-fail", "a-run", "z-pass", "c-unknown"],
                        "failing checks first, then running, then passed, then grey")
         XCTAssertEqual(list.rows.map { $0.trailing?.text(for: "en") }, ["Failed", "Failed", "Running", "Passed", nil],
@@ -314,5 +315,73 @@ final class PagesTests: XCTestCase {
         guard let text else { return }
         guard case .languages(let localized) = text else { return XCTFail("\(text) is plain", file: file, line: line) }
         XCTAssertEqual(Set(localized.byLanguage.keys), Set(Words.languages), file: file, line: line)
+    }
+
+    func testDeploymentApprovalAndReviewSectionsAndDetailPagesEncodeWithinLimits() throws {
+        let me = GitHubIdentity(login: "james", teams: [])
+        let reviewPR = PullRequest(
+            number: 42, title: "Review me", author: "ana", headSHA: "p42", isDraft: false,
+            htmlURL: URL(string: "https://github.com/acme/web/pull/42"),
+            requestedReviewers: ["james"], requestedTeams: [],
+            checks: ["check_run:1": CheckRun(key: "check_run:1", name: "ci", headSHA: "p42",
+                                             status: .completed, conclusion: .success, htmlURL: nil)],
+            nodeID: "PR_42")
+        let myPR = PullRequest(
+            number: 43, title: "My PR", author: "james", headSHA: "p43", isDraft: false,
+            htmlURL: URL(string: "https://github.com/acme/web/pull/43"),
+            requestedReviewers: [], requestedTeams: [],
+            mergeQueue: MergeQueueState(position: 1), nodeID: "PR_43")
+        let waitingRun = WaitingDeploymentRun(
+            repo: Self.repo, runID: 99, name: "Deploy prod", headBranch: "v1.0.0", headSHA: "tagsha",
+            htmlURL: URL(string: "https://github.com/acme/web/actions/runs/99"),
+            deployments: [PendingDeployment(environmentID: 5, environmentName: "production", currentUserCanApprove: true)])
+        let state = RepoState(repo: Self.repo, defaultBranch: "main", headSHA: "h",
+                              pullRequests: [42: reviewPR, 43: myPR], pendingDeployments: [waitingRun])
+        let summary = GitHubSummary(states: [Self.repo: state], watched: [Self.repo], identity: me)
+
+        let island = Pages.island(summary: summary, auth: .signedIn(login: "james"),
+                                  offersPicker: true, offersActions: true, offersRichRows: true)
+        XCTAssertTrue(island.ids.contains("deployments"))
+        XCTAssertTrue(island.ids.contains("reviews"))
+        XCTAssertTrue(island.ids.contains("pulls"))
+        XCTAssertTrue(island.ids.contains("islandActions"))
+        XCTAssertTrue(ManifestRules.isWellFormedName(Pages.deploymentRow(Self.repo, 99)))
+        XCTAssertEqual(Pages.deployment(ofRow: Pages.deploymentRow(Self.repo, 99))?.runID, 99)
+
+        let depPage = Pages.deploymentDetail(run: waitingRun, commentDraft: "ok", confirmingReject: false,
+                                             offersActions: true)
+        XCTAssertTrue(depPage.ids.contains("deploymentComment"))
+        XCTAssertTrue(depPage.ids.contains("deploymentActions"))
+        let depConfirm = Pages.deploymentDetail(run: waitingRun, confirmingReject: true, offersActions: false)
+        XCTAssertTrue(depConfirm.ids.contains("confirmRejectDeployment"))
+        XCTAssertTrue(depConfirm.ids.contains("cancelRejectDeployment"))
+
+        let detail = PullRequestDetail(
+            body: "Detailed description\nwith lines",
+            additions: 10, deletions: 2, changedFiles: 3, mergeable: false, mergeableState: "dirty",
+            comments: [PullRequestComment(id: 1, author: "bo", body: "Looks good")],
+            failedWorkflowRunIDs: [70])
+        let richPR = Pages.pullDetail(
+            repo: Self.repo, pull: reviewPR, detail: detail, currentUserLogin: "james",
+            hasMergeQueue: true, commentDraft: "note", confirmingMerge: false,
+            offersActions: true, offersComposer: true, offersMessages: true)
+        XCTAssertTrue(richPR.ids.contains("pullActions"))
+        XCTAssertTrue(richPR.ids.contains("pullComment"))
+        XCTAssertTrue(richPR.kinds.contains("message"))
+
+        let fallbackPR = Pages.pullDetail(
+            repo: Self.repo, pull: myPR, detail: detail, currentUserLogin: "james",
+            hasMergeQueue: false, confirmingMerge: true,
+            offersActions: false, offersComposer: false, offersMessages: false)
+        XCTAssertTrue(fallbackPR.ids.contains("confirmMergePull"))
+        XCTAssertTrue(fallbackPR.ids.contains("cancelMergePull"))
+
+        for (name, page) in [("island", island), ("dep", depPage), ("depConfirm", depConfirm),
+                             ("richPR", richPR), ("fallbackPR", fallbackPR)] {
+            let encoded = try JSONEncoder().encode(page)
+            XCTAssertLessThanOrEqual(encoded.count, UILimits.maxTreeBytes, name)
+            XCTAssertLessThanOrEqual(page.blocks.count, UILimits.maxBlocks, name)
+            XCTAssertNoThrow(try JSONDecoder().decode(UITree.self, from: encoded), name)
+        }
     }
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.53](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.52...vitruvian-courier-v0.3.53) (2026-12-18)
+
+
+### Bug Fixes
+
+* **vitruvian-courier:** update Discord web client identity and save refreshed READY tokens ([#6802](https://github.com/VitruvianSoftware/vitruvian-core/issues/6802)) ([ca21cad](https://github.com/VitruvianSoftware/vitruvian-core/commit/ca21cadf1b418164e2171f221907b68ba4b2c48a))
+
 ## [0.3.52](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.51...vitruvian-courier-v0.3.52) (2026-12-13)
 
 

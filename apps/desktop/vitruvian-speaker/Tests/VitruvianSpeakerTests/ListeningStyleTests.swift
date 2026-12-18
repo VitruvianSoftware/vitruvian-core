@@ -147,6 +147,22 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(text.localizedCaseInsensitiveContains("table"))
         #expect(text.contains("PR 6277"))
     }
+
+    /// Flagged clip 2030 (2026-12-17): with only a table rule, Gemini said a
+    /// six-item bullet list as six copies of one sentence ("The Mac job the
+    /// Mac build is waiting to start. The Mac job Atrium is waiting to
+    /// start. ..."). A list has its own rule, and the table rule stays.
+    @Test func itsInstructionSaysAShortListAsOneSentenceNotOneTemplatePerItem() throws {
+        let text = try #require(AnnouncementStylist.instructions(for: listening()))
+        #expect(text.contains("A bulleted or numbered list is not a table."))
+        #expect(text.contains("""
+            "Six Mac jobs are still waiting to start: the Mac build, Atrium, the Courier app, mac-tools, Wand and Code."
+            """), "a worked example of the joined sentence")
+        #expect(text.contains("Never repeat the lead-in or one sentence pattern for each item"))
+        #expect(text.contains("never add a count of the items that the message does not give"))
+        #expect(text.contains("When items are long or each holds several facts, give each its own short sentence"))
+        #expect(text.contains("Say a table row by row, one sentence per row"), "tables still read row by row")
+    }
 }
 
 // MARK: - The stylist
@@ -481,4 +497,97 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(check("I read Greg's reply.", "Greg replied \"merged\".").invented == ["merged"])
         #expect(check("Greg wrote \"it merged\" this morning.", "Greg wrote \"it merged\" this morning.").passes)
     }
+
+    /// Flagged clip 2030's reply, as the model sees it.
+    private static let macJobsReply = AnnouncementStylist.listeningInput("""
+        No, it hasn't merged yet. #6736 is first in the merge queue, nothing has failed, and it's waiting for Mac build machines.
+
+        The queue's test run started at 17:20 UTC (9:20 AM Pacific). Every Linux job in it has passed. Six Mac jobs are still waiting to start:
+
+        - the Mac build
+        - Atrium
+        - the Courier app
+        - mac-tools
+        - Wand
+        - Code
+
+        One more Mac job, the Courier engine, is running now. Other PRs' queue runs are also waiting behind the same small pool of Mac machines, so this is a backlog. It isn't a fault in #6736.
+
+        The watcher is still running. I'll come back when it lands, or straight away if a job fails.
+        """, length: .full)
+
+    private static let macJobsJoined = """
+        No, it has not merged yet. PR 6736 is first in the merge queue, nothing has failed, and it is waiting \
+        for Mac build machines. The queue's test run started at 17:20 UTC, which is 9:20 AM Pacific. Every \
+        Linux job in it has passed. Six Mac jobs are still waiting to start: the Mac build, Atrium, the Courier \
+        app, mac-tools, Wand and Code. One more Mac job, the Courier engine, is running now. Other PRs' queue \
+        runs are also waiting behind the same small pool of Mac machines, so this is a backlog. It is not a \
+        fault in PR 6736. The watcher is still running. I will come back when it lands, or straight away if a \
+        job fails.
+        """
+
+    @Test func aShortListSaidAsOneSentenceKeepsItsFacts() {
+        let report = check(Self.macJobsReply, Self.macJobsJoined)
+        #expect(report.passes, "dropped \(report.dropped), invented \(report.invented)")
+    }
+
+    /// Joined into one sentence, a one-word item is easy to lose without
+    /// trace, so each one is a name the rewrite must say.
+    @Test func aShortListItemLeftOutIsCaught() {
+        let leftOut: [(item: String, said: String, instead: String)] = [
+            ("Wand", "mac-tools, Wand and Code", "mac-tools and Code"),
+            ("Atrium", "the Mac build, Atrium, the Courier", "the Mac build, the Courier"),
+            ("Code", "Wand and Code.", "and Wand."),
+            ("mac-tools", "app, mac-tools, Wand", "app, Wand"),
+        ]
+        for (item, said, instead) in leftOut {
+            let report = check(Self.macJobsReply, Self.macJobsJoined.replacingOccurrences(of: said, with: instead))
+            #expect(report.dropped.contains(item), "\(item): dropped \(report.dropped)")
+        }
+    }
+
+    @Test func aNumberedListsPlacesAreNotFacts() {
+        let reply = "To find it:\n1. Sign in to Stripe.\n2. Open the CP 575 letter.\n3. Copy the number.\n"
+        #expect(check(reply, "To find it: first, sign in to Stripe. Second, open the CP 575 letter. Third, copy the number.").passes)
+        #expect(check(reply, "To find it: step 1, sign in to Stripe. Step 2, open the CP 575 letter. Step 3, copy the number.").passes)
+        #expect(check(reply, "To find it: sign in to Stripe, then open the CP 575 letter and copy the number.").passes)
+        #expect(check(reply, "To find it: sign in to Stripe, then open the CP letter and copy the number.").dropped == ["575"],
+                "a number inside an item is still a fact")
+        #expect(!check(reply, "To find it: sign in to Stripe, open the CP 575 letter and copy the number. It takes 2 hours.").passes,
+                "a place explains a bare step number, not a measurement")
+    }
+
+    /// Scout's probes on #6817: a short item is a step or a sentence as often
+    /// as a name, and a rewrite that says it in its own words keeps it.
+    @Test func aShortItemSaidInOtherWordsIsKept() {
+        let steps = "Then:\n1. Open the Settings app\n2. Restart the Mac\n"
+        #expect(check(steps, "Then open Settings, and restart your Mac.").passes)
+        #expect(check(steps, "Then open Settings.").dropped == ["Restart"], "a step left out is still caught")
+        #expect(check("Results:\n- Every Linux job passed\n", "Results: all the Linux jobs passed.").passes)
+        // Scout's second pass: an item that starts with a count or an outcome.
+        #expect(check("CI:\n- Nothing failed\n- Two jobs wait\n", "CI: no jobs failed, and 2 jobs wait.").passes)
+    }
+
+    @Test func aStarBulletIsAListToo() {
+        let reply = "Waiting:\n* Atrium\n* Wand\n"
+        #expect(check(reply, "Waiting: Atrium and Wand.").passes)
+        #expect(check(reply, "Waiting: Atrium.").dropped == ["Wand"])
+    }
+
+    @Test func aLongListItemIsNotItselfAName() {
+        // A sentence-long item is said in the rewrite's own words; only its
+        // names and numbers are facts, as in any sentence.
+        let reply = "Done so far:\n- Polish fixes for the Save panel are in\n- Tests now cover the retry path\n"
+        #expect(check(reply, "Done so far: the Save panel has polish fixes, and the retry path has tests.").passes)
+    }
+
+    @Test func aListItemHoldingACodeNameIsCheckedByIt() {
+        // Seen in the style lab with an earlier draft: "mlx-audio Qwen3-TTS
+        // models" with its code name taken out was looked for as "mlx-audio
+        // models", which no rewrite says.
+        let reply = "Sources:\n- [mlx-audio Qwen3-TTS models](https://example.com/models)\n- [Qwen3-TTS (GitHub)](https://example.com/repo)\n"
+        let report = check(reply, "Sources: the mlx-audio Qwen3-TTS models page, and Qwen3-TTS on GitHub.")
+        #expect(report.passes, "dropped \(report.dropped)")
+    }
 }
+

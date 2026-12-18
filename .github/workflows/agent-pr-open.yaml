@@ -61,6 +61,7 @@ jobs:
         with:
           # origin/main must be there to tell which commits are new.
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
 
       - name: Build //tools/ci:agent_pr_open (no Bazel on this job)

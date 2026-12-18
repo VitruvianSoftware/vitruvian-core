@@ -64,10 +64,11 @@ concurrency:
 
 jobs:
   release-scope:
-    # Hosted Linux, not vitruvian-queue: no Bazel (merge_group only prints a
-    # one-line notice; the real test runs in presubmit), so it should not claim
-    # one of the 8 Bazel merge-queue runner slots.
-    runs-on: ubuntu-26.04
+    # Routed to vitruvian-queue-light on merge_group: no Bazel (merge_group
+    # only prints a one-line notice; the real test runs in presubmit), so it
+    # neither claims a heavy vitruvian-queue Bazel slot nor waits behind
+    # GitHub-hosted PR concurrency.
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
