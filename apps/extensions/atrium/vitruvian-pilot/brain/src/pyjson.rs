@@ -43,6 +43,22 @@ pub enum Ordered {
 }
 
 impl Ordered {
+    /// `dict.get`: the value under `key` of an object, else None.
+    pub fn get(&self, key: &str) -> Option<&Ordered> {
+        match self {
+            Ordered::Object(items) => items.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    /// The text of a string value, else None.
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Ordered::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
     /// `dict.update`: replaces a key where it is, appends a new one.
     pub fn update(&mut self, other: &Ordered) {
         let (Ordered::Object(mine), Ordered::Object(theirs)) = (self, other) else {
