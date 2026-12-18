@@ -27,6 +27,8 @@ use vitruvian_gocompat::{gostd, unicode};
 use vitruvian_pycompat::json::{loads, Value};
 
 pub use vitruvian_gocompat::gostd::go_lossy as go_string;
+#[cfg(test)]
+pub use vitruvian_pycompat::json::{dumps, Value as JsonValue};
 
 fn write_json_string(out: &mut Vec<u8>, s: &str) {
     out.push(b'"');
@@ -187,175 +189,44 @@ pub fn marshal_indent(m: &crate::Manifest) -> Vec<u8> {
     out
 }
 
-/// A parsed JSON value preserving literal number text and document key order.
-#[derive(Debug, Clone, PartialEq)]
-pub enum GoValue {
-    Null,
-    Bool(bool),
-    Num(String),
-    Str(String),
-    Arr(Vec<GoValue>),
-    Obj(Vec<(String, GoValue)>),
-}
-
-impl GoValue {
-    fn kind(&self) -> &'static str {
-        match self {
-            GoValue::Null => "null",
-            GoValue::Bool(_) => "bool",
-            GoValue::Num(_) => "number",
-            GoValue::Str(_) => "string",
-            GoValue::Arr(_) => "array",
-            GoValue::Obj(_) => "object",
-        }
-    }
-
-    pub fn as_str(&self) -> Option<&str> {
-        match self {
-            GoValue::Str(s) => Some(s.as_str()),
-            _ => None,
-        }
-    }
-
-    pub fn as_array(&self) -> Option<&Vec<GoValue>> {
-        match self {
-            GoValue::Arr(items) => Some(items),
-            _ => None,
-        }
-    }
-
-    pub fn get(&self, key: &str) -> Option<&GoValue> {
-        match self {
-            GoValue::Obj(pairs) => pairs.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v),
-            _ => None,
-        }
-    }
-}
-
-#[cfg(test)]
-pub fn marshal_value(v: &GoValue) -> Vec<u8> {
-    let mut out = Vec::new();
-    write_go_value(&mut out, v, false, 0);
-    out
-}
-
-#[cfg(test)]
-pub fn marshal_value_indent(v: &GoValue) -> Vec<u8> {
-    let mut out = Vec::new();
-    write_go_value(&mut out, v, true, 0);
-    out
-}
-
-#[cfg(test)]
-fn write_go_value(out: &mut Vec<u8>, v: &GoValue, pretty: bool, depth: usize) {
-    match v {
-        GoValue::Null => out.extend_from_slice(b"null"),
-        GoValue::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
-        GoValue::Num(n) => out.extend_from_slice(n.as_bytes()),
-        GoValue::Str(s) => write_json_string(out, s),
-        GoValue::Arr(items) => {
-            if items.is_empty() {
-                out.extend_from_slice(b"[]");
-                return;
-            }
-            out.push(b'[');
-            for (i, it) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(b',');
-                }
-                push_indent(out, pretty, depth + 1);
-                write_go_value(out, it, pretty, depth + 1);
-            }
-            push_indent(out, pretty, depth);
-            out.push(b']');
-        }
-        GoValue::Obj(pairs) => {
-            if pairs.is_empty() {
-                out.extend_from_slice(b"{}");
-                return;
-            }
-            out.push(b'{');
-            for (i, (k, val)) in pairs.iter().enumerate() {
-                write_key(out, k, pretty, depth + 1, i == 0);
-                write_go_value(out, val, pretty, depth + 1);
-            }
-            push_indent(out, pretty, depth);
-            out.push(b'}');
-        }
-    }
-}
-
-#[cfg(test)]
-impl std::ops::Index<&str> for GoValue {
-    type Output = GoValue;
-    fn index(&self, key: &str) -> &GoValue {
-        static NULL: GoValue = GoValue::Null;
-        self.get(key).unwrap_or(&NULL)
-    }
-}
-
-#[cfg(test)]
-impl PartialEq<bool> for GoValue {
-    fn eq(&self, other: &bool) -> bool {
-        matches!(self, GoValue::Bool(b) if b == other)
-    }
-}
-
-#[cfg(test)]
-impl PartialEq<str> for GoValue {
-    fn eq(&self, other: &str) -> bool {
-        matches!(self, GoValue::Str(s) if s == other)
-    }
-}
-
-#[cfg(test)]
-impl PartialEq<&str> for GoValue {
-    fn eq(&self, other: &&str) -> bool {
-        matches!(self, GoValue::Str(s) if s == *other)
-    }
-}
-
-#[cfg(test)]
-impl PartialEq<i64> for GoValue {
-    fn eq(&self, other: &i64) -> bool {
-        matches!(self, GoValue::Num(n) if n.parse::<i64>().ok() == Some(*other))
-    }
-}
-
-fn from_pycompat(v: &Value) -> Result<GoValue, String> {
-    match v {
-        Value::Null => Ok(GoValue::Null),
-        Value::Bool(b) => Ok(GoValue::Bool(*b)),
-        Value::Int(s) => Ok(GoValue::Num(s.clone())),
-        Value::Float(f) => {
-            if !f.is_finite() {
+/// Ensures parsed JSON contains no non-finite floats (`NaN` / `Infinity`),
+/// matching Go's `encoding/json` rejection of non-standard float tokens.
+fn ensure_finite(root: &Value) -> Result<(), String> {
+    let mut stack = vec![root];
+    while let Some(v) = stack.pop() {
+        match v {
+            Value::Float(f) if !f.is_finite() => {
                 return Err(format!("non-finite float in JSON: {f}"));
             }
-            Ok(GoValue::Num(f.to_string()))
+            Value::Arr(items) => stack.extend(items.iter()),
+            Value::Obj(pairs) => stack.extend(pairs.iter().map(|(_, val)| val)),
+            _ => {}
         }
-        Value::Str(s) => Ok(GoValue::Str(s.clone())),
-        Value::Arr(items) => items
-            .iter()
-            .map(from_pycompat)
-            .collect::<Result<Vec<_>, _>>()
-            .map(GoValue::Arr),
-        Value::Obj(pairs) => pairs
-            .iter()
-            .map(|(k, val)| Ok((k.clone(), from_pycompat(val)?)))
-            .collect::<Result<Vec<_>, String>>()
-            .map(GoValue::Obj),
+    }
+    Ok(())
+}
+
+/// Parses strict JSON bytes into [`JsonValue`] via `vitruvian_pycompat::json::loads`.
+pub fn parse(data: &[u8]) -> Result<Value, String> {
+    let text = gostd::go_lossy(data);
+    let parsed = loads(&text).map_err(|e| e.to_string())?;
+    ensure_finite(&parsed)?;
+    Ok(parsed)
+}
+
+fn kind_name(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "bool",
+        Value::Int(_) | Value::Float(_) => "number",
+        Value::Str(_) => "string",
+        Value::Arr(_) => "array",
+        Value::Obj(_) => "object",
     }
 }
 
-/// Parses strict JSON bytes into [`GoValue`] via `vitruvian_pycompat::json::loads`.
-pub fn parse(data: &[u8]) -> Result<GoValue, String> {
-    let text = gostd::go_lossy(data);
-    let parsed = loads(&text).map_err(|e| e.to_string())?;
-    from_pycompat(&parsed)
-}
-
-fn fold_rune(c: char) -> char {
-    match c {
+fn fold_eq(a: &str, b: &str) -> bool {
+    let fold = |c: char| match c {
         '\u{0131}' => '\u{0131}',
         '\u{212A}' => 'K',
         '\u{212B}' => '\u{00C5}',
@@ -363,69 +234,65 @@ fn fold_rune(c: char) -> char {
         '\u{03F4}' => '\u{0398}',
         '\u{1E9E}' => '\u{00DF}',
         _ => unicode::to_upper(c),
-    }
+    };
+    a.chars().map(fold).eq(b.chars().map(fold))
 }
 
-fn fold_eq(a: &str, b: &str) -> bool {
-    a.chars().map(fold_rune).eq(b.chars().map(fold_rune))
-}
-
-fn decode_string(val: &GoValue, field: &str) -> Result<String, String> {
+fn decode_str_field(val: &Value, field: &str) -> Result<String, String> {
     match val {
-        GoValue::Str(s) => Ok(s.clone()),
-        GoValue::Null => Ok(String::new()),
+        Value::Str(s) => Ok(s.clone()),
+        Value::Null => Ok(String::new()),
         other => Err(format!(
             "json: cannot unmarshal {} into Go struct field unitMeta.{field} of type string",
-            other.kind()
+            kind_name(other)
         )),
     }
 }
 
-fn decode_i64(val: &GoValue, field: &str) -> Result<i64, String> {
+fn decode_int_field(val: &Value, field: &str) -> Result<i64, String> {
     match val {
-        GoValue::Num(t) => t.parse::<i64>().map_err(|_| {
+        Value::Int(t) => t.parse::<i64>().map_err(|_| {
             format!("json: cannot unmarshal number {t} into Go struct field unitMeta.{field} of type int")
         }),
-        GoValue::Null => Ok(0),
+        Value::Float(f) => Err(format!(
+            "json: cannot unmarshal number {f} into Go struct field unitMeta.{field} of type int"
+        )),
+        Value::Null => Ok(0),
         other => Err(format!(
             "json: cannot unmarshal {} into Go struct field unitMeta.{field} of type int",
-            other.kind()
+            kind_name(other)
         )),
     }
 }
 
-fn decode_strings(val: &GoValue, field: &str) -> Result<Option<Vec<String>>, String> {
+fn decode_str_slice_field(val: &Value, field: &str) -> Result<Option<Vec<String>>, String> {
     match val {
-        GoValue::Null => Ok(None),
-        GoValue::Arr(items) => {
-            let mut out = Vec::with_capacity(items.len());
-            for item in items {
-                out.push(decode_string(item, field)?);
-            }
-            Ok(Some(out))
-        }
+        Value::Null => Ok(None),
+        Value::Arr(items) => items
+            .iter()
+            .map(|item| decode_str_field(item, field))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some),
         other => Err(format!(
             "json: cannot unmarshal {} into Go struct field unitMeta.{field} of type []string",
-            other.kind()
+            kind_name(other)
         )),
     }
 }
 
 /// Decodes a JSON object into key/value pairs matching `json.Unmarshal(raw, &map[string]string)`.
 pub fn decode_string_map(raw: &[u8]) -> Option<Vec<(String, String)>> {
-    match parse(raw).ok()? {
-        GoValue::Null => Some(Vec::new()),
-        GoValue::Obj(entries) => {
-            let mut out = Vec::with_capacity(entries.len());
-            for (k, v) in entries {
-                match v {
-                    GoValue::Str(s) => out.push((k, s)),
-                    GoValue::Null => out.push((k, String::new())),
-                    _ => return None,
-                }
-            }
-            Some(out)
-        }
+    let parsed = parse(raw).ok()?;
+    match &parsed {
+        Value::Null => Some(Vec::new()),
+        Value::Obj(entries) => entries
+            .iter()
+            .map(|(k, v)| match v {
+                Value::Str(s) => Some((k.clone(), s.clone())),
+                Value::Null => Some((k.clone(), String::new())),
+                _ => None,
+            })
+            .collect(),
         _ => None,
     }
 }
@@ -471,12 +338,12 @@ pub fn decode_unit_meta(raw: &[u8]) -> Result<UnitMeta, String> {
     let v = parse(raw)?;
     let mut meta = UnitMeta::default();
     let pairs = match &v {
-        GoValue::Null => return Ok(meta),
-        GoValue::Obj(p) => p,
+        Value::Null => return Ok(meta),
+        Value::Obj(p) => p,
         other => {
             return Err(format!(
                 "json: cannot unmarshal {} into Go value of type main.unitMeta",
-                other.kind()
+                kind_name(other)
             ));
         }
     };
@@ -487,20 +354,20 @@ pub fn decode_unit_meta(raw: &[u8]) -> Result<UnitMeta, String> {
             .or_else(|| pairs.iter().rev().find(|(k, _)| fold_eq(k, field)));
         let Some((_, val)) = matched else { continue };
         match field {
-            "schema" => meta.schema = decode_i64(val, field)?,
-            "name" => meta.name = decode_string(val, field)?,
-            "kind" => meta.kind = decode_string(val, field)?,
-            "run" => meta.run = decode_string(val, field)?,
-            "build" => meta.build = decode_string(val, field)?,
-            "environments" => meta.environments = decode_strings(val, field)?,
-            "github_environment" => meta.github_environment = decode_string(val, field)?,
-            "promotion" => meta.promotion = decode_string(val, field)?,
-            "companions" => meta.companions = decode_strings(val, field)?,
-            "extra_paths" => meta.extra_paths = decode_strings(val, field)?,
-            "exclude_paths" => meta.exclude_paths = decode_strings(val, field)?,
-            "graph_targets" => meta.graph_targets = decode_strings(val, field)?,
-            "preflight" => meta.preflight = decode_string(val, field)?,
-            _ => meta.package = decode_string(val, field)?,
+            "schema" => meta.schema = decode_int_field(val, field)?,
+            "name" => meta.name = decode_str_field(val, field)?,
+            "kind" => meta.kind = decode_str_field(val, field)?,
+            "run" => meta.run = decode_str_field(val, field)?,
+            "build" => meta.build = decode_str_field(val, field)?,
+            "environments" => meta.environments = decode_str_slice_field(val, field)?,
+            "github_environment" => meta.github_environment = decode_str_field(val, field)?,
+            "promotion" => meta.promotion = decode_str_field(val, field)?,
+            "companions" => meta.companions = decode_str_slice_field(val, field)?,
+            "extra_paths" => meta.extra_paths = decode_str_slice_field(val, field)?,
+            "exclude_paths" => meta.exclude_paths = decode_str_slice_field(val, field)?,
+            "graph_targets" => meta.graph_targets = decode_str_slice_field(val, field)?,
+            "preflight" => meta.preflight = decode_str_field(val, field)?,
+            _ => meta.package = decode_str_field(val, field)?,
         }
     }
     Ok(meta)
@@ -545,15 +412,6 @@ mod tests {
             "json: cannot unmarshal array into Go value of type main.unitMeta"
         );
         assert!(decode_unit_meta(br#"{"schema":NaN}"#).is_err());
-    }
-
-    #[test]
-    fn marshal_escapes_like_go() {
-        let v = GoValue::Arr(vec![GoValue::Str("<a&b>\u{2028}\n\u{1}".to_string())]);
-        assert_eq!(
-            String::from_utf8(marshal_value(&v)).unwrap(),
-            r#"["\u003ca\u0026b\u003e\u2028\n\u0001"]"#
-        );
     }
 
     #[test]
