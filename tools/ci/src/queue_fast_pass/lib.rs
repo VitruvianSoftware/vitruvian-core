@@ -405,7 +405,9 @@ fn do_lookup(repo: &[u8], marker: &[u8], check: &[u8], workflow_path: &[u8]) -> 
 /// trigger, so skipping Presubmit or CI costs it nothing:
 /// - `MODULE.bazel.lock`, `.bazelversion`: only
 ///   `setup-bazel-1-<platform>-repository-full-hashFiles('MODULE.bazel',
-///   'MODULE.bazel.lock', '.bazelversion')`.
+///   'MODULE.bazel.lock', '.bazelversion')`, and for `.bazelversion` also
+///   bazel-contrib/setup-bazel's bazelisk cache, saved only by
+///   bazel-repo-cache-warm in save mode.
 /// - `go.work`, `go.work.sum` and every other `go.mod`/`go.sum` (Courier's
 ///   engine, Tesla MCP, the SDK and its samples): only
 ///   `bazel-gomod-1-<platform>-hashFiles(...)`, or no key at all.
