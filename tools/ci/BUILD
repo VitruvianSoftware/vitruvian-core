@@ -61,6 +61,7 @@ _BUILD_CI_TOOLS = [
     "dependabot_lock_rebase",
     "deploy_affected",
     "ensure_site_verification",
+    "flaky_record",
     "foundation_app_digest_guard",
     "foundation_leaf_guard",
     "gcp_secret_or_fail",
@@ -1963,6 +1964,47 @@ rust_test(
     ],
     edition = "2021",
     env = {"BIN": "$(rootpath :queue_requeue)"},
+    deps = [":ci_testkit"],
+)
+
+# flaky-record: file every Bazel test that flaked (failed, then passed on its
+# retry) in a merge-queue run, one issue per test. Standard library only: its
+# workflow builds it with the runner's rustc (.github/actions/build-ci-tool).
+rust_library(
+    name = "flaky_record_lib",
+    srcs = ["src/flaky_record/lib.rs"],
+    crate_name = "flaky_record",
+    crate_root = "src/flaky_record/lib.rs",
+    edition = "2021",
+)
+
+rust_test(
+    name = "flaky_record_lib_test",
+    size = "small",
+    crate = ":flaky_record_lib",
+    edition = "2021",
+)
+
+rust_binary(
+    name = "flaky_record",
+    srcs = ["src/flaky_record/main.rs"],
+    edition = "2021",
+    visibility = ["//visibility:public"],
+    deps = [":flaky_record_lib"],
+)
+
+# Black-box: runs the REAL binary with a fake gh on PATH (hermetic), and checks
+# flaky-record.yaml watches the workflows whose queue runs retry a failing test.
+rust_test(
+    name = "flaky_record_test",
+    size = "small",
+    srcs = ["src/flaky_record/tests.rs"],
+    data = [
+        ":flaky_record",
+        "//:workflow_files",
+    ],
+    edition = "2021",
+    env = {"BIN": "$(rootpath :flaky_record)"},
     deps = [":ci_testkit"],
 )
 

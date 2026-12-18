@@ -346,6 +346,36 @@ mod tests {
         assert_eq!(got.matches("filter: blob:none").count(), 1, "{got}");
     }
 
+    /// In the merge queue, and only there, every unit's `bazel test` retries a
+    /// failing test once (flaky_record files the ones that then pass). The
+    /// retry comes before the unit's own flags so they still win, and the
+    /// `bazel build` fallback for a unit with no tests never takes it.
+    #[test]
+    fn only_merge_queue_runs_retry_a_failing_test() {
+        let mut flagged = unit("flagged");
+        flagged.build_flags = vec!["--config=foo".into()];
+        let mut mac = unit("mac");
+        mac.runner = "xcode-27".into();
+        let got = render(&[unit("alpha"), flagged, mac]);
+        let retry = "          test_flags=()\n          if [ \"${GITHUB_EVENT_NAME}\" = merge_group ]; then\n            test_flags=(--flaky_test_attempts=2)\n          fi\n";
+        let tests: Vec<&str> = got
+            .lines()
+            .filter(|l| l.trim_start().starts_with("bazel test "))
+            .collect();
+        assert_eq!(tests.len(), 3, "{got}");
+        assert_eq!(got.matches(retry).count(), 3, "{got}");
+        for l in &tests {
+            assert!(
+                l.trim_start()
+                    .starts_with("bazel test \"${test_flags[@]}\" \"${extra_flags[@]}\" "),
+                "{l}"
+            );
+            let fallback = &l[l.find("bazel build").expect("build fallback")..];
+            assert!(!fallback.contains("test_flags"), "{l}");
+        }
+        assert_eq!(got.matches("flaky_test_attempts").count(), 3, "{got}");
+    }
+
     #[test]
     fn emulator_artifacts_flags_and_env_render() {
         let mut u = unit("with");

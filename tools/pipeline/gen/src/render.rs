@@ -712,8 +712,19 @@ pub fn render_presubmit_workflow(
             // own log, and the default summary throws that away.
             b.push_str("          extra_flags+=(--test_env=ANDROID_HOME --test_env=ANDROID_SERIAL --test_env=PATH --test_output=all)\n");
         }
+        // In the merge queue a failing test runs once more: one that fails and
+        // then passes on the same code passes the unit as FLAKY, and
+        // //tools/ci:flaky_record files it from the log when the run ends
+        // (docs/engineering/flaky-tests.md). Queue runs only, and on the test
+        // command only, never the build fallback. First, so a unit's own flags
+        // still win. It changes no cache key, so the queue keeps reusing the
+        // pull request's results.
+        b.push_str("          test_flags=()\n");
+        b.push_str("          if [ \"${GITHUB_EVENT_NAME}\" = merge_group ]; then\n");
+        b.push_str("            test_flags=(--flaky_test_attempts=2)\n");
+        b.push_str("          fi\n");
         let targets_str = u.targets().join(" ");
-        b.push_str("          bazel test \"${extra_flags[@]}\" \"${cache_flags[@]}\" ");
+        b.push_str("          bazel test \"${test_flags[@]}\" \"${extra_flags[@]}\" \"${cache_flags[@]}\" ");
         b.push_str(&targets_str);
         b.push_str(" || { rc=$?; if [ $rc -eq 4 ]; then bazel build \"${extra_flags[@]}\" \"${cache_flags[@]}\" ");
         b.push_str(&targets_str);
