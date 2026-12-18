@@ -1997,9 +1997,7 @@ public class RemoteState(
   public val computeFootnote: String?
     get() =
         if (isDemoMode || agentMetrics == null) null
-        else
-            "Not readable without root: SoC temperature, fans, P/E split, swap, " +
-                "disk throughput."
+        else "Not readable without root: SoC temperature, fans, P/E split, disk throughput."
 
   public val memoryPlate: HonestMetric
     get() {
@@ -2019,21 +2017,23 @@ public class RemoteState(
                   percent = null,
                   stale = isStaleReading,
               )
-      val pressure = (100 - m.memoryFreePercent).coerceIn(0, 100)
+      val pressure = m.memoryFreePercent?.let { (100 - it).coerceIn(0, 100) }
       return HonestMetric(
           label = "Memory pressure",
-          value = "$pressure%",
+          value = pressure?.let { "$it%" } ?: "—",
           sub =
               Derive.readingSubline(
                   Format.parts(
                       Format.memoryPair(m.memoryUsedBytes, m.memoryTotalBytes),
-                      "kernel free ${m.memoryFreePercent}%",
+                      m.swapUsedBytes?.let { "swap ${Format.formatBytes(it)}" },
+                      m.memoryFreePercent?.let { "kernel free $it%" }
+                          ?: "update the Mac helper for pressure",
                   ),
                   isStaleReading,
                   lastSeenLabel,
               ),
           percent = pressure,
-          warn = Derive.isMemoryWarn(pressure),
+          warn = pressure?.let { Derive.isMemoryWarn(it) } ?: false,
           stale = isStaleReading,
       )
     }
@@ -2309,7 +2309,7 @@ public class RemoteState(
     val h = agentHost
     val stale = isStaleReading
     val seen = lastSeenLabel
-    val pressure = (100 - m.memoryFreePercent).coerceIn(0, 100)
+    val pressure = m.memoryFreePercent?.let { (100 - it).coerceIn(0, 100) }
     val cpuValue = if (m.cpuReady) "${m.cpuBusyPercent.roundToInt()}%" else "…"
     val cpuSub =
         when {
@@ -2337,15 +2337,15 @@ public class RemoteState(
         Widget(
             id = "mem",
             label = "Memory pressure",
-            value = "$pressure%",
+            value = pressure?.let { "$it%" } ?: "—",
             sub =
                 Derive.readingSubline(
                     "${Format.memoryPair(m.memoryUsedBytes, m.memoryTotalBytes)} used",
                     stale,
                     seen,
                 ),
-            percent = pressure,
-            warn = Derive.isMemoryWarn(pressure),
+            percent = pressure ?: 0,
+            warn = pressure?.let { Derive.isMemoryWarn(it) } ?: false,
             stale = stale,
         ),
         Widget(
@@ -7615,6 +7615,17 @@ public class RemoteState(
   public val networkUp: String
     get() = "${(net.last() * UP_FACTOR).roundToInt()} Mb/s"
 
+  /**
+   * The network plate's heading, naming the interface the rates are for. It said "en0" on every
+   * Mac, including the ones whose traffic goes over en9 or a Thunderbolt dock.
+   */
+  public val networkLabel: String
+    get() {
+      if (isDemoMode) return "Network · en0"
+      val iface = agentMetrics?.networkInterface.orEmpty()
+      return if (iface.isBlank()) "Network" else "Network · $iface"
+    }
+
   public val networkSubline: String
     get() =
         when {
@@ -9992,9 +10003,18 @@ public class RemoteState(
       aneWatts = null
       return
     }
-    powerQueryReason = if (gpuResult.firstValue == null) "no series for mac_gpu_power_watts" else ""
-    gpuWatts = gpuResult.firstValue
-    aneWatts = runCatching { client.promql("mac_ane_power_watts") }.getOrNull()?.firstValue
+    // Every Mac's power agent writes to the same Prometheus, so pick this Mac's series by name.
+    // Taking the first one showed whichever Mac sorted first.
+    val host = agentHost?.hostname.orEmpty()
+    val gpu = gpuResult.valueForHost(host)
+    powerQueryReason =
+        when {
+          gpu != null -> ""
+          gpuResult.seriesCount == 0 -> "no series for mac_gpu_power_watts"
+          else -> "no power series for ${host.ifBlank { "this Mac" }}"
+        }
+    gpuWatts = gpu
+    aneWatts = runCatching { client.promql("mac_ane_power_watts") }.getOrNull()?.valueForHost(host)
   }
 
   public fun updateTyped(value: String) {

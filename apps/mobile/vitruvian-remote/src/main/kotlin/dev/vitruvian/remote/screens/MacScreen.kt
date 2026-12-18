@@ -198,7 +198,7 @@ public fun ColumnScope.MacScreen(state: RemoteState) {
                 // The label has the row to itself. Sharing it with the rates
                 // truncated it to "NETWOR…", and a section heading that cannot
                 // finish its own word is worse than a second line.
-                Label(text = "Network · en0")
+                Label(text = state.networkLabel)
                 // Scaled to the traffic actually seen, not to a fixed 100 Mb/s:
                 // on that scale a 1 Mb/s trickle drew as a flat line and the
                 // panel looked dead while the link was in use.

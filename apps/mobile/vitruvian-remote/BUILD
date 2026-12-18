@@ -263,6 +263,20 @@ java_import(
     jars = ["@rules_android//tools/android:android_jar"],
 )
 
+# The phone reads the Mac helper's /v1/metrics reply, as the helper's own parsers
+# write it, under the names the helper sends. See MetricsContractTest.
+kt_jvm_test(
+    name = "metrics_contract_test",
+    srcs = ["src/test/kotlin/dev/vitruvian/remote/state/MetricsContractTest.kt"],
+    data = ["//apps/mobile/vitruvian-remote/macagent:golden_metrics"],
+    test_class = "dev.vitruvian.remote.state.MetricsContractTest",
+    runtime_deps = [":android_sdk_stub_jar"],
+    deps = [
+        ":lib",
+        "@maven//:junit_junit",
+    ],
+)
+
 kt_jvm_test(
     name = "mock_host_walk_test",
     srcs = ["src/test/kotlin/dev/vitruvian/remote/state/MockHostWalkTest.kt"],
@@ -714,6 +728,7 @@ pipeline_unit(
         ":hid_codes_test",
         ":lib",
         ":mirror_apps_test",
+        ":metrics_contract_test",
         ":mock_host_walk_test",
         ":tuning_test",
         ":update_feed_test",
