@@ -38,6 +38,7 @@ filegroup(
     srcs = glob(["src/**/*.rs"]) + ["rustc-build.sh"],
     visibility = [
         "//tools/ci:__pkg__",
+        "//tools/deploy:__pkg__",
         "//tools/preview:__pkg__",
     ],
 )
