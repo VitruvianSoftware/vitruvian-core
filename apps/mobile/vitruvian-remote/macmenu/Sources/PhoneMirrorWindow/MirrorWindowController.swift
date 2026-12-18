@@ -31,6 +31,8 @@ struct WindowOptions {
     var phonePackage: String
     /// The hidden screen's `<width>x<height>/<dpi>`, or empty for the phone's own.
     var display: String
+    /// Whether to mirror the phone's live screen or a hidden virtual display.
+    var mode: MirrorDisplayMode = .phoneScreen
 }
 
 /// The phone mirror window and everything around it: the session, sound,
@@ -38,7 +40,7 @@ struct WindowOptions {
 final class MirrorWindowController: NSObject, NSApplicationDelegate, NSWindowDelegate, MirrorViewHost {
     let options: WindowOptions
     let adb: Adb
-    let session: MirrorSession
+    private var session: MirrorSession
     let bridge: BridgeClient
     let renderer = VideoRenderer()
     let audio = AudioPlayer()
@@ -46,20 +48,45 @@ final class MirrorWindowController: NSObject, NSApplicationDelegate, NSWindowDel
     private var window: NSWindow!
     private var view: MirrorView!
     private var displayID: Int?
+    private var mode: MirrorDisplayMode
+    private var pinned: Bool
+    private let generationLock = NSLock()
+    private var sessionGeneration: UInt64 = 0
     private var clipboardSequence: UInt64 = 1
     private var lastChangeCountFromPhone = -1
     private var lastChangeCountSent = -1
     private var sized = false
+    private var homeButton: NSButton?
+    private var modeButton: NSButton?
+    private var pinButton: NSButton?
+    private var phoneScreenMenuItem: NSMenuItem?
+    private var hiddenScreenMenuItem: NSMenuItem?
+    private var pinMenuItem: NSMenuItem?
 
     init(options: WindowOptions) {
         self.options = options
+        self.mode = options.mode
+        self.pinned = MirrorWindowPreferences.loadPinned()
         adb = Adb(url: options.adb, serial: options.serial)
-        session = MirrorSession(adb: adb, jar: options.jar)
+        session = MirrorSession(adb: adb, jar: options.jar, mode: options.mode)
         session.display = options.display
         bridge = BridgeClient(adb: adb, package: options.phonePackage)
         inbox = DropInbox(directory: FileManager.default.temporaryDirectory
             .appendingPathComponent("vitruvian-phone-mirror-\(ProcessInfo.processInfo.processIdentifier)"))
         super.init()
+    }
+
+    private func nextGeneration() -> UInt64 {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        sessionGeneration &+= 1
+        return sessionGeneration
+    }
+
+    private func isCurrent(_ generation: UInt64) -> Bool {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return sessionGeneration == generation
     }
 
     static func log(_ line: String) {
@@ -73,49 +100,122 @@ final class MirrorWindowController: NSObject, NSApplicationDelegate, NSWindowDel
         buildMenu()
         buildWindow()
         renderer.requestKeyFrame = { [weak self] in self?.session.send(.resetVideo) }
-        session.onLog = { Self.log($0) }
-        session.onVideo = { [weak self] event in
-            if case let .session(w, h) = event {
-                DispatchQueue.main.async { self?.resize(videoWidth: w, videoHeight: h) }
-            }
-            self?.renderer.handle(event)
-        }
-        audio.onFirstSound = { Self.log("[mirror] sound: playing") }
-        session.onAudioCodec = { [weak self] in self?.audio.start(codec: $0) }
-        session.onAudio = { [weak self] in self?.audio.handle($0) }
-        session.onDeviceMessage = { [weak self] message in
-            if case .clipboard(let text) = message {
-                DispatchQueue.main.async { self?.clipboardFromPhone(text) }
-            }
-        }
-        session.onDisplayID = { [weak self] id in
-            DispatchQueue.main.async { self?.displayID = id }
-            DispatchQueue.global().async { self?.bridge.start(displayID: id) }
-        }
-        session.onEnded = { [weak self] why in
-            Self.log("[mirror] ended: \(why)")
-            DispatchQueue.main.async {
-                self?.view.showToast(why, seconds: 5)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { NSApp.terminate(nil) }
-            }
-        }
         bridge.onLog = { Self.log($0) }
         bridge.onMessage = { [weak self] message, payload in self?.bridgeMessage(message, payload: payload) }
 
         NSApp.activate(ignoringOtherApps: true)
-        view.showToast("Connecting to \(options.title)…", seconds: 30)
-        let session = self.session
+        startSession(mode: mode, launchGridOnHiddenDisplay: false, isInitial: true)
+    }
+
+    private func startSession(mode newMode: MirrorDisplayMode, launchGridOnHiddenDisplay: Bool, isInitial: Bool) {
+        let gen = nextGeneration()
+        let oldSession = isInitial ? nil : session
+        let oldDisplayID = isInitial ? nil : displayID
+
+        displayID = nil
+        sized = false
+        audio.stop()
+        inbox.reset()
+
+        let next = MirrorSession(adb: adb, jar: options.jar, mode: newMode)
+        next.display = options.display
+        next.onLog = { Self.log($0) }
+        next.onVideo = { [weak self] event in
+            guard let self, self.isCurrent(gen) else { return }
+            if case let .session(w, h) = event {
+                DispatchQueue.main.async {
+                    guard self.isCurrent(gen) else { return }
+                    self.resize(videoWidth: w, videoHeight: h)
+                }
+            }
+            self.renderer.handle(event)
+        }
+        audio.onFirstSound = { Self.log("[mirror] sound: playing") }
+        next.onAudioCodec = { [weak self] codec in
+            guard let self, self.isCurrent(gen) else { return }
+            self.audio.start(codec: codec)
+        }
+        next.onAudio = { [weak self] event in
+            guard let self, self.isCurrent(gen) else { return }
+            self.audio.handle(event)
+        }
+        next.onDeviceMessage = { [weak self] message in
+            guard let self, self.isCurrent(gen) else { return }
+            if case .clipboard(let text) = message {
+                DispatchQueue.main.async {
+                    guard self.isCurrent(gen) else { return }
+                    self.clipboardFromPhone(text)
+                }
+            }
+        }
+        next.onDisplayID = { [weak self] id in
+            guard let self, self.isCurrent(gen) else { return }
+            DispatchQueue.main.async {
+                guard self.isCurrent(gen) else { return }
+                self.displayID = id
+            }
+            DispatchQueue.global().async { [weak self] in
+                guard let self, self.isCurrent(gen) else { return }
+                self.bridge.start(displayID: id)
+                if launchGridOnHiddenDisplay, id != PhoneMirrorPlan.phoneDisplay, self.isCurrent(gen) {
+                    self.launchAppGrid(onDisplay: id)
+                }
+            }
+        }
+        next.onEnded = { [weak self] why in
+            guard let self, self.isCurrent(gen) else { return }
+            Self.log("[mirror] ended: \(why)")
+            DispatchQueue.main.async {
+                guard self.isCurrent(gen) else { return }
+                self.view.showToast(why, seconds: 5)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    guard self.isCurrent(gen) else { return }
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+        session = next
+
+        let toastMessage: String
+        if isInitial {
+            toastMessage = "Connecting to \(options.title)…"
+        } else {
+            toastMessage = newMode == .phoneScreen ? "Switching to Phone Screen…" : "Switching to Hidden Screen…"
+        }
+        view.showToast(toastMessage, seconds: 30)
+
+        let adb = self.adb
+        let bridge = self.bridge
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            if let oldSession {
+                if let oldDisplayID, oldDisplayID != PhoneMirrorPlan.phoneDisplay {
+                    PhoneMirrorPlan.clearGrids(serial: adb.serial, displayID: oldDisplayID) { adb.run($0, timeout: 5).output }
+                }
+                bridge.stop()
+                oldSession.stop()
+            }
+            guard let self, self.isCurrent(gen) else { return }
             do {
-                try session.start()
-                Self.log("[mirror] connected to \(session.deviceName)")
-                DispatchQueue.main.async { self?.view.showToast("Connected", seconds: 1) }
+                try next.start()
+                Self.log("[mirror] connected to \(next.deviceName) (\(newMode.rawValue))")
+                DispatchQueue.main.async {
+                    guard self.isCurrent(gen) else { return }
+                    let connectedMessage = isInitial
+                        ? "Connected"
+                        : (newMode == .phoneScreen ? "Showing Phone Screen" : "Showing Hidden Screen")
+                    self.view.showToast(connectedMessage, seconds: 1.5)
+                }
             } catch {
+                guard self.isCurrent(gen) else { return }
                 let message = (error as? MirrorSession.StartError)?.message ?? error.localizedDescription
                 Self.log("ERROR: \(message)")
                 DispatchQueue.main.async {
-                    self?.view.showToast(message, seconds: 10)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { NSApp.terminate(nil) }
+                    guard self.isCurrent(gen) else { return }
+                    self.view.showToast(message, seconds: 10)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                        guard self.isCurrent(gen) else { return }
+                        NSApp.terminate(nil)
+                    }
                 }
             }
         }
@@ -126,7 +226,7 @@ final class MirrorWindowController: NSObject, NSApplicationDelegate, NSWindowDel
     func applicationWillTerminate(_ notification: Notification) {
         // Before the hidden screen goes and Android hands its apps to the
         // phone's own screen: the grid has no business there.
-        if let id = displayID {
+        if let id = displayID, id != PhoneMirrorPlan.phoneDisplay {
             let adb = self.adb
             PhoneMirrorPlan.clearGrids(serial: adb.serial, displayID: id) { adb.run($0, timeout: 5).output }
         }
@@ -160,9 +260,40 @@ final class MirrorWindowController: NSObject, NSApplicationDelegate, NSWindowDel
         accessory.layoutAttribute = .trailing
         accessory.view = titleButtons()
         window.addTitlebarAccessoryViewController(accessory)
+        applyModeUI()
+        applyPinned()
         window.center()
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
+    }
+
+    private func applyPinned() {
+        window?.level = pinned ? .floating : .normal
+        let symbol = pinned ? "pin.fill" : "pin"
+        let tip = pinned ? "Unpin Window (⌥⌘P)" : "Keep Window on Top (⌥⌘P)"
+        pinButton?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip) ?? NSImage()
+        pinButton?.toolTip = tip
+        pinButton?.contentTintColor = pinned ? .controlAccentColor : .secondaryLabelColor
+        pinMenuItem?.state = pinned ? .on : .off
+    }
+
+    private func applyModeUI() {
+        let isHidden = (mode == .hiddenScreen)
+        let homeSymbol = isHidden ? "circle.grid.3x3" : "house"
+        let homeTip = isHidden ? "Phone apps (⌘H)" : "Home (⌘H)"
+        homeButton?.image = NSImage(systemSymbolName: homeSymbol, accessibilityDescription: homeTip) ?? NSImage()
+        homeButton?.toolTip = homeTip
+
+        let modeSymbol = isHidden ? "eye.slash" : "iphone"
+        let modeTip = isHidden
+            ? "Showing Hidden Screen while locked (click for Phone Screen, ⌥⌘M)"
+            : "Showing Phone Screen (click for Hidden Screen, ⌥⌘M)"
+        modeButton?.image = NSImage(systemSymbolName: modeSymbol, accessibilityDescription: modeTip) ?? NSImage()
+        modeButton?.toolTip = modeTip
+        modeButton?.contentTintColor = isHidden ? .controlAccentColor : .secondaryLabelColor
+
+        phoneScreenMenuItem?.state = isHidden ? .off : .on
+        hiddenScreenMenuItem?.state = isHidden ? .on : .off
     }
 
     private func titleButtons() -> NSView {
@@ -174,14 +305,22 @@ final class MirrorWindowController: NSObject, NSApplicationDelegate, NSWindowDel
             b.contentTintColor = .secondaryLabelColor
             return b
         }
+        let home = button("house", "Home (⌘H)", #selector(home(_:)))
+        let modeToggle = button("iphone", "Showing Phone Screen (click for Hidden Screen, ⌥⌘M)", #selector(toggleDisplayMode(_:)))
+        let pin = button("pin", "Keep Window on Top (⌥⌘P)", #selector(togglePinned(_:)))
+        homeButton = home
+        modeButton = modeToggle
+        pinButton = pin
         let stack = NSStackView(views: [
             button("chevron.backward", "Back (⌘B)", #selector(back(_:))),
-            button("circle.grid.3x3", "Phone apps (⌘H)", #selector(home(_:))),
+            home,
             button("square.on.square", "Recent apps (⌘S)", #selector(recents(_:))),
+            modeToggle,
+            pin,
         ])
         stack.spacing = 10
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 10)
-        stack.frame = NSRect(x: 0, y: 0, width: 110, height: 28)
+        stack.frame = NSRect(x: 0, y: 0, width: 178, height: 28)
         return stack
     }
 
@@ -233,24 +372,64 @@ final class MirrorWindowController: NSObject, NSApplicationDelegate, NSWindowDel
         let phoneItem = NSMenuItem()
         let phone = NSMenu(title: "Phone")
         add(phone, "Back", #selector(back(_:)), "b")
-        add(phone, "Phone Apps", #selector(home(_:)), "h")
+        add(phone, "Home / Phone Apps", #selector(home(_:)), "h")
         add(phone, "Recent Apps", #selector(recents(_:)), "s")
+        phone.addItem(.separator())
+        let phoneScreen = NSMenuItem(title: "Phone Screen", action: #selector(usePhoneScreen(_:)), keyEquivalent: "")
+        phoneScreen.target = self
+        phone.addItem(phoneScreen)
+        phoneScreenMenuItem = phoneScreen
+        let hiddenScreen = NSMenuItem(title: "Hidden Screen (Keep Phone Locked)", action: #selector(useHiddenScreen(_:)), keyEquivalent: "")
+        hiddenScreen.target = self
+        phone.addItem(hiddenScreen)
+        hiddenScreenMenuItem = hiddenScreen
+        add(phone, "Switch Display Mode", #selector(toggleDisplayMode(_:)), "m", [.command, .option])
         phoneItem.submenu = phone
         main.addItem(phoneItem)
 
         let windowItem = NSMenuItem()
         let windowMenu = NSMenu(title: "Window")
+        let keepOnTop = NSMenuItem(title: "Keep on Top", action: #selector(togglePinned(_:)), keyEquivalent: "p")
+        keepOnTop.keyEquivalentModifierMask = [.command, .option]
+        keepOnTop.target = self
+        windowMenu.addItem(keepOnTop)
+        pinMenuItem = keepOnTop
+        windowMenu.addItem(.separator())
         windowMenu.addItem(NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
         windowMenu.addItem(NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
         windowItem.submenu = windowMenu
         main.addItem(windowItem)
         NSApp.mainMenu = main
         NSApp.windowsMenu = windowMenu
+        applyModeUI()
+        applyPinned()
     }
 
     @objc func back(_ sender: Any?) { goBack() }
     @objc func home(_ sender: Any?) { goHome() }
     @objc func recents(_ sender: Any?) { showRecents() }
+    @objc func togglePinned(_ sender: Any?) {
+        pinned.toggle()
+        MirrorWindowPreferences.savePinned(pinned)
+        applyPinned()
+        view.showToast(pinned ? "Pinned on top" : "Unpinned", seconds: 1.5)
+    }
+    @objc func toggleDisplayMode(_ sender: Any?) {
+        switchDisplayMode(to: mode == .phoneScreen ? .hiddenScreen : .phoneScreen)
+    }
+    @objc func usePhoneScreen(_ sender: Any?) {
+        switchDisplayMode(to: .phoneScreen)
+    }
+    @objc func useHiddenScreen(_ sender: Any?) {
+        switchDisplayMode(to: .hiddenScreen)
+    }
+    private func switchDisplayMode(to target: MirrorDisplayMode) {
+        guard target != mode else { return }
+        mode = target
+        MirrorWindowPreferences.saveDisplayMode(target)
+        applyModeUI()
+        startSession(mode: target, launchGridOnHiddenDisplay: target == .hiddenScreen, isInitial: false)
+    }
     // As scrcpy does: the phone presses Copy (or Cut), waits for it, and
     // sends back what is then on its clipboard.
     @objc func phoneCut(_ sender: Any?) { session.send(.getClipboard(copyKey: ControlMessage.copyKeyCut)) }
@@ -277,20 +456,26 @@ final class MirrorWindowController: NSObject, NSApplicationDelegate, NSWindowDel
 
     func showRecents() { pressKey(KeyMapping.appSwitch) }
 
-    /// Home on the hidden screen is bare wallpaper; Remote's app grid is the
-    /// home that is useful there.
+    /// On the phone's real screen, presses Android's Home button. On a hidden
+    /// screen, Home is bare wallpaper, so Remote opens its app grid instead.
     func goHome() {
-        guard let id = displayID else { return pressKey(KeyMapping.home) }
-        let adb = self.adb, package = options.phonePackage
-        DispatchQueue.global().async { [weak self] in
-            PhoneMirrorPlan.clearGrids(serial: adb.serial, displayID: PhoneMirrorPlan.phoneDisplay) { adb.run($0, timeout: 10).output }
-            let launch = PhoneMirrorPlan.launchOnHiddenScreen(
-                serial: adb.serial, displayID: id, component: PhoneMirrorPlan.gridComponent(package: package),
-                run: { adb.run($0, timeout: 10).output }, pause: { usleep(250_000) })
-            guard let why = PhoneMirrorPlan.gridFailure(launch) else { return }
-            Self.log("[mirror] app grid: \(launch)")
-            DispatchQueue.main.async { self?.view.showToast(why, seconds: 6) }
+        guard mode == .hiddenScreen, let id = displayID, id != PhoneMirrorPlan.phoneDisplay else {
+            return pressKey(KeyMapping.home)
         }
+        DispatchQueue.global().async { [weak self] in
+            self?.launchAppGrid(onDisplay: id)
+        }
+    }
+
+    private func launchAppGrid(onDisplay id: Int) {
+        let adb = self.adb, package = options.phonePackage
+        PhoneMirrorPlan.clearGrids(serial: adb.serial, displayID: PhoneMirrorPlan.phoneDisplay) { adb.run($0, timeout: 10).output }
+        let launch = PhoneMirrorPlan.launchOnHiddenScreen(
+            serial: adb.serial, displayID: id, component: PhoneMirrorPlan.gridComponent(package: package),
+            run: { adb.run($0, timeout: 10).output }, pause: { usleep(250_000) })
+        guard let why = PhoneMirrorPlan.gridFailure(launch) else { return }
+        Self.log("[mirror] app grid: \(launch)")
+        DispatchQueue.main.async { self.view.showToast(why, seconds: 6) }
     }
 
     func paste() {
