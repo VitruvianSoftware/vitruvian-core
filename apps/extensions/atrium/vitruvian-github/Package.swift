@@ -18,10 +18,11 @@ let package = Package(
     ],
     dependencies: [
         // The kit's `App.status` and a preference's `options` came with
-        // 1.3.0, the status's words (`activity`) with 1.4.0, and the
-        // `Tool.serve` autoreleasepool drain fix with 1.9.4
-        // (`version_test.py` holds this line to it).
-        .package(url: "https://github.com/VitruvianSoftware/vitruvian-sdk", from: "1.9.4"),
+        // 1.3.0, the status's words (`activity`) with 1.4.0, the
+        // `Tool.serve` autoreleasepool drain fix with 1.9.4, and rich UI
+        // blocks (`actions`, `richRows`, `composer`, `messages`) with 1.10.0+
+        // (`version_test` holds this line to it).
+        .package(url: "https://github.com/VitruvianSoftware/vitruvian-sdk", from: "1.12.1"),
     ],
     targets: [
         .target(
