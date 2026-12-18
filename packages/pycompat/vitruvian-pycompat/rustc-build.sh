@@ -5,10 +5,10 @@
 # Builds a standard-library-only Rust tool with plain rustc, outside Bazel,
 # the way the scheduled workflows and package-desktop run these tools:
 # <lib.rs> as crate <crate>, then <main.rs> linked against it, to
-# <out_dir>/<crate>. When the tool's sources use vitruvian-pycompat or
-# vitruvian-jq, those crates are built first and linked in. Every out-of-Bazel
-# build of such a tool goes through here, so :rustc_build_test proves on each
-# PR what they run.
+# <out_dir>/<crate>. When the tool's sources use vitruvian-pycompat,
+# vitruvian-jq or vitruvian-gocompat, those crates are built first and linked
+# in. Every out-of-Bazel build of such a tool goes through here, so
+# :rustc_build_test proves on each PR what they run.
 #
 #   rustc-build.sh <out_dir> <crate> <lib.rs> <main.rs> [rustc flags for the lib...]
 #   rustc-build.sh --test <out_dir> <crate> <lib.rs> [rustc flags...]  # its unit tests, to <out_dir>/<crate>-test
@@ -16,11 +16,12 @@
 #
 # RUSTC names the compiler (default: rustc on PATH).
 #
-# RUSTC_BUILD_CACHE_DIR (optional) names a directory where libvitruvian_pycompat
-# and libvitruvian_jq are compiled at most once and shared by every build that
-# sets it, even concurrent ones; each build copies them into its <out_dir>.
-# Unset or empty, they are compiled straight into <out_dir> as before. The cache
-# is keyed on nothing: point it only at builds of one source tree with one rustc.
+# RUSTC_BUILD_CACHE_DIR (optional) names a directory where
+# libvitruvian_pycompat, libvitruvian_jq and libvitruvian_gocompat are compiled
+# at most once and shared by every build that sets it, even concurrent ones;
+# each build copies them into its <out_dir>. Unset or empty, they are compiled
+# straight into <out_dir> as before. The cache is keyed on nothing: point it
+# only at builds of one source tree with one rustc.
 set -euo pipefail
 
 mode=
@@ -52,6 +53,7 @@ if [ -n "$cache" ]; then
 fi
 repo_root=$(cd "$here/../../.." && pwd)
 jq_dir="$repo_root/packages/jq"
+gocompat_dir="$repo_root/packages/gocompat"
 
 # Lock directories and temp files this run holds, removed however it exits.
 held_locks=()
@@ -160,6 +162,12 @@ ensure_jq() {
 		-L "$deps_dir" ${jq_externs[@]+"${jq_externs[@]}"}
 }
 
+# ensure_gocompat: puts libvitruvian_gocompat.rlib in <out_dir>. It is
+# standard-library only, so it links nothing in itself.
+ensure_gocompat() {
+	rlib vitruvian_gocompat "$gocompat_dir/src/lib.rs" "$out"
+}
+
 # uses <crate> <dir>: whether any .rs under <dir> names <crate>.
 # find -L: under Bazel the sources are symlinks, which grep -r skips.
 uses() {
@@ -179,6 +187,10 @@ if uses vitruvian_jq "$(dirname "$lib")"; then
 		externs+=(--extern "vitruvian_pycompat=$out/libvitruvian_pycompat.rlib")
 	fi
 	externs+=(--extern "vitruvian_jq=$out/libvitruvian_jq.rlib")
+fi
+if uses vitruvian_gocompat "$(dirname "$lib")"; then
+	ensure_gocompat
+	externs+=(--extern "vitruvian_gocompat=$out/libvitruvian_gocompat.rlib")
 fi
 if [ "$mode" = --test ]; then
 	"$rustc" --edition 2021 --test --crate-name "$crate" "$@" "$lib" \
