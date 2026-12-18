@@ -18,7 +18,11 @@ vitruvian-remote-release's update feed.
 - `arm --branch <b> --sha <sha>` runs **after** the push. It arms squash
   auto-merge at exactly `<sha>`. It does nothing if the PR is held
   (`do-not-automerge`, `needs-human`) or is a draft, and it does not arm if
-  someone pushed after this run.
+  someone pushed after this run. Straight after a force push GitHub still
+  reports the PR's old head for a second or two, so `arm` re-reads until the
+  head is `<sha>` (up to thirty times, one second apart) before it concludes
+  anything. Reading once refused every catalog-publish run on 2026-12-17/18
+  (run 50260178386) and left #6791 unarmed for a day.
 
 ## Interface
 - `[lib.rs:run]`: `disarm` / `arm`, exit 0 on success, 1 on a GitHub failure,
@@ -31,6 +35,12 @@ vitruvian-remote-release's update feed.
   fails (for example because it is merging right now), `disarm` exits 1 instead
   of letting the push fail. Re-run the workflow once the PR has merged.
 - `arm` never arms a commit this run did not push, and never arms a held PR.
+- `arm` acts on nothing until the head matches or the wait runs out: a stale
+  read can still show the arming `disarm` removed. If the head is still another
+  commit after the wait, it turns auto-merge off if on and **exits 1**, so the
+  run goes red. It used to exit 0 with a warning, which nobody saw.
+- If the head moves after `arm` saw it match, `--match-head-commit` makes
+  GitHub refuse the arming, and `arm` exits 1.
 
 ## Side Effects
 - `gh pr list`, `gh api graphql` (the PR's queue state; the
