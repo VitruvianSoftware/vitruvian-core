@@ -1549,6 +1549,10 @@
         "step_ms_count": 2,
         "steps": 2
       },
+      "possible_states": [
+        [0.5, 0.5, 0.0, 0.0, 0.0],
+        [0.5, 0.5, 1.0, 0.0, 0.0]
+      ],
       "script": {
         "hang": true,
         "steps": [
@@ -1579,11 +1583,11 @@
         "authorization": null,
         "capture": { "h": 220, "w": 300, "x": 50, "y": 40 },
         "detail": "",
-        "dispatched": ["scroll 230 128 0 -40", "click 230 128"],
+        "dispatched": ["scroll 230 128 0 -40", "click 260 106"],
         "first_press": true,
         "first_state": [0.5, 0.5, 0.0, 0.0, 0.0],
         "inference_ms": [12.5, 12.5, 12.5],
-        "lines": ["scroll 230 128 0 -40", "click 230 128"],
+        "lines": ["scroll 230 128 0 -40", "click 260 106"],
         "obs_frame_ids_increase": true,
         "obs_requests_some": true,
         "obs_sizes": [[300, 220]],
@@ -1657,12 +1661,20 @@
         ],
         "states": [
           [0.5, 0.5, 0.0, 0.0, 0.0],
-          [0.6, 0.4, 0.0, 0.0, 0.0]
+          [0.6, 0.4, 0.0, 0.0, 0.0],
+          [0.7, 0.3, 0.0, 0.0, 0.0]
         ],
         "status": "done",
         "step_ms_count": 3,
         "steps": 3
       },
+      "possible_states": [
+        [0.5, 0.5, 0.0, 0.0, 0.0],
+        [0.6, 0.4, 0.0, 0.0, 0.0],
+        [0.6, 0.4, 0.0, 0.0, 0.5],
+        [0.7, 0.3, 0.0, 0.0, 0.0],
+        [0.7, 0.3, 1.0, 0.0, 0.0]
+      ],
       "script": {
         "steps": [
           [
@@ -1676,19 +1688,19 @@
           ],
           [
             [
-              [0.6, 0.4, 0.51, 0.0, 0.0],
-              [0.6, 0.4, 0.0, 0.0, 0.0],
-              [0.6, 0.4, 0.0, 0.0, 0.0],
-              [0.6, 0.4, 0.0, 0.0, 0.0]
+              [0.7, 0.3, 0.51, 0.0, 0.0],
+              [0.7, 0.3, 0.0, 0.0, 0.0],
+              [0.7, 0.3, 0.0, 0.0, 0.0],
+              [0.7, 0.3, 0.0, 0.0, 0.0]
             ],
             null
           ],
           [
             [
-              [0.6, 0.4, 0.0, 0.0, 0.0],
-              [0.6, 0.4, 0.0, 0.0, 0.0],
-              [0.6, 0.4, 0.0, 0.0, 0.0],
-              [0.6, 0.4, 0.0, 0.0, 0.0]
+              [0.7, 0.3, 0.0, 0.0, 0.0],
+              [0.7, 0.3, 0.0, 0.0, 0.0],
+              [0.7, 0.3, 0.0, 0.0, 0.0],
+              [0.7, 0.3, 0.0, 0.0, 0.0]
             ],
             "complete"
           ]
@@ -1782,6 +1794,11 @@
         "step_ms_count": 1,
         "steps": 1
       },
+      "possible_states": [
+        [0.3, 0.3, 0.0, 0.0, 0.0],
+        [0.3, 0.3, 1.0, 0.0, 0.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0]
+      ],
       "script": {
         "dispatch_ok": false,
         "steps": [
@@ -2064,6 +2081,10 @@
         "step_ms_count": 3,
         "steps": 3
       },
+      "possible_states": [
+        [0.5, 0.5, 0.0, 0.0, 0.0],
+        [0.5, 0.5, 1.0, 0.0, 0.0]
+      ],
       "script": {
         "steps": [
           [
@@ -2188,6 +2209,13 @@
         "step_ms_count": 4,
         "steps": 4
       },
+      "possible_states": [
+        [0.2, 0.2, 0.0, 0.0, 0.0],
+        [0.2, 0.2, 1.0, 0.0, 0.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0],
+        [0.7, 0.6, 0.0, 0.0, 0.0],
+        [0.7, 0.6, 1.0, 0.0, 0.0]
+      ],
       "script": {
         "steps": [
           [
@@ -2319,6 +2347,11 @@
         "step_ms_count": 2,
         "steps": 2
       },
+      "possible_states": [
+        [0.2, 0.2, 0.0, 0.0, 0.0],
+        [0.2, 0.2, 1.0, 0.0, 0.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0]
+      ],
       "script": {
         "steps": [
           [
@@ -2546,6 +2579,7 @@
         "step_ms_count": 0,
         "steps": 0
       },
+      "possible_states": [],
       "script": { "instruction": "   ", "steps": [] },
       "varies": []
     },
@@ -2603,6 +2637,13 @@
         ],
         "status": "error"
       },
+      "possible_states": [
+        [0.3, 0.3, 0.0, 0.0, 0.0],
+        [0.3, 0.3, 1.0, 0.0, 0.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0],
+        [0.6, 0.6, 0.0, 0.0, 0.0],
+        [0.6, 0.6, 1.0, 0.0, 0.0]
+      ],
       "script": {
         "resize_after_first": true,
         "steps": [
@@ -2952,6 +2993,13 @@
         ],
         "status": "error"
       },
+      "possible_states": [
+        [0.3, 0.3, 0.0, 0.0, 0.0],
+        [0.3, 0.3, 1.0, 0.0, 0.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0],
+        [0.6, 0.6, 0.0, 0.0, 0.0],
+        [0.6, 0.6, 1.0, 0.0, 0.0]
+      ],
       "script": {
         "guard": [100, 80, 300, 220],
         "outside_after_first": true,
@@ -3334,6 +3382,7 @@
         "step_ms_count": 1,
         "steps": 1
       },
+      "possible_states": [[0.5, 0.5, 0.0, 0.0, 0.0]],
       "script": {
         "guard": [100, 80, 300, 220],
         "steps": [
@@ -3372,6 +3421,7 @@
         "step_ms_count": 0,
         "steps": 0
       },
+      "possible_states": [[0.5, 0.5, 0.0, 0.0, 0.0]],
       "script": {
         "guard": [100, 80, 300, 220],
         "outside": true,
@@ -3475,6 +3525,7 @@
         "step_ms_count": 2,
         "steps": 2
       },
+      "possible_states": [[0.5, 0.5, 0.0, 0.0, 0.0]],
       "script": {
         "steps": [
           [
@@ -3585,6 +3636,10 @@
         "step_ms_count": 2,
         "steps": 2
       },
+      "possible_states": [
+        [0.5, 0.5, 0.0, 0.0, 0.0],
+        [0.5, 0.5, 1.0, 0.0, 0.0]
+      ],
       "script": {
         "server": { "keepalive": true },
         "steps": [
@@ -3696,6 +3751,7 @@
         "step_ms_count": 1,
         "steps": 1
       },
+      "possible_states": [[0.5, 0.5, 0.0, 0.0, 0.0]],
       "script": {
         "key": "sk-test-1",
         "steps": [
@@ -3734,6 +3790,7 @@
         "step_ms_count": 0,
         "steps": 0
       },
+      "possible_states": [],
       "script": { "no_frame": true, "steps": [] },
       "varies": []
     },
@@ -3792,6 +3849,7 @@
         "step_ms_count": 0,
         "steps": 0
       },
+      "possible_states": [],
       "script": { "server": { "every_capture": false }, "steps": [] },
       "varies": []
     },
@@ -3850,6 +3908,7 @@
         "step_ms_count": 0,
         "steps": 0
       },
+      "possible_states": [],
       "script": { "server": { "combine": "average" }, "steps": [] },
       "varies": []
     },
@@ -3939,6 +3998,10 @@
         "step_ms_count": 1,
         "steps": 1
       },
+      "possible_states": [
+        [0.4983277591973244, 0.4977168949771689, 0.0, 0.0, 0.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0]
+      ],
       "script": {
         "server": { "capture": [51, 41, 299, 219] },
         "steps": [
@@ -4041,6 +4104,7 @@
         "step_ms_count": 0,
         "steps": 0
       },
+      "possible_states": [[0.5, 0.5, 0.0, 0.0, 0.0]],
       "script": {
         "steps": [
           [
@@ -4145,6 +4209,11 @@
         "step_ms_count": 3,
         "steps": 3
       },
+      "possible_states": [
+        [0.3, 0.3, 0.0, 0.0, 0.0],
+        [0.3, 0.3, 1.0, 0.0, 0.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0]
+      ],
       "script": {
         "steps": [
           [
@@ -4425,6 +4494,11 @@
         "step_ms_count": 4,
         "steps": 4
       },
+      "possible_states": [
+        [0.3, 0.3, 0.0, 0.0, 0.0],
+        [0.3, 0.3, 1.0, 0.0, 0.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0]
+      ],
       "script": {
         "max_presses": 3,
         "steps": [
@@ -4701,6 +4775,11 @@
         "step_ms_count": 2,
         "steps": 2
       },
+      "possible_states": [
+        [0.5, 0.5, 0.0, 0.0, 0.0],
+        [0.6, 0.4, 0.0, 0.0, 0.0],
+        [0.6, 0.4, 0.0, 1.0, 0.0]
+      ],
       "script": {
         "steps": [
           [
@@ -4818,6 +4897,11 @@
         "step_ms_count": 3,
         "steps": 3
       },
+      "possible_states": [
+        [0.4, 0.6, 0.0, 0.0, -1.0],
+        [0.4, 0.6, 0.0, 0.0, 0.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0]
+      ],
       "script": {
         "max_scrolls": 2,
         "steps": [
@@ -5102,6 +5186,11 @@
         "step_ms_count": 4,
         "steps": 4
       },
+      "possible_states": [
+        [0.4, 0.6, 0.0, 0.0, 0.0],
+        [0.4, 0.6, 0.0, 0.0, 2.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0]
+      ],
       "script": {
         "steps": [
           [
@@ -5227,6 +5316,7 @@
         "states": [[0.5, 0.5, 0.0, 0.0, 0.0]],
         "status": "stopped"
       },
+      "possible_states": [[0.5, 0.5, 0.0, 0.0, 0.0]],
       "script": {
         "steps": [
           [
@@ -7118,6 +7208,7 @@
         "states": [[0.5, 0.5, 0.0, 0.0, 0.0]],
         "status": "timeout"
       },
+      "possible_states": [[0.5, 0.5, 0.0, 0.0, 0.0]],
       "script": {
         "max_seconds": 1,
         "steps": [
@@ -9012,6 +9103,7 @@
         "step_ms_count": 0,
         "steps": 0
       },
+      "possible_states": [[0.5, 0.5, 0.0, 0.0, 0.0]],
       "script": {
         "steps": [
           [
@@ -9049,6 +9141,7 @@
         "step_ms_count": 0,
         "steps": 0
       },
+      "possible_states": [],
       "script": { "steps": [], "unreachable": true },
       "varies": []
     },
@@ -9121,6 +9214,7 @@
         "step_ms_count": 0,
         "steps": 0
       },
+      "possible_states": [],
       "script": { "server": { "capture": [-1, 0, 10, 10] }, "steps": [] },
       "varies": []
     },
@@ -9193,6 +9287,7 @@
         "step_ms_count": 0,
         "steps": 0
       },
+      "possible_states": [],
       "script": { "server": { "capture": [300, 200, 200, 200] }, "steps": [] },
       "varies": []
     },
@@ -9289,6 +9384,7 @@
         "step_ms_count": 1,
         "steps": 1
       },
+      "possible_states": [[0.5, 0.5, 0.0, 0.0, 0.0]],
       "script": {
         "server": { "refuse_views": 1 },
         "steps": [
@@ -9390,6 +9486,7 @@
         "step_ms_count": 0,
         "steps": 0
       },
+      "possible_states": [],
       "script": { "server": { "refuse_views": 2 }, "steps": [] },
       "varies": []
     },
@@ -9482,6 +9579,11 @@
         "step_ms_count": 2,
         "steps": 2
       },
+      "possible_states": [
+        [0.1, 0.9, 0.0, 0.0, 0.0],
+        [0.1, 0.9, 1.0, 0.0, 0.0],
+        [0.5, 0.5, 0.0, 0.0, 0.0]
+      ],
       "script": {
         "server": { "capture": [0, 0, 400, 300] },
         "steps": [
