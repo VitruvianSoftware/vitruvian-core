@@ -81,6 +81,8 @@ runs:
         GOMOD_HASH_INPUT: ${{ steps.keys.outputs.gomod-hash }}
         REPO_KEY_INPUT: ${{ steps.keys.outputs.repo-key }}
         GOMOD_KEY_INPUT: ${{ steps.keys.outputs.gomod-key }}
+        REPO_PATH_INPUT: ${{ steps.keys.outputs.repo-path }}
+        GOMOD_PATH_INPUT: ${{ steps.keys.outputs.gomod-path }}
       run: |
         set -euo pipefail
         case "$MODE_INPUT" in
@@ -100,6 +102,8 @@ runs:
           echo "GOMOD_HASH=$GOMOD_HASH_INPUT"
           echo "REPO_KEY=$REPO_KEY_INPUT"
           echo "GOMOD_KEY=$GOMOD_KEY_INPUT"
+          echo "REPO_PATH=$REPO_PATH_INPUT"
+          echo "GOMOD_PATH=$GOMOD_PATH_INPUT"
           echo "DEBS_SHA_KEY=$debs_sha_key"
         } >> "$GITHUB_ENV"
 
@@ -130,8 +134,9 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        REPO="${HOME}/.cache/bazel-repo"
-        GOMOD="${HOME}/.cache/bazel-gomod"
+        # From bazel-repo-cache-keys: the paths its cache versions hash.
+        REPO="${REPO_PATH}"
+        GOMOD="${GOMOD_PATH}"
         CONTENTS="${RUNNER_TEMP}/warm-contents"
         OB="${RUNNER_TEMP}/warm-ob"
 

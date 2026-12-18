@@ -519,8 +519,17 @@ def test_warm_macos_gate_key_equals_save_key():
     keys_id = gate_keys["id"]
     assert env["REPO_KEY"] == f"${{{{ steps.{keys_id}.outputs.repo-key }}}}", env
     assert env["GOMOD_KEY"] == f"${{{{ steps.{keys_id}.outputs.gomod-key }}}}", env
-    assert '--key "$REPO_KEY"' in gate_step["run"]
-    assert '--key "$GOMOD_KEY"' in gate_step["run"]
+    assert env["REPO_VERSION"] == f"${{{{ steps.{keys_id}.outputs.repo-version }}}}", (
+        env
+    )
+    assert (
+        env["GOMOD_VERSION"] == f"${{{{ steps.{keys_id}.outputs.gomod-version }}}}"
+    ), env
+    # Each key is checked together with its own version.
+    assert '--key "$REPO_KEY" --version "$REPO_VERSION"' in gate_step["run"]
+    assert '--key "$GOMOD_KEY" --version "$GOMOD_VERSION"' in gate_step["run"]
+    # The xcode-27 runner's $HOME: the versions hash the paths under it.
+    assert gate_keys["with"]["home"] == "/Users/runner", gate_keys["with"]
     assert gate["outputs"]["run"] == "${{ steps.gate.outputs.run }}"
 
     warm = _load_yaml(_resolve_warm_action_path())
@@ -542,6 +551,22 @@ def test_warm_macos_gate_key_equals_save_key():
     )
     assert 'echo "REPO_KEY=$REPO_KEY_INPUT"' in validate["run"]
     assert 'echo "GOMOD_KEY=$GOMOD_KEY_INPUT"' in validate["run"]
+    # The paths warm saves from are the ones the keys action's versions hash.
+    assert (
+        validate["env"]["REPO_PATH_INPUT"]
+        == f"${{{{ steps.{wid}.outputs.repo-path }}}}"
+    )
+    assert (
+        validate["env"]["GOMOD_PATH_INPUT"]
+        == f"${{{{ steps.{wid}.outputs.gomod-path }}}}"
+    )
+    assert 'echo "REPO_PATH=$REPO_PATH_INPUT"' in validate["run"]
+    assert 'echo "GOMOD_PATH=$GOMOD_PATH_INPUT"' in validate["run"]
+    prepare = next(
+        s for s in warm_steps if s.get("name") == "Prepare clean warm directories"
+    )
+    assert 'REPO="${REPO_PATH}"' in prepare["run"]
+    assert 'GOMOD="${GOMOD_PATH}"' in prepare["run"]
 
     cache_steps = [
         s
@@ -566,40 +591,86 @@ def test_warm_macos_gate_key_equals_save_key():
     )
 
 
-def test_keys_action_renders_the_keys_setup_bazel_restores():
+# Live entry versions on refs/heads/main, 2026-12-18 (Actions caches API).
+LIVE_VERSIONS = {
+    ("darwin", "arm64"): (
+        "/Users/runner",
+        "f00eabe8580db70cf4bbf166ae9a5d355cd1efb769e0b84744f737422b88169b",
+        "9ccf7b755007bdc422a6f427259e93777cccd5b66494fe3699e152ccbfa0077b",
+    ),
+    ("linux", "x64"): (
+        "/home/runner",
+        "9e22b4f26e31395b570cf9d8314d2d2c211a3bf8d3297dd3b09f95787f812930",
+        "fd98ba31b46b906d99220c296847c06edbef8f4d86ed90004081e33efd02f324",
+    ),
+}
+
+
+def _run_keys_action(out, **inputs):
     import subprocess
 
     keys = _load_yaml(_resolve_keys_action_path())
     (step,) = keys["runs"]["steps"]
-    out = Path(os.environ.get("TEST_TMPDIR", "/tmp")) / "keys_output"
+    # The step's own constants (compression, version salt); only the
+    # ${{ }} inputs are replaced.
+    env = {k: str(v) for k, v in step["env"].items() if "${{" not in str(v)}
+    env.update(
+        {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": "/home/tester",
+            "GITHUB_OUTPUT": str(out),
+            "HOME_INPUT": "",
+            "LOCK_HASH_INPUT": "lockhash",
+            "GOMOD_HASH_INPUT": "gomodhash",
+        }
+    )
+    env.update(inputs)
     out.write_text("", encoding="utf-8")
-    env = {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "GITHUB_OUTPUT": str(out),
-        "PLATFORM_OS_INPUT": "darwin",
-        "PLATFORM_ARCH_INPUT": "arm64",
-        "LOCK_HASH_INPUT": "lockhash",
-        "GOMOD_HASH_INPUT": "gomodhash",
-    }
-    subprocess.run(["bash", "-c", step["run"]], env=env, check=True)
+    proc = subprocess.run(["bash", "-c", step["run"]], env=env, check=False)
     got = dict(
         line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines()
     )
-    assert got == {
-        "platform": "darwin-arm64",
-        "lock-hash": "lockhash",
-        "gomod-hash": "gomodhash",
-        "repo-key": "setup-bazel-1-darwin-arm64-repository-full-lockhash",
-        "gomod-key": "bazel-gomod-1-darwin-arm64-gomodhash",
-    }, got
+    return proc.returncode, got
 
-    # An empty hash (no checkout) must fail, not produce a key without a hash.
-    out.write_text("", encoding="utf-8")
-    bad = subprocess.run(
-        ["bash", "-c", step["run"]], env={**env, "LOCK_HASH_INPUT": ""}, check=False
+
+def test_keys_action_renders_keys_paths_and_live_versions():
+    out = Path(os.environ.get("TEST_TMPDIR", "/tmp")) / "keys_output"
+    for (pos, arch), (home, repo_v, gomod_v) in LIVE_VERSIONS.items():
+        rc, got = _run_keys_action(
+            out, PLATFORM_OS_INPUT=pos, PLATFORM_ARCH_INPUT=arch, HOME_INPUT=home
+        )
+        assert rc == 0
+        assert got == {
+            "platform": f"{pos}-{arch}",
+            "lock-hash": "lockhash",
+            "gomod-hash": "gomodhash",
+            "repo-key": f"setup-bazel-1-{pos}-{arch}-repository-full-lockhash",
+            "gomod-key": f"bazel-gomod-1-{pos}-{arch}-gomodhash",
+            "repo-path": f"{home}/.cache/bazel-repo",
+            "gomod-path": f"{home}/.cache/bazel-gomod",
+            # The versions the live entries carry: same path, compression and
+            # salt as actions/cache, so a hit here is a restorable entry.
+            "repo-version": repo_v,
+            "gomod-version": gomod_v,
+        }, got
+
+    # No home input: this runner's $HOME, as the warm composite uses it.
+    rc, got = _run_keys_action(
+        out, PLATFORM_OS_INPUT="linux", PLATFORM_ARCH_INPUT="x64"
     )
-    assert bad.returncode != 0
-    assert out.read_text(encoding="utf-8") == ""
+    assert rc == 0
+    assert got["repo-path"] == "/home/tester/.cache/bazel-repo"
+    assert got["gomod-path"] == "/home/tester/.cache/bazel-gomod"
+    assert got["repo-version"] != LIVE_VERSIONS[("linux", "x64")][1]
+
+    # An empty hash (no checkout) or a relative home must fail, not produce a
+    # key or version that matches the wrong entry.
+    for bad in ({"LOCK_HASH_INPUT": ""}, {"HOME_INPUT": "runner"}):
+        rc, got = _run_keys_action(
+            out, PLATFORM_OS_INPUT="darwin", PLATFORM_ARCH_INPUT="arm64", **bad
+        )
+        assert rc != 0, bad
+        assert got == {}, bad
 
 
 def test_gate_force_paths_cover_every_non_key_trigger_path():

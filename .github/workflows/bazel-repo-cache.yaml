@@ -33,7 +33,8 @@ name: Bazel Repository Cache
 #   right after merge: warm-macos-save runs it before it saves, and every push
 #   that can change its outcome (the paths below) wakes warm-macos-save.
 # - warm-macos-gate (ubuntu) asks the Actions caches API whether the darwin
-#   entries warm-macos-save would save already exist, with the keys from
+#   entries warm-macos-save would save already exist (same key and version),
+#   with the keys and versions from
 #   ./.github/actions/bazel-repo-cache-keys, the one place the warm composite
 #   also reads them from. warm-macos-save runs on a miss, on a push that
 #   changed the warm logic itself, on workflow_dispatch, and whenever the gate
@@ -184,13 +185,16 @@ jobs:
         with:
           persist-credentials: false
       # Must match warm-macos-save's platform-os/platform-arch below
-      # (bazel_repo_cache_workflow_test checks it).
+      # (bazel_repo_cache_workflow_test checks it). home is the xcode-27
+      # runner's $HOME, which the entry versions hash; if it is ever wrong,
+      # no entry has the version and the Mac runs.
       - name: Compute the darwin cache keys warm-macos-save would save
         id: keys
         uses: ./.github/actions/bazel-repo-cache-keys
         with:
           platform-os: darwin
           platform-arch: arm64
+          home: /Users/runner
       - name: Decide whether warm-macos-save needs a Mac
         id: gate
         env:
@@ -200,7 +204,9 @@ jobs:
           AFTER: ${{ github.sha }}
           REPO_KEY: ${{ steps.keys.outputs.repo-key }}
           GOMOD_KEY: ${{ steps.keys.outputs.gomod-key }}
-        # --force-path: every push path above that is not a cache-key input.
+          REPO_VERSION: ${{ steps.keys.outputs.repo-version }}
+          GOMOD_VERSION: ${{ steps.keys.outputs.gomod-version }}
+        # --key/--version pairs; --force-path: every push path above that is not a cache-key input.
         run: |
           python3 .github/actions/setup-bazel/warm_save_gate.py \
             --repo "$GITHUB_REPOSITORY" \
@@ -208,8 +214,8 @@ jobs:
             --event "$EVENT" \
             --before "$BEFORE" \
             --after "$AFTER" \
-            --key "$REPO_KEY" \
-            --key "$GOMOD_KEY" \
+            --key "$REPO_KEY" --version "$REPO_VERSION" \
+            --key "$GOMOD_KEY" --version "$GOMOD_VERSION" \
             --force-path ".github/actions/setup-bazel/**" \
             --force-path ".github/actions/bazel-repo-cache-warm/**" \
             --force-path ".github/actions/bazel-repo-cache-keys/**" \

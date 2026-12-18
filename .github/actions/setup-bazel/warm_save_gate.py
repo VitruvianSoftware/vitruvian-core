@@ -10,7 +10,11 @@ runs this on ubuntu first, with the darwin keys from
 reads its keys from), and the Mac job runs only when this prints run=true:
 
 - workflow_dispatch: always (someone asked for it).
-- Any key is not on refs/heads/main in the Actions caches API: a miss.
+- Any key is not on refs/heads/main in the Actions caches API with exactly
+  the version warm-macos-save would save it under: a miss. actions/cache
+  restores only an entry whose version matches, so a same-key entry with a
+  different version (another runner home or compression) restores nothing and
+  must be saved again.
 - A push that changed the warm logic itself (--force-path): the entries exist,
   but the offline proof they were saved with is no longer the one on main, so
   the Mac proves it again. This is the post-merge stand-in for the
@@ -52,12 +56,15 @@ def _http_get_json(url, token):
         return json.loads(resp.read().decode("utf-8"))
 
 
-def key_present(http_get, api, repo, key, ref):
-    """True when an Actions cache entry with exactly `key` exists on `ref`.
+def key_present(http_get, api, repo, key, version, ref):
+    """True when an entry with exactly `key` and `version` exists on `ref`.
 
     The `key` query parameter is a prefix match, so the result is filtered to
     the exact key; `ref` is filtered too, because only refs/heads/main entries
-    are visible to every ref that restores them.
+    are visible to every ref that restores them; and `version`, because
+    actions/cache restores nothing from an entry whose version differs.
+    Running out of pages (MAX_CACHE_PAGES) raises, which the caller treats as
+    a miss.
     """
     for page in range(1, MAX_CACHE_PAGES + 1):
         query = urllib.parse.urlencode(
@@ -68,7 +75,11 @@ def key_present(http_get, api, repo, key, ref):
         if not isinstance(entries, list):
             raise ValueError(f"caches API answer has no actions_caches list: {data!r}")
         for entry in entries:
-            if entry.get("key") == key and entry.get("ref") == ref:
+            if (
+                entry.get("key") == key
+                and entry.get("ref") == ref
+                and entry.get("version") == version
+            ):
                 return True
         if len(entries) < 100:
             return False
@@ -100,15 +111,22 @@ def path_matches(path, pattern):
     return path == pattern
 
 
-def decide(http_get, api, repo, ref, event, keys, before, after, force_paths):
-    """Return (run, reason). Any exception from http_get propagates to the caller."""
+def decide(http_get, api, repo, ref, event, entries, before, after, force_paths):
+    """Return (run, reason) for `entries`, a list of (key, version) pairs.
+
+    Any exception from http_get propagates to the caller.
+    """
     if event == "workflow_dispatch":
         return True, "workflow_dispatch always runs"
     if event not in ("push", "schedule"):
         return True, f"unexpected event {event!r}"
-    if not keys or any(not k for k in keys):
-        return True, "a cache key is empty"
-    missing = [k for k in keys if not key_present(http_get, api, repo, k, ref)]
+    if not entries or any(not k or not v for k, v in entries):
+        return True, "a cache key or version is empty"
+    missing = [
+        f"{k} (version {v[:12]})"
+        for k, v in entries
+        if not key_present(http_get, api, repo, k, v, ref)
+    ]
     if missing:
         return True, "miss: " + ", ".join(missing)
     if event == "push":
@@ -143,6 +161,12 @@ def main(argv=None, http_get=None):
     parser.add_argument("--before", default="")
     parser.add_argument("--after", default="")
     parser.add_argument("--key", action="append", default=[])
+    parser.add_argument(
+        "--version",
+        action="append",
+        default=[],
+        help="cache version of the --key at the same position",
+    )
     parser.add_argument("--force-path", action="append", default=[])
     args = parser.parse_args(argv)
 
@@ -157,13 +181,17 @@ def main(argv=None, http_get=None):
             def http_get(url):
                 return _http_get_json(url, token)
 
+        if len(args.key) != len(args.version):
+            raise ValueError(
+                f"{len(args.key)} --key but {len(args.version)} --version arguments"
+            )
         run, reason = decide(
             http_get,
             api,
             args.repo,
             args.ref,
             args.event,
-            args.key,
+            list(zip(args.key, args.version)),
             args.before,
             args.after,
             args.force_path,
