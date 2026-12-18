@@ -96,7 +96,7 @@ final class LoginFlowModelTests: XCTestCase {
         XCTAssertEqual(LoginFlowModel.offeredFlows(network: "whatsapp", reported: ["qr"]), ["qr"])
         XCTAssertEqual(LoginFlowModel.offeredFlows(network: "signal", reported: ["qr"]), ["qr"])
         XCTAssertEqual(LoginFlowModel.offeredFlows(network: "discord", reported: ["qr", "token", "machine", "DEBUG_USERINPUT_token"]),
-                       ["token", "qr", "machine", "DEBUG_USERINPUT_token"])
+                       ["qr", "machine", "token", "DEBUG_USERINPUT_token"])
         XCTAssertEqual(LoginFlowModel.offeredFlows(network: "facebook", reported: ["messenger", "facebook", "messenger-lite"]),
                        ["facebook", "messenger", "messenger-lite"])
         XCTAssertEqual(LoginFlowModel.offeredFlows(network: "instagram", reported: ["instagram-password", "instagram"]),
