@@ -1,0 +1,377 @@
+{
+  "scenario": {
+    "name": "instant_client_error",
+    "provider": "fake:script",
+    "replies": [],
+    "text": "scroll down",
+    "then": ["open Notes"],
+    "fail": {
+      "1": "off_target_app: not that app",
+      "2": "open_not_found: no Notes"
+    }
+  },
+  "client": [
+    {
+      "type": "session.create",
+      "data": {
+        "client": "Freefall.app/0.2",
+        "displays": [
+          {
+            "id": 1,
+            "width_pt": 1512,
+            "height_pt": 982,
+            "scale": 2,
+            "origin": [0, 0]
+          }
+        ],
+        "modes": ["dry-run"],
+        "mode": "dry-run",
+        "input_backend": "dry-run",
+        "capabilities": ["ax.query", "ax.elements", "live", "voice.out"]
+      }
+    },
+    {
+      "binary": {
+        "kind": 1,
+        "ts": 0.5,
+        "seq": 17,
+        "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
+      }
+    },
+    {
+      "type": "media.frame.meta",
+      "id": "evt_c2",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.1,
+      "data": {
+        "seq": 17,
+        "width": 128,
+        "height": 96,
+        "display": 1,
+        "scale": 2.0,
+        "changed_rect": []
+      }
+    },
+    {
+      "type": "client.state",
+      "id": "evt_c3",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.1,
+      "data": {
+        "held": [],
+        "frontmost_app": null,
+        "pointer": {
+          "x": 10,
+          "y": 10
+        }
+      }
+    },
+    {
+      "type": "input.text.append",
+      "id": "evt_c4",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.1,
+      "data": {
+        "text": "scroll down"
+      }
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c5",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000001",
+            "ok": false,
+            "at": 1.0,
+            "error": "off_target_app: not that app"
+          }
+        ]
+      },
+      "after_brain": 7
+    },
+    {
+      "type": "input.text.append",
+      "id": "evt_c6",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.1,
+      "data": {
+        "text": "open Notes"
+      },
+      "after_brain": 11
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c7",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000002",
+            "ok": false,
+            "at": 1.0,
+            "error": "open_not_found: no Notes"
+          }
+        ]
+      },
+      "after_brain": 16
+    }
+  ],
+  "brain": [
+    {
+      "type": "session.created",
+      "id": "evt_ae0c293ae4d24261a2ca8ee9eb414c56",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.000490083999466151,
+      "data": {
+        "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+        "brain": "freefall/0.2",
+        "provider": "fake:script",
+        "decider": "fake",
+        "voice_local": false
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_844a9f376a51483191b499cc75f93dfd",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.0005337919865269214,
+      "data": {
+        "label": "Listening"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_edb14098b58a46abaa1100e8525b3eed",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.0018099169828929007,
+      "data": {
+        "task_id": 1,
+        "title": "scroll down",
+        "state": "active",
+        "notes": [],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_1b9130f02faa4768ae02e32cd3a91c05",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.0019317499827593565,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "target": {
+          "x": 64,
+          "y": 48,
+          "display": 1
+        },
+        "frame_seq": 17
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_dcdee4045a7444858a83f84e9f55b0fc",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.0020644589967560023,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_fd84b04d634043cf9a2f38440dceb54a",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.0021071249793749303,
+      "data": {
+        "label": "Working"
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_0dc27c81459d48699c096e7bf9163f35",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.002127999992808327,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000001",
+            "line": "scroll 64 48 0 360",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "dry-run",
+            "target": {
+              "x": 64,
+              "y": 48,
+              "display": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_34e0b0251c1f4ea4becdfb640acb8c76",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.0022646669822279364,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "obs": 0.7,
+        "net": 0.0,
+        "inf": 0.0,
+        "line": 0.0,
+        "disp": 0.3,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "error",
+      "id": "evt_af56c9c4a9c54dbabd0f5cf871833511",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.0023482090036850423,
+      "data": {
+        "code": "instant",
+        "message": "“scroll down” did not run: this session only acts in its target app"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_3be1f72b654f4774bcd85278e7ce923b",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.0024623339995741844,
+      "data": {
+        "task_id": 1,
+        "title": "scroll down",
+        "state": "stopped",
+        "notes": [
+          "instant: scroll 64 48 0 360 (error: off_target_app: not that app)"
+        ],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_42d149d24b394a8c8e5fdcc1daab0ce2",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.0024824589781928807,
+      "data": {
+        "label": "Listening"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_6ecb28f531a440ba99116e348c238558",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.30542383398278616,
+      "data": {
+        "task_id": 2,
+        "title": "open Notes",
+        "state": "active",
+        "notes": [],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_5c18753dd28644de900abce4e9e07287",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.30562362499767914,
+      "data": {
+        "cmd_id": "c_000000000002"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_7a5cdc51fbcf4145a0aa0616c1dd3c1e",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.3058820839796681,
+      "data": {
+        "cmd_id": "c_000000000002",
+        "outcome": "allow",
+        "risk": 0.0,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_db934bcbe7134f97a10286383b047837",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.30593995898379944,
+      "data": {
+        "label": "Working"
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_131886340f6a454bbb545700b84f2166",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.30596695898566395,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000002",
+            "line": "open \"Notes\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "dry-run"
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_986f734e407e4113bd3fd21e5d409773",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.306184791988926,
+      "data": {
+        "cmd_id": "c_000000000002",
+        "obs": 304.4,
+        "net": 0.0,
+        "inf": 0.0,
+        "line": 0.0,
+        "disp": 0.5,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "error",
+      "id": "evt_24281bcd2e7a4c77946471c02914fb58",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.3063076669932343,
+      "data": {
+        "code": "instant",
+        "message": "“open Notes” did not run: no app or folder by that name"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_66c71b7019f74ffcb45dc1ffd225e94c",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.30650545898242854,
+      "data": {
+        "task_id": 2,
+        "title": "open Notes",
+        "state": "stopped",
+        "notes": ["instant: open \"Notes\" (error: open_not_found: no Notes)"],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_f6acac1884254f85837a531fe8221b7d",
+      "session": "s_a6d50cc2956b45a7b54dce5cbaef61f4",
+      "ts": 0.3065444589883555,
+      "data": {
+        "label": "Listening"
+      }
+    }
+  ],
+  "model_calls": []
+}
