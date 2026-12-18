@@ -107,9 +107,10 @@ jobs:
         with:
           persist-credentials: false
           # The relevant-paths gate (below) diffs HEAD against the PR merge-base
-          # or the pre-push tip, so that base must be present locally; full history
-          # makes it reliable.
-          fetch-depth: 0
+          # or the pre-push tip on pull_request/push; schedule skips the gate
+          # and only needs a shallow checkout.
+          fetch-depth: ${{ github.event_name == 'schedule' && 1 || 0 }}
+          filter: blob:none
 
       # Changed-paths gate (CI lead-time optimisation, NOT a safety floor).
       # `vitruvian-tabs-e2e` must ALWAYS report a result -- a naive `paths-ignore` would
@@ -249,6 +250,7 @@ jobs:
           # or the pre-push tip, so that base must be present locally; full history
           # makes it reliable.
           fetch-depth: 0
+          filter: blob:none
 
       # Changed-paths gate (CI lead-time optimisation, NOT a safety floor).
       # When the diff is docs/gitops/markdown/metadata-only the heavy steps
