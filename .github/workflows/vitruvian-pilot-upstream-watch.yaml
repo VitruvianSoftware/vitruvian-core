@@ -47,5 +47,3 @@ jobs:
     with:
       title: "Upstream Freefall: changes to sync"
       target: //apps/extensions/atrium/vitruvian-pilot:track_upstream
-    secrets:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}

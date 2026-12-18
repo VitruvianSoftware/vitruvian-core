@@ -76,9 +76,11 @@ py_test(
     data = [
         "action.yml",
         "libxml2_debs.sh",
+        "//:.github/actions/bazel-repo-cache-keys/action.yml",
         "//:.github/actions/bazel-repo-cache-warm/action.yml",
     ],
     env = {
+        "KEYS_ACTION_PATH": "$(rootpath //:.github/actions/bazel-repo-cache-keys/action.yml)",
         "SETUP_BAZEL_ACTION_PATH": "$(rootpath action.yml)",
         "WARM_COMPOSITE_ACTION_PATH": "$(rootpath //:.github/actions/bazel-repo-cache-warm/action.yml)",
     },
@@ -112,13 +114,28 @@ py_test(
     ],
     args = ["$(rootpath bazel_repo_cache_workflow_test.py)"],
     data = [
+        "//:.github/actions/bazel-repo-cache-keys/action.yml",
         "//:.github/actions/bazel-repo-cache-warm/action.yml",
         "//:.github/workflows/bazel-repo-cache.yaml",
     ],
     env = {
         "BAZEL_REPO_CACHE_WORKFLOW_PATH": "$(rootpath //:.github/workflows/bazel-repo-cache.yaml)",
+        "KEYS_ACTION_PATH": "$(rootpath //:.github/actions/bazel-repo-cache-keys/action.yml)",
         "WARM_COMPOSITE_ACTION_PATH": "$(rootpath //:.github/actions/bazel-repo-cache-warm/action.yml)",
     },
+    deps = ["@pip//pyyaml"],
+)
+
+# warm_save_gate.py runs under the ubuntu runner's own python3 in
+# bazel-repo-cache.yaml's warm-macos-gate job, so it is standard library only.
+py_test(
+    name = "warm_save_gate_test",
+    size = "small",
+    srcs = [
+        "warm_save_gate.py",
+        "warm_save_gate_test.py",
+    ],
+    args = ["$(rootpath warm_save_gate_test.py)"],
 )
 
 sh_test(

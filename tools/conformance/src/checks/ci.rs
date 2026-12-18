@@ -1864,38 +1864,229 @@ fn normalize_platform_token(s: &str) -> String {
         "<platform>",
     )
     .replace("${{ env.PLATFORM }}", "<platform>")
+    .replace("${platform}", "<platform>")
 }
 
+/// How many non-comment `key:` lines in `content` contain `needle`.
+fn key_lines_containing(content: &str, needle: &str) -> usize {
+    content
+        .lines()
+        .map(strip)
+        .filter(|s| !s.starts_with('#') && s.starts_with("key:") && s.contains(needle))
+        .count()
+}
+
+/// The save side of the warm caches must use the restore side's key prefixes.
+///
+/// `.github/actions/bazel-repo-cache-keys/action.yml` is the one definition of
+/// the repository and Go module keys: the warm composite looks them up and
+/// saves them as `${{ env.REPO_KEY }}` / `${{ env.GOMOD_KEY }}` (read from that
+/// action's outputs), and bazel-repo-cache.yaml's warm-macos-gate checks the
+/// same outputs before it lets warm-macos-save take a Mac. The ci-debs key
+/// stays in the warm composite.
 pub(crate) fn warm_restore_prefix_problems(
     setup_bazel_yml: &str,
+    keys_yml: &str,
     warm_yml: &str,
 ) -> Vec<(String, String, String)> {
     let mut problems = Vec::new();
     let setup_norm = normalize_platform_token(setup_bazel_yml);
+    let keys_norm = normalize_platform_token(keys_yml);
     let warm_norm = normalize_platform_token(warm_yml);
-    for prefix in [
-        "setup-bazel-1-<platform>-repository-full-",
-        "bazel-gomod-1-<platform>-",
-        "ci-debs-1-linux-x64-",
+    let warm_uses_keys = warm_norm.lines().map(strip).any(|l| {
+        !l.starts_with('#')
+            && l.trim_start_matches("- ") == "uses: ./.github/actions/bazel-repo-cache-keys"
+    });
+    if !warm_uses_keys {
+        problems.push((
+            "bazel-repo-cache-warm does not use ./.github/actions/bazel-repo-cache-keys".to_string(),
+            "uses: ./.github/actions/bazel-repo-cache-keys".to_string(),
+            "the warm composite must read its repository and gomod keys from the one keys action the warm-macos gate also uses".to_string(),
+        ));
+    }
+    for (prefix, output, env_key) in [
+        (
+            "setup-bazel-1-<platform>-repository-full-",
+            "repo-key=",
+            "${{ env.REPO_KEY }}",
+        ),
+        (
+            "bazel-gomod-1-<platform>-",
+            "gomod-key=",
+            "${{ env.GOMOD_KEY }}",
+        ),
     ] {
-        let in_setup = setup_norm.lines().any(|l| {
-            let s = strip(l);
-            !s.starts_with('#') && s.starts_with("key:") && s.contains(prefix)
-        });
-        let warm_key_count = warm_norm
+        let in_setup = key_lines_containing(&setup_norm, prefix) > 0;
+        let keys_defs = keys_norm
             .lines()
-            .filter(|l| {
-                let s = strip(l);
-                !s.starts_with('#') && s.starts_with("key:") && s.contains(prefix)
-            })
+            .map(strip)
+            .filter(|l| !l.starts_with('#') && l.contains(&format!("{output}{prefix}")))
             .count();
-        if !in_setup || warm_key_count < 2 {
+        let warm_key_count = key_lines_containing(&warm_norm, env_key);
+        if !in_setup || keys_defs != 1 || warm_key_count < 2 {
             problems.push((
-                format!("{prefix} (setup={in_setup}, warm_keys={warm_key_count})"),
-                format!("{prefix} in setup-bazel restore and warm lookup+save"),
-                "cache key prefixes drifted between bazel-repo-cache-warm (save) and setup-bazel (restore)".to_string(),
+                format!(
+                    "{prefix} (setup={in_setup}, keys_action={keys_defs}, warm {env_key} keys={warm_key_count})"
+                ),
+                format!("{prefix} in setup-bazel restore, once as {output} in bazel-repo-cache-keys, and {env_key} on warm lookup+save"),
+                "cache key prefixes drifted between bazel-repo-cache-keys/bazel-repo-cache-warm (save) and setup-bazel (restore)".to_string(),
             ));
         }
+    }
+    let prefix = "ci-debs-1-linux-x64-";
+    let in_setup = key_lines_containing(&setup_norm, prefix) > 0;
+    let warm_key_count = key_lines_containing(&warm_norm, prefix);
+    if !in_setup || warm_key_count < 2 {
+        problems.push((
+            format!("{prefix} (setup={in_setup}, warm_keys={warm_key_count})"),
+            format!("{prefix} in setup-bazel restore and warm lookup+save"),
+            "cache key prefixes drifted between bazel-repo-cache-warm (save) and setup-bazel (restore)".to_string(),
+        ));
+    }
+    problems
+}
+
+/// The warm and restore cache paths are pinned, because an Actions cache
+/// entry's version is sha256("<path>|<compression>|1.0"): a path that changes
+/// on one side only makes every restore miss, and the warm-macos gate
+/// (bazel-repo-cache.yaml) compares the version bazel-repo-cache-keys computes
+/// from its path. So setup-bazel restores from `$HOME/.cache/bazel-{repo,gomod}`,
+/// the keys action defines the same paths and hashes exactly those into its
+/// versions, and the warm composite saves from the keys action's paths.
+pub(crate) fn warm_cache_path_problems(
+    setup_bazel_yml: &str,
+    keys_yml: &str,
+    warm_yml: &str,
+) -> Vec<(String, String, String)> {
+    let mut problems = Vec::new();
+    let lines = |c: &str| -> Vec<String> {
+        c.lines()
+            .map(strip)
+            .filter(|l| !l.starts_with('#'))
+            .map(str::to_string)
+            .collect()
+    };
+    let (setup_l, keys_l, warm_l) = (lines(setup_bazel_yml), lines(keys_yml), lines(warm_yml));
+    let has = |ls: &[String], want: &str| ls.iter().any(|l| l == want);
+    let count = |ls: &[String], want: &str| ls.iter().filter(|l| *l == want).count();
+    let required: [(&str, &[String], &str); 18] = [
+        (
+            "setup-bazel",
+            &setup_l,
+            "echo \"path=${HOME}/.cache/bazel-repo\"",
+        ),
+        (
+            "setup-bazel",
+            &setup_l,
+            "echo \"gomod_path=${HOME}/.cache/bazel-gomod\"",
+        ),
+        (
+            "setup-bazel",
+            &setup_l,
+            "path: ${{ steps.repo-cache.outputs.path }}",
+        ),
+        (
+            "setup-bazel",
+            &setup_l,
+            "path: ${{ steps.repo-cache.outputs.gomod_path }}",
+        ),
+        (
+            "bazel-repo-cache-keys",
+            &keys_l,
+            "home=\"${HOME_INPUT:-$HOME}\"",
+        ),
+        (
+            "bazel-repo-cache-keys",
+            &keys_l,
+            "repo_path=\"${home}/.cache/bazel-repo\"",
+        ),
+        (
+            "bazel-repo-cache-keys",
+            &keys_l,
+            "gomod_path=\"${home}/.cache/bazel-gomod\"",
+        ),
+        (
+            "bazel-repo-cache-keys",
+            &keys_l,
+            "CACHE_COMPRESSION: zstd-without-long",
+        ),
+        (
+            "bazel-repo-cache-keys",
+            &keys_l,
+            "CACHE_VERSION_SALT: \"1.0\"",
+        ),
+        (
+            "bazel-repo-cache-keys",
+            &keys_l,
+            "\"$1|${CACHE_COMPRESSION}|${CACHE_VERSION_SALT}\"",
+        ),
+        (
+            "bazel-repo-cache-keys",
+            &keys_l,
+            "repo_version=\"$(cache_version \"$repo_path\")\"",
+        ),
+        (
+            "bazel-repo-cache-keys",
+            &keys_l,
+            "gomod_version=\"$(cache_version \"$gomod_path\")\"",
+        ),
+        (
+            "bazel-repo-cache-keys",
+            &keys_l,
+            "echo \"repo-path=${repo_path}\"",
+        ),
+        (
+            "bazel-repo-cache-keys",
+            &keys_l,
+            "echo \"gomod-path=${gomod_path}\"",
+        ),
+        (
+            "bazel-repo-cache-warm",
+            &warm_l,
+            "REPO_PATH_INPUT: ${{ steps.keys.outputs.repo-path }}",
+        ),
+        (
+            "bazel-repo-cache-warm",
+            &warm_l,
+            "GOMOD_PATH_INPUT: ${{ steps.keys.outputs.gomod-path }}",
+        ),
+        ("bazel-repo-cache-warm", &warm_l, "REPO=\"${REPO_PATH}\""),
+        ("bazel-repo-cache-warm", &warm_l, "GOMOD=\"${GOMOD_PATH}\""),
+    ];
+    for (file, ls, want) in required {
+        if !has(ls, want) {
+            problems.push((
+                format!("{file}: missing `{want}`"),
+                want.to_string(),
+                "the warm and restore cache paths (and the version the warm-macos gate hashes from them) drifted".to_string(),
+            ));
+        }
+    }
+    // Every warm lookup and save of these two caches uses those paths.
+    let warm_paths: Vec<&String> = warm_l
+        .iter()
+        .filter(|l| l.starts_with("path:"))
+        .filter(|l| {
+            l.contains("REPO")
+                || l.contains("GOMOD")
+                || l.contains("bazel-repo")
+                || l.contains("bazel-gomod")
+        })
+        .collect();
+    let bad: Vec<&&String> = warm_paths
+        .iter()
+        .filter(|l| l.as_str() != "path: ${{ env.REPO }}" && l.as_str() != "path: ${{ env.GOMOD }}")
+        .collect();
+    let (repo_n, gomod_n) = (
+        count(&warm_l, "path: ${{ env.REPO }}"),
+        count(&warm_l, "path: ${{ env.GOMOD }}"),
+    );
+    if !bad.is_empty() || repo_n < 2 || gomod_n < 2 {
+        problems.push((
+            format!("bazel-repo-cache-warm cache paths: other={bad:?} env.REPO={repo_n} env.GOMOD={gomod_n}"),
+            "path: ${{ env.REPO }} / ${{ env.GOMOD }} on every lookup and save".to_string(),
+            "warm must save from the paths the keys action hashes into the cache versions".to_string(),
+        ));
     }
     problems
 }
@@ -1963,7 +2154,7 @@ pub(crate) fn expected_gomod_hash_paths(go_work_content: &str) -> BTreeSet<Strin
 pub(crate) fn gomod_hash_files_problems(
     go_work_content: &str,
     setup_bazel_yml: &str,
-    warm_yml: &str,
+    keys_yml: &str,
 ) -> Vec<(String, String, String)> {
     let mut problems = Vec::new();
     let expected = expected_gomod_hash_paths(go_work_content);
@@ -1974,7 +2165,7 @@ pub(crate) fn gomod_hash_files_problems(
         .filter(|l| !l.starts_with('#'))
         .find(|l| l.contains("bazel-gomod-1-") && l.contains("hashFiles("))
         .and_then(extract_quoted_args_in_hash_files);
-    let warm_args = warm_yml
+    let keys_args = keys_yml
         .lines()
         .map(strip)
         .filter(|l| !l.starts_with('#'))
@@ -1983,7 +2174,7 @@ pub(crate) fn gomod_hash_files_problems(
 
     for (label, found_opt) in [
         ("setup-bazel", &setup_args),
-        ("bazel-repo-cache-warm", &warm_args),
+        ("bazel-repo-cache-keys", &keys_args),
     ] {
         match found_opt {
             None => problems.push((
@@ -2005,12 +2196,12 @@ pub(crate) fn gomod_hash_files_problems(
             }
         }
     }
-    if let (Some(a), Some(b)) = (&setup_args, &warm_args) {
+    if let (Some(a), Some(b)) = (&setup_args, &keys_args) {
         if a != b {
             problems.push((
-                "setup-bazel != bazel-repo-cache-warm hashFiles order/list".to_string(),
+                "setup-bazel != bazel-repo-cache-keys hashFiles order/list".to_string(),
                 "identical hashFiles(...) arguments".to_string(),
-                "Actions hashFiles() hashes files in argument order, so setup-bazel and warm must list the exact same order".to_string(),
+                "Actions hashFiles() hashes files in argument order, so setup-bazel and the keys action must list the exact same order".to_string(),
             ));
         }
     }
@@ -2463,31 +2654,58 @@ pub fn check_cache_save(ctx: &Context) {
     }
 
     let warm_comp_rel = ".github/actions/bazel-repo-cache-warm/action.yml";
+    let keys_rel = ".github/actions/bazel-repo-cache-keys/action.yml";
     let warm_content_opt =
         fs::read_to_string(format!("{}/bazel-repo-cache-warm/action.yml", actions_dir)).ok();
-    if let (Some(setup_c), Some(warm_c)) =
-        (setup_content_opt.as_deref(), warm_content_opt.as_deref())
-    {
-        for (found, want, why) in warm_restore_prefix_problems(setup_c, warm_c) {
+    let keys_content_opt =
+        fs::read_to_string(format!("{}/bazel-repo-cache-keys/action.yml", actions_dir)).ok();
+    if keys_content_opt.is_none() {
+        ctx.emit_fail(
+            "cachesave",
+            keys_rel,
+            "missing",
+            "the one definition of the repository and gomod cache keys",
+            "bazel-repo-cache-warm and the warm-macos gate read their keys from this action",
+            "restore .github/actions/bazel-repo-cache-keys/action.yml",
+        );
+        ok = false;
+    }
+    if let (Some(setup_c), Some(keys_c), Some(warm_c)) = (
+        setup_content_opt.as_deref(),
+        keys_content_opt.as_deref(),
+        warm_content_opt.as_deref(),
+    ) {
+        for (found, want, why) in warm_restore_prefix_problems(setup_c, keys_c, warm_c) {
             ctx.emit_fail(
                 "cachesave",
                 warm_comp_rel,
                 &found,
                 &want,
                 &why,
-                "align key prefixes between bazel-repo-cache-warm/action.yml and setup-bazel/action.yml",
+                "align key prefixes between bazel-repo-cache-keys/action.yml (used by bazel-repo-cache-warm) and setup-bazel/action.yml",
+            );
+            ok = false;
+        }
+        for (found, want, why) in warm_cache_path_problems(setup_c, keys_c, warm_c) {
+            ctx.emit_fail(
+                "cachesave",
+                keys_rel,
+                &found,
+                &want,
+                &why,
+                "keep $HOME/.cache/bazel-{repo,gomod} identical in setup-bazel, bazel-repo-cache-keys (paths and versions) and bazel-repo-cache-warm",
             );
             ok = false;
         }
         if let Ok(go_work_c) = fs::read_to_string(format!("{}/go.work", ctx.root)) {
-            for (found, want, why) in gomod_hash_files_problems(&go_work_c, setup_c, warm_c) {
+            for (found, want, why) in gomod_hash_files_problems(&go_work_c, setup_c, keys_c) {
                 ctx.emit_fail(
                     "cachesave",
-                    warm_comp_rel,
+                    keys_rel,
                     &found,
                     &want,
                     &why,
-                    "keep bazel-gomod hashFiles(...) identical in setup-bazel and bazel-repo-cache-warm and matching go.work use entries",
+                    "keep bazel-gomod hashFiles(...) identical in setup-bazel and bazel-repo-cache-keys and matching go.work use entries",
                 );
                 ok = false;
             }
@@ -4547,38 +4765,160 @@ use (
         key: setup-bazel-1-${{ runner.os == 'macOS' && 'darwin' || 'linux' }}-${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}-repository-full-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.bazelversion') }}
         key: bazel-gomod-1-${{ runner.os == 'macOS' && 'darwin' || 'linux' }}-${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}-${{ hashFiles('go.work', 'go.work.sum', 'go.sum', 'apps/cli/vitruvian-devx/go.sum', 'packages/vitruvian-sdk/go/go.sum') }}
 ";
-        let warm_good = "\
+        let keys_good = "\
         GOMOD_HASH_INPUT: ${{ hashFiles('go.work', 'go.work.sum', 'go.sum', 'apps/cli/vitruvian-devx/go.sum', 'packages/vitruvian-sdk/go/go.sum') }}
-        key: setup-bazel-1-${{ env.PLATFORM }}-repository-full-${{ env.LOCK_HASH }}
-        key: setup-bazel-1-${{ env.PLATFORM }}-repository-full-${{ env.LOCK_HASH }}
-        key: bazel-gomod-1-${{ env.PLATFORM }}-${{ env.GOMOD_HASH }}
-        key: bazel-gomod-1-${{ env.PLATFORM }}-${{ env.GOMOD_HASH }}
+          echo \"repo-key=setup-bazel-1-${platform}-repository-full-${LOCK_HASH_INPUT}\"
+          echo \"gomod-key=bazel-gomod-1-${platform}-${GOMOD_HASH_INPUT}\"
+";
+        let warm_good = "\
+      uses: ./.github/actions/bazel-repo-cache-keys
+        key: ${{ env.REPO_KEY }}
+        key: ${{ env.REPO_KEY }}
+        key: ${{ env.GOMOD_KEY }}
+        key: ${{ env.GOMOD_KEY }}
         key: ci-debs-1-linux-x64-${{ env.DEBS_SHA_KEY }}
         key: ci-debs-1-linux-x64-${{ env.DEBS_SHA_KEY }}
 ";
         assert_eq!(
-            warm_restore_prefix_problems(setup_good, warm_good),
+            warm_restore_prefix_problems(setup_good, keys_good, warm_good),
             Vec::new()
         );
         assert_eq!(
-            gomod_hash_files_problems(go_work, setup_good, warm_good),
+            gomod_hash_files_problems(go_work, setup_good, keys_good),
             Vec::new()
         );
 
-        let drifted_prefix = warm_good.replace("bazel-gomod-1-", "bazel-gomod-2-");
-        assert!(!warm_restore_prefix_problems(setup_good, &drifted_prefix).is_empty());
+        let drifted_prefix = keys_good.replace("bazel-gomod-1-", "bazel-gomod-2-");
+        assert!(!warm_restore_prefix_problems(setup_good, &drifted_prefix, warm_good).is_empty());
+
+        // The warm composite must not compute its own keys any more.
+        let own_keys = warm_good.replace(
+            "${{ env.REPO_KEY }}",
+            "setup-bazel-1-${{ env.PLATFORM }}-repository-full-${{ env.LOCK_HASH }}",
+        );
+        assert!(!warm_restore_prefix_problems(setup_good, keys_good, &own_keys).is_empty());
+        let no_keys_action = warm_good.replace(
+            "uses: ./.github/actions/bazel-repo-cache-keys",
+            "uses: ./elsewhere",
+        );
+        assert!(!warm_restore_prefix_problems(setup_good, keys_good, &no_keys_action).is_empty());
+        let debs_dropped = warm_good.replace("key: ci-debs-1-linux-x64-", "key: other-");
+        assert!(!warm_restore_prefix_problems(setup_good, keys_good, &debs_dropped).is_empty());
 
         let missing_module = go_work.replace(
             "./packages/vitruvian-sdk/go",
             "./packages/vitruvian-sdk/go\n\t./extra/mod",
         );
-        assert!(!gomod_hash_files_problems(&missing_module, setup_good, warm_good).is_empty());
+        assert!(!gomod_hash_files_problems(&missing_module, setup_good, keys_good).is_empty());
 
-        let drifted_order = warm_good.replace(
+        let drifted_order = keys_good.replace(
             "'apps/cli/vitruvian-devx/go.sum', 'packages/vitruvian-sdk/go/go.sum'",
             "'packages/vitruvian-sdk/go/go.sum', 'apps/cli/vitruvian-devx/go.sum'",
         );
         assert!(!gomod_hash_files_problems(go_work, setup_good, &drifted_order).is_empty());
+    }
+
+    #[test]
+    fn warm_cache_paths_are_pinned_across_restore_keys_and_warm() {
+        let setup = r#"
+        run: |
+          {
+            echo "path=${HOME}/.cache/bazel-repo"
+            echo "gomod_path=${HOME}/.cache/bazel-gomod"
+          } >> "${GITHUB_OUTPUT}"
+      with:
+        path: ${{ steps.repo-cache.outputs.path }}
+      with:
+        path: ${{ steps.repo-cache.outputs.gomod_path }}
+"#
+        .to_string();
+        let keys = r#"
+        CACHE_COMPRESSION: zstd-without-long
+        CACHE_VERSION_SALT: "1.0"
+      run: |
+        home="${HOME_INPUT:-$HOME}"
+        repo_path="${home}/.cache/bazel-repo"
+        gomod_path="${home}/.cache/bazel-gomod"
+        cache_version() {
+          python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest())' \
+            "$1|${CACHE_COMPRESSION}|${CACHE_VERSION_SALT}"
+        }
+        repo_version="$(cache_version "$repo_path")"
+        gomod_version="$(cache_version "$gomod_path")"
+          echo "repo-path=${repo_path}"
+          echo "gomod-path=${gomod_path}"
+"#
+        .to_string();
+        let warm = r#"
+        REPO_PATH_INPUT: ${{ steps.keys.outputs.repo-path }}
+        GOMOD_PATH_INPUT: ${{ steps.keys.outputs.gomod-path }}
+        REPO="${REPO_PATH}"
+        GOMOD="${GOMOD_PATH}"
+        path: ${{ env.REPO }}
+        path: ${{ env.REPO }}
+        path: ${{ env.GOMOD }}
+        path: ${{ env.GOMOD }}
+        path: ${{ env.DEBS_DIR }}
+"#
+        .to_string();
+        assert_eq!(warm_cache_path_problems(&setup, &keys, &warm), Vec::new());
+
+        let cases = [
+            (
+                "setup",
+                "${HOME}/.cache/bazel-repo\"",
+                "${HOME}/.cache/bazel-repo2\"",
+            ),
+            (
+                "setup",
+                "${HOME}/.cache/bazel-gomod\"",
+                "${HOME}/.cache/gomod\"",
+            ),
+            (
+                "keys",
+                "${home}/.cache/bazel-repo\"",
+                "${home}/cache/bazel-repo\"",
+            ),
+            (
+                "keys",
+                "CACHE_COMPRESSION: zstd-without-long",
+                "CACHE_COMPRESSION: gzip",
+            ),
+            (
+                "keys",
+                "CACHE_VERSION_SALT: \"1.0\"",
+                "CACHE_VERSION_SALT: \"2.0\"",
+            ),
+            (
+                "keys",
+                "$(cache_version \"$repo_path\")",
+                "$(cache_version \"/x\")",
+            ),
+            (
+                "warm",
+                "REPO=\"${REPO_PATH}\"",
+                "REPO=\"${HOME}/.cache/bazel-repo\"",
+            ),
+            (
+                "warm",
+                "path: ${{ env.GOMOD }}",
+                "path: ${{ env.HOME }}/.cache/bazel-gomod",
+            ),
+        ];
+        for (which, from, to) in cases {
+            let (mut s, mut k, mut w) = (setup.clone(), keys.clone(), warm.clone());
+            let target = match which {
+                "setup" => &mut s,
+                "keys" => &mut k,
+                _ => &mut w,
+            };
+            assert!(target.contains(from), "{which}: {from}");
+            *target = target.replacen(from, to, 1);
+            assert!(
+                !warm_cache_path_problems(&s, &k, &w).is_empty(),
+                "{which}: {from} -> {to} not caught"
+            );
+        }
     }
 
     #[test]

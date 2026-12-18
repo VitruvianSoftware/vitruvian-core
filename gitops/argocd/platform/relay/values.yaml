@@ -83,10 +83,10 @@ metrics:
 # finishes, and the relay passes it to signed-in agents (wait_for_status,
 # recent_status). repos maps the repository to the Zitadel user id that hears
 # about it: James's, the same id as zitadel-apps-relay's grantUserIds.
-# OFF until the secret is sealed: with enabled true and no relay-github-webhook
-# Secret, the relay pod cannot start. Order: seal the secret
-# (bazel run //tools/gitops:rotate-relay-github-webhook-secret), merge it, set
-# enabled to true here, then switch on repo-config's relayStatusWebhook.
+# The relay-github-webhook Secret is sealed in sealed-secrets-manifests
+# (bazel run //tools/gitops:rotate-relay-github-webhook-secret); the relay
+# reads it at start, so a rotation needs a rollout restart. Keep this on while
+# repo-config's relayStatusWebhook is on, or GitHub's deliveries fail.
 statusHooks:
-  enabled: false
+  enabled: true
   repos: "VitruvianSoftware/vitruvian-core=378818267051722263"

@@ -19,41 +19,64 @@
 // SOFTWARE.
 
 //! Generic CLI entrypoint compiled by the `upstream_tracking` Bazel macro.
+//!
+//! Under Bazel the settings are compiled in (`rustc_env`, read with
+//! `option_env!`). Built with plain rustc (packages/upstream-track/run-target.sh)
+//! there are none, so `--from-build //pkg:target` reads them from the BUILD file.
 
 use std::process;
-use vitruvian_upstream_track::{run_cli, Config};
+use vitruvian_upstream_track::build_config::{config_from_build, config_from_env};
+use vitruvian_upstream_track::{repo_root, run_cli, Config};
+
+/// The settings defs.bzl compiled into this binary; each is None when it was
+/// built without them.
+fn compiled(key: &str) -> Option<String> {
+    let v = match key {
+        "UPSTREAM_TRACK_NAME" => option_env!("UPSTREAM_TRACK_NAME"),
+        "UPSTREAM_TRACK_URL" => option_env!("UPSTREAM_TRACK_URL"),
+        "UPSTREAM_TRACK_BRANCH" => option_env!("UPSTREAM_TRACK_BRANCH"),
+        "UPSTREAM_TRACK_LOCAL_DIR" => option_env!("UPSTREAM_TRACK_LOCAL_DIR"),
+        "UPSTREAM_TRACK_CHANGES_FILE" => option_env!("UPSTREAM_TRACK_CHANGES_FILE"),
+        "UPSTREAM_TRACK_SYNC_DOC" => option_env!("UPSTREAM_TRACK_SYNC_DOC"),
+        "UPSTREAM_TRACK_BAZEL_TARGET" => option_env!("UPSTREAM_TRACK_BAZEL_TARGET"),
+        "UPSTREAM_TRACK_CACHE_SLUG" => option_env!("UPSTREAM_TRACK_CACHE_SLUG"),
+        "UPSTREAM_TRACK_STRIP_MIT_HEADER" => option_env!("UPSTREAM_TRACK_STRIP_MIT_HEADER"),
+        "UPSTREAM_TRACK_WATCH_HINTS" => option_env!("UPSTREAM_TRACK_WATCH_HINTS"),
+        _ => None,
+    };
+    v.map(String::from)
+}
+
+/// `--from-build <label>` at the front of `args`: the settings read from that
+/// label's BUILD file under the repo root (`--root` if given), with the two
+/// arguments removed. Otherwise the compiled-in settings.
+fn config(args: &mut Vec<String>) -> Result<Config, String> {
+    if args.first().map(String::as_str) != Some("--from-build") {
+        return Ok(config_from_env(compiled));
+    }
+    let target = args
+        .get(1)
+        .cloned()
+        .ok_or("--from-build needs a label such as //pkg:track_upstream")?;
+    args.drain(..2);
+    let root_arg = args
+        .iter()
+        .position(|a| a == "--root")
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str);
+    let root = repo_root(root_arg).map_err(|e| e.to_string())?;
+    config_from_build(&root, &target)
+}
 
 fn main() {
-    let cfg = Config {
-        upstream_name: option_env!("UPSTREAM_TRACK_NAME")
-            .unwrap_or("upstream")
-            .to_string(),
-        upstream_url: option_env!("UPSTREAM_TRACK_URL").unwrap_or("").to_string(),
-        upstream_branch: option_env!("UPSTREAM_TRACK_BRANCH")
-            .unwrap_or("main")
-            .to_string(),
-        local_dir: option_env!("UPSTREAM_TRACK_LOCAL_DIR")
-            .unwrap_or("")
-            .to_string(),
-        changes_file: option_env!("UPSTREAM_TRACK_CHANGES_FILE")
-            .unwrap_or("local-changes.tsv")
-            .to_string(),
-        sync_doc: option_env!("UPSTREAM_TRACK_SYNC_DOC")
-            .unwrap_or("SYNC.md")
-            .to_string(),
-        bazel_target: option_env!("UPSTREAM_TRACK_BAZEL_TARGET")
-            .unwrap_or(":track_upstream")
-            .to_string(),
-        cache_slug: option_env!("UPSTREAM_TRACK_CACHE_SLUG")
-            .unwrap_or("default")
-            .to_string(),
-        strip_mit_header: option_env!("UPSTREAM_TRACK_STRIP_MIT_HEADER") == Some("1"),
-        watch_hints: Config::parse_watch_hints(
-            option_env!("UPSTREAM_TRACK_WATCH_HINTS").unwrap_or(""),
-        ),
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let cfg = match config(&mut args) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("upstream: {e}");
+            process::exit(2);
+        }
     };
-
-    let args: Vec<String> = std::env::args().skip(1).collect();
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     process::exit(run_cli(cfg, &refs));
 }

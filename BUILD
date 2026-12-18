@@ -113,9 +113,11 @@ exports_files(
     visibility = ["//.github/actions/setup-bazel:__pkg__"],
 )
 
-# Exported so setup-bazel's tests verify bazel-repo-cache-warm and bazel-repo-cache.yaml.
+# Exported so setup-bazel's tests verify bazel-repo-cache-keys, bazel-repo-cache-warm and
+# bazel-repo-cache.yaml.
 exports_files(
     [
+        ".github/actions/bazel-repo-cache-keys/action.yml",
         ".github/actions/bazel-repo-cache-warm/action.yml",
         ".github/workflows/bazel-repo-cache.yaml",
     ],
@@ -324,6 +326,7 @@ filegroup(
     visibility = [
         "//.github/actions/setup-go:__pkg__",
         "//catalog:__pkg__",
+        "//packages/upstream-track:__pkg__",
         "//tools/ci:__pkg__",
         "//tools/ci/actionpins:__pkg__",
         "//tools/conformance:__pkg__",

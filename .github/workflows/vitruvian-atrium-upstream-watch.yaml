@@ -52,5 +52,3 @@ jobs:
       open-counts: untriaged pending
       close-comment: Every upstream commit is triaged and ported or skipped.
       new-comment: new upstream commit(s) to triage.
-    secrets:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}

@@ -1,6 +1,6 @@
 # A Mac merge-queue runner on James's M4 Max — design
 
-**Date:** 2026-12-17 · **Status:** on hold — the S0 gate failed (see "S0 result"); security review passed · **Owner:** beacon
+**Date:** 2026-12-17, revised 2026-12-18 · **Status:** approved direction: James chose option 2 (freeze the VM while oMLX serves); next is S0b · **Owner:** beacon
 
 ## S0 result (2026-12-17, ~8 PM Pacific)
 
@@ -32,6 +32,68 @@ Options before any S1 work, for James to choose:
 4. **Drop the self-hosted Mac pool** and rely on reducing Mac demand (planner and macos-build
    wake fixes).
 
+**Decision (James, 2026-12-18): option 2.** The freeze policy below replaces decision 10.
+
+## Freeze policy (2026-12-18)
+
+### What a frozen runner survives
+
+From `actions/runner` at 55f52e5:
+- The runner renews its job every 60 s (`src/Runner.Listener/JobDispatcher.cs:760-776`).
+- A renewal holds the job for 10 minutes. Once that lapses, the server answers 404 and abandons
+  the job, and it does not recover when the VM resumes (`:778-783`, `:612-614`).
+- Each renewal retries 5 times, 5–15 s apart (`src/Runner.Common/RunServer.cs:95-101`), and each
+  attempt times out after 100 s (`src/Runner.Sdk/Util/VssUtil.cs:82`). On the current code path,
+  a renewal that still fails after its retries abandons the job at once (`:750` vs `:810`).
+- So the longest safe freeze is about 480 s (600 s, less up to 60 s since the last renewal and
+  about 60 s of retries). The cap below is 180 s.
+- The job's own connections survive a 180 s freeze. BuildBuddy calls have a 10-minute deadline
+  (`tools/remote.bazelrc:74`). Bazel's gRPC keepalive is 60 s with a 20 s timeout and 5 retries.
+  The build-event upload is asynchronous, downloads retry 10 times (`.bazelrc:49-50`), and git
+  fetch has no client timeout.
+
+### How long oMLX requests last
+
+Measured on 2026-12-16 and 2026-12-17, after removing the S0 benchmark calls (245 requests):
+- **Duration:** p50 5 s, p90 81 s, p99 180 s, max 342 s.
+- **Gap between requests:** p50 100 s, p90 239 s.
+- **When:** requests arrived in 15 of 44 hours. The busiest hour was 45 % busy (8 AM Pacific).
+
+### The policy (the `//tools/mac-runner` host agent)
+
+1. Freeze the VM's Virtualization.framework process, not Softnet, with `SIGSTOP` while oMLX's
+   `/api/status` shows active or waiting requests. Poll it once a second.
+2. Thaw after **180 s** even if oMLX is still busy. After a forced thaw, keep the VM running for
+   a fixed **90 s**, longer than the 60 s renewal interval plus margin, before freezing it again.
+   The host never reads anything from inside a running VM: the job has root there and could forge
+   or hide any log line. `tart exec` is used only before the job starts, to pass the JIT config.
+3. Stop freezing a job once it has been frozen for **15 minutes** in total, and let it finish.
+4. Always take new jobs. A job routed to this pool can't move to a hosted Mac, so refusing it
+   only makes it wait longer.
+5. Pausing for battery, a closed lid or Low Power Mode still works as decision 10 said: take no
+   new jobs and let a running job finish. The agent logs every freeze and thaw with its
+   duration, which feeds the S4 review.
+6. **Signal only the agent's own VM.** Send signals only to the process ID the agent recorded when
+   it started that VM, checked against `tart`'s own record of it, never matched by name. Lima's
+   k8s-node VM also runs on Virtualization.framework.
+7. **Never leave a VM frozen.** When the agent starts, including after a crash, it resumes
+   (`SIGCONT`) or destroys every VM it owns. The maximum-lifetime watchdog in Security control 6
+   still applies.
+8. **The oMLX key.** The agent reads it from the login Keychain under the same agent-only access
+   list as the App key, or uses a status-only key if oMLX offers one. It sends the key only to
+   `127.0.0.1:8000`, follows no redirects, never logs the header, and never passes the key into a
+   VM. The key opens oMLX's whole API, so this widens what the agent holds; the host blocking in
+   Security control 3 keeps the VM from reaching oMLX at all.
+
+**Expected cost** (simulated for a 25-minute job against the oMLX history above):
+- Any job: 26 % are frozen at least once, and the p90 delay is 3 minutes.
+- A job that starts in a busy oMLX hour: 98 % are frozen, the median delay is 2.2 minutes, p90 is
+  7.6 minutes (+30 %) and the worst case is 15 minutes.
+
+This sizes the routed subset (decision 6). Routed jobs have to finish within the queue's
+60-minute check timeout even with the 15-minute freeze cap, so only units with a median of
+25 minutes or less are eligible.
+
 ## Why
 
 GitHub gives this repository at most 5 concurrent hosted macOS jobs on every plan below
@@ -58,7 +120,7 @@ lane to Mac-only tests.
 | 7 | Never routed | Anything with signing secrets, release/publish jobs, jobs without a `merge_group` trigger, every `pull_request` job, and queue entries whose PR comes from a fork | Only reviewed, in-repo code reaches home hardware (enforced by Security controls 1–2); no signing secrets at home |
 | 8 | Registration | A dedicated GitHub App `vitruvian-mac-runner`, organization permission **Self-hosted runners: read & write** only, runners in an org runner group `mac-queue` restricted to `vitruvian-core` and to the selected workflows in Security control 1. Each VM gets a single-use JIT config (`POST /orgs/{org}/actions/runners/generate-jitconfig`) passed over stdin | Narrower than reusing `vitruvian-arc` (repository Administration read & write); the org-wide reach of this permission is covered by Security control 5 |
 | 9 | Key storage | The App key lives in the login Keychain of the host, its access list limited to the host agent binary, which mints JIT configs. Never in a file, never in a VM | Not the plaintext-PEM pattern of the agent keys |
-| 10 | Pause policy | The host agent stops taking new jobs when on battery, lid closed, Low Power Mode, or oMLX is serving a request; a running job is allowed to finish | Killing a job ejects a queue entry and the two entries behind it rebuild |
+| 10 | Pause policy | **Superseded 2026-12-18 by "Freeze policy" above** for oMLX. On battery, lid closed or Low Power Mode, the host agent still stops taking new jobs and lets a running job finish | Killing a job ejects a queue entry and the two entries behind it rebuild |
 | 11 | Fallback | `MAC_QUEUE_RUNNER` (on/off, repo-config) and `MAC_QUEUE_RUNNER_FALLBACK` (written only by a watcher canary), same pattern as the Linux pool | A sleeping laptop must cost at most one watcher interval |
 | 12 | As code | A `//tools/mac-runner` target (`install`, `status`, `pause`, `resume`, `uninstall`) that writes a LaunchAgent, mirroring the devx Lima keeper | Everything as code; no hand-configured GUI app (Tartelet keeps settings outside git) |
 
@@ -120,6 +182,11 @@ before S4 (switch-on).
      but it is org-wide. The watcher asserts the `mac-queue` group's repository list,
      public-repository flag and selected-workflows list, and the runner inventory; an
      unknown runner or a changed group pages and flips `MAC_QUEUE_RUNNER_FALLBACK=on`.
+     The check covers the **whole organization**, not just `mac-queue`. It fails if any
+     runner group other than `mac-queue` can reach `vitruvian-core`, or if the
+     `vitruvian-mac-queue` label exists on any runner outside `mac-queue`. A stolen App key
+     could otherwise create a new group that reaches the repository without `mac-queue`'s
+     workflow limits.
      The hosted watcher reads them with a separate read-only credential: a second App,
      `vitruvian-mac-runner-audit`, with organization "Self-hosted runners: read" only. Its
      key is an Actions secret used only by the watcher job. The `vitruvian-mac-runner` key
@@ -146,6 +213,12 @@ before S4 (switch-on).
   decision 3.
   S0 measures performance only: its VMs build trusted code from `main`, carry no
   credentials, and are deleted afterwards. It does not prove isolation.
+- **S0b — priority vs freeze (local, no GitHub changes, run when James isn't using oMLX).**
+  Repeat S0's paired A/B with one VM under four host policies: none,
+  `taskpolicy -b -p <Virtualization pid>` (efficiency cores only), `renice +20`, and `SIGSTOP`
+  while a request is active. Measure oMLX decode, the VM's build speed, and which cores the VM
+  ran on (`powermetrics`). If taskpolicy keeps decode at 0.9× or better, use it instead of
+  freezing, or alongside it, so jobs slow down less.
 - **S1 — host tooling (PR, not a protected path).** `//tools/mac-runner` plus this
   document, including the VM image's job-started hook (Security controls 1–2), Softnet
   host blocking and the isolation test (Security control 3), and the hygiene in Security
@@ -153,6 +226,27 @@ before S4 (switch-on).
 - **S2 — James (a few clicks).** Create the `vitruvian-mac-runner` and
   `vitruvian-mac-runner-audit` Apps from their manifests and the `mac-queue` runner group; `//tools/mac-runner -- install` stores the key in the
   Keychain.
+- **S2b — live freeze test (before S3).** A second runner group, `mac-freeze-test`, restricted to
+  a private throwaway repository and to one workflow there that runs `sleep 900` and then a
+  BuildBuddy cache read. Freeze its VM for 120, 300, 540 and 660 s, one run each, and record:
+  - whether the job completes, and when the server abandons it (expected: it survives 540 s and
+    is abandoned at 660 s);
+  - whether the VM's clock jumps on resume;
+  - which renewal code path the server drives, and so whether the abandon-at-once bug applies;
+  - whether Bazel and the build-event upload complete after 180 s freezes.
+
+  If the job is abandoned earlier than expected, lower the 180 s cap before S3.
+
+  Limits on the test, required:
+  - The test runners use their own label, `vitruvian-mac-freeze-test`, never
+    `vitruvian-mac-queue`.
+  - The test group is limited to the throwaway repository, doesn't allow public repositories,
+    and allows only its one workflow, pinned to that repository's `refs/heads/main`.
+  - The test VM uses its own job-started check, so the production check is never loosened.
+  - The test gets a temporary read-only BuildBuddy key.
+
+  Teardown, the same day: delete the test group, its runners, the repository, the temporary key
+  and the VMs. Then confirm the watcher's org-wide check (Security control 5) is clean.
 - **S3 — routing (PR, protected: needs James's approval on GitHub).** The reusable
   `_mac-queue.yaml` for the chosen units (each job routes to `vitruvian-mac-queue` when
   `vars.MAC_QUEUE_RUNNER == 'on' && vars.MAC_QUEUE_RUNNER_FALLBACK != 'on'`, else

@@ -20,6 +20,9 @@
 
 # Shared composite for .github/workflows/bazel-repo-cache.yaml.
 #
+# Cache keys come from ./.github/actions/bazel-repo-cache-keys, the one
+# definition the warm-macos-gate job also uses to skip warm-macos-save on a hit.
+#
 # Runs the clean-state archive + Go module fill, prunes extracted Go module
 # trees to keep only `cache/download`, runs the offline completeness proof
 # (`--repository_disable_download` + `--repo_env=GOPROXY=off`) plus vacuity
@@ -60,14 +63,26 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Compute cache keys
+      id: keys
+      uses: ./.github/actions/bazel-repo-cache-keys
+      with:
+        platform-os: ${{ inputs.platform-os }}
+        platform-arch: ${{ inputs.platform-arch }}
+
     - name: Validate warm mode
       shell: bash
       env:
         MODE_INPUT: ${{ inputs.mode }}
         PLATFORM_OS_INPUT: ${{ inputs.platform-os }}
         PLATFORM_ARCH_INPUT: ${{ inputs.platform-arch }}
-        LOCK_HASH_INPUT: ${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.bazelversion') }}
-        GOMOD_HASH_INPUT: ${{ hashFiles('go.work', 'go.work.sum', 'go.sum', 'apps/cli/vitruvian-devx/go.sum', 'apps/desktop/vitruvian-courier/engine/go.sum', 'apps/mcp/vitruvian-tesla-mcp/go.sum', 'packages/vitruvian-sdk/go/go.sum', 'packages/pulumi/library/go/go.sum', 'packages/pulumi/library/go/pkg/app/go.sum', 'packages/pulumi/library/go/pkg/bootstrap/go.sum', 'packages/pulumi/library/go/pkg/cai_monitoring/go.sum', 'packages/pulumi/library/go/pkg/centralized_logging/go.sum', 'packages/pulumi/library/go/pkg/cicd/go.sum', 'packages/pulumi/library/go/pkg/cloud_dns/go.sum', 'packages/pulumi/library/go/pkg/cloud_functions/go.sum', 'packages/pulumi/library/go/pkg/cloud_router/go.sum', 'packages/pulumi/library/go/pkg/cloud_storage/go.sum', 'packages/pulumi/library/go/pkg/compute_instance/go.sum', 'packages/pulumi/library/go/pkg/data/go.sum', 'packages/pulumi/library/go/pkg/gcloud/go.sum', 'packages/pulumi/library/go/pkg/google_group/go.sum', 'packages/pulumi/library/go/pkg/iam/go.sum', 'packages/pulumi/library/go/pkg/instance_template/go.sum', 'packages/pulumi/library/go/pkg/kms/go.sum', 'packages/pulumi/library/go/pkg/log_export/go.sum', 'packages/pulumi/library/go/pkg/neon/go.sum', 'packages/pulumi/library/go/pkg/network/go.sum', 'packages/pulumi/library/go/pkg/network_firewall_policy/go.sum', 'packages/pulumi/library/go/pkg/network_peering/go.sum', 'packages/pulumi/library/go/pkg/org_policy/go.sum', 'packages/pulumi/library/go/pkg/private_service_connect/go.sum', 'packages/pulumi/library/go/pkg/project_factory/go.sum', 'packages/pulumi/library/go/pkg/pubsub/go.sum', 'packages/pulumi/library/go/pkg/upstash/go.sum', 'packages/pulumi/library/go/pkg/vpc_service_controls/go.sum') }}
+        PLATFORM_INPUT: ${{ steps.keys.outputs.platform }}
+        LOCK_HASH_INPUT: ${{ steps.keys.outputs.lock-hash }}
+        GOMOD_HASH_INPUT: ${{ steps.keys.outputs.gomod-hash }}
+        REPO_KEY_INPUT: ${{ steps.keys.outputs.repo-key }}
+        GOMOD_KEY_INPUT: ${{ steps.keys.outputs.gomod-key }}
+        REPO_PATH_INPUT: ${{ steps.keys.outputs.repo-path }}
+        GOMOD_PATH_INPUT: ${{ steps.keys.outputs.gomod-path }}
       run: |
         set -euo pipefail
         case "$MODE_INPUT" in
@@ -82,9 +97,13 @@ runs:
           echo "MODE=$MODE_INPUT"
           echo "PLATFORM_OS=$PLATFORM_OS_INPUT"
           echo "PLATFORM_ARCH=$PLATFORM_ARCH_INPUT"
-          echo "PLATFORM=${PLATFORM_OS_INPUT}-${PLATFORM_ARCH_INPUT}"
+          echo "PLATFORM=$PLATFORM_INPUT"
           echo "LOCK_HASH=$LOCK_HASH_INPUT"
           echo "GOMOD_HASH=$GOMOD_HASH_INPUT"
+          echo "REPO_KEY=$REPO_KEY_INPUT"
+          echo "GOMOD_KEY=$GOMOD_KEY_INPUT"
+          echo "REPO_PATH=$REPO_PATH_INPUT"
+          echo "GOMOD_PATH=$GOMOD_PATH_INPUT"
           echo "DEBS_SHA_KEY=$debs_sha_key"
         } >> "$GITHUB_ENV"
 
@@ -115,8 +134,9 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        REPO="${HOME}/.cache/bazel-repo"
-        GOMOD="${HOME}/.cache/bazel-gomod"
+        # From bazel-repo-cache-keys: the paths its cache versions hash.
+        REPO="${REPO_PATH}"
+        GOMOD="${GOMOD_PATH}"
         CONTENTS="${RUNNER_TEMP}/warm-contents"
         OB="${RUNNER_TEMP}/warm-ob"
 
@@ -427,7 +447,7 @@ runs:
       with:
         lookup-only: true
         path: ${{ env.REPO }}
-        key: setup-bazel-1-${{ env.PLATFORM }}-repository-full-${{ env.LOCK_HASH }}
+        key: ${{ env.REPO_KEY }}
 
     - name: Check if Go module cache already exists
       id: gomod-cache-lookup
@@ -436,7 +456,7 @@ runs:
       with:
         lookup-only: true
         path: ${{ env.GOMOD }}
-        key: bazel-gomod-1-${{ env.PLATFORM }}-${{ env.GOMOD_HASH }}
+        key: ${{ env.GOMOD_KEY }}
 
     - name: Check if LLVM linker .debs cache already exists
       id: debs-cache-lookup
@@ -523,7 +543,7 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ env.REPO }}
-        key: setup-bazel-1-${{ env.PLATFORM }}-repository-full-${{ env.LOCK_HASH }}
+        key: ${{ env.REPO_KEY }}
 
     - name: Back off before repository cache upload retry 2
       if: inputs.mode == 'save' && steps.cache-lookup.outputs.cache-hit != 'true' && steps.capacity-guard.outputs.allow_save == 'true' && steps.cache-save-1.outcome != 'success'
@@ -537,7 +557,7 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ env.REPO }}
-        key: setup-bazel-1-${{ env.PLATFORM }}-repository-full-${{ env.LOCK_HASH }}
+        key: ${{ env.REPO_KEY }}
 
     - name: Back off before repository cache upload retry 3
       if: inputs.mode == 'save' && steps.cache-lookup.outputs.cache-hit != 'true' && steps.capacity-guard.outputs.allow_save == 'true' && steps.cache-save-1.outcome != 'success' && steps.cache-save-2.outcome != 'success'
@@ -551,7 +571,7 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ env.REPO }}
-        key: setup-bazel-1-${{ env.PLATFORM }}-repository-full-${{ env.LOCK_HASH }}
+        key: ${{ env.REPO_KEY }}
 
     - name: Warn if repository cache upload failed after retries
       id: cache-save-warn
@@ -569,7 +589,7 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ env.GOMOD }}
-        key: bazel-gomod-1-${{ env.PLATFORM }}-${{ env.GOMOD_HASH }}
+        key: ${{ env.GOMOD_KEY }}
 
     - name: Back off before Go module cache upload retry 2
       if: inputs.mode == 'save' && steps.gomod-cache-lookup.outputs.cache-hit != 'true' && steps.capacity-guard.outputs.allow_save == 'true' && steps.gomod-cache-save-1.outcome != 'success'
@@ -583,7 +603,7 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ env.GOMOD }}
-        key: bazel-gomod-1-${{ env.PLATFORM }}-${{ env.GOMOD_HASH }}
+        key: ${{ env.GOMOD_KEY }}
 
     - name: Warn if Go module cache upload failed after retries
       id: gomod-cache-save-warn

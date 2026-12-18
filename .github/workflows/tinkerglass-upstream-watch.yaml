@@ -49,5 +49,3 @@ jobs:
     with:
       title: "Upstream tinkerglass: changes to sync"
       target: //apps/embedded/tinkerglass:track_upstream
-    secrets:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}

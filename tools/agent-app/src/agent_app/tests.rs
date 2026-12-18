@@ -155,6 +155,284 @@ fn hold_args_rules() {
 }
 
 #[test]
+fn hold_force_needs_a_reason_and_is_pr_hold_only() {
+    let h = hold_args("u", true, &v(&["--force", "--reason", "bad change"])).unwrap();
+    assert!(h.force);
+    assert_eq!(h.reason, b"bad change");
+    assert!(!hold_args("u", true, &v(&["--reason", "r"])).unwrap().force);
+    assert!(
+        msg(hold_args("u", true, &v(&["--force"])).unwrap_err()).contains("--force needs --reason")
+    );
+    assert!(
+        msg(hold_args("u", true, &v(&["--force", "--reason="])).unwrap_err())
+            .contains("--force needs --reason")
+    );
+    assert_eq!(
+        msg(hold_args("u", false, &v(&["--force"])).unwrap_err()),
+        "usage: u   (unexpected '--force')"
+    );
+}
+
+/// QUEUE_QUERY's answer for PR `number`, with the queue as (position, state,
+/// pr) and `checks` as the contexts on the PR's own merge-group commit.
+fn queue_answer_checks(
+    number: u64,
+    entries: &[(u64, &str, u64)],
+    checks: serde_json::Value,
+) -> Vec<u8> {
+    let nodes: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|(p, s, n)| {
+            serde_json::json!({"position": p, "state": s, "pullRequest": {"number": n}})
+        })
+        .collect();
+    let own = entries
+        .iter()
+        .find(|e| e.2 == number)
+        .map(|(p, s, _)| {
+            serde_json::json!({"position": p, "state": s,
+                "headCommit": {"statusCheckRollup": {"contexts": {"nodes": checks}}}})
+        })
+        .unwrap_or(serde_json::Value::Null);
+    serde_json::to_vec(&serde_json::json!({"data": {"node": {
+        "number": number,
+        "mergeQueueEntry": own,
+        "mergeQueue": {"entries": {"totalCount": entries.len(), "nodes": nodes}}
+    }}}))
+    .unwrap()
+}
+
+fn queue_answer(number: u64, entries: &[(u64, &str, u64)]) -> Vec<u8> {
+    queue_answer_checks(number, entries, serde_json::json!([]))
+}
+
+/// A head still waiting on its checks (as on 2026-12-17, when it waited 80
+/// minutes for a hosted Mac), with healthy entries behind it.
+const PENDING_HEAD: &[(u64, &str, u64)] = &[
+    (1, "AWAITING_CHECKS", 101),
+    (2, "AWAITING_CHECKS", 102),
+    (3, "QUEUED", 103),
+    (4, "QUEUED", 104),
+];
+
+#[test]
+fn dequeue_guard_refuses_a_healthy_pr_waiting_behind_the_head() {
+    let d = dequeue_check(&queue_answer(102, PENDING_HEAD)).unwrap();
+    assert_eq!(
+        d,
+        Dequeue::Behind {
+            position: 2,
+            state: "AWAITING_CHECKS".into(),
+            behind: 2,
+            total: 4
+        }
+    );
+    assert!(!d.allowed());
+    let hint = dequeue_hint(b"102", b"pr-hold");
+    let m = String::from_utf8(dequeue_refusal(b"102", &d, b"nothing was changed", &hint)).unwrap();
+    assert!(
+        m.starts_with("102 is at position 2 of 4 in the merge queue (AWAITING_CHECKS)"),
+        "{m}"
+    );
+    assert!(m.contains("rebuild every merge group behind it (2)"), "{m}");
+    assert!(
+        m.contains("Let the queue decide; nothing was changed."),
+        "{m}"
+    );
+    // The fix advice comes first, then the command's own override.
+    let advice = m.find(DEQUEUE_ADVICE).expect(&m);
+    let force = m.find("pr-hold 102 --force --reason").expect(&m);
+    assert!(advice < force, "{m}");
+    assert!(DEQUEUE_ADVICE.contains("let the queue land or eject it, then push a follow-up"));
+    // The last entry: no group behind it, but still refused (nothing gained).
+    let d = dequeue_check(&queue_answer(104, PENDING_HEAD)).unwrap();
+    assert!(matches!(
+        d,
+        Dequeue::Behind {
+            position: 4,
+            behind: 0,
+            ..
+        }
+    ));
+    assert!(!d.allowed());
+    // A green group behind the head is still waiting on the head.
+    let q = [(1, "AWAITING_CHECKS", 1), (2, "MERGEABLE", 2)];
+    assert!(!dequeue_check(&queue_answer(2, &q)).unwrap().allowed());
+}
+
+#[test]
+fn dequeue_guard_allows_the_head() {
+    for state in ["AWAITING_CHECKS", "LOCKED", "MERGEABLE", "UNMERGEABLE"] {
+        let q = [(1, state, 101), (2, "QUEUED", 102)];
+        let d = dequeue_check(&queue_answer(101, &q)).unwrap();
+        assert_eq!(
+            d,
+            Dequeue::Head {
+                state: state.into()
+            }
+        );
+        assert!(d.allowed());
+    }
+}
+
+#[test]
+fn dequeue_guard_allows_a_pr_whose_own_group_is_unmergeable() {
+    let q = [
+        (1, "AWAITING_CHECKS", 101),
+        (2, "UNMERGEABLE", 102),
+        (3, "QUEUED", 103),
+    ];
+    let d = dequeue_check(&queue_answer(102, &q)).unwrap();
+    assert_eq!(
+        d,
+        Dequeue::OwnGroupFailed {
+            position: 2,
+            why: "UNMERGEABLE".into()
+        }
+    );
+    assert!(d.allowed());
+    assert!(forced_dequeue_note(&d).is_empty());
+}
+
+#[test]
+fn dequeue_guard_allows_a_failed_required_check_while_still_awaiting_checks() {
+    for conclusion in ["FAILURE", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE"] {
+        let checks = serde_json::json!([
+            {"name": "build-test", "conclusion": null, "isRequired": true},
+            {"name": "tidy-check", "conclusion": conclusion, "isRequired": true},
+        ]);
+        let d = dequeue_check(&queue_answer_checks(102, PENDING_HEAD, checks)).unwrap();
+        assert_eq!(
+            d,
+            Dequeue::OwnGroupFailed {
+                position: 2,
+                why: format!("required check tidy-check: {conclusion}")
+            }
+        );
+        assert!(d.allowed());
+    }
+    // A commit status (not a check run) that failed or errored counts too.
+    for state in ["FAILURE", "ERROR"] {
+        let checks =
+            serde_json::json!([{"context": "ci/legacy", "state": state, "isRequired": true}]);
+        let d = dequeue_check(&queue_answer_checks(102, PENDING_HEAD, checks)).unwrap();
+        assert!(
+            matches!(d, Dequeue::OwnGroupFailed { position: 2, .. }),
+            "{d:?}"
+        );
+    }
+}
+
+#[test]
+fn dequeue_guard_ignores_optional_pending_and_passing_checks() {
+    let checks = serde_json::json!([
+        {"name": "optional-lint", "conclusion": "FAILURE", "isRequired": false},
+        {"name": "build-test", "conclusion": null, "isRequired": true},
+        {"name": "dupcheck", "conclusion": "SUCCESS", "isRequired": true},
+        {"name": "skipped", "conclusion": "SKIPPED", "isRequired": true},
+        {"context": "ci/legacy", "state": "PENDING", "isRequired": true},
+        {"context": "ci/other", "state": "FAILURE", "isRequired": false},
+    ]);
+    let d = dequeue_check(&queue_answer_checks(102, PENDING_HEAD, checks)).unwrap();
+    assert!(matches!(d, Dequeue::Behind { position: 2, .. }), "{d:?}");
+}
+
+#[test]
+fn dequeue_guard_allows_a_pr_not_in_the_queue() {
+    let d = dequeue_check(&queue_answer(900, PENDING_HEAD)).unwrap();
+    assert_eq!(d, Dequeue::NotQueued);
+    assert!(d.allowed());
+    // An empty queue, and a base branch with no merge queue at all.
+    assert_eq!(
+        dequeue_check(&queue_answer(900, &[])).unwrap(),
+        Dequeue::NotQueued
+    );
+    let none = br#"{"data":{"node":{"number":7,"mergeQueueEntry":null,"mergeQueue":null}}}"#;
+    assert_eq!(dequeue_check(none).unwrap(), Dequeue::NotQueued);
+}
+
+#[test]
+fn dequeue_guard_reads_the_prs_own_entry_past_the_first_100() {
+    let a = br#"{"data":{"node":{"number":7,"mergeQueueEntry":{"position":101,"state":"QUEUED"},
+        "mergeQueue":{"entries":{"totalCount":103,"nodes":[]}}}}}"#;
+    assert_eq!(
+        dequeue_check(a).unwrap(),
+        Dequeue::Behind {
+            position: 101,
+            state: "QUEUED".into(),
+            behind: 2,
+            total: 103
+        }
+    );
+    // And from the queue's list when the PR's own field is missing.
+    let b = br#"{"data":{"node":{"number":7,"mergeQueueEntry":null,
+        "mergeQueue":{"entries":{"totalCount":2,"nodes":[
+          {"position":1,"state":"AWAITING_CHECKS","pullRequest":{"number":5}},
+          {"position":2,"state":"QUEUED","pullRequest":{"number":7}}]}}}}}"#;
+    assert!(matches!(
+        dequeue_check(b).unwrap(),
+        Dequeue::Behind { position: 2, .. }
+    ));
+}
+
+#[test]
+fn dequeue_guard_reports_an_unreadable_answer() {
+    assert!(dequeue_check(b"not json").is_err());
+    assert!(dequeue_check(br#"{"data":{"node":null}}"#).is_err());
+    assert!(dequeue_check(br#"{"errors":[{"message":"x"}]}"#).is_err());
+    assert!(dequeue_check(br#"{"data":{"node":{"mergeQueue":null}}}"#).is_err());
+}
+
+#[test]
+fn forced_dequeue_note_says_what_it_cost() {
+    let d = dequeue_check(&queue_answer(102, PENDING_HEAD)).unwrap();
+    let n = String::from_utf8(forced_dequeue_note(&d)).unwrap();
+    assert!(n.contains("`--force`"), "{n}");
+    assert!(n.contains("position 2 of 4 (AWAITING_CHECKS)"), "{n}");
+    assert!(n.contains("rebuilds the 2 merge group(s) behind it"), "{n}");
+}
+
+#[test]
+fn update_branch_args_keep_the_guards_flags_from_gh() {
+    let u = update_branch_args(
+        "u",
+        &v(&["--rebase", "--force", "--reason", "why", "-R", "o/r"]),
+    )
+    .unwrap();
+    assert!(u.force);
+    assert_eq!(u.reason, b"why");
+    assert_eq!(u.pass, v(&["--rebase", "-R", "o/r"]));
+    let u = update_branch_args("u", &v(&["--force", "--reason=r"])).unwrap();
+    assert_eq!((u.force, u.reason.as_slice()), (true, &b"r"[..]));
+    assert_eq!(
+        update_branch_args("u", &v(&["--rebase"])).unwrap().pass,
+        v(&["--rebase"])
+    );
+    assert!(msg(update_branch_args("u", &v(&["--force"])).unwrap_err())
+        .contains("--force needs --reason"));
+    assert!(
+        msg(update_branch_args("u", &v(&["--reason", "r"])).unwrap_err())
+            .contains("--reason goes with --force")
+    );
+    assert_eq!(
+        msg(update_branch_args("u", &v(&["--force", "--reason"])).unwrap_err()),
+        "usage: u"
+    );
+}
+
+#[test]
+fn repo_arg_reads_every_spelling() {
+    assert_eq!(
+        repo_arg(&v(&["--rebase", "-R", "o/r"])),
+        Some(b"o/r".to_vec())
+    );
+    assert_eq!(repo_arg(&v(&["--repo", "o/r"])), Some(b"o/r".to_vec()));
+    assert_eq!(repo_arg(&v(&["--repo=o/r"])), Some(b"o/r".to_vec()));
+    assert_eq!(repo_arg(&v(&["-Ro/r"])), Some(b"o/r".to_vec()));
+    assert_eq!(repo_arg(&v(&["--rebase"])), None);
+}
+
+#[test]
 fn issue_and_workflow_rules() {
     assert!(issue_args_ok("u", &v(&["-Rother/repo"])).is_err());
     assert!(issue_args_ok("u", &v(&["--web"])).is_err());

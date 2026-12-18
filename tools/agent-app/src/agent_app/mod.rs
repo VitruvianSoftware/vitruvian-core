@@ -90,6 +90,17 @@ const ENQUEUE_JQ: &str = ".data.node |
 const DEQUEUE_MUTATION: &str = "
       mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { mergeQueueEntry { id } } }";
 
+/// The PR's base-branch merge queue, for the dequeue guard (`dequeue_check`).
+const QUEUE_QUERY: &str = "
+      query($id: ID!) { node(id: $id) { ... on PullRequest {
+        number
+        mergeQueueEntry { position state headCommit { statusCheckRollup { contexts(first: 100) { nodes {
+          ... on CheckRun { name conclusion isRequired(pullRequestId: $id) }
+          ... on StatusContext { context state isRequired(pullRequestId: $id) }
+        } } } } }
+        mergeQueue { entries(first: 100) { totalCount nodes { position state pullRequest { number } } } }
+      } } }";
+
 const PR_ENRICH_QUERY: &str = "
       query($id: ID!) { node(id: $id) { ... on PullRequest {
         mergeQueueEntry { position state }
@@ -116,12 +127,16 @@ is two clicks per agent; everything either side of them is here.
   bazel run //tools/agent-app -- pr-comment [--agent <agent>] <pr> --body-file <f> | --body <s>
   bazel run //tools/agent-app -- pr-review [--agent <agent>] <pr> (--approve | --comment | --request-changes) [--body-file <f> | --body <s>]
   bazel run //tools/agent-app -- pr-ready [--agent <agent>] <pr> [gh pr ready args]
-  bazel run //tools/agent-app -- pr-update-branch [--agent <agent>] <pr> [--rebase]
+  bazel run //tools/agent-app -- pr-update-branch [--agent <agent>] <pr> [--rebase] [--force --reason <s>]
+                                  # refuses a healthy PR waiting behind the merge queue's head
   bazel run //tools/agent-app -- pr-close [--agent <agent>] <pr> [--comment <s>] [--delete-branch]
   bazel run //tools/agent-app -- pr-enqueue [--agent <agent>] <pr> [gh pr merge args]
                                   # arm auto-merge into the merge queue; never --admin
-  bazel run //tools/agent-app -- pr-hold [--agent <agent>] <pr> [--reason <s>]
-                                  # do-not-automerge on, auto-merge off, out of the queue
+  bazel run //tools/agent-app -- pr-hold [--agent <agent>] <pr> [--reason <s>] [--force]
+                                  # do-not-automerge on, auto-merge off, out of the queue;
+                                  # refuses a healthy PR waiting behind the queue's head;
+                                  # a fix that must not land as is: pr-hold --force --reason
+                                  # 'fix: ...', push, pr-unhold, pr-enqueue (reason posted on the PR)
   bazel run //tools/agent-app -- pr-unhold [--agent <agent>] <pr>
                                   # label off only; run pr-enqueue to re-arm
   bazel run //tools/agent-app -- pr-status [--agent <agent>] <pr> [--repo <owner/repo>] [--json]
@@ -1146,6 +1161,125 @@ impl Tool {
         }
     }
 
+    /// The dequeue guard's reading of the PR's merge queue (QUEUE_QUERY);
+    /// Err(why) when GitHub could not be asked or its answer not read.
+    fn queue_spot(&self, tok: &[u8], id: &[u8]) -> Result<Dequeue, String> {
+        let idarg = cat(&[b"id=", id]);
+        let q = cat(&[b"query=", QUEUE_QUERY.as_bytes()]);
+        let (st, o) = self.gh(
+            tok,
+            &[b"api", b"graphql", b"-f", &idarg, b"-f", &q],
+            Io::Capture,
+            Io::Inherit,
+        );
+        if st != 0 {
+            return Err(format!("gh api graphql exited {st}"));
+        }
+        dequeue_check(&o)
+    }
+
+    /// The dequeue guard (pr-hold, pr-update-branch), read just before the
+    /// change it guards. Ok(note): go ahead; `note` is empty unless --force
+    /// overrode a refusal, and is then posted on the PR. When the queue
+    /// cannot be read it decides from the PR's own mergeQueueEntry: a PR
+    /// not in the queue is never refused.
+    fn dequeue_guard(
+        &self,
+        tok: &[u8],
+        id: &[u8],
+        pr: &[u8],
+        force: bool,
+        not_done: &[u8],
+        hint: &[u8],
+    ) -> Res<Vec<u8>> {
+        let why = match self.queue_spot(tok, id) {
+            Ok(d) if d.allowed() => return Ok(Vec::new()),
+            Ok(d) if force => return Ok(forced_dequeue_note(&d)),
+            Ok(d) => return Err(die(&dequeue_refusal(pr, &d, not_done, hint))),
+            Err(why) => why,
+        };
+        let queued = self.hold_state(tok, id).map(|st| read5(&st)[1].clone());
+        match queued {
+            Some(q) if q.as_slice() == b"false" => Ok(Vec::new()),
+            _ if force => Ok(UNREAD_QUEUE_NOTE.to_vec()),
+            q => {
+                let known: &[u8] = if q.is_some() {
+                    b"it is in the queue"
+                } else {
+                    b"nor whether it is in the queue"
+                };
+                Err(die(&cat(&[
+                    b"could not read the merge queue for ",
+                    pr,
+                    b" (",
+                    why.as_bytes(),
+                    b"), ",
+                    known,
+                    b"; ",
+                    not_done,
+                    b". ",
+                    hint,
+                ])))
+            }
+        }
+    }
+
+    fn pr_update_branch(&self, args: &[Vec<u8>]) -> Res {
+        let usage = "pr-update-branch [--agent <agent>] <pr> [--rebase] [--force --reason <s>]";
+        let (agent, rest) =
+            take_agent(args).ok_or_else(|| die(&cat(&[b"usage: ", usage.as_bytes()])))?;
+        need_target("pr", usage, arg(rest, 0))?;
+        let pr = rest[0].clone();
+        let u = update_branch_args(usage, &rest[1..])?;
+        let repo = repo_arg(&u.pass);
+        let tok = self.mint_token(&agent, b"the branch was NOT updated")?;
+        to_caller_dir()?;
+        let id = self.pr_node_id(&tok, &pr, &repo).ok_or_else(|| {
+            die(&cat(&[
+                b"could not look ",
+                &pr,
+                b" up; the branch was NOT updated",
+            ]))
+        })?;
+        let note = self.dequeue_guard(
+            &tok,
+            &id,
+            &pr,
+            u.force,
+            b"the branch was NOT updated. A queued PR is already tested on top of the latest main, so it needs no update",
+            &dequeue_hint(&pr, b"pr-update-branch"),
+        )?;
+        let mut v: Vec<&[u8]> = vec![b"pr", b"update-branch", &pr];
+        v.extend(u.pass.iter().map(Vec::as_slice));
+        let (st, _) = self.gh(&tok, &v, Io::Inherit, Io::Inherit);
+        if st != 0 {
+            return Err(st);
+        }
+        if !note.is_empty() {
+            let body = cat(&[
+                b"Branch updated by the ",
+                &agent,
+                b" agent while in the merge queue: ",
+                &u.reason,
+                &note,
+            ]);
+            let mut v: Vec<&[u8]> = vec![b"pr", b"comment", &pr];
+            if let Some(r) = &repo {
+                v.push(b"--repo");
+                v.push(r);
+            }
+            v.push(b"--body");
+            v.push(&body);
+            if self.gh(&tok, &v, Io::Null, Io::Inherit).0 != 0 {
+                return Err(die(&cat(&[
+                    &pr,
+                    b"'s branch was updated, but the --force reason was NOT posted",
+                ])));
+            }
+        }
+        Ok(())
+    }
+
     fn pr_enqueue(&self, args: &[Vec<u8>]) -> Res {
         let usage = "pr-enqueue [--agent <agent>] <pr> [gh pr merge args, never --admin]";
         let (agent, rest) =
@@ -1301,7 +1435,7 @@ impl Tool {
     }
 
     fn pr_hold(&self, args: &[Vec<u8>]) -> Res {
-        let usage = "pr-hold [--agent <agent>] <pr> [--reason <s>]";
+        let usage = "pr-hold [--agent <agent>] <pr> [--reason <s> [--force]]";
         let (agent, rest) =
             take_agent(args).ok_or_else(|| die(&cat(&[b"usage: ", usage.as_bytes()])))?;
         need_target("pr", usage, arg(rest, 0))?;
@@ -1333,6 +1467,22 @@ impl Tool {
                 b", not open; nothing to hold",
             ])));
         }
+        // The dequeue guard, before anything changes: holding a queued PR
+        // takes it out of the queue.
+        let hint = dequeue_hint(&pr, b"pr-hold");
+        let mut forced_note = if f[1].as_slice() == b"true" {
+            self.dequeue_guard(
+                &tok,
+                &id,
+                &pr,
+                h.force,
+                b"the PR was NOT held and nothing was changed",
+                &hint,
+            )?
+        } else {
+            Vec::new()
+        };
+        let added_label = f[2].as_slice() != b"true";
         let with_repo = |head: &[&[u8]], tail: &[&[u8]]| -> Vec<Vec<u8>> {
             let mut v: Vec<Vec<u8>> = head.iter().map(|x| x.to_vec()).collect();
             if let Some(r) = &h.repo {
@@ -1378,6 +1528,39 @@ impl Tool {
         let f = read5(&st);
         let mut dequeued: &[u8] = b"";
         if f[1].as_slice() == b"true" {
+            // The guard again, just before the mutation: the PR may have
+            // joined the queue, or moved in it, since the first read.
+            match self.dequeue_guard(
+                &tok,
+                &id,
+                &pr,
+                h.force,
+                b"it was NOT taken out of the merge queue",
+                &hint,
+            ) {
+                Ok(n) if !n.is_empty() => forced_note = n,
+                Ok(_) => {}
+                Err(st) => {
+                    let mut undone: &[u8] = b"";
+                    if added_label {
+                        let v = with_repo(
+                            &[b"pr", b"edit", &pr],
+                            &[b"--remove-label", HOLD_LABEL.as_bytes()],
+                        );
+                        if gh_v(v) == 0 {
+                            undone = b"; the label it added was removed again";
+                        }
+                    }
+                    err(&cat(&[
+                        b"agent-app: ",
+                        &pr,
+                        b" is NOT held: it joined or moved in the merge queue while being held, auto-merge is off but the entry stays queued and can still merge",
+                        undone,
+                        b"\n",
+                    ]));
+                    return Err(st);
+                }
+            }
             let idarg = cat(&[b"id=", &id]);
             let q = cat(&[b"query=", DEQUEUE_MUTATION.as_bytes()]);
             let (dst, _) = self.gh(
@@ -1443,6 +1626,7 @@ impl Tool {
                 &agent,
                 b" agent: ",
                 &h.reason,
+                &forced_note,
                 b"\n\nThe `",
                 HOLD_LABEL.as_bytes(),
                 b"` label is on and auto-merge is off. To release it: `bazel run //tools/agent-app -- pr-unhold ",
@@ -2296,11 +2480,7 @@ impl Tool {
                 "pr-ready [--agent <agent>] <pr> [gh pr ready args]",
                 rest,
             ),
-            b"pr-update-branch" => self.pr_passthrough(
-                b"update-branch",
-                "pr-update-branch [--agent <agent>] <pr> [--rebase]",
-                rest,
-            ),
+            b"pr-update-branch" => self.pr_update_branch(rest),
             b"pr-close" => self.pr_passthrough(
                 b"close",
                 "pr-close [--agent <agent>] <pr> [--comment <s>] [--delete-branch]",
@@ -2621,20 +2801,290 @@ pub fn enqueue_args(args: &[Vec<u8>]) -> Result<Enqueue, Refusal> {
     Ok(e)
 }
 
+/// Where a PR stands in its base branch's merge queue, and whether taking it
+/// out is allowed (`dequeue_check`).
+#[derive(Debug, PartialEq)]
+pub enum Dequeue {
+    /// Not in the queue: nothing behind it to rebuild.
+    NotQueued,
+    /// Position 1: nothing is waiting on a group in front of it.
+    Head { state: String },
+    /// Its own merge group failed: the entry is UNMERGEABLE, or a required
+    /// check on its merge-group commit concluded failure, cancelled or timed
+    /// out. GitHub removes it anyway, and the groups behind it rebuild
+    /// regardless. `why` says which.
+    OwnGroupFailed { position: u64, why: String },
+    /// Behind the head with its own group not failed: refused without --force.
+    Behind {
+        position: u64,
+        state: String,
+        /// Entries behind it, each of whose merge groups GitHub would rebuild.
+        behind: u64,
+        total: u64,
+    },
+}
+
+impl Dequeue {
+    pub fn allowed(&self) -> bool {
+        !matches!(self, Dequeue::Behind { .. })
+    }
+}
+
+/// Check-run conclusions and status states that count as a failed group.
+const FAILED_CONCLUSIONS: &[&str] = &["FAILURE", "CANCELLED", "TIMED_OUT", "STARTUP_FAILURE"];
+const FAILED_STATUSES: &[&str] = &["FAILURE", "ERROR"];
+
+/// The first required check on the entry's merge-group commit that failed,
+/// as "<name>: <conclusion>".
+fn failed_required_check(entry: &serde_json::Value) -> Option<String> {
+    let nodes = entry
+        .pointer("/headCommit/statusCheckRollup/contexts/nodes")?
+        .as_array()?;
+    nodes.iter().find_map(|c| {
+        if c.get("isRequired").and_then(serde_json::Value::as_bool) != Some(true) {
+            return None;
+        }
+        let s = |k: &str| c.get(k).and_then(|v| v.as_str());
+        let (name, result, failed) = match s("conclusion") {
+            Some(conc) => (s("name"), conc, FAILED_CONCLUSIONS),
+            None => (s("context"), s("state")?, FAILED_STATUSES),
+        };
+        failed
+            .contains(&result)
+            .then(|| format!("{}: {result}", name.unwrap_or("unnamed check")))
+    })
+}
+
+/// The dequeue guard's decision, from QUEUE_QUERY's answer. A PR behind
+/// position 1 whose own merge group has not failed must not be taken out:
+/// GitHub rebuilds every merge group behind it, and a failure in a group
+/// behind a pending head ejects nothing by itself (the queue acts on it when
+/// the entry reaches the head or its own group fails). Err when the answer
+/// cannot be read.
+pub fn dequeue_check(answer: &[u8]) -> Result<Dequeue, String> {
+    let v: serde_json::Value =
+        serde_json::from_slice(answer).map_err(|e| format!("not JSON: {e}"))?;
+    let node = v
+        .pointer("/data/node")
+        .filter(|n| n.is_object())
+        .ok_or_else(|| "no pull request in GitHub's answer".to_string())?;
+    let number = node
+        .get("number")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| "no PR number in GitHub's answer".to_string())?;
+    let entries = node
+        .pointer("/mergeQueue/entries/nodes")
+        .and_then(|n| n.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let total = node
+        .pointer("/mergeQueue/entries/totalCount")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(entries.len() as u64);
+    // The PR's own entry carries its merge-group checks; the queue's list
+    // is the fallback.
+    let own = node
+        .get("mergeQueueEntry")
+        .filter(|e| e.is_object())
+        .or_else(|| {
+            entries.iter().find(|e| {
+                e.pointer("/pullRequest/number")
+                    .and_then(serde_json::Value::as_u64)
+                    == Some(number)
+            })
+        });
+    let Some(own) = own else {
+        return Ok(Dequeue::NotQueued);
+    };
+    let position = own
+        .get("position")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| "a merge-queue entry without a position".to_string())?;
+    let state = own
+        .get("state")
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .to_string();
+    if position <= 1 {
+        return Ok(Dequeue::Head { state });
+    }
+    if state == "UNMERGEABLE" {
+        return Ok(Dequeue::OwnGroupFailed {
+            position,
+            why: "UNMERGEABLE".into(),
+        });
+    }
+    if let Some(check) = failed_required_check(own) {
+        return Ok(Dequeue::OwnGroupFailed {
+            position,
+            why: format!("required check {check}"),
+        });
+    }
+    let behind = total.saturating_sub(position);
+    Ok(Dequeue::Behind {
+        position,
+        state,
+        behind,
+        total: total.max(position),
+    })
+}
+
+/// The advice in every refusal. GitHub refuses a push to a queued PR's
+/// branch (GH006), so a fix cannot simply be pushed over a queued PR.
+pub const DEQUEUE_ADVICE: &str = "If the fix can wait, let the queue land or eject it, then push a follow-up. If it must not land as is, `pr-hold --force --reason 'fix: …'`, push, `pr-unhold`, `pr-enqueue`.";
+
+/// What a refusal tells the agent to do instead: the fix advice, then the
+/// command's own override.
+pub fn dequeue_hint(pr: &[u8], cmd: &[u8]) -> Vec<u8> {
+    cat(&[
+        DEQUEUE_ADVICE.as_bytes(),
+        b" To override the guard for anything else: ",
+        cmd,
+        b" ",
+        pr,
+        b" --force --reason \"<why>\" (the reason is posted on the PR)",
+    ])
+}
+
+/// Why the guard refused: what it would cost, what to do instead, and how
+/// to override it when the PR really must come out.
+pub fn dequeue_refusal(pr: &[u8], d: &Dequeue, what: &[u8], hint: &[u8]) -> Vec<u8> {
+    let Dequeue::Behind {
+        position,
+        state,
+        behind,
+        total,
+    } = d
+    else {
+        return Vec::new();
+    };
+    cat(&[
+        pr,
+        format!(
+            " is at position {position} of {total} in the merge queue ({state}) and its own merge group has not failed. Taking it out now makes GitHub rebuild every merge group behind it ({behind}) and gains nothing: the queue acts on it when it reaches the head or its own group fails. Let the queue decide; "
+        )
+        .as_bytes(),
+        what,
+        b". ",
+        hint,
+    ])
+}
+
+/// The comment line when --force overrode the guard.
+pub fn forced_dequeue_note(d: &Dequeue) -> Vec<u8> {
+    match d {
+        Dequeue::Behind {
+            position,
+            state,
+            behind,
+            total,
+        } => format!(
+            "\n\nTaken out of the merge queue with `--force`, past the queue guard: it was at position {position} of {total} ({state}), so GitHub rebuilds the {behind} merge group(s) behind it."
+        )
+        .into_bytes(),
+        _ => Vec::new(),
+    }
+}
+
+/// The comment line when --force went ahead without reading the queue.
+pub const UNREAD_QUEUE_NOTE: &[u8] =
+    b"\n\nTaken out of the merge queue with `--force`; the queue could not be read to check its position.";
+
+/// What pr-update-branch takes after the PR: --force and --reason are the
+/// guard's, the rest goes to gh.
+#[derive(Debug, Default, PartialEq)]
+pub struct UpdateBranch {
+    pub force: bool,
+    pub reason: Vec<u8>,
+    pub pass: Vec<Vec<u8>>,
+}
+
+pub fn update_branch_args(usage: &str, args: &[Vec<u8>]) -> Result<UpdateBranch, Refusal> {
+    let mut u = UpdateBranch::default();
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_slice();
+        if a == b"--force" {
+            u.force = true;
+        } else if a == b"--reason" {
+            if i + 1 >= args.len() {
+                return Err(refuse(&[b"usage: ", usage.as_bytes()]));
+            }
+            u.reason = args[i + 1].clone();
+            i += 1;
+        } else if let Some(r) = a.strip_prefix(b"--reason=") {
+            u.reason = r.to_vec();
+        } else {
+            u.pass.push(a.to_vec());
+        }
+        i += 1;
+    }
+    if u.force && u.reason.is_empty() {
+        return Err(refuse(&[
+            b"usage: ",
+            usage.as_bytes(),
+            b"   (--force needs --reason: it is posted on the PR)",
+        ]));
+    }
+    if !u.force && !u.reason.is_empty() {
+        return Err(refuse(&[
+            b"usage: ",
+            usage.as_bytes(),
+            b"   (--reason goes with --force)",
+        ]));
+    }
+    Ok(u)
+}
+
+/// `-R`/`--repo` from a gh command's arguments, if given.
+pub fn repo_arg(args: &[Vec<u8>]) -> Option<Vec<u8>> {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let a = a.as_slice();
+        if a == b"-R" || a == b"--repo" {
+            return it.next().cloned();
+        } else if let Some(r) = a.strip_prefix(b"--repo=") {
+            return Some(r.to_vec());
+        } else if a.len() > 2 && a.starts_with(b"-R") {
+            return Some(a[2..].to_vec());
+        }
+    }
+    None
+}
+
 /// What pr-hold and pr-unhold take after the PR.
 #[derive(Debug, Default, PartialEq)]
 pub struct Hold {
     pub reason: Vec<u8>,
     pub repo: Option<Vec<u8>>,
+    /// pr-hold only: take the PR out of the queue even behind the head.
+    pub force: bool,
 }
 
 pub fn hold_args(usage: &str, allow_reason: bool, args: &[Vec<u8>]) -> Result<Hold, Refusal> {
+    let h = hold_args_inner(usage, allow_reason, args)?;
+    if h.force && h.reason.is_empty() {
+        return Err(refuse(&[
+            b"usage: ",
+            usage.as_bytes(),
+            b"   (--force needs --reason: it is posted on the PR)",
+        ]));
+    }
+    Ok(h)
+}
+
+fn hold_args_inner(usage: &str, allow_reason: bool, args: &[Vec<u8>]) -> Result<Hold, Refusal> {
     let u = usage.as_bytes();
     let mut h = Hold::default();
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_slice();
-        if a == b"--reason" || a.starts_with(b"--reason=") {
+        if a == b"--force" {
+            if !allow_reason {
+                return Err(refuse(&[b"usage: ", u, b"   (unexpected '", a, b"')"]));
+            }
+            h.force = true;
+        } else if a == b"--reason" || a.starts_with(b"--reason=") {
             if !allow_reason {
                 return Err(refuse(&[b"usage: ", u, b"   (unexpected '", a, b"')"]));
             }

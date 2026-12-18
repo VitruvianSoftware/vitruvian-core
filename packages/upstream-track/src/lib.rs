@@ -27,6 +27,8 @@
 //!
 //! Standard library only (zero third-party crates).
 
+pub mod build_config;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::Write;
@@ -87,7 +89,7 @@ fn path_matches_prefix(path: &str, prefix: &str) -> bool {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub upstream_name: String,
     pub upstream_url: String,
@@ -1755,8 +1757,11 @@ pub fn cmd_print_base(
 
 fn usage() -> i32 {
     eprintln!(
-        "Usage: track_upstream [--root DIR] [--changes PATH] [--local-dir DIR] \
+        "Usage: track_upstream [--from-build //PKG:TARGET] [--root DIR] [--changes PATH] [--local-dir DIR] \
          [--upstream-url URL] [--upstream-branch BRANCH] [--cache DIR] [--no-fetch] <command> [options]\n\
+         \n\
+         --from-build reads the settings from PKG's upstream_tracking(...) call (outside Bazel);\n\
+         it must come first. Without it the settings are the ones Bazel compiled in.\n\
          \n\
          Commands:\n\
          \x20 check-changes       validate local-changes.tsv (offline)\n\
@@ -1823,7 +1828,10 @@ pub fn run_cli(mut cfg: Config, args: &[&str]) -> i32 {
                 no_fetch = true;
                 i += 1;
             }
-            "--help" | "-h" => return usage(),
+            "--help" | "-h" => {
+                usage();
+                return 0;
+            }
             _ => break,
         }
     }

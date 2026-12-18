@@ -1,0 +1,22 @@
+{
+  "name": "vitruvian-orchestrator-skills",
+  "version": "1.0.0",
+  "description": "Multi-agent engineering orchestration skill and specialist agent roster (lead, developer, qa, security, product, docs, infrastructure, build, operations, release) for Claude Code.",
+  "icon": "./icon.svg",
+  "author": {
+    "name": "VitruvianSoftware",
+    "url": "https://vitruviansoftware.dev"
+  },
+  "homepage": "https://vitruviansoftware.dev/tools/vitruvian-orchestrator/",
+  "repository": "https://github.com/VitruvianSoftware/vitruvian-orchestrator-claude",
+  "license": "MIT",
+  "keywords": [
+    "orchestration",
+    "multi-agent",
+    "subagents",
+    "code-review",
+    "engineering-workflow",
+    "qa",
+    "security"
+  ]
+}
