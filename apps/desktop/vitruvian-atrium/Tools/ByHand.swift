@@ -589,27 +589,60 @@ func typeInto(_ number: Int, _ wanted: String, submit: Bool, window: String?,
             + "the app did not take it. Nothing was submitted.")
     case .taken:
         say("\(step): field \(number) holds \"\(wanted.prefix(80))\""
-            + (beside.map { ", and \"\($0.description.isEmpty ? $0.title : $0.description)\" beside it is enabled" } ?? ""))
+            + (wanted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? ""
+                : beside.map { ", and \"\($0.description.isEmpty ? $0.title : $0.description)\" beside it is enabled" } ?? ""))
     }
-    if submit {
-        let before = controls(of: app.element, window: window).map(\.line)
-        let confirmed = AXUIElementPerformAction(field.element, kAXConfirmAction as CFString)
-        guard confirmed == .success else {
-            stop(.notFound, "submit: the field refused Return (error \(confirmed.rawValue)).")
-        }
-        var changed: [String] = []
-        _ = appears(within: 3) {
-            changed = ByHandRules.appeared(before: before, after: controls(of: app.element, window: window).map(\.line))
-            return !changed.isEmpty
-        }
-        guard !changed.isEmpty else {
-            stop(.notFound, "submit: pressed Return in field \(number), and nothing in the window changed within 3 s.")
-        }
-        for line in changed.prefix(8) { say("submit: now shown: \(line.prefix(160))") }
-    }
+    if submit { submitTyped(wanted, in: field, number: number, window: window, app: app.element) }
     // Said, not just done: a step that took the person's app away from them
     // is a fault of this command's.
     say("\(step): the app in front is \(frontmost())" + (frontmost() == front ? ", as before" : ", and was \(front)"))
+}
+
+/// Presses Return in a field that holds `wanted`, and makes sure the text was
+/// sent: it reads the field, not the window (`ByHandRules.sent`). When the
+/// text is still there after 3 s and the button beside the field is enabled,
+/// it presses that button, once; when the text is still there after that,
+/// the command fails. A field that keeps its text after sending is not for
+/// `submit`: use `type-into`, then `press` its button.
+func submitTyped(_ wanted: String, in field: Control, number: Int, window: String?, app: AXUIElement) {
+    let before = controls(of: app, window: window).map(\.line)
+    /// What the field shows now, or nil when it is gone.
+    func shown() -> String? {
+        let now = Control(field.element)
+        return now.role.isEmpty ? nil : now.value
+    }
+    func verdict(mayPress: Bool) -> ByHandRules.Sent {
+        let beside = buttonBeside(field.element)
+        return ByHandRules.sent(wanted, shows: shown(),
+                                buttonBeside: beside.map { (name: $0.description.isEmpty ? $0.title : $0.description,
+                                                            isEnabled: $0.isEnabled) },
+                                mayPress: mayPress)
+    }
+    let confirmed = AXUIElementPerformAction(field.element, kAXConfirmAction as CFString)
+    guard confirmed == .success else {
+        stop(.notFound, "submit: the field refused Return (error \(confirmed.rawValue)).")
+    }
+    _ = appears(within: 3) { shown() != wanted }
+    var how = "Return"
+    if case .press(let name) = verdict(mayPress: true) {
+        guard let button = buttonBeside(field.element), press(button).wasPressed else {
+            stop(.notFound, "submit: Return left the text in field \(number), and the app refused the press of \"\(name)\".")
+        }
+        say("submit: Return left the text in field \(number); pressed \"\(name)\"")
+        how = "\"\(name)\""
+        _ = appears(within: 3) { shown() != wanted }
+    }
+    switch verdict(mayPress: false) {
+    case .sent, .press:
+        say("submit: sent by \(how): field \(number) no longer holds the text")
+    case .stuck:
+        stop(.notFound, "submit: field \(number) still holds the text after \(how): it was not sent.")
+    case .gone:
+        stop(.notFound, "submit: field \(number) is gone after \(how): the panel was drawn again, so whether "
+            + "the text was sent is not known. Look with `dump`.")
+    }
+    let changed = ByHandRules.appeared(before: before, after: controls(of: app, window: window).map(\.line))
+    for line in changed.prefix(8) { say("submit: now shown: \(line.prefix(160))") }
 }
 
 // MARK: - The command

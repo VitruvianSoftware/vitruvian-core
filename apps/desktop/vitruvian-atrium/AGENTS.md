@@ -862,8 +862,8 @@ terminal has no Accessibility.
 
 `type-into N TEXT` writes TEXT into text field N (its number in `dump`) of
 any window, the island's included, so the app takes it as if it were typed.
-`submit N TEXT` does that and then presses Return in the field, and lists
-what changed on screen. Neither sends a key or brings any app forward, so
+`submit N TEXT` does that, presses Return in the field, and checks that the
+field let go of the text (below). Neither sends a key or brings any app forward, so
 they work while the person goes on using another app. Asking Vitruvian
 Pilot from its island panel:
 
@@ -893,11 +893,29 @@ Why it is done this way, found on 2026-12-18 against the installed app:
 - **It checks the app took the text.** When the field shows the text but
   the button beside it (a tool field's own submit button, Pilot's Run) is
   still disabled, it stops with exit 1 and submits nothing
-  (`ByHandRules.typed`). `submit` also fails when nothing in the window
-  changed within 3 seconds of Return. Proven both ways: with the focus step
+  (`ByHandRules.typed`). Proven both ways: with the focus step
   taken out, `submit` stopped with "Run beside it is still disabled"; with
   it, Pilot's box emptied and Pilot went to Starting the brain, then
   Thinking, then Working, in Dry run.
+- **It checks the field let go of the text, not that the window changed.**
+  After Pilot's Mode or App was changed and its panel drawn again, Return
+  sometimes left the task in the box, while the redraw itself changed the
+  window, so the first `submit` reported a task sent that was never sent.
+  Pressing Run then sent it. Now, when the text is still in the field 3
+  seconds after Return and the button beside it is enabled, `submit`
+  presses that button, once; when the text is still there 3 seconds later,
+  or the field is gone, it fails with exit 1 (`ByHandRules.sent`). So
+  `submit` is for fields that empty when they send, as a tool's `field`
+  with `clearOnSubmit` does. For one that keeps its text, use `type-into`,
+  then `press` its button.
+- **A number from `dump` can point elsewhere after a redraw.** Right after a
+  `choose`, the pop-up's closing menu sits in the list for a moment and
+  pushes the field down; `submit` then refuses ("control N is no text
+  field"). Wait a second and look again. Never run the next step after a
+  failed one: on 2026-12-18 a `choose App TextEdit` that failed (the menu
+  was still empty after a redraw) was followed by a `submit` anyway, which
+  sent a Background task to the whole screen. Chain steps with `&&`, and
+  check the panel's Mode with `dump` before each `submit`.
 - Setting the text through `AXSelectedText` instead of `AXValue` worked the
   same once the field had the keyboard, and did nothing without it.
 

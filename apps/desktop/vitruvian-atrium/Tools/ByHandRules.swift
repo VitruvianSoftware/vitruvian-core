@@ -206,6 +206,37 @@ enum ByHandRules {
         return after.filter { seen.insert($0).inserted }
     }
 
+    /// Where a submit stands, read from the field itself after Return.
+    enum Sent: Equatable {
+        /// The field no longer holds the text: the app took it away to send.
+        case sent
+        /// The text is still there and the button beside it, named this, is
+        /// enabled: press it, once.
+        case press(String)
+        /// The text is still there and nothing is left to press.
+        case stuck
+        /// The field is gone: the panel was drawn again, and this command
+        /// cannot tell what happened to the text.
+        case gone
+    }
+
+    /// Whether Return sent the text, from what the field shows after it
+    /// (nil when the field is gone) and the button beside it. Something on
+    /// screen changing is not enough: on 2026-12-18, after Pilot's Mode or
+    /// App was changed and its panel drawn again, Return sometimes did
+    /// nothing while the redraw itself changed the window, so `submit`
+    /// reported a task sent that sat in the box. Pressing Run then sent it.
+    /// So the field is read: a text that is gone was sent; one still there
+    /// with its button enabled gets the button pressed (`mayPress`, once);
+    /// one still there otherwise was not sent.
+    static func sent(_ wanted: String, shows value: String?,
+                     buttonBeside: (name: String, isEnabled: Bool)?, mayPress: Bool) -> Sent {
+        guard let value else { return .gone }
+        guard value == wanted else { return .sent }
+        if mayPress, let buttonBeside, buttonBeside.isEnabled { return .press(buttonBeside.name) }
+        return .stuck
+    }
+
     /// What was asked for on the command line.
     enum Command: Equatable {
         case windows
@@ -283,8 +314,9 @@ enum ByHandRules {
           type-into N TEXT [--window W] write TEXT into text field N of `dump`, in
                                         any window, so the app takes it as typed;
                                         no key is sent, no app is brought forward
-          submit N TEXT [--window W]    type-into, then Return in that field, and
-                                        say what changed on screen
+          submit N TEXT [--window W]    type-into, then Return in that field; when
+                                        the text is still there, press the button
+                                        beside it; fail when it is still there
           choose MENU ITEM [--window W] open the pop-up described MENU, pick ITEM
           scroll-end [--window W]       scroll every list to its end
 
