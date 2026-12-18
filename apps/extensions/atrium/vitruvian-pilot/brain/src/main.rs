@@ -36,6 +36,11 @@
 //! `FREEFALL_DATA_DIR`), unless `FREEFALL_APP_NOTES` turns them off.
 //! `pilot-brain notes [--json] [list | add APP TEXT | remove APP | clear]`
 //! lists and changes them, as `freefall notes` does.
+//!
+//! The app that starts the brain may hand it a fresh token in
+//! `FREEFALL_OWNER_TOKEN` (see `owner`): the brain then serves that app only,
+//! and only that app may turn confirmations off for its session.
+//! `FREEFALL_CONFIRMATIONS=false` turns them off for every session.
 
 use std::sync::Arc;
 
@@ -57,8 +62,23 @@ fn value_of(args: &[String], flag: &str) -> Option<String> {
     }
 }
 
-#[tokio::main(flavor = "multi_thread")]
-async fn main() {
+fn main() {
+    // Taken out of the environment before any other thread starts, so
+    // nothing the brain starts inherits it; never logged.
+    let owner = pilot_brain::owner::take_token(|k| {
+        let token = std::env::var(k).ok();
+        // SAFETY: the first thing main does, while this is the only thread.
+        unsafe { std::env::remove_var(k) };
+        token
+    });
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("a Tokio runtime");
+    runtime.block_on(run(owner));
+}
+
+async fn run(owner: Option<String>) {
     let args: Vec<String> = std::env::args().collect();
     let data_dir = match app_notes::data_dir() {
         Ok(d) => d,
@@ -131,26 +151,39 @@ async fn main() {
         }
     };
     let addr = listener.local_addr().expect("a bound address");
+    // Python's bool settings from the environment (config.py `_coerce`).
+    let confirmations = pilot_brain::server::confirmations_from(
+        std::env::var_os("FREEFALL_CONFIRMATIONS").as_deref(),
+    );
     println!(
-        "pilot-brain: listening on ws://{addr}{} (dry-run, {}, decider {decider_spec}{})",
+        "pilot-brain: listening on ws://{addr}{} (dry-run, {}, decider {decider_spec}{}{}{})",
         freefall_protocol::SESSION_PATH,
         planner.provider(),
         if pointer.is_some() {
             ", pointer dexter"
         } else {
             ""
+        },
+        if owner.is_some() {
+            ", the app's own"
+        } else {
+            ""
+        },
+        if confirmations {
+            ""
+        } else {
+            ", confirmations off"
         }
     );
-    let notes = app_notes::enabled().then(|| AppNotes::in_data_dir(&data_dir));
-    if let Err(e) = pilot_brain::server::serve_with_options(
-        listener,
-        planner,
-        decider,
-        &decider_spec,
-        notes,
+    let options = pilot_brain::server::Options {
+        notes: app_notes::enabled().then(|| AppNotes::in_data_dir(&data_dir)),
         pointer,
-    )
-    .await
+        owner: owner.map(|t| Arc::new(pilot_brain::owner::Owner::new(t))),
+        confirmations,
+    };
+    if let Err(e) =
+        pilot_brain::server::serve_configured(listener, planner, decider, &decider_spec, options)
+            .await
     {
         eprintln!("pilot-brain: {e}");
         std::process::exit(1);

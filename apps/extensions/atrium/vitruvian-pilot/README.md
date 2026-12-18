@@ -310,7 +310,25 @@ Freefall's safety are ported ahead of the modes that need them:
   server at a loopback address). Pilot has no such caller yet; this is
   ready for the first.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays 122
+**Only the app that started the brain may loosen its safety:** the app
+can start the brain with a fresh random token in `FREEFALL_OWNER_TOKEN`, as
+Freefall's app does. The brain takes the token out of its environment at
+once, then serves that app only: any other local program that connects is
+closed before it gets a session ("this brain serves only the app that
+started it"). The token itself never crosses the connection. The app proves
+it holds it with a one-time code and a signature of it (HMAC-SHA256), and
+the brain signs the code back in `session.created`, so each side knows the
+other is real and a captured message cannot be replayed. A brain started
+by hand, with no token, serves any local client.
+
+**Turning confirmations off:** with confirmations off, a line that would
+ask first runs instead, noted "(confirmations off)". Quit and close
+shortcuts (Cmd+Q, Cmd+W, Alt+F4, Ctrl+W and the like) still ask, and deny
+rules still hold. Only the app that started the brain can turn them off,
+in its `session.create`; any client can turn them back on.
+`FREEFALL_CONFIRMATIONS=false` turns them off for every session.
+
+**How it is held to Python:** `:pilot_brain_parity_test` replays 129
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
@@ -319,9 +337,10 @@ how many milliseconds a pointer run took),
 plus the brain's name and the agent's name in the prompt (Vitruvian Pilot,
 not Freefall). It replays the scripted sessions a second time with the
 replies streamed, a few characters at a time, from a model server over
-HTTP. `:pilot_brain_gate_parity_test` runs 42 sequences of lines (136
-lines, on macOS, Windows and Linux) through the gate one after another and
-requires Python's verdict, reason and risk for each, plus Python's deny and
+HTTP. `:pilot_brain_gate_parity_test` runs 61 sequences of lines (196
+lines, on macOS, Windows and Linux, 19 of them with confirmations off)
+through the gate one after another and requires Python's verdict, reason
+and risk for each, plus Python's deny and
 agent rules on 66 texts. `:pilot_brain_risk_parity_test` holds the keyword
 check to Python's on 86 texts (eight languages, fullwidth and lookalike
 letters, invisible characters, accents) and the gate's risk verdicts to
@@ -343,7 +362,11 @@ Dexter sees them (cut out, arrow drawn, at every edge) pixel for pixel, the lit 
 18 privacy checks, and 33 whole runs against a scripted dexter-server (done, pressed, impossible,
 timeouts, refusals, limits, keepalives, a button exactly at the threshold, a guard tripping mid-run,
 a resized window), each recorded five times in
-Python and only what every run agreed on kept. The replayed sessions include 9 with the lane on.
+Python and only what every run agreed on kept. The replayed sessions include 9 with the lane on,
+and 7 that turn confirmations off or on, as the app that started the brain or as another client.
+`:pilot_brain_server_test` holds the owner check to Python's: its signatures match Python's,
+strangers (no proof, a wrong token, a replayed or relabelled proof, a bad code) are closed, a
+proof is good once, and the confirmations setting reaches the gate only from the app.
 `:pilot_brain_egress_parity_test` holds the allow-list to
 Python's on 258 checks and the acting lock to Python's file, permissions
 and refusals, with another process holding it. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
@@ -356,9 +379,10 @@ answers.
 **Not yet ported, so refused or not done:**
 
 - Any mode but dry-run. A client asking for background, drive or guide gets
-  `dry_run_only` and the connection ends. Only part of the Python safety gate
-  is ported (rules, the risk-check verbs and the unknown-focus confirmation),
-  so nothing this brain plans may reach an app yet.
+  `dry_run_only` and the connection ends. The Python safety gate is ported
+  (rules, risk scores, element checks, the typed line, confirmations and who
+  may turn them off), but nothing this brain plans reaches an app yet: the
+  modes that post real input are not ported.
 - Some of Freefall's models: realtime and live voice (`openai-realtime`,
   `gemini-live`), Gemini computer use, the Vercel gateway and ChatGPT
   sign-in (`codex`); asked for, they are refused by name. A reply is read
@@ -366,7 +390,8 @@ answers.
   reply that breaks off part way runs none of its lines. No proxy is used.
   The TypeSafe Jev and Nemotron deciders (refused by name).
 - Not yet: voice, Live mode, a real done check (a decider looking at the
-  screen).
+  screen), and the owner-only control channel MCP clients reach the app's
+  brain through.
 
 ```sh
 bazel run //apps/extensions/atrium/vitruvian-pilot:pilot-brain -- --port 8765

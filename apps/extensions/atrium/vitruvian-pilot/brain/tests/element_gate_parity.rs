@@ -73,7 +73,15 @@ fn element_lines_get_pythons_verdicts() {
         };
         for b in case["before"].as_array().into_iter().flatten() {
             let b = parse(b.as_str().unwrap()).expect("a line");
-            check(&mut rules, &mut typed, &b, &[], &risk, &Plan::default());
+            check(
+                &mut rules,
+                &mut typed,
+                &b,
+                &[],
+                &risk,
+                &Plan::default(),
+                true,
+            );
         }
         let plan = Plan {
             targets: case["targets"]
@@ -90,7 +98,7 @@ fn element_lines_get_pythons_verdicts() {
             .flatten()
             .map(|k| k.as_str().unwrap().to_string())
             .collect();
-        let got = check(&mut rules, &mut typed, &cmd, &held, &risk, &plan);
+        let got = check(&mut rules, &mut typed, &cmd, &held, &risk, &plan, true);
         let action = case["action"].as_str().unwrap();
         let want = json!([
             if action == "deny" { "block" } else { action },

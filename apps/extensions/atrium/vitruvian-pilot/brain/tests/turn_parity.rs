@@ -95,7 +95,7 @@ fn scenarios() -> Vec<(String, Value)> {
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     assert!(
-        out.len() >= 9,
+        out.len() >= 129,
         "the recorded scenarios are missing: {}",
         dir.display()
     );
@@ -361,6 +361,13 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
         s.set_pointer(Some(
             pilot_brain::point::dexter::DexterPointer::new(&url).unwrap(),
         ));
+    }
+    // The brain's own settings, and a client that proved the owner token.
+    if let Some(on) = f["scenario"]["config"]["confirmations"].as_bool() {
+        s.set_confirmations(on);
+    }
+    if let Some(proof) = f["scenario"]["owner_proof"].as_str() {
+        s.set_owner(Some(proof.into()));
     }
     let _ = std::fs::remove_dir_all(&data_dir);
     std::fs::create_dir_all(&data_dir).unwrap();

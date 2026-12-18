@@ -110,3 +110,215 @@ async fn a_drive_session_is_refused_and_closed() {
         "the connection ends after the refusal"
     );
 }
+
+// The owner token (Freefall public #958): a brain the app started serves
+// that app only, and only it may turn confirmations off.
+
+use pilot_brain::owner::{self, APP_ROLE, BRAIN_ROLE, Owner};
+use pilot_brain::server::{INVALID_CREATE, Options};
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+const TOKEN: &str = "test-owner-token-00000000000000000000000000000000";
+
+async fn brain_with(options: Options, replies: &[&str]) -> String {
+    let listener = pilot_brain::server::bind(0).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(pilot_brain::server::serve_configured(
+        listener,
+        Arc::new(Scripted::new(replies)),
+        Arc::new(pilot_brain::decide::Fake::default()),
+        "fake",
+        options,
+    ));
+    format!("ws://{addr}{}", freefall_protocol::SESSION_PATH)
+}
+
+fn apps_brain() -> Options {
+    Options {
+        owner: Some(Arc::new(Owner::new(TOKEN.into()))),
+        ..Options::default()
+    }
+}
+
+/// session.create with these fields added to its data.
+fn create_with(fields: Value) -> String {
+    let mut env: Value = serde_json::from_str(&create("dry-run")).unwrap();
+    for (k, v) in fields.as_object().unwrap() {
+        env["data"][k] = v.clone();
+    }
+    env.to_string()
+}
+
+fn proved(nonce: &str) -> Value {
+    json!({"owner_nonce": nonce, "owner_proof": owner::proof(TOKEN, APP_ROLE, nonce)})
+}
+
+enum Answer {
+    Event(Value),
+    Closed(Option<(CloseCode, String)>),
+}
+
+/// Sends `first` and returns the brain's first answer: an event, or the close.
+async fn first_answer(url: &str, first: Message) -> Answer {
+    let (mut ws, _) = connect_async(url).await.unwrap();
+    ws.send(first).await.unwrap();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .expect("the brain went quiet")
+        {
+            Some(Ok(Message::Text(t))) => return Answer::Event(serde_json::from_str(&t).unwrap()),
+            Some(Ok(Message::Close(c))) => {
+                return Answer::Closed(c.map(|c| (c.code, c.reason.to_string())));
+            }
+            None | Some(Err(_)) => return Answer::Closed(None),
+            Some(Ok(_)) => {}
+        }
+    }
+}
+
+fn refused_as(answer: Answer, reason: &str) {
+    match answer {
+        Answer::Closed(Some((code, why))) => {
+            assert_eq!((code, why.as_str()), (CloseCode::Policy, reason));
+        }
+        Answer::Closed(None) => panic!("closed without a reason"),
+        Answer::Event(e) => panic!("got a session: {e}"),
+    }
+}
+
+#[tokio::test]
+async fn the_apps_brain_gives_another_local_client_no_session() {
+    let url = brain_with(apps_brain(), &[]).await;
+    let n = "b".repeat(40);
+    let wrong = format!("wrong-token-{}", "0".repeat(32));
+    let strangers = [
+        json!({}),
+        json!({"owner_token": TOKEN}),
+        json!({"owner_nonce": n, "owner_proof": owner::proof(&wrong, APP_ROLE, &n)}),
+        json!({"owner_nonce": n, "owner_proof": "0".repeat(64)}),
+        json!({"owner_nonce": "short", "owner_proof": owner::proof(TOKEN, APP_ROLE, "short")}),
+        // The brain's own answer replayed as the app's proof.
+        json!({"owner_nonce": "a".repeat(64), "owner_proof": owner::proof(TOKEN, BRAIN_ROLE, &"a".repeat(64))}),
+        json!({"owner_nonce": 12345, "owner_proof": null}),
+    ];
+    for fields in strangers {
+        let answer = first_answer(&url, Message::Text(create_with(fields.clone()))).await;
+        refused_as(answer, owner::STRANGER);
+    }
+}
+
+#[tokio::test]
+async fn the_brain_proves_the_owner_token_only_to_the_app_and_once() {
+    let url = brain_with(apps_brain(), &[]).await;
+    let nonce = "c".repeat(48);
+    let Answer::Event(created) =
+        first_answer(&url, Message::Text(create_with(proved(&nonce)))).await
+    else {
+        panic!("the app got no session");
+    };
+    assert_eq!(created["type"], "session.created");
+    assert_eq!(
+        created["data"]["owner_proof"],
+        owner::proof(TOKEN, BRAIN_ROLE, &nonce)
+    );
+    assert!(!created.to_string().contains(TOKEN));
+    // The same proof again (a replay of what the app sent) is refused.
+    let again = first_answer(&url, Message::Text(create_with(proved(&nonce)))).await;
+    refused_as(again, owner::STRANGER);
+}
+
+#[tokio::test]
+async fn a_brain_started_by_hand_proves_nothing_and_serves_anyone() {
+    let url = brain_with(Options::default(), &[]).await;
+    for fields in [
+        proved(&"d".repeat(40)),
+        json!({"owner_token": TOKEN}),
+        json!({}),
+    ] {
+        let Answer::Event(created) = first_answer(&url, Message::Text(create_with(fields))).await
+        else {
+            panic!("no session");
+        };
+        assert_eq!(created["type"], "session.created");
+        assert!(created["data"].get("owner_proof").is_none(), "{created}");
+    }
+}
+
+#[tokio::test]
+async fn a_first_event_that_is_not_session_create_is_refused() {
+    let url = brain_with(Options::default(), &[]).await;
+    let firsts = [
+        Message::Text("not json".into()),
+        Message::Text(json!({"type": "input.text.append", "data": {"text": "hi"}}).to_string()),
+        Message::Text(json!({"type": "session.create", "data": []}).to_string()),
+        Message::Text(json!({"type": "session.create"}).to_string()),
+        Message::Binary(vec![1, 2, 3]),
+    ];
+    for first in firsts {
+        refused_as(first_answer(&url, first).await, INVALID_CREATE);
+    }
+}
+
+/// A white JPEG, as a client's binary screen frame.
+fn frame_message(seq: u32) -> Message {
+    let img = image::RgbImage::from_pixel(128, 96, image::Rgb([255, 255, 255]));
+    let mut jpeg = vec![];
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+        .encode_image(&img)
+        .unwrap();
+    let mut msg = vec![1u8];
+    msg.extend(0.5f64.to_be_bytes());
+    msg.extend(seq.to_be_bytes());
+    msg.extend(jpeg);
+    Message::Binary(msg)
+}
+
+/// The gate's verdict on the model's first line, for a client that sends
+/// `fields` in session.create to a brain with `options`.
+async fn first_verdict(options: Options, fields: Value) -> (String, String) {
+    let url = brain_with(options, &["press cmd+return\ndone \"sent\""]).await;
+    let (mut ws, _) = connect_async(&url).await.unwrap();
+    ws.send(Message::Text(create_with(fields))).await.unwrap();
+    let created = next_text(&mut ws).await.unwrap();
+    let session = created["data"]["session"].as_str().unwrap().to_string();
+    ws.send(frame_message(17)).await.unwrap();
+    let task = json!({"type": "input.text.append", "id": "evt_c1", "session": session, "ts": 0.2,
+                      "data": {"text": "send the reply"}});
+    ws.send(Message::Text(task.to_string())).await.unwrap();
+    loop {
+        let ev = next_text(&mut ws).await.expect("the session ended");
+        if ev["type"] == "computer.safety.finished" {
+            let d = &ev["data"];
+            return (
+                d["outcome"].as_str().unwrap().into(),
+                d["reason"].as_str().unwrap().into(),
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_the_app_turns_confirmations_off() {
+    let off = json!({"confirmations": false});
+    let asks = ("confirm".to_string(), "sends: cmd+return".to_string());
+    let runs = (
+        "allow".to_string(),
+        "sends: cmd+return (confirmations off)".to_string(),
+    );
+    // The app that started the brain.
+    let mut app = proved(&"e".repeat(40));
+    app["confirmations"] = json!(false);
+    assert_eq!(first_verdict(apps_brain(), app).await, runs);
+    // Any client of a brain started by hand: confirmations stay on.
+    assert_eq!(first_verdict(Options::default(), off.clone()).await, asks);
+    // The brain's own setting applies to every client...
+    let brain_off = || Options {
+        confirmations: false,
+        ..Options::default()
+    };
+    assert_eq!(first_verdict(brain_off(), json!({})).await, runs);
+    // ...and any client may turn them back on.
+    let on = json!({"confirmations": true});
+    assert_eq!(first_verdict(brain_off(), on).await, asks);
+}

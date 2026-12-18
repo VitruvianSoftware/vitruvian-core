@@ -367,7 +367,7 @@ pub fn get_pointer(
 }
 
 /// Freefall's boolean settings (`_coerce`): 1, true, yes or on.
-fn env_true(v: &str) -> bool {
+pub fn env_true(v: &str) -> bool {
     ["1", "true", "yes", "on"].contains(&text::lower(v).as_str())
 }
 

@@ -229,6 +229,15 @@ struct Inner {
     capture_mode: String,
     /// The routines this client sent (`routines.set`), by name.
     routines: Catalog,
+    /// Whether the gate asks before what cannot be undone (`confirmations`):
+    /// the brain's own setting, which session.create may turn on, and off
+    /// only for the app that started the brain.
+    confirmations: bool,
+    /// This client proved the owner token of the app that started the
+    /// brain (`Session.owner`): only it may loosen the brain's settings.
+    owner: bool,
+    /// The brain's half of the owner proof, sent back in session.created.
+    owner_proof: Option<String>,
 }
 
 /// Why `start` took no task: busy (another runs), or an event Python
@@ -523,6 +532,9 @@ impl Session {
                 app_notes: None,
                 capture_mode: "screen".into(),
                 routines: Catalog::new(),
+                confirmations: true,
+                owner: false,
+                owner_proof: None,
             }),
             out,
             decider,
@@ -551,6 +563,28 @@ impl Session {
             return None;
         }
         self.pointer.lock().unwrap().clone()
+    }
+
+    /// The brain's own `confirmations` setting (true: ask before what
+    /// cannot be undone), before session.create.
+    pub fn set_confirmations(&self, on: bool) {
+        self.inner.lock().unwrap().confirmations = on;
+    }
+
+    /// This client proved the owner token (`Hub.owner_proof`), before
+    /// session.create; `proof` is the brain's answer, sent back in
+    /// session.created. None: another client, which can only make the
+    /// brain's settings stricter.
+    pub fn set_owner(&self, proof: Option<String>) {
+        let mut s = self.inner.lock().unwrap();
+        s.owner = proof.is_some();
+        s.owner_proof = proof;
+    }
+
+    /// Whether the gate asks before what cannot be undone, as session.create
+    /// left it.
+    pub fn confirmations(&self) -> bool {
+        self.inner.lock().unwrap().confirmations
     }
 
     /// Sends the user's per-app notes to the model with `store`: the notes
@@ -798,6 +832,13 @@ impl Session {
             if data.app_notes == Some(false) {
                 s.app_notes = None;
             }
+            match data.confirmations {
+                // Anyone may ask for confirmations; only the app that
+                // started the brain turns them off.
+                Some(true) => s.confirmations = true,
+                Some(false) if s.owner => s.confirmations = false,
+                _ => {}
+            }
             // Clients from before capture modes captured the target app only.
             s.capture_mode = match data.capture {
                 Some(Capture::App) => "app",
@@ -806,9 +847,13 @@ impl Session {
                 None => "screen",
             }
             .into();
-            (s.id.clone(), s.capabilities.iter().any(|c| c == "routines"))
+            (
+                s.id.clone(),
+                s.capabilities.iter().any(|c| c == "routines"),
+                s.owner_proof.clone(),
+            )
         };
-        let (session, routines_on) = session;
+        let (session, routines_on, owner_proof) = session;
         let mut created = json!({
             "session": session,
             "brain": BRAIN,
@@ -818,6 +863,9 @@ impl Session {
         });
         if routines_on {
             created["routines"] = json!(true);
+        }
+        if let Some(proof) = owner_proof {
+            created["owner_proof"] = json!(proof);
         }
         self.emit("session.created", created);
         // Sent as is, not through `label`: the session starts Listening.
@@ -1599,7 +1647,10 @@ impl Session {
                     fast: false,
                 }
             } else {
-                let mut typed = std::mem::take(&mut self.inner.lock().unwrap().typed);
+                let (mut typed, confirmations) = {
+                    let mut s = self.inner.lock().unwrap();
+                    (std::mem::take(&mut s.typed), s.confirmations)
+                };
                 let risk = RiskCheck {
                     decider: Some(self.decider.clone()),
                     context,
@@ -1612,10 +1663,26 @@ impl Session {
                 let v = match tokio::runtime::Handle::current().runtime_flavor() {
                     tokio::runtime::RuntimeFlavor::MultiThread => {
                         tokio::task::block_in_place(|| {
-                            check(&mut st.rules, &mut typed, cmd, &held, &risk, &plan)
+                            check(
+                                &mut st.rules,
+                                &mut typed,
+                                cmd,
+                                &held,
+                                &risk,
+                                &plan,
+                                confirmations,
+                            )
                         })
                     }
-                    _ => check(&mut st.rules, &mut typed, cmd, &held, &risk, &plan),
+                    _ => check(
+                        &mut st.rules,
+                        &mut typed,
+                        cmd,
+                        &held,
+                        &risk,
+                        &plan,
+                        confirmations,
+                    ),
                 };
                 self.inner.lock().unwrap().typed = typed;
                 v

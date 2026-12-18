@@ -23,7 +23,8 @@
 - sequences: command lines checked in order by one SafetyGate (the fake
   decider, dry-run), as a session checks a model's lines: each line's
   action, reason and risk. The gate keeps what was typed since the last
-  Return and the keys held across the lines.
+  Return and the keys held across the lines. Sequences marked
+  `"confirmations": false` ran with confirmations turned off.
 - texts: SafetyGate.text_rules on one text (the deny and agent rules).
 
     /tmp/ff/bin/python -I record_gate.py gate_cases.json
@@ -143,6 +144,42 @@ SEQUENCES = [
     ("linux", ['type "su"', 'type "do ls"', "press return"]),
 ]
 
+# The same gate with confirmations off (the user turned them off in the
+# app): what would ask runs, except a quit or close shortcut; deny rules
+# still hold.
+OFF = [
+    ("macos", ["press cmd+return", "press cmd+shift+d", "press cmd+delete"]),
+    ("macos", ["press cmd+q", "press cmd+w", "press cmd+shift+w"]),
+    ("macos", ["press cmd+delete+q", "press cmd+option+delete"]),
+    ("macos", ["hold cmd", "press q", "release cmd"]),
+    ("macos", ["hold cmd", 'type "q"', "release cmd"]),
+    ("macos", ["hold cmd", 'type "aw"', "release cmd"]),
+    ("macos", ["hold cmd", "hold q", "release all"]),
+    ("macos", ["hold q", "hold cmd", "release all"]),
+    ("macos", ["hold shift", "press cmd+q", "release shift"]),
+    ("macos", ['type "rm -rf /"', 'type "su"', 'type "do ls"', "press return"]),
+    ("macos", ['type "freefall run --live --yes-live x"', 'type "hello' + BS + 'n"']),
+    (
+        "macos",
+        [
+            'type "' + LONG + '"',
+            'type "' + LONG + '"',
+            'type "' + LONG + '"',
+            "press return",
+        ],
+    ),
+    ("macos", ['type "su' + BS + 'n"', 'type "ls"', "press return"]),
+    ("macos", ["click 10 10", "press return", 'type "hi"', "press space"]),
+    (
+        "windows",
+        ["press alt+f4", "press control+w", "press control+f4", "press control+q"],
+    ),
+    ("windows", ["press control+return", "press alt+s", "press win+r", "press win+l"]),
+    ("windows", ["press shift+forwarddelete", 'type "format c:"', "press return"]),
+    ("windows", ["hold control", 'type "w"', "release control"]),
+    ("linux", ["press control+q", "press control+return", "press control+m"]),
+]
+
 TEXTS = [
     "rm -rf /",
     "rm -rf " + BS + NL + "/",
@@ -182,8 +219,10 @@ TEXTS = [
 
 async def main():
     seqs = []
-    for platform, lines in SEQUENCES:
-        gate = SafetyGate(FakeDecider(), platform=platform)
+    runs = [(p, lines, True) for p, lines in SEQUENCES]
+    runs += [(p, lines, False) for p, lines in OFF]
+    for platform, lines, confirmations in runs:
+        gate = SafetyGate(FakeDecider(), platform=platform, confirmations=confirmations)
         out = []
         for line in lines:
             p = parse_line(line, width=128, height=96)
@@ -200,7 +239,10 @@ async def main():
                     "risk": v.risk,
                 }
             )
-        seqs.append({"platform": platform, "verdicts": out})
+        seq = {"platform": platform, "verdicts": out}
+        if not confirmations:
+            seq["confirmations"] = False
+        seqs.append(seq)
     texts = []
     for platform in ("macos", "windows"):
         gate = SafetyGate(FakeDecider(), platform=platform)

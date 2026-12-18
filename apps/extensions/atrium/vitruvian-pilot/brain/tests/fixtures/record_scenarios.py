@@ -36,7 +36,9 @@ scenarios.json: [{"name": ..., "provider": "fake:demo" | "fake:script", "replies
                   "draw_events": {"N": [draw.event data]} (optional: ... before answering the N-th computer.commands),
                   "then": [text, ...] (optional: more tasks, each sent when the one before has ended),
                   "pointer": {"steps": [[rows, status], ...], "server": {...}} (optional: `point` lines
-                      go to record_pointer_lane.py's scripted dexter-server, set up so)}]
+                      go to record_pointer_lane.py's scripted dexter-server, set up so),
+                  "config": {...} (optional: the brain's own settings, such as confirmations),
+                  "owner_proof": hex (optional: the client proved the owner token; the brain's answer)}]
 
 A fourth argument, names joined by commas, records only those scenarios.
 
@@ -181,9 +183,16 @@ async def record(sc):
             coordinate_space=space,
             data_dir=data_dir,
             **extra,
+            # The brain's own settings (`confirmations`).
+            **sc.get("config", {}),
         ),
         ws,
     )
+    if "owner_proof" in sc:
+        # The client proved the owner token of the app that started the
+        # brain; this is the brain's answer (Hub.websocket sets both).
+        s.owner = True
+        s.owner_proof = sc["owner_proof"]
 
     async def say(kind, /, **data):
         env = {

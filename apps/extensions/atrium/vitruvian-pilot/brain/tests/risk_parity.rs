@@ -182,6 +182,7 @@ fn the_gate_scores_risk_as_python_does() {
             &[],
             &risk,
             &Plan::default(),
+            true,
         );
         let action = case["action"].as_str().unwrap();
         let want = json!([

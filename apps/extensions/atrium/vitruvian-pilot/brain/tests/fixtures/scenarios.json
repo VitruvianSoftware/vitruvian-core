@@ -5093,5 +5093,72 @@
       ],
       "server": { "capture": [0, 0, 128, 96] }
     }
+  },
+  {
+    "name": "confirmations_off_owner",
+    "provider": "fake:script",
+    "owner_proof": "103c3e2295b7b6c60e324a9c3a2288ff5d63619851644cd922059a415a300c08",
+    "create": {
+      "confirmations": false
+    },
+    "replies": ["press cmd+return\ndone \"sent\""],
+    "text": "send the reply"
+  },
+  {
+    "name": "confirmations_off_stranger",
+    "provider": "fake:script",
+    "create": {
+      "confirmations": false
+    },
+    "replies": ["press cmd+return\ndone \"sent\""],
+    "text": "send the reply"
+  },
+  {
+    "name": "confirmations_off_still_closes",
+    "provider": "fake:script",
+    "owner_proof": "103c3e2295b7b6c60e324a9c3a2288ff5d63619851644cd922059a415a300c08",
+    "create": {
+      "confirmations": false
+    },
+    "replies": ["press cmd+w\npress cmd+delete\ndone \"closed\""],
+    "text": "close the window"
+  },
+  {
+    "name": "confirmations_off_deny_holds",
+    "provider": "fake:script",
+    "owner_proof": "103c3e2295b7b6c60e324a9c3a2288ff5d63619851644cd922059a415a300c08",
+    "create": {
+      "confirmations": false
+    },
+    "replies": ["type \"rm -rf /\"", "done \"cleaned\""],
+    "text": "clean up"
+  },
+  {
+    "name": "confirmations_off_by_config",
+    "provider": "fake:script",
+    "config": {
+      "confirmations": false
+    },
+    "replies": ["press cmd+return\ndone \"sent\""],
+    "text": "send the reply"
+  },
+  {
+    "name": "confirmations_on_by_client",
+    "provider": "fake:script",
+    "config": {
+      "confirmations": false
+    },
+    "create": {
+      "confirmations": true
+    },
+    "replies": ["press cmd+return\ndone \"sent\""],
+    "text": "send the reply"
+  },
+  {
+    "name": "confirmations_on_owner",
+    "provider": "fake:script",
+    "owner_proof": "103c3e2295b7b6c60e324a9c3a2288ff5d63619851644cd922059a415a300c08",
+    "replies": ["press cmd+return\ndone \"sent\""],
+    "text": "send the reply"
   }
 ]
