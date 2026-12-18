@@ -4143,3 +4143,109 @@ fn owners_yaml_is_a_docs_file() {
         "tools/remote/src/main.rs"
     ])));
 }
+
+// QA review of #6852: probes of the graph-scoped tools/ rule.
+
+#[test]
+fn qa_6852_a_global_change_still_selects_every_unit() {
+    let d = tools_repo("qa-6852-global", TOOLS_BUILD_6840);
+    write(&d, "MODULE.bazel", "module(name = \"vitruvian_core\")\n");
+    write(&d, "tools/preset.bazelrc", "common --x\n");
+    write(&d, "tools/toolchains/BUILD", "toolchain(name = \"t\")\n");
+    let root = d.to_str().unwrap();
+    for files in [
+        vec!["MODULE.bazel"],
+        vec!["tools/preset.bazelrc"],
+        vec!["tools/toolchains/BUILD"],
+        // Graph-scoped and docs files beside it do not hide it.
+        vec![
+            "tools/remote/src/main.rs",
+            "tools/README.md",
+            "tools/bazel",
+            "tools/preset.bazelrc",
+        ],
+    ] {
+        let runner = tools_runner();
+        let p = Engine::new(root, &runner)
+            .compute_plan(v(&files), "main", "HEAD")
+            .unwrap();
+        assert!(p.is_global_impact, "{files:?}: {p:?}");
+        assert_eq!(
+            p.matrix.len(),
+            3,
+            "{files:?}: every unit, the macOS one too"
+        );
+    }
+}
+
+#[test]
+fn qa_6852_a_moved_build_file_is_judged_at_both_ends() {
+    // The planner diffs with --no-renames, so a move is a delete and an add.
+    let d = tools_repo("qa-6852-move", TOOLS_BUILD_6840);
+    fs::remove_file(d.join("tools/platforms/BUILD")).unwrap();
+    write(
+        &d,
+        "tools/remote/platforms/BUILD",
+        "filegroup(name = \"p\")\n",
+    );
+    let root = d.to_str().unwrap();
+    // Out of a global package: the deleted end is global by its path.
+    let (global, reason) = check_global_impact_in(
+        root,
+        &v(&["tools/remote/platforms/BUILD", "tools/platforms/BUILD"]),
+    );
+    assert!(global);
+    assert_eq!(
+        reason,
+        "core toolchain directory changed: tools/platforms/BUILD"
+    );
+    // Within a graph-scoped package: the deleted end cannot be read.
+    assert!(
+        check_global_impact_in(
+            root,
+            &v(&["tools/remote/platforms/BUILD", "tools/remote/gone/BUILD"])
+        )
+        .0
+    );
+    // The added end alone declares nothing: graph-scoped.
+    assert_eq!(
+        check_global_impact_in(root, &v(&["tools/remote/platforms/BUILD"])),
+        (false, String::new())
+    );
+}
+
+#[test]
+fn qa_6852_an_unchanged_macro_that_declares_a_platform_keeps_its_build_file_global() {
+    let d = tools_repo("qa-6852-samepkg", TOOLS_BUILD_6840);
+    write(
+        &d,
+        "tools/remote/BUILD",
+        "load(\":defs.bzl\", \"tc\")\n\ntc(name = \"t\")\n",
+    );
+    write(
+        &d,
+        "tools/remote/defs.bzl",
+        "load(\"//tools/remote:internal/impl.bzl\", \"x\")\n\ndef tc(name):\n    x(name)\n",
+    );
+    write(
+        &d,
+        "tools/remote/internal/impl.bzl",
+        "def x(name):\n    native.platform(name = name)\n",
+    );
+    let root = d.to_str().unwrap();
+    // Only the BUILD file changed; the macro two loads away declares.
+    let (global, reason) = check_global_impact_in(root, &v(&["tools/remote/BUILD"]));
+    assert!(global);
+    assert!(
+        reason.contains("tools/remote/internal/impl.bzl, which it loads,"),
+        "{reason}"
+    );
+    // A load cycle with no declaration ends, and is not global.
+    write(&d, "tools/remote/BUILD", "load(\":a.bzl\", \"a\")\n");
+    write(&d, "tools/remote/a.bzl", "load(\":b.bzl\", \"b\")\n");
+    write(&d, "tools/remote/b.bzl", "load(\":a.bzl\", \"a\")\n");
+    assert_eq!(
+        check_global_impact_in(root, &v(&["tools/remote/BUILD"])),
+        (false, String::new())
+    );
+}
