@@ -35,9 +35,8 @@ panel and Pilot plans it with a model and acts:
 - **Allow or Deny.** A line the safety gate holds back (typing or a key into
   a field it cannot name, a risky-sounding target) waits for you: the panel
   shows "Pilot wants to: …" with Allow and Deny, and a macOS notification
-  says the same (clicking it allows that one line). No answer is a no. The
-  companion overlay that asks in Freefall is never shown (see Branding in
-  `UPSTREAM.md`); Pilot keeps it hidden only to receive the question.
+  says the same (clicking it allows that one line), as does the companion's
+  own pill on screen. No answer is a no.
 - **Modes.** Dry run (the default: Pilot shows what it would do and sends
   nothing), Background (it clicks and types inside app windows while your
   pointer and keyboard stay yours) and Drive (it moves your pointer and types;
@@ -66,7 +65,12 @@ The earlier checks stay: `Check screen capture` captures one frame with
 Freefall's `ScreenCapturer` through Atrium's Screen Recording grant, and `Show
 the overlay` shows Freefall's companion overlay for three seconds.
 
-Not yet: Guide mode, and the companion overlay (see Branding in `UPSTREAM.md`).
+- **The companion.** Freefall's on-screen companion flies to each step (in a
+  dry run, where Pilot would click and what it would type), draws notes and
+  answers, and shows its confirmation pill; it calls itself Vitruvian Pilot
+  (patch 001, see `UPSTREAM.md`).
+
+Not yet: Guide mode.
 
 ## Interface
 

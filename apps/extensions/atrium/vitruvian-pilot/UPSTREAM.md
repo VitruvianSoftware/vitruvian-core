@@ -48,20 +48,27 @@ Every other upstream path is excluded and recorded in `local-changes.tsv`.
 
 ### Local patches
 
-None. Upstream's Swift is compiled unmodified. When a change is needed, add a
-numbered, env-gated patch under `patches/`, list it here, and add a `modified`
-row to `local-changes.tsv`.
+Each is a numbered, env-gated patch under `patches/` with its rows in
+`local-changes.tsv`; without its environment variable upstream behaves as it
+does upstream.
+
+- **001, `patches/001-brand-name-env.patch`:** text a person sees or hears
+  (overlay announcements and labels, note and answer cards, password-check
+  notices, the unverified-brain message) names `Brand.name`
+  (`app/Sources/FreefallClient/Brand.swift`, added), which
+  `FREEFALL_BRAND_NAME` sets. Pilot's `bin/tool` sets it to "Vitruvian
+  Pilot". Unset, it is "Freefall". Log lines, error domains and notification
+  names keep upstream's name: a person never sees them.
 
 ### Branding
 
 Pilot uses its own name ("Vitruvian Pilot") and SF Symbols (`scope`).
 
-The vendored client names Freefall in text a person can see or hear: the
+The vendored client names itself in text a person can see or hear: the
 companion's VoiceOver announcements and bubble labels (`BuddyModel.swift`,
-`BuddyViews.swift`), the "Freefall" header on note and answer cards
-(`DrawLayer.swift`) and connection notices (`CompanionNotice.swift`). This
-preview avoids every one of them: its overlay check only flies the companion
-to the middle of the screen, with no label, bubble or card. **Before Pilot
-shows any of that UI**, add an env-gated patch that takes the name from one
-place (upstream's default stays "Freefall"), and decide whether the
-companion's drawn look needs Vitruvian artwork too.
+`BuddyViews.swift`), the header on note and answer cards (`DrawLayer.swift`)
+and the password-check and brain notices. Patch 001 takes that name from one
+place, so Pilot's companion says "Vitruvian Pilot". The companion itself is a
+drawn shape (no logo, image or artwork from Freefall's `assets/`, which stay
+excluded), so it is shown as upstream draws it. On a sync, look for new text
+naming Freefall in `FreefallClient` and route it through `Brand.name`.

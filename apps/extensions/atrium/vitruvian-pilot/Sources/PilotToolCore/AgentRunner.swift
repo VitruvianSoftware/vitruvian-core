@@ -211,6 +211,7 @@ public final class AgentRunner {
     public func shutdown() {
         session?.close()
         session = nil
+        overlay?.hide()
         overlay = nil
         brainInput = nil  // closing our end of its stdin ends the brain
         brain?.terminate()
@@ -322,13 +323,13 @@ public final class AgentRunner {
                                        attributes: [.posixPermissions: 0o600])
         sessionLog = try? FileHandle(forWritingTo: sessionLogURL)
         note("session \(config.mode.rawValue) app \(config.targetApp ?? "(whole screen)") model \(state.model)\(selfTest ? " (self-test)" : "")")
-        // The companion overlay is never shown: its labels, bubbles and
-        // cards name Freefall, and UPSTREAM.md ("Branding") keeps that UI off
-        // until a patch takes the name from one place. It is still made, so
-        // the brain's confirmations reach the panel's Allow and Deny (without
-        // one the client answers every confirmation no). The steps list shows
-        // what a dry run would do.
+        // Freefall's companion: it previews each step on screen (a dry run
+        // shows where it would click and what it would type), draws notes and
+        // answers, and asks for confirmations with its pill, as Freefall does.
+        // It names itself through patch 001 (Brand.name: "Vitruvian Pilot",
+        // set by bin/tool). Confirmations also reach the panel's Allow and Deny.
         let overlay: OverlayController? = selfTest ? nil : OverlayController()
+        overlay?.show()
         confirms = overlay.map { o in
             ConfirmBridge(model: o.model) { [weak self] c in
                 guard let self else { return }

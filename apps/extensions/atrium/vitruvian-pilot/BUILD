@@ -88,7 +88,11 @@ swift_test(
         "vitruvian-tool.json",
         ":pilot-brain",
     ],
-    env = {"PILOT_BRAIN": "$(rootpath :pilot-brain)"},
+    env = {
+        # Patch 001: the client's visible name comes from here.
+        "FREEFALL_BRAND_NAME": "Pilot Under Test",
+        "PILOT_BRAIN": "$(rootpath :pilot-brain)",
+    },
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [

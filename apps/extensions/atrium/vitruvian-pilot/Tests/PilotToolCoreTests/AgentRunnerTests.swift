@@ -194,6 +194,23 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertEqual(AgentSettings.modelKey, "model")
     }
 
+    func testTheCompanionSaysPilotsNameNotFreefalls() {
+        // Patch 001: FREEFALL_BRAND_NAME (set for this test target) names the
+        // client in what a person sees or hears.
+        XCTAssertEqual(Brand.name, "Pilot Under Test")
+        let shown = [
+            ScreenCapturer.needsAccessibility,
+            ClientSession.unverifiedBrain,
+            SecureFieldMask.Hold.focusedUnknown.overlayText,
+            SecureFieldMask.Hold.webFieldUnknown.overlayText,
+            SecureFieldMask.Hold.webPageHidden.overlayText,
+        ]
+        for text in shown {
+            XCTAssertTrue(text.contains("Pilot Under Test"), text)
+            XCTAssertFalse(text.contains("Freefall"), text)
+        }
+    }
+
     func testModelsAndTheirKeys() {
         XCTAssertNil(AgentModels.keyName(for: "ollama:gemma4:26b"))
         XCTAssertEqual(AgentModels.keyName(for: "Anthropic:claude-sonnet-5-5"), "ANTHROPIC_API_KEY")
