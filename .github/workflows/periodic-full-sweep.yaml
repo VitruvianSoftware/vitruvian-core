@@ -143,6 +143,47 @@ jobs:
       - name: Test (full //...)
         run: bazel test --config=remote --remote_header=x-buildbuddy-api-key="$BUILDBUDDY_API_KEY" //...
 
+      # Quarantined tests (Bazel tag "quarantine": flaky, being fixed) are left
+      # out of every other `bazel test`, the one above included (.bazelrc).
+      # They run here, five times each and never from the cache
+      # (--config=quarantine), and each result goes on the test's "Flaky
+      # test:" issue (//tools/ci:flaky_record nightly,
+      # docs/engineering/flaky-tests.md). These steps run whatever the sweep
+      # did, and none of them can fail this job or file the breakage issue
+      # below: a quarantined test failing is why it is quarantined.
+      - name: Run the quarantined tests
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          rc=0
+          bazel test --config=remote --remote_header=x-buildbuddy-api-key="$BUILDBUDDY_API_KEY" --config=quarantine //... 2>&1 | tee "$RUNNER_TEMP/quarantine.log" || rc=$?
+          # 3: a quarantined test failed (reported below). 4: nothing is
+          # quarantined. Anything else is a real problem with the run.
+          if [ "$rc" = 3 ] || [ "$rc" = 4 ]; then rc=0; fi
+          exit "$rc"
+
+      # Built with the runner's rustc, like every tools/ci tool a workflow runs.
+      - name: Build the flaky-test recorder
+        id: flaky-record
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: flaky_record
+
+      - name: Post each quarantined test's result on its issue
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          LOG: ${{ runner.temp }}/quarantine.log
+          TOOL: ${{ steps.flaky-record.outputs.path }}
+        run: '"$TOOL" nightly'
+
       # Red sweep -> file (or refresh) ONE tracking issue. Deduped by exact
       # title so consecutive red nights comment on the same issue instead of
       # piling up new ones; closing the issue re-arms creation.

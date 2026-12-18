@@ -14,7 +14,8 @@ rust_library(
     deps = ["//packages/gocompat:vitruvian_gocompat"],
 )
 
-# `bazel run //tools/copybara/conflict-precheck` — what the export workflow runs.
+# `bazel run //tools/copybara/conflict-precheck`. _copybara-export.yaml builds
+# the same sources with plain rustc (see :rust_sources) and runs that.
 rust_binary(
     name = "conflict-precheck",
     srcs = ["src/main.rs"],
@@ -44,4 +45,12 @@ test_suite(
 test_suite(
     name = "conflict_precheck_lib_test",
     tests = [":conflict-precheck_test"],
+)
+
+# The sources, for //packages/pycompat/vitruvian-pycompat:rustc_build_test:
+# _copybara-export.yaml builds this tool with plain rustc, no Bazel.
+filegroup(
+    name = "rust_sources",
+    srcs = glob(["src/**/*.rs"]),
+    visibility = ["//packages/pycompat/vitruvian-pycompat:__pkg__"],
 )

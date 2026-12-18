@@ -20,6 +20,7 @@
 
 import CryptoKit
 import Foundation
+import MacTestSupport
 import MirrorKit
 import XCTest
 
@@ -153,10 +154,20 @@ final class ScrcpyWireTests: XCTestCase {
 }
 
 final class MirrorServerTests: XCTestCase {
+    func testDefaultsToMirroringTheActualPhoneScreen() {
+        XCTAssertEqual(MirrorServer.startArguments(serial: "100.64.0.1:34963", scid: 0x1A2B), [
+            "-s", "100.64.0.1:34963", "shell",
+            "CLASSPATH=/data/local/tmp/vitruvian-scrcpy-server.jar", "app_process", "/",
+            "com.genymobile.scrcpy.Server", "5.1",
+            "scid=00001a2b", "log_level=info", "tunnel_forward=true",
+            "video_codec=h264", "audio_codec=opus",
+        ])
+    }
+
     /// The options that keep the phone locked while it mirrors
     /// (docs/phone-mirror.md); the same as scrcpy's flags before.
     func testStartsTheServerSoThePhoneStaysLocked() {
-        XCTAssertEqual(MirrorServer.startArguments(serial: "100.64.0.1:34963", scid: 0x1A2B), [
+        XCTAssertEqual(MirrorServer.startArguments(serial: "100.64.0.1:34963", scid: 0x1A2B, mode: .hiddenScreen), [
             "-s", "100.64.0.1:34963", "shell",
             "CLASSPATH=/data/local/tmp/vitruvian-scrcpy-server.jar", "app_process", "/",
             "com.genymobile.scrcpy.Server", "5.1",
@@ -194,6 +205,53 @@ final class MirrorServerTests: XCTestCase {
             if url.lastPathComponent == name { return url.resolvingSymlinksInPath() }
         }
         return nil
+    }
+}
+
+final class MirrorWindowPreferencesTests: XCTestCase {
+    func testDefaultsAndPersistenceRoundTrip() throws {
+        let suite = "dev.vitruvian.remote.mirror.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(ScratchDefaults.suite(named: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertFalse(MirrorWindowPreferences.loadPinned(defaults: defaults))
+        XCTAssertEqual(MirrorWindowPreferences.loadDisplayMode(defaults: defaults), .phoneScreen)
+
+        MirrorWindowPreferences.savePinned(true, defaults: defaults)
+        MirrorWindowPreferences.saveDisplayMode(.hiddenScreen, defaults: defaults)
+        XCTAssertTrue(MirrorWindowPreferences.loadPinned(defaults: defaults))
+        XCTAssertEqual(MirrorWindowPreferences.loadDisplayMode(defaults: defaults), .hiddenScreen)
+    }
+
+    func testDisplayModeResolutionPrecedenceAndParsing() throws {
+        let suite = "dev.vitruvian.remote.mirror.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(ScratchDefaults.suite(named: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertEqual(MirrorDisplayMode.parse("hidden"), .hiddenScreen)
+        XCTAssertEqual(MirrorDisplayMode.parse("HIDDEN_SCREEN"), .hiddenScreen)
+        XCTAssertEqual(MirrorDisplayMode.parse("virtual"), .hiddenScreen)
+        XCTAssertEqual(MirrorDisplayMode.parse("phone_screen"), .phoneScreen)
+        XCTAssertEqual(MirrorDisplayMode.parse("unknown"), .phoneScreen)
+        XCTAssertEqual(MirrorDisplayMode.parse(nil), .phoneScreen)
+
+        XCTAssertEqual(
+            MirrorWindowPreferences.resolveDisplayMode(argument: nil, env: [:], defaults: defaults),
+            .phoneScreen
+        )
+        MirrorWindowPreferences.saveDisplayMode(.hiddenScreen, defaults: defaults)
+        XCTAssertEqual(
+            MirrorWindowPreferences.resolveDisplayMode(argument: nil, env: [:], defaults: defaults),
+            .hiddenScreen
+        )
+        XCTAssertEqual(
+            MirrorWindowPreferences.resolveDisplayMode(argument: nil, env: ["VITRUVIAN_MIRROR_MODE": "phone_screen"], defaults: defaults),
+            .phoneScreen
+        )
+        XCTAssertEqual(
+            MirrorWindowPreferences.resolveDisplayMode(argument: "hidden_screen", env: ["VITRUVIAN_MIRROR_MODE": "phone_screen"], defaults: defaults),
+            .hiddenScreen
+        )
     }
 }
 

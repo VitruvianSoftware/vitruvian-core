@@ -1365,6 +1365,35 @@ public class MockHostWalkTest {
   }
 
   @Test
+  public fun `Connect on the unchanged address keeps the pairing a QR scan made`() {
+    // A QR scan saves the host as "http://100.64.0.13:7411"; the field then shows it without
+    // the scheme. Tapping Connect on that field used to read as a new Mac and wipe the token.
+    val prefs = InMemoryKeyValueStore()
+    val host =
+        AgentHostEntry(
+            id = "h1", alias = "mac", url = "http://100.64.0.13:7411", token = "tok", mac = "")
+    prefs
+        .edit()
+        .putString("hosts", HostCodec.encode(listOf(host)))
+        .putString("selectedHostId", host.id)
+        .apply()
+    val state =
+        RemoteState(
+            persistence = Persistence(prefs),
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        )
+    state.updateAgentUrlDraft("100.64.0.13:7411")
+    state.applyAgentUrl()
+    assertTrue("Connect on the same Mac dropped the pairing", state.paired)
+    assertEquals("tok", state.agentToken)
+
+    // A genuinely different address still starts over.
+    state.updateAgentUrlDraft("100.64.0.99:7411")
+    state.applyAgentUrl()
+    assertFalse(state.paired)
+  }
+
+  @Test
   public fun `RemoteState persists LAN URL from QR and promotes manual LAN IP without Tailscale`() {
     val state =
         RemoteState(

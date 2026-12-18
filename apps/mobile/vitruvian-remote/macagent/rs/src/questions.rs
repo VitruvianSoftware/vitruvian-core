@@ -2784,7 +2784,11 @@ mod tests {
 
     #[test]
     fn test_a_busy_form_can_still_be_answered() {
-        let a = PermAgent::with_form_wait(Duration::from_secs(5), Duration::from_millis(300));
+        // The form's first window has to outlast the time it takes to see the
+        // question and say "busy". At 300 ms a busy Mac sometimes took longer,
+        // the form had already gone to the Mac, and "busy" got a 404. Nothing
+        // here waits out either window: the decline below ends the question.
+        let a = PermAgent::with_form_wait(Duration::from_secs(60), Duration::from_secs(10));
         a.a2ui.store(true, Ordering::SeqCst);
         let rx = a.ask_at(ASK, FORM_IN);
         let id = wait_questions(&a, 1)[0].get_str("id").to_string();

@@ -22,3 +22,11 @@ rust_test(
     size = "small",
     crate = ":vitruvian_gocompat",
 )
+
+# The sources, for //packages/pycompat/vitruvian-pycompat:rustc_build_test,
+# which builds the Copybara tools that link this crate with plain rustc.
+filegroup(
+    name = "srcs",
+    srcs = glob(["src/**/*.rs"]),
+    visibility = ["//packages/pycompat/vitruvian-pycompat:__pkg__"],
+)

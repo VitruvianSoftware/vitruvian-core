@@ -110,10 +110,28 @@ fn pilot_wording(python: &str) -> String {
         .replace("Freefall cannot create", "Vitruvian Pilot cannot create")
 }
 
+/// The two lock tests take turns. Starting a process briefly gives the new
+/// process a copy of every open file, the lock file included, until it has
+/// started its own program. Tests run as threads of one process, so when
+/// `another_process_holding_the_lock_keeps_this_one_out` started its helper
+/// just as `the_acting_lock_behaves_as_pythons` let the lock go, the helper's
+/// copy still held it and "taken again once let go" failed (1 run in 20 on a
+/// busy Mac). Retaking never fails without a process starting alongside.
+#[cfg(unix)]
+static LOCK_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(unix)]
+fn one_lock_test_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    LOCK_TESTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[cfg(unix)]
 #[test]
 fn the_acting_lock_behaves_as_pythons() {
     use std::os::unix::fs::PermissionsExt;
+    let _turn = one_lock_test_at_a_time();
     let f = fixture();
     let a = &f["acting"];
     let home = PathBuf::from(
@@ -187,6 +205,7 @@ fn another_process_holding_the_lock_keeps_this_one_out() {
         let _ = std::io::stdin().read_line(&mut line);
         return;
     }
+    let _turn = one_lock_test_at_a_time();
     let home = PathBuf::from(
         std::env::var("TEST_TMPDIR").unwrap_or_else(|_| std::env::temp_dir().display().to_string()),
     )

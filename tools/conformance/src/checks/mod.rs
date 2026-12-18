@@ -33,6 +33,7 @@ mod labels;
 mod layout;
 mod maven_pin;
 mod node_toolcache;
+mod quarantine;
 mod release_dequeue;
 mod rust_test_env;
 mod rust_test_tmp;
@@ -126,6 +127,7 @@ pub fn run_all(ctx: &Context) {
     swift_tests::check_test_preferences(ctx);
     rust_test_env::check_test_env(ctx);
     rust_test_tmp::check_test_temp_dirs(ctx);
+    quarantine::check_quarantine(ctx);
     maven_pin::check_maven_lock_files(ctx);
     toolchain_registration::check_toolchain_registration(ctx);
 }

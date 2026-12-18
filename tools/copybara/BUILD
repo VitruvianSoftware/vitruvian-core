@@ -54,10 +54,13 @@ test_suite(
 # //apps/web/mini-party:mirror_catalog_test reads _MINI_PARTY_CATALOG_VERSIONS.
 # //tools/registry-trust reads COMPONENTS to learn which mirror publishes a
 # package; its test reads the real file so a layout change cannot hide one.
+# //packages/pycompat/vitruvian-pycompat:rustc_build_test runs the sync tests
+# built with plain rustc, which read it too.
 exports_files(
     ["copy.bara.sky"],
     visibility = [
         "//apps/web/mini-party:__pkg__",
+        "//packages/pycompat/vitruvian-pycompat:__pkg__",
         "//tools/ci:__pkg__",
         "//tools/copybara/sync:__pkg__",
         "//tools/registry-trust:__pkg__",

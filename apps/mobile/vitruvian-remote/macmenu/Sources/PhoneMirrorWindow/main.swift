@@ -24,8 +24,9 @@
 //
 //   vitruvian-phone-mirror --adb <path> --serial <serial> [--title <name>]
 //                          [--server <scrcpy-server jar>] [--package <phone app id>]
+//                          [--mode phone_screen|hidden_screen]
 //
-// It prints the phone server's log on stdout (PhoneMirror reads the hidden
+// It prints the phone server's log on stdout (PhoneMirror reads the active
 // screen's id from it) and exits when the window closes or on SIGTERM.
 
 import AppKit
@@ -49,7 +50,7 @@ func fail(_ message: String) -> Never {
 }
 
 guard let adbPath = argument("--adb"), let serial = argument("--serial") else {
-    fail("usage: vitruvian-phone-mirror --adb <path> --serial <serial> [--title <name>] [--server <jar>] [--package <id>]")
+    fail("usage: vitruvian-phone-mirror --adb <path> --serial <serial> [--title <name>] [--server <jar>] [--package <id>] [--mode phone_screen|hidden_screen]")
 }
 let executableDirectory = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
 let env = ProcessInfo.processInfo.environment
@@ -59,13 +60,15 @@ let jar = jarPath.map { URL(fileURLWithPath: $0) }
 guard let jar else { fail("the scrcpy-server \(MirrorServer.version) jar is missing beside \(executableDirectory.path)") }
 
 let displayOverride = argument("--display") ?? env["VITRUVIAN_MIRROR_DISPLAY"] ?? ""
+let mode = MirrorWindowPreferences.resolveDisplayMode(argument: argument("--mode"), env: env)
 let options = WindowOptions(
     adb: URL(fileURLWithPath: adbPath),
     serial: serial,
     title: argument("--title") ?? "Phone",
     jar: jar,
     phonePackage: argument("--package") ?? PhoneMirrorPlan.phonePackage(env: env),
-    display: displayOverride
+    display: displayOverride,
+    mode: mode
 )
 
 let app = NSApplication.shared
