@@ -184,6 +184,190 @@ impl QueryRunner for BazelQueryRunner<'_> {
         }
         Ok(labels(&out.stdout))
     }
+
+    fn query_reaching(
+        &self,
+        repo_root: &str,
+        from: &[String],
+        to: &[String],
+    ) -> Result<Vec<String>, String> {
+        if from.is_empty() || to.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Strict: no --keep_going, so a package or repository that fails to
+        // load anywhere in the closure is an error (a path through it could
+        // be the one that reaches), never a short answer.
+        let ctx = self.ctx.capped_secs(REACHING_QUERY_TIMEOUT_SECS);
+        let expr = reaching_query(from, to);
+        let stdout = strict_query(&ctx, repo_root, &expr, &["--output=label"])?;
+        let mut out: BTreeSet<String> = BTreeSet::new();
+        for l in labels(stdout.as_bytes()) {
+            if let Some((pkg, _)) = l.strip_prefix("//").and_then(|r| r.split_once(':')) {
+                out.insert(pkg.to_string());
+            }
+        }
+        Ok(out.into_iter().collect())
+    }
+}
+
+/// How long scope_widening's query may take before the widening is kept
+/// whole. It runs on the planner's own deadline too; this keeps a slow one
+/// from using up the time the rest of the plan needs.
+pub const REACHING_QUERY_TIMEOUT_SECS: i64 = 120;
+
+/// The query behind QueryRunner::query_reaching: the targets of the `from`
+/// packages that depend, through any edge bazel query sees, on a target of
+/// the `to` packages (both "a/b", "" for the root). `deps($w)` bounds the
+/// universe to what `from` depends on, which is every path that can matter,
+/// so nothing outside is loaded. `:*` takes in file targets on both ends,
+/// as build_test_rdeps_query does.
+pub fn reaching_query(from: &[String], to: &[String]) -> String {
+    let set = |pkgs: &[String]| {
+        pkgs.iter()
+            .map(|p| format!("//{p}:*"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    format!(
+        "let w = set({}) in $w intersect rdeps(deps($w), set({}))",
+        set(from),
+        set(to)
+    )
+}
+
+/// What scope_widening decided: the widening's files to plan, and what it
+/// did, for the log ("" when there was nothing to decide).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scoped {
+    pub files: Vec<String>,
+    pub note: String,
+}
+
+/// Leaves out of a BuildFiles widening (`files`) the packages whose BUILD
+/// file changed in between (`prunable`, from widening_for_scoped) when none
+/// of their targets reaches this change's own packages at the head.
+///
+/// Why that is sound. The older map holds every dependency edge that existed
+/// at its commit. An edge it lacks comes out of a target whose rules changed
+/// since then: one in a package the widening names, or one this change
+/// itself rewrote (which is planned as its own change). Take a test that
+/// reaches this change at the head and the first edge on its path the map
+/// lacks, out of a target `x` in widened package `W`. Up to `x` the path is
+/// all edges the map has, so the map lists the test among those that reach
+/// `W`; and from `x` on the path reaches this change, so `x` is in what the
+/// query returns and `W` is kept. A widened package none of whose targets
+/// reaches the change can hold no such `x`, and planning it adds only tests
+/// of the commits in between, which are theirs to test. The packages a
+/// changed .bzl or lockfile brings in are never in `prunable`: bazel query
+/// follows neither a load nor a hub's repositories, so it cannot answer for
+/// them. (This generalises go_users_unneeded, which leaves out a Go
+/// lockfile's users by the same argument, from what the map records.)
+///
+/// Kept whole when this change's own files hold a .bzl or a lockfile (whose
+/// reach is by loads and hubs, which no query here sees), when they resolve
+/// to no package, and when the query fails or times out.
+pub fn scope_widening(
+    runner: &dyn QueryRunner,
+    repo_root: &str,
+    files: Vec<String>,
+    prunable: &[String],
+    own: &[String],
+) -> Scoped {
+    let keep = |files: Vec<String>, why: String| Scoped {
+        files,
+        note: format!("; it keeps every one of them, since {why}"),
+    };
+    if prunable.is_empty() {
+        return Scoped {
+            files,
+            note: String::new(),
+        };
+    }
+    if let Some(f) = own
+        .iter()
+        .find(|f| base_name(f).ends_with(".bzl") || is_lockfile(f))
+    {
+        return keep(
+            files,
+            format!("this change's own {f} reaches by loads or a hub, which bazel query does not follow"),
+        );
+    }
+    let own_pkgs: Vec<String> = crate::resolve_packages(repo_root, own)
+        .iter()
+        .map(|p| {
+            let p = p.strip_prefix("//").unwrap_or(p);
+            p.strip_suffix(":all").unwrap_or(p).to_string()
+        })
+        .collect();
+    if own_pkgs.is_empty() {
+        return keep(
+            files,
+            "this change's own files are in no package".to_string(),
+        );
+    }
+    let widened: Vec<String> = {
+        let s: BTreeSet<String> = prunable.iter().map(|f| parent_dir(f).to_string()).collect();
+        s.into_iter().collect()
+    };
+    let reaching: BTreeSet<String> = match runner.query_reaching(repo_root, &widened, &own_pkgs) {
+        Ok(r) => r.into_iter().collect(),
+        Err(e) => {
+            return keep(
+                files,
+                format!(
+                    "which of them reach this change could not be told ({})",
+                    query_error_line(&e)
+                ),
+            )
+        }
+    };
+    let dropped: Vec<&String> = prunable
+        .iter()
+        .filter(|f| !reaching.contains(parent_dir(f)))
+        .collect();
+    if dropped.is_empty() {
+        return Scoped {
+            files,
+            note: format!(
+                "; every package whose BUILD file changed has a target that depends on this change at the head, so it keeps them ({})",
+                widened.join(", ")
+            ),
+        };
+    }
+    let shown: Vec<&str> = dropped.iter().take(8).map(|f| parent_dir(f)).collect();
+    let more = if dropped.len() > 8 {
+        format!(" and {} more", dropped.len() - 8)
+    } else {
+        String::new()
+    };
+    let kept: Vec<String> = files
+        .into_iter()
+        .filter(|f| !dropped.contains(&f))
+        .collect();
+    Scoped {
+        files: kept,
+        note: format!(
+            "; it leaves out {} of them ({}{more}): only their BUILD files changed, and none of their targets depends on this change at the head, so no test can reach this change through an edge the map lacks there",
+            dropped.len(),
+            shown.join(", ")
+        ),
+    }
+}
+
+/// One line of a failed query's message for the log: Bazel's first ERROR
+/// line when there is one (the rest is progress output), else the first
+/// line, either cut to 300 characters.
+pub(crate) fn query_error_line(e: &str) -> String {
+    let line = e
+        .lines()
+        .find_map(|l| l.find("ERROR: ").map(|i| &l[i..]))
+        .or_else(|| e.lines().next())
+        .unwrap_or("")
+        .trim();
+    match line.char_indices().nth(300) {
+        Some((i, _)) => format!("{}...", &line[..i]),
+        None => line.to_string(),
+    }
 }
 
 /// The filter for every test CI runs on its own; it must match
@@ -742,9 +926,26 @@ pub fn widening_for_go(
     trees: &[Vec<(String, String)>],
     go: Option<GoReach>,
 ) -> (Widening, bool) {
-    let mut skipped = false;
-    let w = widening(between, trees, go, &mut skipped);
+    let (w, skipped, _) = widening_for_scoped(between, trees, go);
     (w, skipped)
+}
+
+/// widening_for_go, and the BUILD files in a BuildFiles widening that are
+/// there only because they changed in between, and so may be left out when
+/// no target of theirs reaches the change (see scope_widening). The rest of
+/// a widening stays in, whatever the query says: the .bzl files and lockfiles
+/// that changed, the BUILD files that load or use one (bazel query follows
+/// no load edge, nor a hub's), and a BUILD file that is not at the head
+/// (its package cannot be queried there). Sorted.
+pub fn widening_for_scoped(
+    between: &[String],
+    trees: &[Vec<(String, String)>],
+    go: Option<GoReach>,
+) -> (Widening, bool, Vec<String>) {
+    let mut skipped = false;
+    let mut prunable = Vec::new();
+    let w = widening(between, trees, go, &mut skipped, &mut prunable);
+    (w, skipped, prunable)
 }
 
 fn widening(
@@ -752,8 +953,13 @@ fn widening(
     trees: &[Vec<(String, String)>],
     go: Option<GoReach>,
     skipped: &mut bool,
+    prunable: &mut Vec<String>,
 ) -> Widening {
     let mut build: BTreeSet<String> = BTreeSet::new();
+    // The BUILD files that changed in between, and those a changed .bzl or
+    // lockfile brings in (whether or not they changed too).
+    let mut direct: BTreeSet<String> = BTreeSet::new();
+    let mut others: BTreeSet<String> = BTreeSet::new();
     let mut go_users: BTreeSet<String> = BTreeSet::new();
     let mut bzl: Vec<String> = Vec::new();
     let mut locks: Vec<String> = Vec::new();
@@ -770,6 +976,7 @@ fn widening(
             bzl.push(f.clone());
         } else if is_build_file(f) {
             build.insert(f.clone());
+            direct.insert(f.clone());
         }
     }
     if let Some(f) = bzl.first().filter(|_| trees.is_empty()) {
@@ -816,7 +1023,10 @@ fn widening(
             return Widening::Full(format!("{f}, which MODULE.bazel reads, changed since then"));
         }
         match g.loaders(&bzl) {
-            Ok(b) => build.extend(b),
+            Ok(b) => {
+                others.extend(b.iter().cloned());
+                build.extend(b)
+            }
             Err(via) => {
                 return Widening::Full(format!(
                     "{} changed since then and {via}, which MODULE.bazel reads, loads it",
@@ -844,6 +1054,7 @@ fn widening(
                     if is_go_lock(lock) {
                         go_users.extend(b)
                     } else {
+                        others.extend(b.iter().cloned());
                         build.extend(b)
                     }
                 }
@@ -861,8 +1072,22 @@ fn widening(
         && locks.iter().all(|l| is_go_lock(l))
         && go.is_some_and(|go| go_users_unneeded(&go, &graphs, trees, &build));
     if !*skipped {
+        others.extend(go_users.iter().cloned());
         build.extend(go_users);
     }
+    // The BUILD files in only because they changed in between (not because
+    // they load a changed .bzl or use a changed hub, which bazel query
+    // cannot follow), and still at the head, where scope_widening asks
+    // about them.
+    let head = trees.last();
+    prunable.extend(
+        direct
+            .iter()
+            .filter(|f| {
+                !others.contains(*f) && head.is_some_and(|t| t.iter().any(|(p, _)| p == *f))
+            })
+            .cloned(),
+    );
     if build.is_empty() {
         Widening::None
     } else {

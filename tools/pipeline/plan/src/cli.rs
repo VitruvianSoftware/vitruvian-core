@@ -35,7 +35,8 @@ use crate::git::{self, DiffOptions, GitRevGraph};
 use crate::query::{self, BazelQueryRunner};
 use crate::{
     check_global_impact, earlier_map_base, is_docs_only, load_rdeps_map, peek_rdeps_map_commit,
-    widening_for_go, widening_note, Engine, GoReach, MatrixEntry, Widening,
+    scope_widening, widening_for_scoped, widening_note, Engine, GoReach, MatrixEntry, QueryRunner,
+    Widening,
 };
 
 fn flags() -> Vec<Flag> {
@@ -222,12 +223,14 @@ pub fn main_with(args: Vec<String>) -> i32 {
 
     let rdeps_map_path = f.str("rdeps-map");
     let max_behind = f.int("rdeps-map-max-behind");
+    let runner = BazelQueryRunner { ctx: &ctx };
     // Set when the plan moves back to an older map's commit: the change's own
     // files and base, for when that map turns out not to answer.
     let mut own_change: Option<(Vec<String>, String)> = None;
     if diff_ok {
         let (files, rev, own, why) = plan_against_older_map(
             &ctx,
+            &runner,
             &diff_opts,
             &rdeps_map_path,
             max_behind,
@@ -240,7 +243,6 @@ pub fn main_with(args: Vec<String>) -> i32 {
         }
     }
 
-    let runner = BazelQueryRunner { ctx: &ctx };
     let mut engine = Engine::new(&repo_root, &runner);
     if !rdeps_map_path.is_empty() {
         let want = git::rev_parse(&ctx, &repo_root, &base_rev);
@@ -401,9 +403,14 @@ pub fn settle_widening(
 /// the plan take in more: the packages whose rules they can have rewritten
 /// (BUILD files they changed, and the BUILD files that load a .bzl file they
 /// changed), or, for a change no file list bounds (a lockfile, a .bzl that
-/// MODULE.bazel loads), everything since the map.
+/// MODULE.bazel loads), everything since the map. Of the packages whose
+/// BUILD file changed in between, it keeps only those with a target that
+/// reaches this change at the head, which one bounded `bazel query` (through
+/// `runner`) tells; when that cannot be told, all of them (see
+/// query::scope_widening).
 pub fn plan_against_older_map(
     ctx: &Ctx,
+    runner: &dyn QueryRunner,
     diff: &DiffOptions,
     rdeps_map_path: &str,
     max_behind: i64,
@@ -471,8 +478,8 @@ pub fn plan_against_older_map(
             })
     };
     let go_reach = go_reach.filter(|_| !local_replace());
-    let (widening, go_skipped) = match trees {
-        Ok(trees) => widening_for_go(
+    let (widening, go_skipped, prunable) = match trees {
+        Ok(trees) => widening_for_scoped(
             &between,
             &trees,
             go_reach.as_deref().map(|reach| GoReach {
@@ -483,6 +490,7 @@ pub fn plan_against_older_map(
         Err(e) => (
             Widening::Full(format!("the build files could not be read ({e})")),
             false,
+            Vec::new(),
         ),
     };
     let mut why = format!("{note}; {}", widening_note(&widening));
@@ -499,8 +507,28 @@ pub fn plan_against_older_map(
         }
         Widening::None => (changed_files.clone(), map_commit),
         Widening::BuildFiles(build) => {
+            // Of the packages whose BUILD file changed in between, only those
+            // with a target that reaches this change at the head (#6852
+            // follow-up; see query::scope_widening).
+            let scoped = if prunable.is_empty() {
+                query::Scoped {
+                    files: build,
+                    note: String::new(),
+                }
+            } else {
+                match working_tree_is(ctx, &diff.repo_root, head) {
+                    Ok(()) => {
+                        scope_widening(runner, &diff.repo_root, build, &prunable, &changed_files)
+                    }
+                    Err(why) => query::Scoped {
+                        files: build,
+                        note: format!("; it keeps every one of them, since {why}"),
+                    },
+                }
+            };
+            why.push_str(&scoped.note);
             let mut files = changed_files.clone();
-            files.extend(build);
+            files.extend(scoped.files);
             files.sort();
             files.dedup();
             (files, map_commit)
@@ -524,4 +552,18 @@ pub fn plan_against_older_map(
         }
     };
     (planned, rev, Some((changed_files, base_rev)), why)
+}
+
+/// Ok when the working tree is checked out at `head`, which is where a
+/// bazel query reads the graph; Err says why not.
+fn working_tree_is(ctx: &Ctx, repo_root: &str, head: &str) -> Result<(), String> {
+    let at = git::rev_parse(ctx, repo_root, "HEAD");
+    let want = git::rev_parse(ctx, repo_root, head);
+    if at.is_empty() || at != want {
+        return Err(format!(
+            "the working tree is not at the head ({}), where the query would read the graph",
+            if want.is_empty() { head } else { &want }
+        ));
+    }
+    Ok(())
 }

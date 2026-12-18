@@ -38,8 +38,9 @@ pub use gates::{
 pub use query::{
     build_test_rdeps_query, compute_rdeps_map, compute_unit_packages, earlier_map_base,
     internal_query_errors, is_mac_runner, last_lines, load_rdeps_map, map_packages,
-    parse_graph_edges, peek_rdeps_map_commit, widening_for, widening_for_go, widening_note,
-    GoReach, RdepsMap, Widening, RDEPS_MAP_SCHEMA,
+    parse_graph_edges, peek_rdeps_map_commit, reaching_query, scope_widening, widening_for,
+    widening_for_go, widening_for_scoped, widening_note, GoReach, RdepsMap, Widening,
+    RDEPS_MAP_SCHEMA,
 };
 
 use std::time::Instant;
@@ -148,6 +149,19 @@ pub trait QueryRunner {
     /// The tests that depend on the packages, sorted.
     fn query_test_rdeps(&self, repo_root: &str, packages: &[String])
         -> Result<Vec<String>, String>;
+
+    /// Of the `from` packages ("a/b", "" for the root), those with a target
+    /// that depends on a target of the `to` packages, in the build graph of
+    /// the working tree (see query::scope_widening). Err when that cannot be
+    /// told, which is what a runner that cannot ask says.
+    fn query_reaching(
+        &self,
+        _repo_root: &str,
+        _from: &[String],
+        _to: &[String],
+    ) -> Result<Vec<String>, String> {
+        Err("this query runner cannot tell".to_string())
+    }
 }
 
 /// The bit of git history the earlier-map rule needs.
