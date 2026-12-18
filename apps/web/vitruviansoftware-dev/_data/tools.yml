@@ -1,6 +1,6 @@
 # Written by tools/sync-site-tools from catalog/tools.json. Do not edit:
 #   bazel run //tools/sync-site-tools:sync
-generated: "2026-12-18T05:49:11Z"
+generated: "2026-12-18T07:29:52Z"
 public_key: "ysvqcMifelrOyxEx01sOS4B5VN585nBLKkdaaT0xyWY="
 tools:
   - id: "dev.vitruvian.reference"
@@ -122,14 +122,15 @@ tools:
     name: "Vitruvian Pilot"
     publisher: "VitruvianSoftware"
     summary: "Preview of a voice and screen agent for your Mac, built on the open-source Freefall project: checks that it can see your screen and draw over it through Vitruvian Atrium."
-    version: "0.1.2"
+    version: "0.1.4"
     source: "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-pilot"
-    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.2/VitruvianPilot-0.1.2-tool.zip"
-    size: "2.3 MB"
-    sha256: "bfbd06ee497440b4075c528f1e84ee9f5dd5414f1cc275d6c9182bb108b57ddc"
+    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.4/VitruvianPilot-0.1.4-tool.zip"
+    size: "8.4 MB"
+    sha256: "e59806f6e2a71fb65afbf1ca536960adf3f2ec9053ff777daa4becc585e7f672"
     uses:
       - "Show messages and play the alert sound"
       - "Open links"
+      - "Save its own settings"
   - id: "dev.vitruvian.courier"
     name: "Vitruvian Courier"
     publisher: "VitruvianSoftware"
