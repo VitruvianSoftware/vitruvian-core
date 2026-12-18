@@ -200,14 +200,30 @@ impl QueryRunner for BazelQueryRunner<'_> {
         let ctx = self.ctx.capped_secs(REACHING_QUERY_TIMEOUT_SECS);
         let expr = reaching_query(from, to);
         let stdout = strict_query(&ctx, repo_root, &expr, &["--output=label"])?;
-        let mut out: BTreeSet<String> = BTreeSet::new();
-        for l in labels(stdout.as_bytes()) {
-            if let Some((pkg, _)) = l.strip_prefix("//").and_then(|r| r.split_once(':')) {
+        reaching_packages(&stdout)
+    }
+}
+
+/// The packages of query_reaching's output, one `//pkg:name` label a line.
+/// Any other non-empty line is an error, never skipped: output in another
+/// form (`@@//a:b` under --consistent_labels, say) would otherwise read as
+/// "nothing reaches" and leave out every widened package.
+pub(crate) fn reaching_packages(stdout: &str) -> Result<Vec<String>, String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    for l in stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        match l.strip_prefix("//").and_then(|r| r.split_once(':')) {
+            Some((pkg, name)) if !pkg.starts_with('/') && !name.is_empty() => {
                 out.insert(pkg.to_string());
             }
+            _ => {
+                return Err(format!(
+                    "the query printed {}, which is not a main-repository label",
+                    quote(l)
+                ))
+            }
         }
-        Ok(out.into_iter().collect())
     }
+    Ok(out.into_iter().collect())
 }
 
 /// How long scope_widening's query may take before the widening is kept
@@ -292,13 +308,26 @@ pub fn scope_widening(
             format!("this change's own {f} reaches by loads or a hub, which bazel query does not follow"),
         );
     }
-    let own_pkgs: Vec<String> = crate::resolve_packages(repo_root, own)
+    // What the engine plans as changed: the packages of the change's own
+    // files, and the users of a scoped toolchain it touches (step 3b).
+    let toolchain_users = match crate::scoped_toolchain_packages(repo_root, own) {
+        Ok(p) => p,
+        Err(e) => {
+            return keep(
+                files,
+                format!("the users of the toolchain this change touches could not be listed ({e})"),
+            )
+        }
+    };
+    let own_pkgs: BTreeSet<String> = crate::resolve_packages(repo_root, own)
         .iter()
+        .chain(&toolchain_users)
         .map(|p| {
             let p = p.strip_prefix("//").unwrap_or(p);
             p.strip_suffix(":all").unwrap_or(p).to_string()
         })
         .collect();
+    let own_pkgs: Vec<String> = own_pkgs.into_iter().collect();
     if own_pkgs.is_empty() {
         return keep(
             files,

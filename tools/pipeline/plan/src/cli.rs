@@ -555,7 +555,8 @@ pub fn plan_against_older_map(
 }
 
 /// Ok when the working tree is checked out at `head`, which is where a
-/// bazel query reads the graph; Err says why not.
+/// bazel query reads the graph, with no uncommitted BUILD or .bzl edit
+/// (the query would read the edit, not the head); Err says why not.
 fn working_tree_is(ctx: &Ctx, repo_root: &str, head: &str) -> Result<(), String> {
     let at = git::rev_parse(ctx, repo_root, "HEAD");
     let want = git::rev_parse(ctx, repo_root, head);
@@ -565,5 +566,14 @@ fn working_tree_is(ctx: &Ctx, repo_root: &str, head: &str) -> Result<(), String>
             if want.is_empty() { head } else { &want }
         ));
     }
-    Ok(())
+    match git::dirty_build_files(ctx, repo_root) {
+        Ok(dirty) if dirty.is_empty() => Ok(()),
+        Ok(dirty) => Err(format!(
+            "the working tree has uncommitted BUILD or .bzl changes ({}), which the query would read instead of the head",
+            dirty.lines().take(3).map(str::trim).collect::<Vec<_>>().join(", ")
+        )),
+        Err(e) => Err(format!(
+            "whether the working tree has uncommitted BUILD or .bzl changes could not be told ({e})"
+        )),
+    }
 }

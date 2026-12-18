@@ -36,6 +36,9 @@ struct Mock {
     /// For query_reaching: (from package, to package) pairs where a target
     /// of the first depends on one of the second. None cannot tell.
     reaching: Option<Vec<(String, String)>>,
+    /// For query_reaching: what the query printed, read the way
+    /// BazelQueryRunner reads it. Takes precedence over `reaching`.
+    printed: Option<String>,
 }
 
 impl Mock {
@@ -47,6 +50,7 @@ impl Mock {
                 .collect(),
             should_err: false,
             reaching: None,
+            printed: None,
         }
     }
     fn failing() -> Mock {
@@ -54,6 +58,7 @@ impl Mock {
             rdeps: HashMap::new(),
             should_err: true,
             reaching: None,
+            printed: None,
         }
     }
     /// A runner whose graph at the head has these reaching edges.
@@ -67,6 +72,16 @@ impl Mock {
                     .map(|(a, b)| (a.to_string(), b.to_string()))
                     .collect(),
             ),
+            printed: None,
+        }
+    }
+    /// A runner whose reaching query prints `stdout`.
+    fn printing(stdout: &str) -> Mock {
+        Mock {
+            rdeps: HashMap::new(),
+            should_err: false,
+            reaching: None,
+            printed: Some(stdout.to_string()),
         }
     }
 }
@@ -92,6 +107,9 @@ impl QueryRunner for Mock {
     ) -> Result<Vec<String>, String> {
         if self.should_err {
             return Err("simulated query error".into());
+        }
+        if let Some(stdout) = &self.printed {
+            return crate::query::reaching_packages(stdout);
         }
         let Some(pairs) = &self.reaching else {
             return Err("simulated: cannot tell".into());
@@ -4145,4 +4163,49 @@ fn a_failed_reaching_query_is_logged_by_its_error_line() {
         "simulated query error"
     );
     assert_eq!(query_error_line(&"x".repeat(400)).len(), 303);
+}
+
+#[test]
+fn reaching_output_in_any_other_form_keeps_the_whole_widening() {
+    let d = tmp("scope-printed");
+    for p in ["apps/a/BUILD", "apps/b/BUILD", "apps/own/BUILD"] {
+        write(&d, p, "");
+    }
+    let root = d.to_str().unwrap();
+    let files = v(&["apps/a/BUILD", "apps/b/BUILD"]);
+    let own = v(&["apps/own/x.go"]);
+    // Labels as --consistent_labels prints them, or any line that is not
+    // `//pkg:name`: an error, so nothing is left out.
+    for out in [
+        "@@//apps/b:b\n",
+        "@//apps/b:b\n",
+        "//apps/b:b\n@@//apps/a:a\n",
+        "apps/b\n",
+        "//apps/b\n",
+        "INFO: something\n",
+    ] {
+        let s = scope_widening(&Mock::printing(out), root, files.clone(), &files, &own);
+        assert_eq!(s.files, files, "{out:?}: {}", s.note);
+        assert!(
+            s.note.contains("could not be told") && s.note.contains("not a main-repository label"),
+            "{out:?}: {}",
+            s.note
+        );
+    }
+    // Plain labels are read by package: apps/b reaches, apps/a is left out.
+    let s = scope_widening(
+        &Mock::printing("//apps/b:b\n//apps/b:c\n\n"),
+        root,
+        files.clone(),
+        &files,
+        &own,
+    );
+    assert_eq!(s.files, v(&["apps/b/BUILD"]), "{}", s.note);
+    // Nothing printed: nothing reaches, both are left out.
+    let s = scope_widening(&Mock::printing(""), root, files.clone(), &files, &own);
+    assert!(s.files.is_empty(), "{}", s.note);
+    assert_eq!(
+        crate::query::reaching_packages("//:root\n//a/b:c\n"),
+        Ok(v(&["", "a/b"]))
+    );
 }
