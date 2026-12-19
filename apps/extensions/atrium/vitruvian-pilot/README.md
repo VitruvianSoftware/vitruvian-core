@@ -588,8 +588,9 @@ answers.
   mid-drag (Freefall moves back first); the client still releases held input
   when a task stops.
 - Some of Freefall's models: realtime and live voice (`openai-realtime`,
-  `gemini-live`), Gemini computer use, the Vercel gateway and ChatGPT
-  sign-in (`codex`); asked for, they are refused by name. No proxy is used.
+  `gemini-live`), Gemini computer use and the Vercel gateway; asked for,
+  they are refused by name. (The ChatGPT plan, `chatgpt:`/`codex:`, is
+  ported: see the agent harnesses above.) No proxy is used.
   The TypeSafe Jev and Nemotron deciders (refused by name).
 - Not yet: voice, Live mode, and the owner-only control channel MCP
   clients reach the app's brain through.
