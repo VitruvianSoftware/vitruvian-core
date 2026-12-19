@@ -62,9 +62,9 @@
       "$ref": "#/$defs/contributes"
     },
     "preferences": {
-      "description": "The settings the tool keeps through the app. At most 16.",
+      "description": "The settings the tool keeps through the app. At most 32.",
       "type": "array",
-      "maxItems": 16,
+      "maxItems": 32,
       "items": { "$ref": "#/$defs/preference" }
     },
     "activation": {
