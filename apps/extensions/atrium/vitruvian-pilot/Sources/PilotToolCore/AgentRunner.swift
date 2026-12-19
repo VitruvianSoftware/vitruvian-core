@@ -169,6 +169,11 @@ public final class AgentRunner {
         env.removeValue(forKey: "FREEFALL_ASK_EVERY_ACTION")
         env.removeValue(forKey: "FREEFALL_NUMBERS")
         env.removeValue(forKey: "FREEFALL_STT_LANGUAGE")
+        env.removeValue(forKey: "FREEFALL_LIVE")
+        // Live's own key, when its company is not the model's.
+        if let name = preferences.liveKeyName, env[name] == nil, let value = key(name) {
+            env[name] = value
+        }
         env.merge(preferences.brainEnv) { _, new in new }
         env[BrainLaunch.ownerTokenEnv] = token
         env["FREEFALL_EXIT_WITH_APP"] = "1"
@@ -271,11 +276,84 @@ public final class AgentRunner {
         changed()
     }
 
+    /// Saves Live's API key in the Keychain (never shown again).
+    public func saveLiveKey(_ key: String) {
+        guard let name = preferences.liveKeyName else { return }
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, KeychainStore.save(key, account: name) else {
+            state.error = "The key was not saved in the Keychain."
+            changed()
+            return
+        }
+        state.hasLiveKey = true
+        shutdown()
+        changed()
+    }
+
+    /// Whether Live's key is saved (or Live needs none).
+    public var hasLiveKey: Bool {
+        preferences.liveKeyName.map { KeychainStore.has(account: $0) } ?? false
+    }
+
+    private var mic: MicStreamer?
+    private var audioSeq: UInt32 = 0
+    private var liveWanted = false
+
+    /// Live mode on: the session starts if it is not running, then Live,
+    /// with the microphone streaming to the brain.
+    public func startLive() {
+        guard preferences.liveSpec != nil else { return }
+        liveWanted = true
+        state.live = LiveStatus(on: false, starting: true, error: nil, heard: nil)
+        switch state.phase {
+        case .ready: beginLive()
+        case .starting: break
+        case .idle, .failed: start()
+        }
+        changed()
+    }
+
+    private func beginLive() {
+        guard liveWanted, let session else { return }
+        liveWanted = false
+        session.startLive(provider: preferences.liveSpec)
+        let m = MicStreamer()
+        m.onChunk = { [weak self] chunk in
+            DispatchQueue.main.async {
+                guard let self, let s = self.session, self.mic != nil else { return }
+                self.audioSeq &+= 1
+                s.sendAudio(chunk, seq: self.audioSeq)
+            }
+        }
+        do {
+            try m.start()
+            mic = m
+        } catch {
+            session.stopLive()
+            state.live = LiveStatus(on: false, starting: false,
+                                    error: "Pilot could not open the microphone: \(error.localizedDescription)", heard: nil)
+        }
+        changed()
+    }
+
+    /// Live mode off: the microphone closes and the brain ends Live.
+    public func stopLive() {
+        liveWanted = false
+        mic?.stop()
+        mic = nil
+        session?.stopLive()
+        state.live = LiveStatus()
+        changed()
+    }
+
     /// New settings: the brain and session start again with them at the
     /// next task (what the brain is started with may change).
     public func setPreferences(_ p: PilotPreferences) {
         guard p != preferences else { return }
         preferences = p
+        state.liveSpec = p.liveSpec
+        state.liveCompany = p.liveCompany
+        state.hasLiveKey = hasLiveKey
         shutdown()
         changed()
     }
@@ -320,6 +398,9 @@ public final class AgentRunner {
 
     /// Ends the session and the brain.
     public func shutdown() {
+        mic?.stop()
+        mic = nil
+        state.live = LiveStatus()
         session?.close()
         session = nil
         overlay?.hide()
@@ -453,6 +534,7 @@ public final class AgentRunner {
             guard let self else { return }
             self.state.phase = .ready
             self.session?.setRoutines(self.state.routines)
+            self.beginLive()
             if !self.preferences.memory.isEmpty { self.session?.setMemory(self.preferences.memory) }
             if let task = self.state.pending {
                 self.state.pending = nil
@@ -501,6 +583,21 @@ public final class AgentRunner {
             self?.note("answer: \(text.count) characters")
             self?.state.said = text
             self?.changed()
+        }
+        s.events.liveState = { [weak self] l in
+            guard let self else { return }
+            self.note("live \(l.on ? "on" : "off")\(l.provider.map { " \($0)" } ?? "")\(l.error.map { ": \($0)" } ?? "")")
+            if !l.on {
+                self.mic?.stop()
+                self.mic = nil
+            }
+            self.state.live = LiveStatus(on: l.on, starting: false, error: l.error, heard: self.state.live.heard)
+            self.changed()
+        }
+        s.events.liveTranscript = { [weak self] t in
+            guard let self, t.final != false else { return }
+            if t.role == "user" { self.state.live.heard = t.text } else { self.state.said = t.text }
+            self.changed()
         }
         s.events.error = { [weak self] e in
             self?.note("error \(e.code): \(e.message)")

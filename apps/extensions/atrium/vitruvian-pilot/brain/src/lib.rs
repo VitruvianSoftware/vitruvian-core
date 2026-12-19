@@ -36,6 +36,7 @@ pub mod egress;
 pub mod element_gate;
 pub mod frame;
 pub mod instant;
+pub mod live;
 pub mod mcp;
 pub mod memory;
 pub mod modes;

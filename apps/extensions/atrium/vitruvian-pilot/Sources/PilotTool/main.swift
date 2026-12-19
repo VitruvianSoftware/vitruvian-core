@@ -140,6 +140,16 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
     case let block? where AgentBlocks.routineButton(block) != nil:
         let (run, i) = AgentBlocks.routineButton(block)!
         withAgent { run ? $0.runRoutine(at: i) : $0.deleteRoutine(at: i) }
+    case AgentBlocks.live?:
+        guard !dryRun else {
+            agentState.error = "Live is off here: Pilot runs without its microphone in this mode."
+            return .page(pilot.islandPage(agent: agentState, composer: app.supports(.composer)))
+        }
+        let on = agentState.live.on
+        withAgent { on ? $0.stopLive() : $0.startLive() }
+    case AgentBlocks.liveKey?:
+        guard event.kind == .submit, let key = event.text else { return .keep }
+        withAgent { $0.saveLiveKey(key) }
     case AgentBlocks.localPull?:
         guard !agentState.localPull.running, !dryRun else { return .keep }
         pullLocalModel()

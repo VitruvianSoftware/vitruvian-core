@@ -202,14 +202,6 @@
       "default": ""
     },
     {
-      "id": "numbers",
-      "title": {
-        "en": "Choose a control by number (show numbers, click 2)"
-      },
-      "type": "boolean",
-      "default": true
-    },
-    {
       "id": "keepRoutines",
       "title": {
         "en": "Offer to keep a finished task as a routine"
@@ -307,6 +299,34 @@
       },
       "type": "string",
       "default": ""
+    },
+    {
+      "id": "live",
+      "title": {
+        "en": "Live mode: talk while it watches (streams to the vendor)"
+      },
+      "type": "string",
+      "default": "off",
+      "options": [
+        {
+          "value": "off",
+          "title": {
+            "en": "Off"
+          }
+        },
+        {
+          "value": "gemini-live:gemini-live-1",
+          "title": {
+            "en": "Gemini Live (Google, your Gemini key)"
+          }
+        },
+        {
+          "value": "openai-realtime:gpt-realtime-2.1",
+          "title": {
+            "en": "OpenAI Realtime (your OpenAI key)"
+          }
+        }
+      ]
     }
   ]
 }
