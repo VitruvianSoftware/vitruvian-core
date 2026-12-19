@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.23](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.22...vitruvian-pilot-v0.1.23) (2026-12-19)
+
+
+### Features
+
+* **vitruvian-pilot:** customizable companion with free Living Character Engine and configurable image models ([#7034](https://github.com/VitruvianSoftware/vitruvian-core/issues/7034)) ([f0bd7ce](https://github.com/VitruvianSoftware/vitruvian-core/commit/f0bd7ce3526785e928b19129be4197cba193c404))
+* **vitruvian-pilot:** let go of a held mouse button where it went down ([#7035](https://github.com/VitruvianSoftware/vitruvian-core/issues/7035)) ([2b590b5](https://github.com/VitruvianSoftware/vitruvian-core/commit/2b590b56be38d53021657269df7af4d1c9c589f1))
+
 ## [0.1.22](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.21...vitruvian-pilot-v0.1.22) (2026-12-19)
 
 

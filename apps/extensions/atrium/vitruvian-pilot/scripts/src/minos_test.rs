@@ -42,3 +42,16 @@ fn bin_pilot_brain_runs_on_the_apps_oldest_macos() {
         atrium_extension_scripts::minos::minos_problems(&slices, catalog::bump::APP_OLDEST_MACOS);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+// Frameworks newer than the app's oldest macOS. bin/tool may use them only behind
+// an availability check, so each must be a weak load (LC_LOAD_WEAK_DYLIB): a plain
+// load would stop bin/tool from starting at all on an older Mac.
+const NEWER_FRAMEWORKS: &[&str] = &[
+    "/FoundationModels.framework/",
+    "/ImagePlayground.framework/",
+];
+
+#[test]
+fn frameworks_newer_than_the_apps_oldest_macos_load_weakly() {
+    atrium_extension_scripts::weak_links::assert_weak_loads_from_env(NEWER_FRAMEWORKS);
+}

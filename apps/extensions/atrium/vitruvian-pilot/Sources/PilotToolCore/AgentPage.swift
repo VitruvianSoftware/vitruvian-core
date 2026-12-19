@@ -68,7 +68,7 @@ public extension AgentState {
     /// `composer`: the app draws a field's own submit button (`ui.composer`);
     /// without it, Return submits.
     @UITreeBuilder
-    func blocks(ready: Bool, composer: Bool) -> [UIBlock] {
+    func blocks(ready: Bool, composer: Bool, companion: CompanionStudioState = CompanionStudioState()) -> [UIBlock] {
         heading("Ask Pilot")
         choice(AgentBlocks.mode, title: "Mode", value: mode.rawValue,
                options: AgentMode.allCases.map { UIChoiceOption(value: $0.rawValue, title: .plain($0.title)) },
@@ -112,6 +112,11 @@ public extension AgentState {
         if let heard, voice == .idle {
             text(.plain("Heard: \(heard)"), style: .secondary)
         }
+        if companion.hasDraftBanner {
+            divider()
+            companion.draftBlocks()
+            divider()
+        }
         if !ready {
             text("Pilot needs Screen Recording and Accessibility for Vitruvian Atrium before it can see or act.",
                  style: .secondary)
@@ -126,7 +131,7 @@ public extension AgentState {
             button(AgentBlocks.stop, "Stop")
         }
         if let said {
-            text(.plain("Pilot: \(said)"))
+            text(.plain("\(displayName): \(said)"))
         }
         if let error {
             text(.plain(error), style: .secondary)
@@ -162,6 +167,8 @@ public extension AgentState {
                           icon: AgentState.icon(for: t.state))
             })
         }
+        divider()
+        companion.studioBlocks(composer: composer, standalone: false)
         divider()
         choice(AgentBlocks.provider, title: "Provider", value: provider.rawValue,
                options: ModelProvider.allCases.map { p in

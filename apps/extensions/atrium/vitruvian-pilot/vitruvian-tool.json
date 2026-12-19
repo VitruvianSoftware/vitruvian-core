@@ -6,7 +6,7 @@
   "description": {
     "en": "Preview of a screen agent for your Mac, built on the open-source Freefall project: type what to do and Pilot plans it with a model and acts through Vitruvian Atrium, in Dry run, Background or Drive."
   },
-  "version": "0.1.22",
+  "version": "0.1.23",
   "protocol": "2",
   "publisher": "VitruvianSoftware",
   "license": "MIT",
@@ -79,6 +79,16 @@
         "surfaces": [
           "commandBar"
         ]
+      },
+      {
+        "id": "customizeCompanion",
+        "title": {
+          "en": "Pilot: Customize Companion"
+        },
+        "icon": "sparkles",
+        "surfaces": [
+          "commandBar"
+        ]
       }
     ],
     "panels": [
@@ -89,6 +99,14 @@
         },
         "placement": "island",
         "icon": "scope"
+      },
+      {
+        "id": "settings",
+        "title": {
+          "en": "Companion"
+        },
+        "placement": "settings",
+        "icon": "sparkles"
       }
     ],
     "status": {

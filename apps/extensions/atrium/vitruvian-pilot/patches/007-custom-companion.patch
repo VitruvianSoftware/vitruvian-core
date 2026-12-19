@@ -1,0 +1,447 @@
+diff --git a/app/Sources/FreefallClient/Brand.swift b/app/Sources/FreefallClient/Brand.swift
+index 7477beb5a..b2d28ab60 100644
+--- a/app/Sources/FreefallClient/Brand.swift
++++ b/app/Sources/FreefallClient/Brand.swift
+@@ -3,11 +3,37 @@ import Foundation
+ /// The name the client gives itself in text a person sees or hears: overlay
+ /// labels and cards, VoiceOver announcements and notices. `FREEFALL_BRAND_NAME`
+ /// sets it for an app that ships this client under its own name; without it
+-/// the client is Freefall.
++/// the client is Freefall. Patch 007 adds a thread-safe runtime override so a
++/// custom companion can update the visible name without restarting.
+ public enum Brand {
+-    public static let name: String = {
++    private final class Storage: @unchecked Sendable {
++        let lock = NSLock()
++        var overrideName: String?
++    }
++
++    private static let storage = Storage()
++
++    private static let defaultName: String = {
+         let set = ProcessInfo.processInfo.environment["FREEFALL_BRAND_NAME"]?
+             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+         return set.isEmpty ? "Freefall" : set
+     }()
++
++    public static var name: String {
++        storage.lock.lock()
++        let overrideName = storage.overrideName
++        storage.lock.unlock()
++        return overrideName ?? defaultName
++    }
++
++    /// Sets or clears a runtime display-name override. Passing `nil` or a
++    /// whitespace-only string clears the override and restores the
++    /// `FREEFALL_BRAND_NAME` / `"Freefall"` default.
++    public static func setOverride(_ name: String?) {
++        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
++        let value = (trimmed?.isEmpty == false) ? trimmed : nil
++        storage.lock.lock()
++        storage.overrideName = value
++        storage.lock.unlock()
++    }
+ }
+diff --git a/app/Sources/FreefallClient/UI/BuddyViews.swift b/app/Sources/FreefallClient/UI/BuddyViews.swift
+index 705ff6dfd..ae6eb8ad8 100644
+--- a/app/Sources/FreefallClient/UI/BuddyViews.swift
++++ b/app/Sources/FreefallClient/UI/BuddyViews.swift
+@@ -1,6 +1,177 @@
+ import AppKit
++import Combine
+ import SwiftUI
+ 
++/// Snapshot of animation and accessibility inputs passed to a custom companion
++/// body renderer on each frame (Patch 007).
++public struct CompanionRenderContext: Equatable, Sendable {
++    public var state: BuddyState
++    public var micLevel: Double
++    public var time: Double
++    public var breath: Double
++    public var burst: Double?
++    /// Vector from the companion's tip toward the current pointer or flight
++    /// target in Quartz points (Y down), suitable for eye gaze tracking.
++    public var pointerDelta: CGSize
++    public var reduceMotion: Bool
++    public var increaseContrast: Bool
++
++    public init(
++        state: BuddyState,
++        micLevel: Double = 0,
++        time: Double = 0,
++        breath: Double = 0,
++        burst: Double? = nil,
++        pointerDelta: CGSize = .zero,
++        reduceMotion: Bool = false,
++        increaseContrast: Bool = false
++    ) {
++        self.state = state
++        self.micLevel = micLevel
++        self.time = time
++        self.breath = breath
++        self.burst = burst
++        self.pointerDelta = pointerDelta
++        self.reduceMotion = reduceMotion
++        self.increaseContrast = increaseContrast
++    }
++}
++
++/// Optional visual theme overrides for the overlay when a custom companion is
++/// registered (Patch 007).
++public struct CompanionOverlayTheme {
++    /// Default square frame size (in points) for a custom companion body.
++    public static let defaultCustomBodySize: CGFloat = 42
++
++    public var glowColor: Color?
++    public var trailColor: Color?
++    public var rippleColor: Color?
++    /// Custom flight trail drawing callback invoked inside `OverlayRootView`'s
++    /// `Canvas`. Arguments are `(context, trailDots, screenOrigin)` where each
++    /// dot's `point` is in Quartz global points; subtract `screenOrigin` to
++    /// convert to local canvas coordinates.
++    public var renderTrail: ((inout GraphicsContext, [BuddyModel.TrailDot], CGPoint) -> Void)?
++    /// Square frame size in points for a custom companion body. Defaults to 42
++    /// when custom; upstream's default droplet always uses 28 (`Theme.Buddy.size`).
++    public var bodySize: CGFloat
++
++    public init(
++        glowColor: Color? = nil,
++        trailColor: Color? = nil,
++        rippleColor: Color? = nil,
++        renderTrail: ((inout GraphicsContext, [BuddyModel.TrailDot], CGPoint) -> Void)? = nil,
++        bodySize: CGFloat = CompanionOverlayTheme.defaultCustomBodySize
++    ) {
++        self.glowColor = glowColor
++        self.trailColor = trailColor
++        self.rippleColor = rippleColor
++        self.renderTrail = renderTrail
++        self.bodySize = bodySize
++    }
++
++    var resolvedBodySize: CGFloat {
++        bodySize > 0 ? bodySize : Self.defaultCustomBodySize
++    }
++}
++
++/// Observable change token bumped whenever `CompanionRendererRegistry` updates,
++/// ensuring SwiftUI overlay views re-render immediately.
++public final class CompanionRendererObserver: ObservableObject, @unchecked Sendable {
++    @Published public fileprivate(set) var revision: UInt64 = 0
++    fileprivate init() {}
++}
++
++/// Thread-safe static registry allowing a host app to replace Freefall's
++/// companion body and overlay accents at runtime (Patch 007). When both `body`
++/// and `theme` are `nil` (the default), Freefall renders its exact upstream
++/// orange `DropShape`, sizing, glow, trail, and click ripple.
++public enum CompanionRendererRegistry {
++    public typealias BodyRenderer = (CompanionRenderContext) -> AnyView
++    public typealias ThemeProvider = (BuddyState) -> CompanionOverlayTheme?
++
++    private final class Storage: @unchecked Sendable {
++        let lock = NSLock()
++        var body: BodyRenderer?
++        var theme: ThemeProvider?
++    }
++
++    private static let storage = Storage()
++
++    /// Observable token whose `revision` increments whenever registration changes.
++    public static let observer = CompanionRendererObserver()
++
++    /// Optional custom companion body renderer. `nil` restores upstream's droplet.
++    public static var body: BodyRenderer? {
++        get {
++            storage.lock.lock()
++            let value = storage.body
++            storage.lock.unlock()
++            return value
++        }
++        set {
++            storage.lock.lock()
++            storage.body = newValue
++            storage.lock.unlock()
++            bumpRevision()
++        }
++    }
++
++    /// Optional per-state overlay theme provider. `nil` uses upstream's palette and trail.
++    public static var theme: ThemeProvider? {
++        get {
++            storage.lock.lock()
++            let value = storage.theme
++            storage.lock.unlock()
++            return value
++        }
++        set {
++            storage.lock.lock()
++            storage.theme = newValue
++            storage.lock.unlock()
++            bumpRevision()
++        }
++    }
++
++    /// `true` when a custom body renderer or overlay theme is registered.
++    public static var isCustomized: Bool {
++        storage.lock.lock()
++        let active = storage.body != nil || storage.theme != nil
++        storage.lock.unlock()
++        return active
++    }
++
++    /// Atomically registers both `body` and `theme` and triggers one SwiftUI redraw.
++    public static func register(body: BodyRenderer?, theme: ThemeProvider? = nil) {
++        storage.lock.lock()
++        storage.body = body
++        storage.theme = theme
++        storage.lock.unlock()
++        bumpRevision()
++    }
++
++    /// Clears custom renderers and themes, restoring exact upstream Freefall rendering.
++    public static func reset() {
++        register(body: nil, theme: nil)
++    }
++
++    static func snapshot() -> (body: BodyRenderer?, theme: ThemeProvider?) {
++        storage.lock.lock()
++        let pair = (storage.body, storage.theme)
++        storage.lock.unlock()
++        return pair
++    }
++
++    private static func bumpRevision() {
++        if Thread.isMainThread {
++            observer.revision &+= 1
++        } else {
++            DispatchQueue.main.async {
++                observer.revision &+= 1
++            }
++        }
++    }
++}
++
+ /// The Drop: a circle (r 9, centre 16,16 in a 28 pt box) with a tangent point
+ /// at (3, 3), which is the hotspot.
+ public struct DropShape: Shape {
+@@ -45,43 +216,84 @@ struct BuddyGlyph: View {
+     }
+ }
+ 
+-/// The companion body with its state effects. 28 x 28, tip at (3, 3).
++/// The companion body with its state effects. 28 x 28, tip at (3, 3) by default,
++/// or framed at `CompanionOverlayTheme.bodySize` (default 42) when a custom
++/// companion renderer is registered via `CompanionRendererRegistry`.
+ public struct BuddyView: View {
+     public let state: BuddyState
+     public var micLevel: Double = 0
+     public var time: Double = 0
+     public var breath: Double = 0
+     public var burst: Double? = nil  // seconds since a done burst started
++    public var pointerDelta: CGSize = .zero
+ 
+-    public init(state: BuddyState, micLevel: Double = 0, time: Double = 0, breath: Double = 0, burst: Double? = nil) {
++    @ObservedObject private var registry = CompanionRendererRegistry.observer
++
++    public init(state: BuddyState, micLevel: Double = 0, time: Double = 0, breath: Double = 0, burst: Double? = nil,
++                pointerDelta: CGSize = .zero)
++    {
+         self.state = state
+         self.micLevel = micLevel
+         self.time = time
+         self.breath = breath
+         self.burst = burst
++        self.pointerDelta = pointerDelta
+     }
+ 
+-    var glow: (Color, CGFloat, CGFloat) {
++    func glow(customColor: Color?) -> (Color, CGFloat, CGFloat) {
+         switch state {
+         case .waiting, .paused: return (Theme.Palette.hold.opacity(0.45), 7, 4)
+         case .error: return (Theme.Palette.cutaway.opacity(0.4), 6, 4)
+-        case .working: return (Theme.Palette.canopy.opacity(0.55), 10, 6)
+-        default: return (Theme.Palette.canopy.opacity(0.40), 6, 4)
++        case .working: return ((customColor ?? Theme.Palette.canopy).opacity(0.55), 10, 6)
++        default: return ((customColor ?? Theme.Palette.canopy).opacity(0.40), 6, 4)
+         }
+     }
+ 
+     public var body: some View {
++        let _ = registry.revision
+         let reduce = Theme.Motion.reduce
++        let (customBody, themeProvider) = CompanionRendererRegistry.snapshot()
++        let customTheme = themeProvider?(state)
++        let g = glow(customColor: customTheme?.glowColor)
++        Group {
++            if let customBody {
++                let bodySize = customTheme?.resolvedBodySize ?? CompanionOverlayTheme.defaultCustomBodySize
++                customBody(CompanionRenderContext(
++                    state: state,
++                    micLevel: micLevel,
++                    time: time,
++                    breath: breath,
++                    burst: burst,
++                    pointerDelta: pointerDelta,
++                    reduceMotion: reduce,
++                    increaseContrast: Theme.Accessibility.increaseContrast
++                ))
++                .frame(width: bodySize, height: bodySize)
++            } else {
++                upstreamBody(reduce: reduce, ringColor: customTheme?.glowColor ?? Theme.Palette.canopy)
++                    .frame(width: 28, height: 28)
++            }
++        }
++        .compositingGroup()
++        .shadow(color: g.0, radius: g.1, y: g.2)
++        .scaleEffect(1 + 0.035 * breath, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
++        .offset(y: -1.5 * breath)
++        .animation(.easeInOut(duration: Theme.Duration.fast), value: state)
++        .accessibilityHidden(true)
++    }
++
++    @ViewBuilder
++    private func upstreamBody(reduce: Bool, ringColor: Color) -> some View {
+         ZStack {
+             if state == .listening {
+                 let lv = micLevel
+-                Circle().stroke(Theme.Palette.canopy, lineWidth: 1.6)
++                Circle().stroke(ringColor, lineWidth: 1.6)
+                     .frame(width: 22, height: 22)
+                     .scaleEffect(reduce ? 1.3 : 1 + lv * 0.9)
+                     .opacity(reduce ? 0.2 + lv * 0.5 : 0.55)
+                     .position(x: 16, y: 16)
+                 if !reduce {
+-                    Circle().stroke(Theme.Palette.canopy, lineWidth: 1.2)
++                    Circle().stroke(ringColor, lineWidth: 1.2)
+                         .frame(width: 22, height: 22)
+                         .scaleEffect(1.3 + lv * 1.3)
+                         .opacity(0.22)
+@@ -109,13 +321,6 @@ public struct BuddyView: View {
+             DropShape().stroke(.white.opacity(0.95), lineWidth: 1.6)
+             BuddyGlyph(state: state)
+         }
+-        .frame(width: 28, height: 28)
+-        .compositingGroup()
+-        .shadow(color: glow.0, radius: glow.1, y: glow.2)
+-        .scaleEffect(1 + 0.035 * breath, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+-        .offset(y: -1.5 * breath)
+-        .animation(.easeInOut(duration: Theme.Duration.fast), value: state)
+-        .accessibilityHidden(true)
+     }
+ }
+ 
+diff --git a/app/Sources/FreefallClient/UI/Overlay.swift b/app/Sources/FreefallClient/UI/Overlay.swift
+index a0f71cb33..5eb73e24c 100644
+--- a/app/Sources/FreefallClient/UI/Overlay.swift
++++ b/app/Sources/FreefallClient/UI/Overlay.swift
+@@ -59,33 +59,58 @@ struct PillFrameKey: PreferenceKey {
+ /// Everything drawn on one screen: ink, trail, ripple, buddy, bubble, pill.
+ struct OverlayRootView: View {
+     @ObservedObject var model: BuddyModel
++    @ObservedObject private var registry = CompanionRendererRegistry.observer
+     /// Quartz origin of this screen (global points, top-left).
+     let origin: CGPoint
+     let size: CGSize
+ 
++    init(model: BuddyModel, origin: CGPoint, size: CGSize) {
++        self.model = model
++        self.origin = origin
++        self.size = size
++    }
++
+     func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
+ 
+     var body: some View {
++        let _ = registry.revision
++        let (customBody, themeProvider) = CompanionRendererRegistry.snapshot()
++        let hasCustomBody = customBody != nil
++        let customTheme = themeProvider?(model.state)
++        let bodySize: CGFloat = hasCustomBody
++            ? (customTheme?.resolvedBodySize ?? CompanionOverlayTheme.defaultCustomBodySize)
++            : Theme.Buddy.size
++        let sizeScale = bodySize / Theme.Buddy.size
+         let pose = model.pose
+         let tip = local(pose.tip)
+-        let center = CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
+-        let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
++        let center: CGPoint = hasCustomBody
++            ? CGPoint(x: tip.x - Theme.Buddy.tip.x + bodySize * (16.0 / 28.0),
++                      y: tip.y - Theme.Buddy.tip.y + bodySize * (16.0 / 28.0))
++            : CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
++        let screenMargin = max(60, bodySize + 32)
++        let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -screenMargin, dy: -screenMargin).contains(tip)
+         ZStack(alignment: .topLeading) {
+             Color.clear
+             if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
+             if !pose.trail.isEmpty && !Theme.Motion.reduce {
+                 Canvas { ctx, _ in
+-                    for d in pose.trail {
+-                        let p = local(d.point)
+-                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - d.size / 2, y: p.y - d.size / 2, width: d.size, height: d.size)),
+-                                 with: .color(Theme.Palette.canopy.opacity(d.alpha)))
++                    if let renderTrail = customTheme?.renderTrail {
++                        renderTrail(&ctx, pose.trail, origin)
++                    } else {
++                        let trailColor = customTheme?.trailColor ?? Theme.Palette.canopy
++                        for d in pose.trail {
++                            let p = local(d.point)
++                            ctx.fill(Path(ellipseIn: CGRect(x: p.x - d.size / 2, y: p.y - d.size / 2, width: d.size, height: d.size)),
++                                     with: .color(trailColor.opacity(d.alpha)))
++                        }
+                     }
+                 }
+                 .allowsHitTesting(false)
+             }
+             if let r = model.ripple {
+                 let k = max(0, (pose.time - r.time) / 0.6)
+-                Circle().stroke(Theme.Palette.canopy, lineWidth: 2)
++                let rippleColor = customTheme?.rippleColor ?? Theme.Palette.canopy
++                Circle().stroke(rippleColor, lineWidth: 2)
+                     .frame(width: 26, height: 26)
+                     .scaleEffect(0.4 + 1.2 * k)
+                     .opacity(max(0, 0.7 * (1 - k)))
+@@ -93,29 +118,37 @@ struct OverlayRootView: View {
+                     .allowsHitTesting(false)
+             }
+             if model.visible && onThisScreen {
++                let pointerDelta: CGSize = {
++                    guard hasCustomBody else { return .zero }
++                    let target = model.flight?.end ?? model.tracePath?.points.last ?? Displays.pointer
++                    return CGSize(width: target.x - pose.tip.x, height: target.y - pose.tip.y)
++                }()
+                 BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
+-                          burst: model.burstStart.map { pose.time - $0 })
++                          burst: model.burstStart.map { pose.time - $0 }, pointerDelta: pointerDelta)
+                     .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+                     .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+-                    .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
++                    .position(x: tip.x - Theme.Buddy.tip.x + bodySize / 2 + pose.shake,
++                              y: tip.y - Theme.Buddy.tip.y + bodySize / 2)
+                     .allowsHitTesting(false)
+                 if let b = model.bubble {
+-                    let flip = center.x + 24 + 240 > size.width
++                    let bubbleGap: CGFloat = 16 * sizeScale
++                    let flip = center.x + (bubbleGap + 8) + 240 > size.width
+                     let w: CGFloat = 264, h: CGFloat = 140
+-                    // Tail tip sits 16 pt from the body centre (bubble edge 24 pt).
+-                    let x = flip ? center.x - 16 - w / 2 : center.x + 16 + w / 2
++                    // Tail tip sits 16 pt from the body centre at default size (scaled cleanly with bodySize).
++                    let x = flip ? center.x - bubbleGap - w / 2 : center.x + bubbleGap + w / 2
+                     SpeechBubble(bubble: b, time: pose.time, tailOnLeft: !flip)
+                         .frame(width: w, height: h, alignment: flip ? .trailing : .leading)
+                         .position(x: x, y: center.y)
+                         .allowsHitTesting(false)
+                 }
+-                // Pill: centred on the body centre, its centre 22 pt + half height below it.
++                // Pill: centred on the body centre, keeping the same visual clearance below custom body sizes.
++                let pillGap = Theme.Buddy.pillGap + (bodySize - Theme.Buddy.size) * (12.0 / 28.0)
+                 PillContent(model: model, time: pose.time)
+                     .background(GeometryReader { g in
+                         Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
+                     })
+                     .frame(width: 600, height: 60)
+-                    .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
++                    .position(x: center.x, y: center.y + pillGap + 15)
+             }
+         }
+         .coordinateSpace(name: "overlay")
