@@ -67,6 +67,15 @@ does upstream.
   long edge growing up to `FREEFALL_FRAME_MAX_LONG_EDGE`; `CaptureOptions`
   (`Capture.swift`) reads both. Pilot's `bin/tool` sets 720 and 2560: a 16:9
   screen is unchanged, a 32:9 one is 2560 x 720. Unset, upstream's sizing.
+- **003, `patches/003-activate-before-click-env.patch`:** a Drive click is
+  posted as a HID event; when the app under it is not in front, macOS spends
+  the click making that app active and the page under it never sees it (a
+  YouTube video stayed paused while the Claude app was in front). With
+  `FREEFALL_ACTIVATE_BEFORE_CLICK=1`, `Executor.bringClickedAppForward`
+  (`app/Sources/FreefallClient/Executor.swift`) brings the app whose ordinary
+  window takes the click forward first, waiting up to `frontmostWait`; a
+  panel, menu or Freefall's own window on top is left alone. Pilot's
+  `bin/tool` sets it. Unset, as upstream.
 
 ### Branding
 

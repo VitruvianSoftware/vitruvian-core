@@ -1,0 +1,66 @@
+diff --git a/app/Sources/FreefallClient/Executor.swift b/app/Sources/FreefallClient/Executor.swift
+index eb795d14c..4d564846d 100644
+--- a/app/Sources/FreefallClient/Executor.swift
++++ b/app/Sources/FreefallClient/Executor.swift
+@@ -138,6 +138,53 @@ public final class Executor {
+ 
+     /// The frontmost app's pid: where drive-mode key events land.
+     public var frontmostPID: () -> pid_t? = { Apps.frontmost?.processIdentifier }
++
++    /// Patch 003 (`FREEFALL_ACTIVATE_BEFORE_CLICK=1`): in Drive, a click on
++    /// an app that is not in front first brings that app forward. Without it,
++    /// macOS spends the click making the app active and the page under it
++    /// never sees it (a YouTube video stayed paused). Unset, as upstream.
++    public var activateBeforeClick: Bool = ProcessInfo.processInfo.environment["FREEFALL_ACTIVATE_BEFORE_CLICK"] == "1"
++    /// Brings the app with this pid forward. Replaceable in tests.
++    public var activateApp: (pid_t) -> Void = { pid in
++        _ = NSRunningApplication(processIdentifier: pid)?.activate()
++    }
++    /// The on-screen windows, front to back (CGWindowListCopyWindowInfo
++    /// rows). Replaceable in tests.
++    public var windowRows: () -> [[String: Any]] = {
++        CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
++    }
++
++    /// Patch 003: the app whose ordinary window takes a click at `p`, front
++    /// to back; nil when the top window there is a panel, a menu, the Dock or
++    /// one of Freefall's own (a click there needs no app brought forward).
++    /// Transparent rows and Freefall's click-through windows are skipped.
++    public static func clickOwner(_ info: [[String: Any]], at p: (x: Double, y: Double), own: pid_t,
++                           ownClickThrough: Set<Int>) -> pid_t? {
++        for w in info {
++            guard let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
++            if let a = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, a <= 0 { continue }
++            let owner = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
++            if owner == own, let n = (w[kCGWindowNumber as String] as? NSNumber)?.intValue, ownClickThrough.contains(n) { continue }
++            let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
++            guard r.contains(CGPoint(x: p.x, y: p.y)) else { continue }
++            let layer = (w[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
++            guard layer == 0, let owner, owner != own else { return nil }
++            return owner
++        }
++        return nil
++    }
++
++    /// Patch 003: before a Drive click, the app under it comes forward if it
++    /// is not in front (waiting at most `frontmostWait`).
++    public func bringClickedAppForward(_ planned: [OSEvent]) {
++        guard activateBeforeClick, let down = planned.first(where: { $0.kind == .mouseDown }) else { return }
++        let p = (down.x != nil && down.y != nil) ? (x: down.x!, y: down.y!) : pointerLocation()
++        guard let owner = Self.clickOwner(windowRows(), at: p, own: ownPID,
++                                          ownClickThrough: OwnWindows.snapshot().clickThrough),
++              frontmostPID() != owner else { return }
++        activateApp(owner)
++        _ = waitFrontmost(owner)
++    }
+     /// Private mode: the process instance capture is bound to (the app the
+     /// user shares). The session sets it; nil falls back to the target app
+     /// by name, taken once per command.
+@@ -346,6 +393,7 @@ public final class Executor {
+                 // A release goes where its key went down.
+                 keysTo = keyPID.map { .process($0) }
+             }
++            bringClickedAppForward(planned)
+             let t = clock.now()
+             do {
+                 try postAll(planned, to: .system, keysTo: keysTo, beforeKey: keyGuard)

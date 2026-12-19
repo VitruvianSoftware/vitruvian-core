@@ -36,6 +36,8 @@ import VitruvianToolProtocol
 setenv("FREEFALL_BRAND_NAME", "Vitruvian Pilot", 1)
 // Screenshots keep enough detail on a wide screen (patch 002).
 PilotCapture.apply()
+// Drive clicks land even when another app is in front (patch 003).
+PilotClicks.apply()
 
 // `bin/tool --transcribe-worker`: push-to-talk's transcription runs in a
 // process of its own, as in Vitruvian Scribe, so a native fault never ends

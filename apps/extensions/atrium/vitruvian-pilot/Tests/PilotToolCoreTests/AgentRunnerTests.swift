@@ -323,6 +323,80 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertEqual(Mapping.envEdge("FREEFALL_FRAME_MIN_SHORT_EDGE"), 0, "nonsense is upstream's sizing")
     }
 
+    func testADriveClickBringsTheAppUnderItForwardFirst() {
+        func row(_ pid: Int32, _ x: Double, _ y: Double, _ w: Double, _ h: Double, layer: Int = 0, alpha: Double = 1,
+                 number: Int = 0) -> [String: Any] {
+            [kCGWindowOwnerPID as String: NSNumber(value: pid), kCGWindowLayer as String: NSNumber(value: layer),
+             kCGWindowAlpha as String: NSNumber(value: alpha), kCGWindowNumber as String: NSNumber(value: number),
+             kCGWindowBounds as String: ["X": CGFloat(x), "Y": CGFloat(y), "Width": CGFloat(w), "Height": CGFloat(h)]]
+        }
+        let own: pid_t = 1
+        // Front to back: Atrium's island (a panel), Claude over the middle,
+        // Chrome under it all.
+        let rows = [row(50, 3000, 0, 1600, 300, layer: 25), row(1, 0, 0, 7680, 2160, number: 9),
+                    row(20, 1900, 0, 2000, 2160), row(30, 0, 0, 3840, 2160), row(40, 0, 0, 10, 10, alpha: 0)]
+        let owner = { (x: Double, y: Double) in
+            Executor.clickOwner(rows, at: (x, y), own: own, ownClickThrough: [9])
+        }
+        XCTAssertEqual(owner(980, 690), 30, "the video: Chrome, under Pilot's click-through overlay")
+        XCTAssertEqual(owner(2534, 499), 20, "Claude covers the middle")
+        XCTAssertNil(owner(3100, 100), "a panel on top: nothing to bring forward")
+        XCTAssertNil(owner(9000, 100), "no window there")
+        XCTAssertNil(Executor.clickOwner([row(1, 0, 0, 100, 100, number: 3)], at: (5, 5), own: own, ownClickThrough: []),
+                     "Freefall's own window that takes clicks")
+
+        let ex = Executor(mode: .drive)
+        // The executor's own windows are this process's: none in the list.
+        ex.windowRows = { rows.filter { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value != own } }
+        ex.frontmostWait = 0.05
+        var front: pid_t = 20
+        var activated: [pid_t] = []
+        ex.frontmostPID = { front }
+        ex.activateApp = { pid in activated.append(pid); front = pid }
+        let click = [OSEvent(.mouseMove, x: 980, y: 690), OSEvent(.mouseDown, x: 980, y: 690), OSEvent(.mouseUp, x: 980, y: 690)]
+        ex.activateBeforeClick = false
+        ex.bringClickedAppForward(click)
+        XCTAssertEqual(activated, [], "off, as upstream")
+        ex.activateBeforeClick = true
+        ex.bringClickedAppForward([OSEvent(.mouseMove, x: 980, y: 690)])
+        XCTAssertEqual(activated, [], "a move is not a click")
+        ex.bringClickedAppForward(click)
+        XCTAssertEqual(activated, [30], "Chrome comes forward before the click")
+        ex.bringClickedAppForward(click)
+        XCTAssertEqual(activated, [30], "already in front: nothing to do")
+    }
+
+    func testADriveClickIsPostedOnlyAfterItsAppCameForward() {
+        let poster = RecordingPoster()
+        let ex = Executor(mode: .drive, poster: poster)
+        ex.activateBeforeClick = true
+        ex.frontmostWait = 0.05
+        ex.windowRows = {
+            [[kCGWindowOwnerPID as String: NSNumber(value: 30), kCGWindowLayer as String: NSNumber(value: 0),
+              kCGWindowBounds as String: ["X": CGFloat(0), "Y": CGFloat(0), "Width": CGFloat(3840), "Height": CGFloat(2160)]]]
+        }
+        var front: pid_t = 20
+        var postedBeforeActivation: Int?
+        ex.frontmostPID = { front }
+        ex.activateApp = { pid in postedBeforeActivation = poster.log.count; front = pid }
+        let screen = DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 7680, heightPt: 2160, scale: 1)
+        let out = ex.execute(.click(x: 980, y: 690, button: .left, count: 1),
+                             mapping: Mapping(shotW: 7680, shotH: 2160, display: screen))
+        XCTAssertTrue(out.ok, "\(out.error ?? "")")
+        XCTAssertEqual(front, 30, "the app under the click came forward")
+        XCTAssertEqual(postedBeforeActivation, 0, "before any event of the click was posted")
+        XCTAssertTrue(poster.log.contains { $0.0.kind == .mouseDown }, "and the click was posted")
+    }
+
+    func testPilotTurnsPatch003On() {
+        let before = getenv("FREEFALL_ACTIVATE_BEFORE_CLICK").map { String(cString: $0) }
+        defer { if let before { setenv("FREEFALL_ACTIVATE_BEFORE_CLICK", before, 1) } else { unsetenv("FREEFALL_ACTIVATE_BEFORE_CLICK") } }
+        unsetenv("FREEFALL_ACTIVATE_BEFORE_CLICK")
+        XCTAssertFalse(Executor(mode: .drive).activateBeforeClick, "unset, as upstream")
+        PilotClicks.apply()
+        XCTAssertTrue(Executor(mode: .drive).activateBeforeClick)
+    }
+
     func testOMLXModelsGoToTheBrainAsAnOpenAICompatibleServer() throws {
         let spec = "omlx:Qwen4-35B-A3B-oQ6e-mtp"
         XCTAssertEqual(AgentModels.brainSpec(for: spec), "openai-compatible:Qwen4-35B-A3B-oQ6e-mtp")

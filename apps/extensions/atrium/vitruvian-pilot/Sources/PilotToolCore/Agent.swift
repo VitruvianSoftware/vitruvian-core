@@ -349,6 +349,17 @@ public enum PilotCapture {
     }
 }
 
+/// Drive clicks that land (patch 003). A task starts from Atrium's panel, so
+/// another app is usually in front when Pilot clicks; macOS then spends the
+/// click making the clicked app active and the page under it never sees it
+/// (a YouTube video stayed paused; measured 2026-12-18). With this on, the
+/// app under the click comes forward first.
+public enum PilotClicks {
+    public static func apply() {
+        setenv("FREEFALL_ACTIVATE_BEFORE_CLICK", "1", 1)
+    }
+}
+
 /// The models Pilot plans with: a Freefall provider spec, and the
 /// environment variable its key goes in.
 public enum AgentModels {
