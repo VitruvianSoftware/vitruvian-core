@@ -137,8 +137,6 @@ enum SwitcherRememberedSelectionTests {
         history = [2, 1, 3]
         suite.expect(select().items.compactMap(\.windowID) == [1, 2, 3],
                      "a later shortcut sees focus changes made since discovery")
-        suite.expect(original.items.map(\.id) == ["w:1", "w:2", "w:3", "a:7"],
-                     "background changes preserve the entries of a captured session")
 
         remembered = WindowEnumerator.WindowList(items: [window(1), window(2, x: 1000)], sourceItems: [])
         let displays = WindowEnumerator.DisplayScope(

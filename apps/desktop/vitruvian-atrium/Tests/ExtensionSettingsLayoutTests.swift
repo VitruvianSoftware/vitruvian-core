@@ -205,22 +205,34 @@ enum ExtensionSettingsLayoutTests {
             + "notifications and Claude Code permission prompts, and exposes the phone's MCP bridge.",
         settings: remoteSettings, setting: false)
 
-    /// Answers each page the tool was asked for with `pages`, by panel.
+    /// Answers each page the tool was asked for with `pages`, by panel, and
+    /// waits until each of those panels was asked for, answered and taken
+    /// in by the host. Every caller has each panel of `pages` open.
     static func answer(_ bench: PanelBench, _ pages: [String: String]) {
         guard !bench.runs.isEmpty else { return }
         bench.current.greets()
         var answered: Set<Int> = []
-        for _ in 0..<3 {
+        var panels: Set<String> = []
+        func answerAsked() {
             for message in bench.current.sent {
                 guard case .request(.number(let id), "ui/open", .object(let params)) = message,
                       !answered.contains(id), case .string(let panel)? = params["panel"],
                       let page = pages[panel] else { continue }
                 answered.insert(id)
+                panels.insert(panel)
                 // One line, as the protocol frames a message.
                 bench.current.answers(id, #"{"tree":\#(page.replacingOccurrences(of: "\n", with: " "))}"#)
             }
-            settle()
         }
+        settle(until: {
+            answerAsked()
+            return panels == Set(pages.keys) && panels.allSatisfy {
+                bench.host.shown[ToolPanelHostTests.key($0)].map { $0 != .waiting } ?? false
+            }
+        })
+        // A page asked for again while the first was coming is answered too.
+        answerAsked()
+        settle()
         if !bench.logged.isEmpty { print("ExtensionSettingsLayoutTests: the tool's log: \(bench.logged)") }
     }
 
@@ -234,8 +246,36 @@ enum ExtensionSettingsLayoutTests {
         override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
     }
 
-    static func settle(_ seconds: TimeInterval = 0.1) {
-        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    /// Runs the main run loop until two main-queue hops queued now have
+    /// run, so the last change's SwiftUI and AppKit work has landed, and
+    /// `done` holds. The deadline only bounds a failure.
+    static func settle(until done: () -> Bool = { true }) {
+        var drained = 0
+        DispatchQueue.main.async {
+            drained = 1
+            DispatchQueue.main.async { drained = 2 }
+        }
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            if drained == 2 && done() { return }
+            RunLoop.main.run(mode: .default, before: min(deadline, Date().addingTimeInterval(0.005)))
+        } while Date() < deadline
+    }
+
+    /// As `settle(until:)`, and also until `measure` has kept one value for
+    /// `quiet` seconds: a scroll, a resize or a sheet that has come to rest.
+    static func settle<Value: Equatable>(steady measure: () -> Value, for quiet: TimeInterval = 0.15,
+                                         until done: () -> Bool = { true }) {
+        var last = measure()
+        var since = Date()
+        settle(until: {
+            let now = measure()
+            if now != last {
+                last = now
+                since = Date()
+            }
+            return done() && Date().timeIntervalSince(since) >= quiet
+        })
     }
 
     /// `root` in a window of `size` off screen, in the light or dark
@@ -304,8 +344,11 @@ enum ExtensionSettingsLayoutTests {
     /// `content` as a SwiftUI sheet on a window `parentHeight` points high
     /// with a toolbar, as the Extensions page shows it: the page reads its
     /// window's room and hands it to the sheet (`SheetRoomReader(own:)`).
-    static func sheet(_ content: @escaping (CGFloat?) -> some View, parentHeight: CGFloat, dark: Bool = false)
-        -> Shown? {
+    /// With `watchesHeight`, the sheet's height is read at every turn of the
+    /// run loop for 0.8 s from when it appears; otherwise the sheet is
+    /// waited for until its frame and region rest and `ready` holds.
+    static func sheet(_ content: @escaping (CGFloat?) -> some View, parentHeight: CGFloat, dark: Bool = false,
+                      watchesHeight: Bool = false, until ready: (NSView) -> Bool = { _ in true }) -> Shown? {
         let parent = titledWindow(SheetPresenter(content: content), height: parentHeight, dark: dark)
         let deadline = Date(timeIntervalSinceNow: 5)
         while parent.attachedSheet?.contentView == nil, Date() < deadline {
@@ -317,15 +360,25 @@ enum ExtensionSettingsLayoutTests {
         }
         sheet.appearance = parent.appearance
         var heights: [CGFloat] = []
-        let watched = Date(timeIntervalSinceNow: 0.8)
-        while Date() < watched {
-            heights.append(sheet.frame.height)
-            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
+        if watchesHeight {
+            let watched = Date(timeIntervalSinceNow: 0.8)
+            while Date() < watched {
+                heights.append(sheet.frame.height)
+                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
+            }
+        } else {
+            settle(steady: { resting(sheet, view) }, until: { ready(view) })
         }
         view.layoutSubtreeIfNeeded()
-        settle(0.1)
+        settle()
         heights.append(sheet.frame.height)
         return Shown(parent: parent, sheet: sheet, view: view, heights: heights)
+    }
+
+    /// What changes while a sheet settles: its frame and its region's.
+    static func resting(_ sheet: NSWindow, _ view: NSView) -> [CGRect] {
+        view.layoutSubtreeIfNeeded()
+        return [sheet.frame] + outermostScrollViews(in: view).map { frame(of: $0, in: view) }
     }
 
     /// The Extensions page's part: it reads its window's room, then shows
@@ -495,7 +548,7 @@ enum ExtensionSettingsLayoutTests {
         settle()
         (field.currentEditor() as? NSTextView)?.insertText(text,
                                                             replacementRange: NSRange(location: NSNotFound, length: 0))
-        settle(0.3)
+        settle()
     }
 
     // MARK: The links
@@ -520,6 +573,7 @@ enum ExtensionSettingsLayoutTests {
         let row = SettingsSheetLinks(links: links, current: current, focus: nil, jump: { _ in },
                                      placed: { placed.frames = $0 })
         let (window, _) = offScreen(row, size: CGSize(width: width, height: 120))
+        settle(steady: { placed.frames }, for: 0.03, until: { placed.frames.count == links.count })
         takeDown(window)
         return placed.frames
     }
@@ -566,6 +620,7 @@ enum ExtensionSettingsLayoutTests {
             .environment(\.colorScheme, .dark)
         let (window, view) = offScreen(page, size: CGSize(width: islandWidth + 28, height: 140), dark: true)
         defer { takeDown(window) }
+        settle(until: { view.layoutSubtreeIfNeeded(); return ExtensionSettingsLayoutTests.menus(in: view).count == 3 })
         picture(view, "island-choice-announce.png")
         let menus = menus(in: view).map { frame(of: $0, in: view) }.sorted { $0.minY < $1.minY }
         let font = NSFont.systemFont(ofSize: 12)
@@ -613,6 +668,7 @@ enum ExtensionSettingsLayoutTests {
                 .environment(\.colorScheme, island ? .dark : .light)
             let (window, view) = offScreen(page, size: CGSize(width: place.width + 28, height: 90), dark: island)
             defer { takeDown(window) }
+            settle(until: { view.layoutSubtreeIfNeeded(); return !menus(in: view).isEmpty })
             guard let drawn = picture(view, "choice-long-title-\(place.name).png"),
                   let menu = menus(in: view).first.map({ frame(of: $0, in: view) }) else {
                 suite.expect(false, "\(place.name): the page draws its menu")
@@ -662,7 +718,11 @@ enum ExtensionSettingsLayoutTests {
             }
             let (window, view) = offScreen(column, size: CGSize(width: paneWidth, height: 810), dark: dark)
             answer(bench, ["deploys": vitruvianSpeakerIsland, "settings": vitruvianSpeakerSettings])
-            settle(0.3)
+            settle(steady: { () -> [CGRect] in
+                view.layoutSubtreeIfNeeded()
+                return outermostScrollViews(in: view).map { [frame(of: $0, in: view), $0.documentView?.frame ?? .zero] }
+                    .flatMap { $0 }
+            }, until: { searchField(in: view) != nil && outermostScrollViews(in: view).first?.documentView != nil })
             view.layoutSubtreeIfNeeded()
             let name = dark ? "dark" : "light"
             let outer = outermostScrollViews(in: view).first
@@ -708,11 +768,16 @@ enum ExtensionSettingsLayoutTests {
                     let row = frame(of: field, in: view)
                     let links = ["General", "Speakers", "Chats", "AI Agents", "Google Cloud"].enumerated()
                         .map { (title: $1, anchor: SettingsSheetIndex.Anchor.panelItem($0)) }
+                    func innerScroll() -> NSScrollView? {
+                        outer.flatMap { $0.documentView }.flatMap { views(in: $0, of: NSScrollView.self).first }
+                    }
                     if let last = linkFrames(links, current: nil, width: row.width).last {
                         click(at: CGPoint(x: row.minX + last.midX, y: row.maxY + 8 + last.midY), in: view)
-                        settle(0.5)
+                        // Until the region has scrolled and both have come to rest.
+                        settle(steady: { [outer?.documentVisibleRect.minY, innerScroll()?.documentVisibleRect.minY] },
+                               until: { (innerScroll()?.documentVisibleRect.minY ?? 0) > 0 })
                     }
-                    let inner = outer.flatMap { $0.documentView }.flatMap { views(in: $0, of: NSScrollView.self).first }
+                    let inner = innerScroll()
                     let linked = outer?.documentVisibleRect.minY
                     suite.expect((before ?? 0) > 0 && linked == before && (inner?.documentVisibleRect.minY ?? 0) > 0,
                                  "a link scrolls only the settings' own region, never the pane: the pane moved from "
@@ -720,6 +785,7 @@ enum ExtensionSettingsLayoutTests {
                                      + "the region to \(inner.map { "\(Int($0.documentVisibleRect.minY))" } ?? "none")")
                     picture(view, "island-pane-vitruvian-speaker-linked.png")
                     typeText("speak", into: field)
+                    settle(steady: { [outer?.documentVisibleRect.minY, outer?.documentView?.frame.height] })
                     let after = outer?.documentVisibleRect.minY
                     // A search keeps fewer links, so the pane may be shorter
                     // and end higher; it moves no further than that.
@@ -781,7 +847,9 @@ enum ExtensionSettingsLayoutTests {
     static func theSheetLinesUpItsSwitches(_ suite: TestSuite) {
         for dark in [false, true] {
             let bench = PanelBench()
-            guard let view = detail(bench, vitruvianSpeaker), let shown = sheet(view, parentHeight: 1009, dark: dark) else {
+            guard let view = detail(bench, vitruvianSpeaker),
+                  let shown = sheet(view, parentHeight: 1009, dark: dark,
+                                    until: { views(in: $0, of: NSSwitch.self).count >= 5 }) else {
                 suite.expect(false, "the Vitruvian Speaker sheet is shown")
                 return
             }
@@ -805,7 +873,8 @@ enum ExtensionSettingsLayoutTests {
         var regions: [CGFloat: (region: CGFloat, sheet: CGFloat, cap: CGFloat)] = [:]
         for height in [640, 1009] as [CGFloat] {
             let bench = PanelBench()
-            guard let view = detail(bench, vitruvianSpeaker), let shown = sheet(view, parentHeight: height) else {
+            guard let view = detail(bench, vitruvianSpeaker),
+                  let shown = sheet(view, parentHeight: height, watchesHeight: true) else {
                 suite.expect(false, "the Vitruvian Speaker sheet is shown on a window \(Int(height)) points high")
                 return
             }
@@ -851,7 +920,7 @@ enum ExtensionSettingsLayoutTests {
             var frame = shown.parent.frame
             frame.size.height = height
             shown.parent.setFrame(frame, display: true)
-            settle(0.6)
+            settle(steady: { resting(shown.sheet, shown.view) }, for: 0.2)
             shown.view.layoutSubtreeIfNeeded()
             seen.append((height, region(shown), shown.sheet.frame.height, cap(shown)))
             picture(shown.view, "sheet-vitruvian-speaker-resized-\(seen.count)-\(Int(height)).png")
@@ -886,9 +955,12 @@ enum ExtensionSettingsLayoutTests {
                     // of buttons (about 24 high), at its 22-point margin.
                     let bottom = shown.view.bounds.height - 22 - 24 - 16
                     click(at: CGPoint(x: 22 + 3, y: bottom - 10), in: shown.view)
-                    settle(0.8)
-                    shown.view.layoutSubtreeIfNeeded()
                 }
+                // Until the log's own scrolling view is drawn and the sheet
+                // has come to rest around it.
+                settle(steady: { resting(shown.sheet, shown.view) }, for: 0.2,
+                       until: { outermostScrollViews(in: shown.view).count == 2 })
+                shown.view.layoutSubtreeIfNeeded()
                 let scrolls = outermostScrollViews(in: shown.view)
                 let words = "sheet \(Int(shown.sheet.frame.height)) of \(Int(cap(shown))), region "
                     + "\(Int(region(shown))), \(scrolls.count) scrolling views"
@@ -913,7 +985,8 @@ enum ExtensionSettingsLayoutTests {
     static func theRemoteSheetLightsEachLink(_ suite: TestSuite) {
         for dark in [false, true] {
             let bench = PanelBench()
-            guard let view = detail(bench, remote), let shown = sheet(view, parentHeight: 1009, dark: dark) else {
+            guard let view = detail(bench, remote),
+                  let shown = sheet(view, parentHeight: 1009, dark: dark, until: { searchField(in: $0) != nil }) else {
                 suite.expect(false, "the Remote sheet is shown")
                 return
             }
@@ -933,7 +1006,7 @@ enum ExtensionSettingsLayoutTests {
             var offsets: [CGFloat] = []
             for (position, name) in names.enumerated() where frames.indices.contains(position) {
                 click(at: CGPoint(x: frames[position].midX, y: frames[position].midY), in: shown.view)
-                settle(0.5)
+                settle(steady: { region?.documentVisibleRect.minY ?? -1 })
                 offsets.append(region?.documentVisibleRect.minY ?? -1)
                 let file = name.replacingOccurrences(of: " & ", with: "-")
                 guard let drawn = picture(shown.view, "sheet-remote-lit-\(position + 1)-\(file)"
@@ -1050,7 +1123,9 @@ enum ExtensionSettingsLayoutTests {
             let bench = PanelBench(name: "Vitruvian Speaker")
             let refused = Extension(name: vitruvianSpeaker.name, icon: vitruvianSpeaker.icon, version: vitruvianSpeaker.version,
                                     description: vitruvianSpeaker.description, settings: refusedSettings, setting: true)
-            guard let view = detail(bench, refused), let shown = sheet(view, parentHeight: 1009, dark: dark) else {
+            guard let view = detail(bench, refused),
+                  let shown = sheet(view, parentHeight: 1009, dark: dark,
+                                    until: { views(in: $0, of: NSProgressIndicator.self).isEmpty }) else {
                 suite.expect(false, "\(name): the Vitruvian Speaker sheet is shown")
                 return
             }
@@ -1073,7 +1148,7 @@ enum ExtensionSettingsLayoutTests {
                 // absence later is the panel's doing.
                 let spun = !views(in: view, of: NSProgressIndicator.self).isEmpty
                 answer(bench, ["deploys": problem])
-                settle(0.2)
+                settle(until: { view.layoutSubtreeIfNeeded(); return views(in: view, of: NSProgressIndicator.self).isEmpty })
                 guard let drawn = picture(view, "refused-page-island-\(page)-\(name).png") else {
                     suite.expect(false, "\(name): the island can be drawn")
                     takeDown(window)

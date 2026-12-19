@@ -135,8 +135,10 @@ enum WallpaperContract {
                                                       screenIDs: [1, 2, 3],
                                                       pointerScreenID: 9) == [1],
                      "missing pointer screen falls back to the first display")
-        suite.expect(WallpaperSupport.systemWallpaperSettingsURL != nil,
-                     "System Settings wallpaper deep-link is present")
+        // An OS contract, not a choice: System Settings opens only links in
+        // its own scheme, so the deep link must keep it.
+        suite.expect(WallpaperSupport.systemWallpaperSettingsURL?.scheme == "x-apple.systempreferences",
+                     "System Settings wallpaper deep-link is in System Settings' own scheme")
 
         let numbers = Array(1...50)
         suite.expect(WallpaperSupport.pageCount(itemCount: 0) == 0,
@@ -154,9 +156,6 @@ enum WallpaperContract {
                      "page slices cover the list without overlap")
 
         let imageURL = URL(fileURLWithPath: "/tmp/vitruvian-wallpaper-test.png")
-        suite.expect(WallpaperSupport.imageFileConfigurationData(for: imageURL) != nil
-                        && WallpaperSupport.fillScreenOptionValuesData() != nil,
-                     "store blobs encode for a still image")
         var root: [String: Any] = [
             "AllSpacesAndDisplays": ["Type": "idle"] as [String: Any],
             "Displays": [

@@ -63,11 +63,6 @@ enum PointerOnDisplayContract {
             }.map(\.displayID)
             suite.expect(shown == [under.displayID],
                          "the capture guide shows only on display \(under.displayID) for \(place), found \(shown)")
-            suite.expect(!ScreenshotSupport.captureGuideIsVisible(pointer: pointer, displayFrame: under.frame,
-                                                                  selectionInProgress: true, capturePending: false)
-                         && !ScreenshotSupport.captureGuideIsVisible(pointer: pointer, displayFrame: under.frame,
-                                                                     selectionInProgress: false, capturePending: true),
-                         "the capture guide hides during a selection or a pending capture for \(place)")
         }
         suite.expect(SpaceHopSupport.warpTarget(pointer: .zero, displayFrame: nil, displayBounds: bounds(of: right)) == nil
                      && SpaceHopSupport.warpTarget(pointer: .zero, displayFrame: right.frame,

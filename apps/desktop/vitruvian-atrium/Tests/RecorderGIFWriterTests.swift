@@ -24,9 +24,10 @@ enum RecorderGIFWriterTests {
         } catch {
             suite.expect(false, "streaming GIF fixture failed: \(error)")
         }
-        let owner = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+        let owner = Bundle.main.bundleIdentifier
+            ?? "\(ProcessInfo.processInfo.processName)-\(ProcessInfo.processInfo.processIdentifier)"
         suite.expect(RecorderGIFWorkspace.root.deletingLastPathComponent().lastPathComponent == owner,
-                     "GIF scratch belongs to the running app or test process, never another's folder")
+                     "GIF scratch belongs to the running app or this test process, never another's folder")
     }
 
     private static func largeFramesFlush(_ suite: TestSuite, folder: URL) throws {

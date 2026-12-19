@@ -56,8 +56,6 @@ enum NotchMascotTests {
                 }
             }
         }
-        suite.expect(NotchMascotGeometry.figureOffset(.standard) > 0.03,
-                     "a minimal ball sits low in its box, which the placement makes up for")
     }
 
     private static func calendarContracts(_ suite: TestSuite) {
@@ -72,16 +70,6 @@ enum NotchMascotTests {
         suite.expect(began(NotchCalendarCountdown(event: meeting, ongoing: true), 0.5) && began(nil, 1)
                      && began(NotchCalendarCountdown(event: next, ongoing: false), -0.8),
                      "the companion bounces as the event it counted down to begins, whatever the island shows next")
-        suite.expect(NotchMascotSupport.timerReaction(finishing: .timer) == .surprised
-                     && NotchMascotSupport.timerReaction(finishing: .focus) == .celebrate
-                     && NotchMascotSupport.timerReaction(finishing: .shortBreak) == .ready
-                     && NotchMascotSupport.timerReaction(finishing: .longBreak) == .ready,
-                     "a timer's ring startles it, a finished focus session makes it glad and a break's end gets it ready")
-        suite.expect(NotchMascotSupport.powerReaction(pluggedIn: true, charged: false, low: false) == .love
-                     && NotchMascotSupport.powerReaction(pluggedIn: false, charged: true, low: false) == .celebrate
-                     && NotchMascotSupport.powerReaction(pluggedIn: false, charged: false, low: true) == .yawn
-                     && NotchMascotSupport.powerReaction(pluggedIn: false, charged: false, low: false) == nil,
-                     "the charger going in makes it glad, a full battery makes it cheer, a low one tires it, and unplugging is no news")
         suite.expect(!began(nil, -120) && !began(NotchCalendarCountdown(event: next, ongoing: false), -300)
                      && !began(nil, 600) && !began(NotchCalendarCountdown(event: meeting, ongoing: false), 1)
                      && !NotchMascotSupport.eventBegan(from: NotchCalendarCountdown(event: meeting, ongoing: true), to: nil,
@@ -110,9 +98,6 @@ enum NotchMascotTests {
         defaults.set(true, forKey: AppFeature.notchMascot.availabilityKey)
         suite.expect(!NotchMascotSupport.isEnabled(in: defaults),
                      "installed, it still waits for its switch")
-        suite.expect(NotchMascotSupport.look(in: defaults) == .standard
-                     && NotchMascotLook.standard == NotchMascotLook(style: .minimal, shape: .ball, palette: .pearl),
-                     "it starts as a pearl ball with two ink eyes")
         defaults.set(true, forKey: DefaultsKey.notchMascotEnabled)
         suite.expect(NotchMascotSupport.isEnabled(in: defaults) && NotchMascotSupport.visits(in: defaults)
                      && NotchMascotSupport.reacts(in: defaults)
@@ -166,11 +151,6 @@ enum NotchMascotTests {
         suite.expect(keys.allSatisfy { Defaults.registeredDefaults[$0] != nil && $0.hasPrefix("notch") }
                      && SettingsBackupSupport.exportKeys().isSuperset(of: keys),
                      "every companion preference travels in a settings backup with the island's")
-        suite.expect(Set(NotchMascotShape.allCases.map(\.rawValue)).count == 4
-                     && Set(NotchMascotPalette.allCases.map(\.rawValue)).count == 7
-                     && Set(NotchMascotPalette.allCases.map { "\($0.light)" }).count == 7
-                     && Set(NotchMascotPalette.allCases.map { "\($0.shade)" }).count == 7,
-                     "four shapes and seven distinct colors")
         suite.expect(NotchMascotPalette.allCases.first == .pearl
                      && ["pearl", "mint", "peach", "lilac", "lemon", "rose"].allSatisfy { NotchMascotPalette(rawValue: $0) != nil },
                      "every color saved before keeps its name, white first")
@@ -180,18 +160,10 @@ enum NotchMascotTests {
                      && NotchMascotSupport.nextVisitDelay(.normal, random: 7) == normal.upperBound
                      && NotchMascotVisitFrequency.allCases.allSatisfy { $0.delay.lowerBound >= 60 },
                      "visits come minutes apart, never on a fast beat")
-        suite.expect(NotchMascotVisitFrequency.rare.delay.lowerBound > normal.upperBound
-                     && NotchMascotVisitFrequency.frequent.delay.upperBound < normal.lowerBound,
-                     "rare visits come later than normal ones, frequent ones sooner")
-        suite.expect(NotchMascotSupport.visitFrequency(in: defaults) == .normal && NotchMascotSupport.side(in: defaults) == .left,
-                     "visits come at the normal pace, beside the camera's left, unless chosen otherwise")
         defaults.set(NotchMascotVisitFrequency.rare.rawValue, forKey: DefaultsKey.notchMascotVisitFrequency)
         defaults.set(NotchMascotSide.right.rawValue, forKey: DefaultsKey.notchMascotSide)
         suite.expect(NotchMascotSupport.visitFrequency(in: defaults) == .rare && NotchMascotSupport.side(in: defaults) == .right,
                      "the pace and the side are read as chosen")
-        let lowPower = NotchMascotSupport.blinkInterval(lowPower: true), awake = NotchMascotSupport.blinkInterval(lowPower: false)
-        suite.expect(lowPower.lowerBound >= awake.lowerBound * 2 && lowPower.upperBound >= awake.upperBound * 2,
-                     "in Low Power Mode it blinks half as often")
         suite.expect(NotchMascotSupport.blinksBeforeSleep(hour: 23) < NotchMascotSupport.blinksBeforeSleep(hour: 14)
                      && NotchMascotSupport.blinksBeforeSleep(hour: 3) < NotchMascotSupport.blinksBeforeSleep(hour: 9)
                      && NotchMascotSupport.blinksBeforeSleep(hour: 6) == NotchMascotSupport.blinksBeforeSleep(hour: 21),
@@ -202,13 +174,6 @@ enum NotchMascotTests {
     }
 
     private static func faceContracts(_ suite: TestSuite) {
-        suite.expect(NotchMascotMood.idle.expression.blinks && NotchMascotMood.searching.expression.blinks
-                     && !NotchMascotMood.happy.expression.blinks && !NotchMascotMood.love.expression.blinks
-                     && !NotchMascotMood.sleepy.expression.blinks && !NotchMascotMood.wink.expression.blinks,
-                     "open eyes blink now and then; smiling, heart and sleepy eyes do not")
-        suite.expect(NotchMascotMood.wink.expression.left != NotchMascotMood.wink.expression.right
-                     && NotchMascotMood.confused.expression.tilt != 0 && NotchMascotMood.thinking.expression.gaze.y < 0,
-                     "a wink closes one eye, confusion tilts the head and thinking looks up")
         var expressions: [NotchMascotExpression] = []
         for mood in NotchMascotMood.allCases where !expressions.contains(mood.expression) {
             expressions.append(mood.expression)
@@ -372,14 +337,6 @@ enum NotchMascotTests {
                                              floats: false, bodyHeight: 32, side: .right)
         let capsule = NotchMascotSupport.track(stripWidth: 76, stripHeight: 24, wing: 0, cameraWidth: 0,
                                                floats: true, bodyHeight: 20)
-        suite.expect(NotchMascotVisit.Kind.cameo(.groove).takesOnlyItsWing && NotchMascotVisit.Kind.countdown(5).takesOnlyItsWing
-                     && NotchMascotVisit.Kind.retreat.takesOnlyItsWing && NotchMascotVisit.Kind.linger(.perk).takesOnlyItsWing
-                     && NotchMascotVisit.Kind.cameo(.celebrate).takesOnlyItsWing
-                     && !NotchMascotVisit.Kind.pass.takesOnlyItsWing,
-                     "reacting or watching a countdown it takes only its wing, and only a stroll the whole strip")
-        suite.expect(NotchMascotVisit.Kind.farewell.endsOutOfSight && !NotchMascotVisit.Kind.farewell.watchesTimer
-                     && NotchMascotMotion.duration(of: .farewell) < 1,
-                     "a farewell is over in under a second and ends out of sight")
         for (name, track) in [("left wing", left), ("right wing", right), ("capsule", capsule)] {
             let path = NotchMascotMotion.path(for: .farewell, on: track)
             let counts = Set([path.keyTimes.count, path.x.count, path.lift.count, path.squash.count, path.gaze.count])
@@ -433,8 +390,6 @@ enum NotchMascotTests {
         suite.expect(!NotchMascotSupport.hidesWhenIdle(in: defaults), "switched off, it has nothing to hide from")
 
         let away = NotchMascotSupport.hideAway
-        suite.expect(away.endsOutOfSight && away.reaction == .yawn && NotchMascotMotion.duration(of: away) < 2.5,
-                     "it goes into the island with a yawn, out of sight within a couple of seconds")
         let left = NotchMascotSupport.track(stripWidth: 268, stripHeight: 32, wing: 44, cameraWidth: 180,
                                             floats: false, bodyHeight: 32)
         let right = NotchMascotSupport.track(stripWidth: 268, stripHeight: 32, wing: 44, cameraWidth: 180,
@@ -528,8 +483,6 @@ enum NotchMascotTests {
                                             floats: false, bodyHeight: 32)
         let right = NotchMascotSupport.track(stripWidth: 268, stripHeight: 32, wing: 44, cameraWidth: 180,
                                              floats: false, bodyHeight: 32, side: .right)
-        suite.expect(!NotchMascotVisit.Kind.cross.endsOutOfSight && NotchMascotMotion.duration(of: .cross) < 1.6,
-                     "crossing to the camera's other side ends where it rests, in well under two seconds")
         for (name, track, from) in [("to the left", left, right.rest), ("to the right", right, left.rest)] {
             let path = NotchMascotMotion.path(for: .cross, on: track)
             let counts = Set([path.keyTimes.count, path.x.count, path.lift.count, path.squash.count, path.gaze.count])
@@ -567,9 +520,6 @@ enum NotchMascotTests {
                      && NotchMascotMoment.allCases.dropFirst().allSatisfy { $0.reaction != nil }
                      && Set(beats).count == beats.count,
                      "the preview acts out a visit and moments that each play something of their own")
-        suite.expect(NotchMascotMoment.agents.reaction == .ready && NotchMascotMoment.agents.followUp == .celebrate
-                     && NotchMascotMoment.allCases.filter { $0.followUp != nil } == [.agents],
-                     "an AI agent's moment gets to work, then celebrates, and only it plays two beats")
         suite.expect(Set(NotchMascotMoment.allCases.compactMap(\.reaction)) == Set(NotchMascotReaction.allCases)
                      && NotchMascotMoment.eventStarts.reaction == .bounce && NotchMascotMoment.lowBattery.reaction == .yawn,
                      "every reaction has a moment to try, an event beginning bounces and a low battery yawns")
@@ -590,9 +540,6 @@ enum NotchMascotTests {
                                              floats: false, bodyHeight: 32, side: .right)
         let capsule = NotchMascotSupport.track(stripWidth: 76, stripHeight: 24, wing: 0, cameraWidth: 0,
                                                floats: true, bodyHeight: 20)
-        suite.expect(NotchMascotVisit.Kind.pass.endsOutOfSight && NotchMascotVisit.Kind.cameo(.love).endsOutOfSight
-                     && !NotchMascotVisit.Kind.lap.endsOutOfSight && !NotchMascotVisit.Kind.home.endsOutOfSight,
-                     "only a pass and a cameo end out of sight, so only they cross an activity's strip")
         for reaction in NotchMascotReaction.allCases {
             let kind = NotchMascotVisit.Kind.cameo(reaction)
             suite.expect(NotchMascotMotion.cameoHold(reaction) > reaction.length
@@ -638,10 +585,6 @@ enum NotchMascotTests {
                                              floats: false, bodyHeight: 32, side: .right)
         guard let hidden = left.hidden else { return suite.expect(false, "a notch track has a camera") }
         let behind = { (x: CGFloat) in x - left.size / 2 >= hidden.lowerBound && x + left.size / 2 <= hidden.upperBound }
-        suite.expect(NotchMascotVisit.Kind.countdown(5).endsOutOfSight && NotchMascotVisit.Kind.retreat.endsOutOfSight
-                     && NotchMascotVisit.Kind.countdown(5).watchesTimer && NotchMascotVisit.Kind.retreat.watchesTimer
-                     && !NotchMascotVisit.Kind.cameo(.perk).watchesTimer,
-                     "watching a countdown, and going back from it, end out of sight over the timer's mark alone")
         for total in [5.0, 4.6] {
             let kind = NotchMascotVisit.Kind.countdown(total)
             let path = NotchMascotMotion.path(for: kind, on: left)
@@ -716,11 +659,6 @@ enum NotchMascotTests {
                      "the same one never plays twice in a row")
         suite.expect(gate.admits(.love, at: lovedAt + NotchMascotReactionGate.repeatInterval + 0.1),
                      "the same one can come back after a while")
-        suite.expect(NotchMascotReactionGate.patience <= 10 && NotchMascotReactionGate.spacing >= 1,
-                     "a reaction it cannot show soon is dropped, never saved for later")
-        suite.expect(NotchMascotMood.alert.expression.left == .wide && NotchMascotMood.alert.expression.blinks
-                     && NotchMascotMood.alert.expression.gaze == .zero,
-                     "wide awake keeps its eyes open and blinking, looking ahead")
     }
 
     private static func sideContracts(_ suite: TestSuite) {

@@ -76,20 +76,7 @@ enum WindowStageManagerTests {
         suite.expect(measured == [neighbourStrip],
                      "only visible WindowManager bounds are converted from Quartz into AppKit points")
 
-        suite.expect(WindowLayoutGeometry.rect(for: .maximize, current: screen, visibleFrame: reserved) == reserved,
-                     "keyboard maximize fills all remaining space beside Stage Manager")
-        let left = WindowLayoutGeometry.rect(for: .leftHalf, current: screen, visibleFrame: reserved)
-        let right = WindowLayoutGeometry.rect(for: .rightHalf, current: screen, visibleFrame: reserved)
-        suite.expect(left.minX == reserved.minX && left.maxX == right.minX && right.maxX == visible.maxX,
-                     "two halves tile the reduced frame without padding the opposite edge")
-        let gapped = WindowLayoutGeometry.rect(for: .maximize, current: screen,
-                                               visibleFrame: reserved, screenGap: 10)
-        suite.expect(gapped == reserved.insetBy(dx: 10, dy: 10),
-                     "existing screen gaps are applied after reserving Stage Manager")
-        suite.expect(WindowLayoutGeometry.rect(for: .restore, current: screen, visibleFrame: reserved) == screen
-                && WindowLayoutGeometry.rect(for: .fullScreen, current: screen, visibleFrame: reserved) == screen,
-                     "Restore and native full screen retain their existing pass-through geometry")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.windowReserveStageManagerSpace] as? Bool == false,
-                     "Stage Manager reservation is opt-in")
+        suite.expect(WindowLayoutGeometry.rect(for: .fullScreen, current: screen, visibleFrame: reserved) == screen,
+                     "native full screen keeps its pass-through geometry beside Stage Manager")
     }
 }

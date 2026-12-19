@@ -123,7 +123,8 @@ enum DockAutohideHoldTests {
         _ = hold.begin()
         autohide = true // User re-enables auto-hide while the preview is open.
         hold.end()
-        suite.expect(autohide == true && !hold.isHolding, "restoration preserves re-enabled auto-hide")
+        suite.expect(autohide == true && !hold.isHolding && !defaults.bool(forKey: marker),
+                     "restoration preserves re-enabled auto-hide and finishes the recovery it recorded")
 
         autohide = true
         _ = hold.begin()
@@ -243,8 +244,6 @@ enum DockAutohideHoldTests {
         preview.isRunning = false
         suite.expect(preview.restores.last?() == false, "a stopped Dock preview repairs nothing")
 
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.dockPreviewKeepDockVisible] as? Bool == false,
-                     "the experiment is disabled by default")
         suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.dockPreviewKeepDockVisible)
                      && !SettingsBackupSupport.exportKeys().contains(marker),
                      "backups carry the toggle but never another session's recovery state")

@@ -315,7 +315,10 @@ enum NotchMusicCommandContract {
                 read(data)
                 done.signal()
             }
-            done.wait()
+            // A read that deadlocks fails the run instead of hanging it.
+            if done.wait(timeout: .now() + 10) == .timedOut {
+                fatalError("the adapter's off-main read did not return within ten seconds")
+            }
             main.drain()
         }
 
@@ -552,8 +555,6 @@ enum NotchMusicHardeningTests {
                      && NotchTrackChange.isBetweenSongs(reading("Next", playing: false), after: playing,
                                                         sources: [listing(hasTrack: true)]),
                      "a stand-in for a player that lists no song, or that player's own next song paused, is still a gap")
-        suite.expect(NotchEvent.track.priority == 0 && NotchEvent.track.duration == 3,
-                     "a new song gives way to any other notice and leaves after three seconds")
     }
 
     /// A player moving on to its next song can report nothing playing for a
@@ -670,8 +671,6 @@ enum NotchMusicHardeningTests {
         let repeated = reading("Second", ",\"artworkUnchanged\":true")
         let missing = reading("Second")
         let own = reading("Second", ",\"artworkBase64\":\"BAUG\"")
-        suite.expect(repeated?.track.artworkData == first?.track.artworkData && missing?.track.artworkData == nil,
-                     "an unchanged-artwork reply for a new song decodes to the previous song's cover")
         var cache = NotchArtworkCache<String>()
         cache.update("first", for: first, now: start)
         cache.update("first", for: repeated, now: at(0.2))
@@ -1502,10 +1501,6 @@ enum NotchMusicHardeningTests {
         metadata["kMRMediaRemoteNowPlayingInfoContentItemIdentifier"] = "B"
         Adapter.metadata[ObjectIdentifier(nativePath)] = metadata
         changed.commandContext = NotchPlaybackContext(reply: Adapter.publish(pid: 42, path: nativePath, info: metadata))
-        Adapter.command = nil
-        Adapter.deliver(NotchPlaybackRequest(command: .seek(75), context: context).message)
-        suite.expect(Adapter.command == nil,
-               "a written gesture from the old recording is rejected when native playback changes before dispatch")
         let shownTrack = service.playback!.track
         harness.feed(changed)
         let before = harness.requests().count

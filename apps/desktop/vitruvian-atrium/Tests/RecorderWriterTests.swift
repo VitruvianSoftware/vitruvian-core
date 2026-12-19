@@ -19,14 +19,15 @@ nonisolated enum RecorderWriterTests {
         let finished = DispatchSemaphore(value: 0)
         Task.detached {
             do {
+                // Each movie is a real encode and decode, so a scenario another
+                // one already contains (same options plus one more) is not
+                // written twice: delayed video and a changing microphone are
+                // checked together, and the Int16 mono microphone only with the
+                // malformed buffer dropped ahead of it.
                 try await check(suite)
-                try await check(suite, delayedVideo: true)
                 try await check(suite, delayedVideo: true, capturesAudio: false)
-                try await check(suite, changingMicrophone: true)
                 try await check(suite, delayedVideo: true, changingMicrophone: true)
                 try await check(suite, changingMicrophone: true, microphoneChannels: 4)
-                try await check(suite, changingMicrophone: true, microphoneChannels: 1,
-                                microphoneFormat: .pcmFormatInt16)
                 try await check(suite, changingMicrophone: true, microphoneChannels: 1,
                                 microphoneFormat: .pcmFormatInt16, malformedMicrophone: true)
                 try await check(suite, changingSystemAudio: true)

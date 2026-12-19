@@ -24,17 +24,24 @@ package final class TransientPaste {
         /// when they could not be made.
         package var commandV: @MainActor () -> (down: () -> Void, up: () -> Void)?
         package var ignoreHistory: @MainActor (_ upTo: Int) -> Void
+        /// Runs the clipboard restore once its delay has passed: on the main
+        /// queue after that delay, unless a test runs it when it chooses.
+        package var after: @MainActor (_ delay: TimeInterval, _ work: DispatchWorkItem) -> Void
 
         package init(pasteboard: @escaping @Sendable () -> NSPasteboard,
                      lane: GeneralPasteboardAccess,
                      heldModifiers: @escaping @MainActor () -> CGEventFlags,
                      commandV: @escaping @MainActor () -> (down: () -> Void, up: () -> Void)?,
-                     ignoreHistory: @escaping @MainActor (_ upTo: Int) -> Void) {
+                     ignoreHistory: @escaping @MainActor (_ upTo: Int) -> Void,
+                     after: @escaping @MainActor (_ delay: TimeInterval, _ work: DispatchWorkItem) -> Void = {
+                         DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1)
+                     }) {
             self.pasteboard = pasteboard
             self.lane = lane
             self.heldModifiers = heldModifiers
             self.commandV = commandV
             self.ignoreHistory = ignoreHistory
+            self.after = after
         }
 
         package static var live: Environment {
@@ -205,7 +212,7 @@ package final class TransientPaste {
             }
         }
         restoreWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.restoreDelay, execute: work)
+        environment.after(Self.restoreDelay, work)
     }
 
     /// Nil means at least one advertised flavor could not be preserved, so the

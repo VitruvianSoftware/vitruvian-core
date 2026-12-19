@@ -262,16 +262,17 @@ enum ExternalToolHostTests {
         }
     }
 
-    /// Quit against real programs. The host's two waits are 0.4 and 0.2
+    /// Quit against real programs. The host's two waits are 0.1 and 0.2
     /// seconds here where the app's are 2 and 1, so that no test sits out
-    /// the app's own; the code that waits is the same.
+    /// the app's own; the code that waits is the same. The end wait stays
+    /// at 0.2 so a flooding program has time to die of the polite signal.
     static func quittingRealPrograms(_ suite: TestSuite) {
         guard let fixture = ToolProcessTests.fixture else {
             suite.expect(false, "the fixture tool is there for the host to quit with")
             return
         }
         var short = ToolLimits()
-        short.goodbyeWait = 0.4
+        short.goodbyeWait = 0.1
         short.endWait = 0.2
 
         let polite = RealBench(program: fixture)
@@ -287,7 +288,7 @@ enum ExternalToolHostTests {
         let stubborn = RealBench(program: fixture, limits: short)
         if stubborn.start(), stubborn.run("stubborn", untilLogged: "stubborn") {
             let took = stubborn.quit()
-            suite.expect(took >= 0.6 && took < 3 && stubborn.status() == 128 + SIGKILL,
+            suite.expect(took >= short.goodbyeWait + short.endWait && took < 3 && stubborn.status() == 128 + SIGKILL,
                          "at quit a real tool that ignores goodbye and being asked to end is killed, "
                              + "and the host waited its two waits and no longer")
         } else {
@@ -301,7 +302,8 @@ enum ExternalToolHostTests {
         let flooding = RealBench(program: fixture, limits: short)
         if flooding.start(), flooding.run("flood", untilLogged: "flood", count: 400) {
             let took = flooding.quit()
-            suite.expect(took >= 0.4 && took < 3 && flooding.tool.hasEnded && flooding.status() == 128 + SIGTERM,
+            suite.expect(took >= short.goodbyeWait && took < 3 && flooding.tool.hasEnded
+                             && flooding.status() == 128 + SIGTERM,
                          "at quit a real tool in the middle of a flood is ended within the host's waits, "
                              + "though the main thread reads none of what it writes")
         } else {

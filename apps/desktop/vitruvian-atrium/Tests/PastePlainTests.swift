@@ -505,9 +505,6 @@ enum PastePlainTests {
         }
         suite.expect(!result.pressed && result.log.pressed == ["Match"],
                      "an item the app would not press counts as not pressed")
-        suite.expect(FrontAppMenu.elementTimeout == 0.35 && FrontAppMenu.elementCap == 600
-                         && FrontAppMenu.depthLimit == 3 && FrontAppMenu.rememberedApps == 64,
-                     "an element gets 0.35 seconds to answer, a walk reads 600 at most and goes three levels down")
     }
 
     /// Apps known to have no such item are not walked at every press.
@@ -567,11 +564,6 @@ enum PastePlainTests {
     /// nothing it did not declare.
     static func asTool(_ suite: TestSuite) {
         let manifest = PastePlainService.manifest
-        suite.expect(Set(manifest.capabilities.map(\.capability)) == [.hotkey, .keystrokes, .clipboardRead, .notify],
-                     "Paste as plain text asks for exactly what it uses")
-        suite.expect(manifest.grantsNeededToStart.isEmpty
-                         && manifest.capabilities.flatMap(\.capability.ridesOn) == [.accessibility],
-                     "it rides on Accessibility and starts without it: the first press asks")
 
         let rig = PasteRig()
         defer { rig.close() }

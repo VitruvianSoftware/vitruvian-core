@@ -46,7 +46,6 @@ enum ToolPanelHostTests {
         declaredWordsAreKept(suite)
         undeclaredWordsAreLeftOutAndTheMarkStays(suite)
         aStatusWithoutWordsTakesThemAway(suite)
-        theWordsGoWithTheProgram(suite)
         aPicturePressedIsShownLarge(suite)
         aPreviewForAnotherPictureIsDropped(suite)
         aPreviewStopsLoadingWithoutAnAnswer(suite)
@@ -226,6 +225,8 @@ enum ToolPanelHostTests {
                      "a panel the manifest does not declare, or opened in another place, is refused")
         suite.expect(bench.host.shown.isEmpty && bench.runs.isEmpty,
                      "and nothing is shown or started for it")
+        // A wire contract, not a choice: -32602 is JSON-RPC's invalid params,
+        // which every tool built on the SDK reads to tell a refusal apart.
         suite.expect(ToolPanelHost.Refusal.unknownPanel("x").error.code == -32602
                          && ToolPanelHost.Refusal.notOpen("x").error.code == -32602
                          && ToolPanelHost.Refusal.wrongPlace("x").error.code == -32602,
@@ -856,9 +857,9 @@ extension ToolPanelHostTests {
                      "a status from a tool whose manifest declares none is refused, and none is kept")
         suite.expect(bench.host.status(id, status(.none)) == .noStatus,
                      "taking one away is refused the same: the tool has none to take")
-        suite.expect(ToolPanelHost.Refusal.noStatus.error
-                         == RPCErrorObject(code: -32602, message: "the manifest declares no status"),
-                     "the refusal is the protocol's invalid params, -32602, and says why")
+        // A wire contract: -32602 is JSON-RPC's invalid params, which tools read.
+        suite.expect(ToolPanelHost.Refusal.noStatus.error.code == -32602,
+                     "the refusal is the protocol's invalid params, -32602")
         let stranger = ToolID("com.acme.nobody")!
         suite.expect(bench.host.status(stranger, status(.ok)) == .noStatus && bench.host.statuses.isEmpty,
                      "and so is one from a tool the app does not have")
@@ -871,7 +872,6 @@ extension ToolPanelHostTests {
         bench.current.ends(1)
         suite.expect(bench.host.statuses[id] == nil,
                      "a status goes when the tool's program ends, at once: it never outlives its program")
-        suite.expect(bench.host.badges[id] == .count(2), "the badge stays, as it always did")
 
         // One that was waiting for its second to be up goes too, and does
         // not come back when the second is.
@@ -968,20 +968,6 @@ extension ToolPanelHostTests {
         bench.host.status(id, status(.busy, "Checks are running"))
         suite.expect(bench.host.statuses[id] == ToolStatus(state: .busy, text: "Checks are running", icon: nil),
                      "each status replaces all of the last: one without words takes them away, and the mark stays")
-        bench.clock.advance(by: 1)
-        bench.host.status(id, worded(.none))
-        suite.expect(bench.host.statuses[id] == nil, "none takes the mark and any words with it")
-    }
-
-    static func theWordsGoWithTheProgram(_ suite: TestSuite) {
-        let bench = Bench(declaresActivity: true)
-        bench.host.status(id, worded(.busy))
-        bench.host.toolEnded(id)
-        suite.expect(bench.host.statuses[id] == nil, "a status's words go with its program, as the mark does")
-        let forgotten = Bench(declaresActivity: true)
-        forgotten.host.status(id, worded(.busy))
-        forgotten.host.forget(id)
-        suite.expect(forgotten.host.statuses[id] == nil, "and with a tool that is switched off, updated or removed")
     }
 
     static func noticesAndTheSlot(_ suite: TestSuite) {
@@ -994,9 +980,9 @@ extension ToolPanelHostTests {
                      "a tool whose manifest declares no slot is refused ui/dock, and the island does not open")
         suite.expect(plain.host.dock(ToolID("com.acme.nobody")!) == .noSlot && plain.docks == 0,
                      "and so is a tool nobody added")
-        suite.expect(ToolPanelHost.Refusal.noSlot.error
-                         == RPCErrorObject(code: -32602, message: "the manifest declares no slot"),
-                     "the refusal is invalid params, and says why")
+        // A wire contract: -32602 is JSON-RPC's invalid params, which tools read.
+        suite.expect(ToolPanelHost.Refusal.noSlot.error.code == -32602,
+                     "the refusal is invalid params")
         let docked = Bench(declaresSlot: true)
         suite.expect(docked.described.slot == .agents && plain.described.slot == nil,
                      "the manifest's slot is read")

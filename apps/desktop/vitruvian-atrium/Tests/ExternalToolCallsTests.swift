@@ -356,11 +356,7 @@ enum ExternalToolCallsTests {
                          == RPCErrorObject(code: -32001, message: "not listed in uses"),
                      "a capability the protocol has no name for is refused without one")
 
-        let live = CapabilityBroker.Environment.reading(accessibility: { true }, screenRecording: { true })
-        live.reportUndeclared(ExternalToolTests.id, .open)
-        suite.expect(true, "an outside tool's undeclared request does not stop a development build of the app")
-
-        // The same, with what stops a development build handed in.
+        // What stops a development build, handed in so the check can see it.
         var stops: [String] = []
         let watched = CapabilityBroker.Environment.reading(accessibility: { true }, screenRecording: { true },
                                                            stop: { stops.append($0) })

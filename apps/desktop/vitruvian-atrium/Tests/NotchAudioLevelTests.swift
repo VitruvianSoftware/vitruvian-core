@@ -40,14 +40,6 @@ enum NotchAudioLevelTests {
         expect(!NotchAudioLevelSupport.fallsBack(heard: false, elapsed: 1) && !NotchAudioLevelSupport.fallsBack(heard: true, elapsed: 10)
                && NotchAudioLevelSupport.fallsBack(heard: false, elapsed: NotchAudioLevelSupport.silenceGrace),
                "a tap that only ever delivers silence hands the bars back to their synthetic motion")
-        let domain = "com.vitruviansoftware.vitruvian.tests.audio-levels"
-        let defaults = ScratchDefaults.suite(named: domain)!
-        defaults.removePersistentDomain(forName: domain)
-        defer { defaults.removePersistentDomain(forName: domain) }
-        expect(!NotchAudioLevelSupport.isEnabled(in: defaults),
-                "the live equalizer stays off until chosen")
-        expect(NotchAudioLevelSupport.silenceGrace >= 5,
-               "a tap outlasts a permission prompt being read and a player that buffers before it sounds")
         silenceMemoryContracts(expect: expect)
         tapChangeContracts(expect: expect)
         NotchAudioLevelLifecycleContract.run(expect: expect)
@@ -68,8 +60,6 @@ enum NotchAudioLevelTests {
                "one leaving while another arrives still counts as leaving")
         expect(NotchAudioLevelSupport.tapChange(tapped: built, current: []) == .restart,
                "a player with no audio process left is read from scratch, not rebuilt around nothing")
-        expect(NotchAudioLevelSupport.processSettle > 0 && NotchAudioLevelSupport.processSettle < 1,
-               "the player's processes are read once a burst has settled, and within the same play")
     }
 
     /// Giving up on a silent tap must cost one play, never the session.

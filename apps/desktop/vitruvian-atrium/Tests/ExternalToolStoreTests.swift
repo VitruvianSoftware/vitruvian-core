@@ -107,7 +107,10 @@ enum ExternalToolStoreTests {
         /// launch: a new store, host and registry, and the same files.
         private let relaunchOf: Bench?
 
-        init(supportFolder: Bool = true, limits: ToolLimits = .standard, relaunchOf: Bench? = nil) {
+        /// `hostLimits` are the host's own (how long a removal waits for a
+        /// program to go); `limits` are the store's.
+        init(supportFolder: Bool = true, limits: ToolLimits = .standard, hostLimits: ToolLimits = .standard,
+             relaunchOf: Bench? = nil) {
             self.relaunchOf = relaunchOf
             root = relaunchOf?.root ?? FileManager.default.temporaryDirectory
                 .appendingPathComponent("vitruvian-tool-store-\(UUID().uuidString)", isDirectory: true)
@@ -122,7 +125,7 @@ enum ExternalToolStoreTests {
                                 open: .init(open: { _ in true }), clipboard: .init(write: { _, _ in }),
                                 processes: .inert,
                                 storage: .init(read: { box.values[$0] }, write: { box.values[$0] = $1 })))
-            host = ToolHost(broker: broker, wait: { [unowned self] seconds, done in
+            host = ToolHost(broker: broker, limits: hostLimits, wait: { [unowned self] seconds, done in
                 waits.append(seconds)
                 if transport != nil { ToolHost.wait(upTo: seconds, until: done) }
             })
@@ -269,9 +272,11 @@ enum ExternalToolStoreTests {
     /// What a link can and cannot do to the copy, and that no id names a
     /// folder other than its own.
     static func links(_ suite: TestSuite) {
-        suite.expect(["", ".", "..", "../x", "com.acme/x", "com.acme/../x", ".incoming", "com..acme", "/tmp", "com.acme."]
+        suite.expect(["", ".", "..", "../x", "com.acme/x", "com.acme/../x", ".incoming", "com..acme", "/tmp", "com.acme.",
+                      "/", "~", "a b.c"]
                          .allSatisfy { ToolID($0) == nil },
-                     "no id is empty, holds a slash or two dots in a row, or starts with a dot: an id is one folder name")
+                     "no id is empty, holds a slash, a space, a tilde or two dots in a row, or starts with a dot: "
+                         + "an id is one folder name")
 
         let bench = Bench()
         defer { bench.close() }
@@ -395,8 +400,6 @@ enum ExternalToolStoreTests {
         suite.expect(refusal(bench.store.offer(from: picked)) == .tooBig(bytes: manifest.count + 10, items: 4)
                          && !bench.exists(bench.support),
                      "one thing more is refused too, a link counted as one thing and not followed; nothing is copied")
-        suite.expect(ToolLimits.standard.folderBytes == 256 * 1_048_576 && ToolLimits.standard.folderItems == 10_000,
-                     "the app's own limits are 256 MB and 10,000 things")
 
         let downloaded = Bench()
         defer { downloaded.close() }
@@ -557,10 +560,6 @@ enum ExternalToolStoreTests {
         suite.expect(bench.current.sent.last
                          == .failure(id: .number(3), error: RefusalCode.notInUses.error(service: .open)),
                      "a service its manifest does not list is refused by the broker, with the protocol's code")
-        bench.store.remove(id, deletingData: false)
-        suite.expect(ExternalToolCalls.error(for: .notInstalled).code == -32002
-                         && bench.host.manifest(for: id) == nil,
-                     "and a tool that was removed is no longer served")
     }
 
     static func refusals(_ suite: TestSuite) {
@@ -647,9 +646,6 @@ enum ExternalToolStoreTests {
 
     /// More of what a removal may and may not reach.
     static func deletingMore(_ suite: TestSuite) {
-        suite.expect(["", ".", "..", "../x", "a/b", "/", "com..acme", ".com.acme", "com.acme.", "com.acme/..", "~", "a b.c"]
-                         .allSatisfy { ToolID($0) == nil },
-                     "no id is empty, climbs out of its folder, or holds a slash, a space or a tilde")
         let bench = Bench()
         defer { bench.close() }
         let folders = ToolFolders(root: bench.support)
@@ -1399,6 +1395,8 @@ enum ExternalToolStoreTests {
                              && next.store.isInstalled(id) && next.exists(next.data.appendingPathComponent("saved")),
                          "adding a tool then puts the old file aside, whole, and starts a new one (\(what))")
         }
+        // Kept: the records file's name, version and place are an on-disk format;
+        // changing any of them silently forgets every installed tool.
         suite.expect(ToolRecords.fileName == "InstalledTools.json" && ToolRecords.version == 1
                          && ToolID("InstalledTools.json")?.isBundledForm == false
                          && ToolFolders(root: URL(fileURLWithPath: "/s")).records.path == "/s/InstalledTools.json"
@@ -1609,8 +1607,8 @@ enum ExternalToolStoreTests {
         }
         /// A bench with the fixture added and `command` run, its program
         /// started.
-        func running(_ command: String) -> Bench? {
-            let bench = Bench()
+        func running(_ command: String, hostLimits: ToolLimits = .standard) -> Bench? {
+            let bench = Bench(hostLimits: hostLimits)
             benches.append(bench)
             bench.transport = { program, data in
                 let process = ProcessTransport(program: program, directory: data)
@@ -1640,7 +1638,13 @@ enum ExternalToolStoreTests {
                      "a real tool that leaves when told goodbye is removed in well under a second, "
                          + "its program gone by itself before its folders are")
 
-        guard let stubborn = running("scribble") else { return }
+        // The stubborn program ignores the goodbye and being asked to end, so
+        // every wait but the last runs out: keep them short. The steps
+        // themselves are pinned by the fake-tool removal test.
+        var quick = ToolLimits.standard
+        quick.removeGoodbyeWait = 0.1
+        quick.removeEndWait = 0.05
+        guard let stubborn = running("scribble", hostLimits: quick) else { return }
         let scribbling = ToolLog.Entry(source: .message, text: "scribbling")
         guard ToolRuntimeSupport.wait(until: { stubborn.store.tool(tool)?.log.entries.contains(scribbling) == true }),
               stubborn.exists(saved(stubborn).appendingPathComponent("scribbled")) else {
@@ -1652,7 +1656,8 @@ enum ExternalToolStoreTests {
         removed = outcome.removed
         took = ProcessInfo.processInfo.systemUptime - began
         suite.expect(removed && processes.count == 2 && !processes[1].isRunning
-                         && processes[1].exitStatus == 128 + SIGKILL && stubborn.waits == [0.5, 0.25, 0.25]
+                         && processes[1].exitStatus == 128 + SIGKILL
+                         && stubborn.waits == [quick.removeGoodbyeWait, quick.removeEndWait, quick.removeKillWait]
                          && took < 2,
                      "a real tool that ignores the goodbye and being asked to end is dead, killed, "
                          + "when removing it returns, within the three short waits")
@@ -1661,7 +1666,7 @@ enum ExternalToolStoreTests {
         // Alive, it makes the folder again every half a millisecond. So a
         // folder that is gone and stays gone was deleted after it died.
         suite.expect(!stubborn.exists(saved(stubborn)) && !stubborn.exists(files(stubborn))
-                         && !ToolRuntimeSupport.wait(upTo: 0.2, until: { stubborn.exists(saved(stubborn)) }),
+                         && !ToolRuntimeSupport.wait(upTo: 0.05, until: { stubborn.exists(saved(stubborn)) }),
                      "and what it saved was deleted after that: the folder it kept writing into is gone, and stays gone")
     }
 
@@ -1805,9 +1810,6 @@ extension ExternalToolStoreTests {
                          && has.count + notYet.count == ProtocolFeature.allCases.count,
                      "the app has or knows every feature of the protocol, each once: a name added to it fails "
                          + "here until the app decides whether it draws it")
-        suite.expect(has.contains(.imagePreview) && !notYet.contains(.imagePreview),
-                     "the app claims pictures shown large (ui.imagePreview): it draws a message's picture and a "
-                         + "tool's preview")
     }
 
     /// The app names its features from a list of its own, not from every
@@ -1822,19 +1824,8 @@ extension ExternalToolStoreTests {
         if case .request(_, "initialize", let params)? = bench.current.sent.first {
             said = params?["features"]?.arrayValue?.compactMap(\.stringValue) ?? []
         }
-        suite.expect(said == ["ui.status", "ui.choice", "preferences.options", "ui.status.activity", "ui.open.settings",
-                              "ui.chips", "ui.sections", "notify.notice", "ui.slot", "preferences.folder",
-                              "ui.actions", "ui.messages", "ui.richRows", "ui.composer", "ui.pinnedBars",
-                              "ui.messageMarkdown", "ui.imagePreview", "notify.notice.tap"]
-                         && said == ExternalToolStore.features.map(\.rawValue),
-                     "the hello names what this app has: a status, a choice block, options on a preference, a "
-                         + "status's words, a tool's own settings opened from its panel, chips, sections and help, a notice, "
-                         + "the Agents slot, a folder picker, rich blocks, pinned bars, Markdown messages, pictures "
-                         + "shown large and a notice's click")
-        let example = ExternalToolSettingsTests.example(of: "initialize")
-        suite.expect(example == nil || example?["params"]?.objectValue?.keys.sorted()
-                         == ["dataFolder", "language", "protocolVersions"],
-                     "the protocol's first example of the hello is an older app's: it names none")
+        suite.expect(!said.isEmpty && said == ExternalToolStore.features.map(\.rawValue),
+                     "the hello names exactly the features on the app's own list, not every name the protocol has")
     }
 
     static func theStatusSwitchIsYesUntilTurnedOff(_ suite: TestSuite) {

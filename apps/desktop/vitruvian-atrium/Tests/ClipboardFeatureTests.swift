@@ -246,9 +246,6 @@ enum ClipboardFeatureTests {
         let letters = (ClipboardJSONFormat.maxBytes - 4) / 2
         let atByteLimit = "[\"" + String(repeating: "\u{E9}", count: letters) + "\"]"
         let pastByteLimit = "[\"" + String(repeating: "\u{E9}", count: letters + 1) + "\"]"
-        suite.expect(atByteLimit.utf8.count == ClipboardJSONFormat.maxBytes
-                     && pastByteLimit.count < ClipboardJSONFormat.maxBytes,
-                     "the byte limit fixtures sit at the limit in bytes and far under it in characters")
         suite.expect(ClipboardJSONFormat.pretty(atByteLimit) != nil,
                      "JSON right at the byte limit is still laid out")
         suite.expect(ClipboardJSONFormat.pretty(pastByteLimit) == nil,
@@ -458,7 +455,6 @@ enum ClipboardFeatureTests {
         let editedRanked = ClipboardHistorySearch.rankedIndexes(candidates: editedCandidates, matching: "refactored")
         suite.expect(editedRanked == [0], "search finds edited text")
 
-        suite.expect(!testEntries[1].isPinned, "target entry is unpinned before toggle")
         testEntries[1].pinnedAt = Date()
         let pinToggledCandidates = searchCache.candidates(for: testEntries, stamp: 5, imageLabel: "Image")
         suite.expect(pinToggledCandidates[1].isPinned, "candidate reflects updated pinned status")
@@ -580,11 +576,8 @@ enum ClipboardFeatureTests {
         let longChunk = "Серверная конфигурация nginx и логи приложения. "
         let deepMarker = "уникальныймаркервглубинедокумента"
         var longText = String(repeating: longChunk, count: 3_600)
-        let deepOffset = longText.count
         longText += deepMarker
         longText += String(repeating: longChunk, count: 3_600)
-        suite.expect(longText.utf8.count > 300_000 && deepOffset > 100_000,
-                     "the long fixture is a 300 KB document whose marker sits far past the index limit")
         let longEntry = ClipboardHistoryEntry(text: longText)
         var longCache = ClipboardHistorySearchCache()
         let longCandidates = longCache.candidates(for: [longEntry], stamp: 1, imageLabel: "Image")
@@ -710,27 +703,9 @@ enum ClipboardFeatureTests {
                "auto clear delay of zero clamps up instead of clearing instantly")
         suite.expect(Defaults.sanitizedClipboardAutoClearDelay(99_999) == 3_600,
                "auto clear delay above the ceiling clamps down")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.clipboardAutoClearOnDelay] as? Bool == false,
-               "auto clear is off until asked for")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.clipboardAutoClearOnSleep] as? Bool == false,
-               "clear on computer sleep is off until asked for")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.clipboardAutoClearOnDisplaySleep] as? Bool == false,
-               "clear on display sleep is off until asked for")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.clipboardAutoClearOnScreenLock] as? Bool == false,
-               "clear on screen lock is off until asked for")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.clipboardAutoClearDelay] as? Int == 20,
-               "auto clear starts at twenty seconds")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.clipboardHistoryQuickPreview] as? Bool == false,
-               "clipboard history quick preview is closed by default")
-
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.clipboardHistoryShowSourceAppIcons] as? Bool == false,
-                     "source app icons are opt-in, preserving the existing list by default")
 
         // MARK: Clipboard history layout
 
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.clipboardHistoryLayout] as? String
-                        == ClipboardHistoryLayout.list.rawValue,
-               "the clipboard history opens as the list until the cards are chosen")
         let layoutDefaults = ScratchDefaults.suite(named: "com.vitruviansoftware.vitruvian.tests.clipboard-layout")!
         layoutDefaults.removePersistentDomain(forName: "com.vitruviansoftware.vitruvian.tests.clipboard-layout")
         suite.expect(ClipboardHistoryLayout.current(in: layoutDefaults) == .list,
@@ -751,16 +726,6 @@ enum ClipboardFeatureTests {
         let desktop = NSRect(x: 0, y: 0, width: 1440, height: 900)
         let compactSize = ClipboardHistoryWindowSizing.contentSize(
             preview: false, savedWidth: 0, savedHeight: 0, visibleFrame: desktop)
-        let previewSize = ClipboardHistoryWindowSizing.contentSize(
-            preview: true, savedWidth: 0, savedHeight: 0, visibleFrame: desktop)
-        suite.expect(compactSize == NSSize(width: 560, height: 420)
-                && previewSize == NSSize(width: 840, height: 500),
-               "clipboard quick window retains its original compact and preview sizes by default")
-        suite.expect(ClipboardHistoryWindowSizing.minimumSize(preview: false)
-                == NSSize(width: 560, height: 300)
-                && ClipboardHistoryWindowSizing.minimumSize(preview: true)
-                    == NSSize(width: 840, height: 380),
-               "the narrowest clipboard window leaves room for batch actions in both layouts")
 
         // MARK: Clipboard history window position
 
@@ -842,10 +807,6 @@ enum ClipboardFeatureTests {
 
         // MARK: Clipboard menu bar preview
 
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.clipboardHistoryMenuBarPreview] as? Bool == false,
-               "the menu bar clipboard preview is off until asked for")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.clipboardHistoryMenuBarPreviewLength] as? Int == 20,
-               "the menu bar clipboard preview starts at twenty characters")
         suite.expect(Defaults.sanitizedClipboardMenuBarPreviewLength(20) == 20,
                "menu bar preview length in range passes through")
         suite.expect(Defaults.sanitizedClipboardMenuBarPreviewLength(1) == 5,
@@ -923,101 +884,32 @@ enum ClipboardFeatureTests {
                                                                 triggerIsEnabled: false),
                "a queued clear is invalidated when its setting changes before pasteboard access")
 
-        let featureTitles: [(AppLanguage, String, String, String, String)] = [
-            (.enUS, "Clipboard", "Window layout", "Utilities", "Alerts"),
-            (.ptBR, "Clipboard", "Layout de janelas", "Utilitários", "Alertas"),
-            (.tr, "Pano", "Pencere yerleşimi", "Araçlar", "Uyarılar"),
-            (.es, "Portapapeles", "Diseño de ventanas", "Utilidades", "Alertas"),
-            (.de, "Zwischenablage", "Fensterlayout", "Dienstprogramme", "Warnungen"),
-            (.fr, "Presse-papiers", "Disposition des fenêtres", "Utilitaires", "Alertes"),
-            (.it, "Appunti", "Layout finestre", "Utilità", "Avvisi"),
-            (.ja, "クリップボード", "ウインドウ配置", "ユーティリティ", "アラート"),
-            (.ko, "클립보드", "윈도우 정렬", "유틸리티", "알림"),
-            (.ru, "Буфер обмена", "Раскладка окон", "Утилиты", "Оповещения"),
-            (.zhHans, "剪贴板", "窗口布局", "实用工具", "提醒"),
-            (.zhTW, "剪貼簿", "視窗排列", "工具程式", "提醒"),
-            (.zhHK, "剪貼簿", "視窗排列", "工具", "提示"),
-        ]
-        for (language, clipboardTitle, windowTitle, utilitiesTitle, alertsTitle) in featureTitles {
-            suite.expect(FeatureStrings.clipboard(language).title == clipboardTitle,
-                   "\(language.rawValue) clipboard title is localized")
-            suite.expect(FeatureStrings.windowLayout(language).title == windowTitle,
-                   "\(language.rawValue) window layout title is localized")
-            suite.expect(FeatureStrings.settingsCategories(language).utilities == utilitiesTitle,
-                   "\(language.rawValue) settings category title is localized")
-            suite.expect(FeatureStrings.monitorAlerts(language).section == alertsTitle,
-                   "\(language.rawValue) monitor alert section is localized")
-        }
+        // Cross-field rules LocalizationTests' field walk cannot see. It
+        // already checks every field for empty text, em-dashes and format
+        // arguments that match English.
         for language in AppLanguage.allCases {
             let clipboardStrings = FeatureStrings.clipboard(language)
-            expectFormat(clipboardStrings.pasteSelectedFormat, ["d"],
-                         "\(language.rawValue) paste-selected button format")
-            expectFormat(clipboardStrings.copySelectedFormat, ["d"],
-                         "\(language.rawValue) copy-selected button format")
-            expectFormat(clipboardStrings.clearRecentConfirmFormat, ["d"],
-                         "\(language.rawValue) clear-unpinned confirmation format")
-            expectFormat(FeatureStrings.clipboardRetention(language).daysFormat, ["d"],
-                         "\(language.rawValue) clipboard retention day format")
-            suite.expect(!clipboardStrings.autoClearEnable.isEmpty
-                   && !clipboardStrings.autoClearSecondsSuffix.isEmpty
-                   && !clipboardStrings.autoClearOnSleep.isEmpty
-                   && !clipboardStrings.autoClearOnDisplaySleep.isEmpty
-                   && !clipboardStrings.autoClearOnScreenLock.isEmpty
-                   && !clipboardStrings.autoClearCaption.isEmpty,
-                   "\(language.rawValue) clipboard auto clear labels are localized")
-            suite.expect(!clipboardStrings.historyLayout.isEmpty
-                   && !clipboardStrings.historyLayoutCards.isEmpty
-                   && !clipboardStrings.historyLayoutList.isEmpty
-                   && clipboardStrings.historyLayoutCards != clipboardStrings.historyLayoutList,
-                   "\(language.rawValue) clipboard history layout choice is localized")
-            suite.expect(!clipboardStrings.showSourceAppIconsInList.isEmpty
-                         && (language == .enUS || clipboardStrings.showSourceAppIconsInList
-                             != FeatureStrings.clipboard(.enUS).showSourceAppIconsInList),
+            suite.expect(clipboardStrings.historyLayoutCards != clipboardStrings.historyLayoutList,
+                   "\(language.rawValue) clipboard history layout choices read differently")
+            suite.expect(language == .enUS || clipboardStrings.showSourceAppIconsInList
+                             != FeatureStrings.clipboard(.enUS).showSourceAppIconsInList,
                          "\(language.rawValue) source app icons setting is localized")
-            let layoutStrings = FeatureStrings.windowLayout(language)
-            suite.expect(!layoutStrings.sixths.isEmpty
-                   && !layoutStrings.topLeftSixth.isEmpty
-                   && !layoutStrings.topCenterSixth.isEmpty
-                   && !layoutStrings.topRightSixth.isEmpty
-                   && !layoutStrings.bottomLeftSixth.isEmpty
-                   && !layoutStrings.bottomCenterSixth.isEmpty
-                   && !layoutStrings.bottomRightSixth.isEmpty,
-                   "\(language.rawValue) window sixth layout labels are localized")
-            suite.expect(!layoutStrings.gestureSection.isEmpty
-                   && !layoutStrings.gestureEnable.isEmpty
-                   && !layoutStrings.gestureCaption.isEmpty
-                   && !layoutStrings.gestureModifiers.isEmpty
-                   && !layoutStrings.gestureMove.isEmpty
-                   && !layoutStrings.gestureResize.isEmpty
-                   && !layoutStrings.gestureResizeHint.isEmpty
-                   && !layoutStrings.gestureRaiseWindow.isEmpty,
-                   "\(language.rawValue) window gesture controls are localized")
-            suite.expect(!layoutStrings.edgeSnapEnable.isEmpty
-                   && !layoutStrings.edgeSnapCaption.isEmpty
-                   && !layoutStrings.edgeSnapSystemConflict.isEmpty
-                   && !layoutStrings.edgeSnapOpenSystemSettings.isEmpty
-                   && !layoutStrings.edgeSnapWaitingForSystem.isEmpty
-                   && !layoutStrings.edgeSnapEnable.contains("—")
-                   && !layoutStrings.edgeSnapCaption.contains("—")
-                   && !layoutStrings.edgeSnapSystemConflict.contains("—")
-                   && !layoutStrings.edgeSnapOpenSystemSettings.contains("—")
-                   && !layoutStrings.edgeSnapWaitingForSystem.contains("—"),
-                   "\(language.rawValue) window edge snap controls are localized")
-            let alertStrings = FeatureStrings.monitorAlerts(language)
-            suite.expect(alertStrings.caption.contains("12"),
-                   "\(language.rawValue) monitor alert caption explains the sustained alert window")
-            expectFormat(alertStrings.cpuBodyFormat, ["d"], "\(language.rawValue) CPU alert format")
-            expectFormat(alertStrings.cpuTemperatureBodyFormat, ["@"],
-                         "\(language.rawValue) CPU temperature alert format")
-            expectFormat(alertStrings.diskBodyFormat, ["@", "@"], "\(language.rawValue) disk alert format")
-            expectFormat(alertStrings.batteryBodyFormat, ["d"], "\(language.rawValue) battery alert format")
-            expectFormat(alertStrings.batteryTemperatureBodyFormat, ["@"],
-                         "\(language.rawValue) battery temperature alert format")
         }
-        suite.expect(FeatureStrings.monitorAlerts(.enUS).cooldown == "Repeat the same alert after",
-               "English monitor repeat control is explicit")
-        suite.expect(FeatureStrings.monitorAlerts(.ptBR).cooldown == "Repetir o mesmo alerta depois de",
-               "Portuguese monitor repeat control is explicit")
+        // English pins the arguments the call sites pass; translations are
+        // held to English by LocalizationTests.
+        do {
+            let clipboardStrings = FeatureStrings.clipboard(.enUS)
+            expectFormat(clipboardStrings.pasteSelectedFormat, ["d"], "paste-selected button format")
+            expectFormat(clipboardStrings.copySelectedFormat, ["d"], "copy-selected button format")
+            expectFormat(clipboardStrings.clearRecentConfirmFormat, ["d"], "clear-unpinned confirmation format")
+            expectFormat(FeatureStrings.clipboardRetention(.enUS).daysFormat, ["d"], "clipboard retention day format")
+            let alertStrings = FeatureStrings.monitorAlerts(.enUS)
+            expectFormat(alertStrings.cpuBodyFormat, ["d"], "CPU alert format")
+            expectFormat(alertStrings.cpuTemperatureBodyFormat, ["@"], "CPU temperature alert format")
+            expectFormat(alertStrings.diskBodyFormat, ["@", "@"], "disk alert format")
+            expectFormat(alertStrings.batteryBodyFormat, ["d"], "battery alert format")
+            expectFormat(alertStrings.batteryTemperatureBodyFormat, ["@"], "battery temperature alert format")
+        }
 
         // MARK: Settings search navigation
 
@@ -1159,8 +1051,6 @@ enum ClipboardFeatureTests {
         suite.expect(largeCardPreview.hasSuffix("…")
                 && largeCardPreview.count <= ClipboardHistoryEditing.previewCharacters + 1,
                "a card keeps very large text previews bounded too")
-        suite.expect(Defaults.allowedClipboardHistoryLimits == [20, 50, 100, 250, 500, 1_000, 10_000, 0],
-               "clipboard history limits include 10k and unlimited options")
         suite.expect(Defaults.sanitizedClipboardHistoryLimit(10_000) == 10_000
                 && Defaults.sanitizedClipboardHistoryLimit(0) == 0
                 && Defaults.sanitizedClipboardHistoryLimit(50) == 50
@@ -1532,6 +1422,8 @@ enum ClipboardFeatureTests {
         suite.expect(!ClipboardHistorySensitiveText.isConcealed(["public.utf8-plain-text",
                                                             "NSStringPboardType"]),
                "ordinary copied text carries no secret mark")
+        // Kept although it pins a literal: other apps write this exact type
+        // name, so a change silently stops recognizing their secrets.
         expectEqual(ClipboardHistorySensitiveText.concealedPasteboardType,
                     "org.nspasteboard.ConcealedType",
                     "the secret mark keeps the exact name the apps that write it use")
@@ -1651,7 +1543,9 @@ enum ClipboardFeatureTests {
         suite.expect(laneAnsweredOnMain, "the pasteboard lane answers on the main queue")
         // Paste as plain text reads the clipboard on that lane too: wedged, it
         // holds the read, and the text arrives on main once the lane is free.
-        let plainPasteboard = NSPasteboard(name: NSPasteboard.Name("vitru.tests.paste-plain"))
+        // A name of this run's own: a fixed name is one pasteboard for every copy of the suite running at once.
+        let plainName = NSPasteboard.Name("vitru.tests.paste-plain.\(UUID().uuidString)")
+        let plainPasteboard = NSPasteboard(name: plainName)
         plainPasteboard.clearContents()
         plainPasteboard.setString("Plain words", forType: .string)
         let plainWedge = DispatchSemaphore(value: 0)
@@ -1661,7 +1555,7 @@ enum ClipboardFeatureTests {
         ClipboardWatcher(environment: .init(
             lane: { pasteboardAccess.async($0) },
             main: { work in DispatchQueue.main.async { work() } },
-            pasteboard: { NSPasteboard(name: NSPasteboard.Name("vitru.tests.paste-plain")) },
+            pasteboard: { NSPasteboard(name: plainName) },
             every: { _, _, _ in {} }))
             .readPlainText { text in
                 pastedPlain = text
@@ -1775,7 +1669,11 @@ enum ClipboardPreviewContract {
                 writePasteboard: { write, then, didFinish in
                     recorder.writes.append(write)
                     recorder.pending.append((then, didFinish))
-                }))
+                },
+                // The app waits 150 ms; a short wait keeps the same order of
+                // events (a pass still sleeps before it ranks) without making
+                // every deferred-search check wait for it.
+                deferredSearchDelay: .milliseconds(10)))
         }
 
         deinit {
@@ -2285,8 +2183,14 @@ enum ClipboardPreviewContract {
         _ = overlapping.service.filteredEntries(matching: "find", surface: .commandBar,
                                                 onDeferredResults: { superseded.count += 1 })
         overlapping.service.remove(other)
-        settle(0.5) { superseded.count > 0 }
-        suite.expect(superseded.count == 0,
+        // A pass started after the change sleeps as long as the superseded
+        // one would have, so once it calls back the superseded pass has had
+        // its chance to call back too.
+        let after = Calls()
+        _ = overlapping.service.filteredEntries(matching: "find", surface: .view(UUID()),
+                                                onDeferredResults: { after.count += 1 })
+        settle(5) { after.count > 0 }
+        suite.expect(after.count == 1 && superseded.count == 0,
                      "a history change cancels a pending search before it can call back")
         overlapping.service.remove(old)
         suite.expect(overlapping.service.filteredEntries(matching: "find", surface: .commandBar).isEmpty,

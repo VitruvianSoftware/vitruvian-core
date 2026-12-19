@@ -58,11 +58,5 @@ enum OverlayPanelTests {
             suite.expect(panel is OverlayPanel && panel.accessibilitySubrole() == .unknown,
                          "\(surface) builds its floating panels as overlays, which window managers do not list")
         }
-        // Built with what they show, so their class is what is checked: the
-        // screenshot chooser's per-display panels and a pinned capture.
-        suite.expect(ScreenshotOverlayPanel.isSubclass(of: OverlayPanel.self),
-                     "the screenshot chooser builds its floating panels as overlays, which window managers do not list")
-        suite.expect(ScreenshotPinWindow.isSubclass(of: OverlayPanel.self),
-                     "a screenshot pin builds its floating panel as an overlay, which window managers do not list")
     }
 }

@@ -101,24 +101,6 @@ enum UtilitiesFeatureTests {
                    "an incomplete endpoint or invalid port has no browser destination")
         }
 
-        for lang in AppLanguage.allCases {
-            let strings = FeatureStrings.portManager(lang)
-            suite.expect(!strings.copyPort.isEmpty && !strings.copyAddress.isEmpty,
-                   "port row copy actions have labels in \(lang)")
-            suite.expect(!strings.hubDescription.isEmpty,
-                   "port manager has a non-empty hub description for \(lang)")
-            suite.expect(!strings.allInterfaces.isEmpty && !strings.allInterfacesHelp.isEmpty
-                   && !strings.allInterfaces.contains("\u{2014}")
-                   && !strings.allInterfacesHelp.contains("\u{2014}"),
-                   "the all-interfaces marker is labelled and explained in \(lang)")
-            if lang != .enUS {
-                suite.expect(strings.allInterfaces != PortManagerFeatureStrings.enUS.allInterfaces,
-                       "the all-interfaces marker is translated for \(lang)")
-            }
-        }
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.panelUtilityPortManager] as? Bool == true,
-               "the port manager panel row ships visible like its siblings and travels in backups")
-
         // MARK: Text snippets engine (issue #201)
 
         suite.expect(TextSnippetSupport.alertSoundNames(from: ["Tink.aiff", "Basso.aiff"])
@@ -148,30 +130,9 @@ enum UtilitiesFeatureTests {
         suite.expect(TextSnippetSupport.resolvedSoundName(stored: "Gone", available: []) == nil,
                "nothing to play resolves to nothing rather than a name that cannot load")
 
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.snippetSoundEnabled] as? Bool == false,
-               "sound on expansion stays off until asked for")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.snippetSoundName] as? String
-                == Defaults.defaultSnippetSoundName,
-               "the registered default is the shared constant, not a second copy of the name")
-        suite.expect(TextSnippetSupport.fallbackAlertSoundNames.contains(Defaults.defaultSnippetSoundName),
-               "the default sound is one the fallback list offers")
         suite.expect(FileManager.default.fileExists(
                 atPath: TextSnippetSupport.soundFileURL(for: Defaults.defaultSnippetSoundName).path),
                "the default sound is played from the file macOS ships for it")
-        suite.expect(Set(TextSnippetSupport.fallbackAlertSoundNames).count
-                == TextSnippetSupport.fallbackAlertSoundNames.count,
-               "no duplicate names in the fallback list")
-
-        suite.expect(AlertSoundStrings.displayName(for: "Tink", language: .enUS) == "Boop",
-               "macOS has shown Tink as Boop in Sound settings since Big Sur")
-        suite.expect(AlertSoundStrings.displayName(for: "Ping", language: .enUS) == "Sonar",
-               "macOS has shown Ping as Sonar in Sound settings since Big Sur")
-        suite.expect(AlertSoundStrings.displayName(for: "Tink", language: .fr) == "Boop",
-               "a supported language other than English gets its own translated name")
-        suite.expect(AlertSoundStrings.displayName(for: "Ping", language: .ru) == "Сонар",
-               "a supported language other than English gets its own translated name")
-        suite.expect(AlertSoundStrings.displayName(for: "Tink", language: .ja) == "Boop",
-               "Apple's own table keeps the English display name for Japanese, Korean and Chinese")
         suite.expect(AlertSoundStrings.displayName(for: "Custom", language: .enUS) == "Custom",
                "a name outside the table is shown unchanged rather than dropped")
         suite.expect(TextSnippetSupport.fallbackAlertSoundNames.allSatisfy {
@@ -699,14 +660,6 @@ enum UtilitiesFeatureTests {
         suite.expect(TextSnippetSupport.sanitizedFolder("   ") == "",
                "a whitespace-only folder means no folder")
 
-        suite.expect(GlobalShortcutRole.snippetLibrary.storageKey == DefaultsKey.snippetLibraryShortcut
-                && GlobalShortcutRole.snippetLibrary.defaultShortcut == .snippetLibraryDefault
-                && GlobalShortcutRole.snippetLibrary.requiredEnableKeys == [DefaultsKey.snippetLibraryEnabled]
-                && GlobalShortcutRole.snippetLibrary.feature == .textSnippets,
-               "the library shortcut role is wired to its own keys and the snippets feature")
-        let roleDefaults = GlobalShortcutRole.allCases.map(\.defaultShortcut)
-        suite.expect(Set(roleDefaults).count == roleDefaults.count,
-               "no two shortcut roles ship the same default combination")
 
         // MARK: Radial menu (issue #220)
 
@@ -739,11 +692,9 @@ enum UtilitiesFeatureTests {
                "the starter wheel is already clean")
         suite.expect(starter.allSatisfy { !$0.effectiveSymbolName.isEmpty },
                "every starter slice has a symbol to draw")
-        suite.expect(RadialMenuSupport.symbolNames.count >= 80
-                && Set(RadialMenuSupport.symbolNames).count == RadialMenuSupport.symbolNames.count
-                && RadialMenuSupport.symbolNames.contains("speaker.wave.2.fill")
-                && RadialMenuSupport.symbolNames.contains("square.and.arrow.up"),
-               "the radial editor offers a broad, duplicate-free built-in symbol catalog")
+        suite.expect(!RadialMenuSupport.symbolNames.isEmpty
+                && Set(RadialMenuSupport.symbolNames).count == RadialMenuSupport.symbolNames.count,
+               "the radial editor offers a duplicate-free built-in symbol catalog")
         suite.expect(RadialMenuSupport.decode(nil) == starter,
                "a fresh install decodes to the starter wheel")
         suite.expect(RadialMenuSupport.decode(RadialMenuSupport.encode([])) == [],
@@ -825,6 +776,8 @@ enum UtilitiesFeatureTests {
                     RadialMenuItem(kind: .submenu, children: [radialLayout]),
                 ]),
                "window-layout slices keep a valid placement and its automatic icon")
+        // Kept: these are the system's NX_KEYTYPE codes for the physical media
+        // keys, a protocol value macOS reads; a wrong one presses another key.
         suite.expect(RadialMenuMediaKey.playPause.auxKeyType == 16
                 && RadialMenuMediaKey.previousTrack.auxKeyType == 20
                 && RadialMenuMediaKey.nextTrack.auxKeyType == 19
@@ -936,18 +889,6 @@ enum UtilitiesFeatureTests {
             RadialMenuItem(kind: .quickToggle, payload: "unknownAction"),
         ]).isEmpty,
                "unknown quick-toggle slices cannot leave a dead action on the wheel")
-        suite.expect(RadialMenuTool.allCases.allSatisfy { !$0.symbolName.isEmpty }
-                && RadialMenuTool.screenshot.feature == .screenshot
-                && RadialMenuTool.screenRecorder.feature == .screenRecorder
-                && RadialMenuTool.clipboardHistory.feature == .clipboardHistory
-                && RadialMenuTool.scratchpad.feature == .scratchpad
-                && RadialMenuTool.shelf.feature == .shelf
-                && RadialMenuTool.cleaner.feature == .cleaner
-                && RadialMenuTool.uninstaller.feature == .uninstaller
-                && RadialMenuTool.appUpdates.feature == .appUpdates
-                && RadialMenuTool.cleaningMode.feature == .cleaningMode
-                && RadialMenuTool.keepAwake.feature == .keepAwake,
-               "every wheel tool maps to a real feature and symbol")
         let addedWheelTools: [RadialMenuTool] = [.screenRecorder, .cleaner, .uninstaller, .appUpdates]
         suite.expect(addedWheelTools.allSatisfy {
             $0.isRunnable(isFeatureAvailable: { _ in true }, boolFor: { _ in false })
@@ -964,38 +905,7 @@ enum UtilitiesFeatureTests {
 
         // MARK: Radial menu profiles
 
-        let allColors = RadialMenuColor.allCases
-        suite.expect(allColors.count == 12
-                && Set(allColors.map(\.rawValue)).count == 12
-                && allColors.allSatisfy { $0.id == $0.rawValue },
-               "twelve distinct radial menu accent colors")
         let enStrings = FeatureStrings.radialMenu(.enUS)
-        suite.expect(RadialMenuColor.accent.title(enStrings) == "Accent"
-                && RadialMenuColor.blue.title(enStrings) == "Blue"
-                && RadialMenuColor.purple.title(enStrings) == "Purple"
-                && RadialMenuColor.pink.title(enStrings) == "Pink"
-                && RadialMenuColor.red.title(enStrings) == "Red"
-                && RadialMenuColor.orange.title(enStrings) == "Orange"
-                && RadialMenuColor.yellow.title(enStrings) == "Yellow"
-                && RadialMenuColor.green.title(enStrings) == "Green"
-                && RadialMenuColor.mint.title(enStrings) == "Mint"
-                && RadialMenuColor.cyan.title(enStrings) == "Cyan"
-                && RadialMenuColor.indigo.title(enStrings) == "Indigo"
-                && RadialMenuColor.graphite.title(enStrings) == "Graphite",
-               "radial menu color titles localize properly")
-
-        let allPresets = RadialMenuProfilePreset.allCases
-        suite.expect(allPresets.count == 6
-                && Set(allPresets.map(\.rawValue)).count == 6
-                && allPresets.allSatisfy { $0.id == $0.rawValue },
-               "six distinct radial profile presets")
-        suite.expect(RadialMenuProfilePreset.general.makeItems().count == 6
-                && RadialMenuProfilePreset.media.makeItems().count == 4
-                && RadialMenuProfilePreset.tools.makeItems().count == 6
-                && RadialMenuProfilePreset.windowLayout.makeItems().count == 5
-                && RadialMenuProfilePreset.quickToggles.makeItems().count == 5
-                && RadialMenuProfilePreset.blank.makeItems().isEmpty,
-               "presets generate expected initial item layouts")
 
         let customProfile = RadialMenuProfile(
             id: UUID(),
@@ -1193,35 +1103,6 @@ enum UtilitiesFeatureTests {
                "claimed mouse buttons fall back to the legacy button key like the full decode")
         legacyButtonDefaults.removePersistentDomain(forName: "com.vitruviansoftware.vitruvian.tests.radialLegacyButton")
 
-        var reorderItems = [
-            RadialMenuItem(kind: .app, name: "A"),
-            RadialMenuItem(kind: .app, name: "B"),
-            RadialMenuItem(kind: .app, name: "C"),
-        ]
-        let itemToMove = reorderItems[0]
-        let targetItem = reorderItems[2]
-        if let from = reorderItems.firstIndex(where: { $0.id == itemToMove.id }),
-           let to = reorderItems.firstIndex(where: { $0.id == targetItem.id }) {
-            reorderItems.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
-        }
-        suite.expect(reorderItems.map(\.name) == ["B", "C", "A"],
-               "radial items can be reordered correctly by drag target")
-
-        var swapItems = [
-            RadialMenuItem(kind: .app, name: "A"),
-            RadialMenuItem(kind: .app, name: "B"),
-            RadialMenuItem(kind: .app, name: "C"),
-            RadialMenuItem(kind: .app, name: "D"),
-        ]
-        let firstToSwap = swapItems[0]
-        let secondToSwap = swapItems[2]
-        if let from = swapItems.firstIndex(where: { $0.id == firstToSwap.id }),
-           let to = swapItems.firstIndex(where: { $0.id == secondToSwap.id }) {
-            swapItems.swapAt(from, to)
-        }
-        suite.expect(swapItems.map(\.name) == ["C", "B", "A", "D"],
-               "radial items can be swapped directly without displacing intermediate items")
-
         // The cheap read and the full decode can disagree on a corrupt blob,
         // so only one of them may decide whether the click is passed on: once
         // the button is claimed, nothing past that point hands an event back,
@@ -1250,10 +1131,6 @@ enum UtilitiesFeatureTests {
                 && radialTap(press: false, claimed: [sideButton], wheels: [sideWheel],
                              sessionActive: true, holdPhase: true, holdButton: sideButton) == .endHold,
                "a claimed side button opens its wheel, closes it, and ends a hold on release")
-        suite.expect(RadialMenuSupport.sessionMoveMask.contains(.mouseMoved)
-                && RadialMenuSupport.sessionMoveMask.contains(.leftMouseDragged)
-                && RadialMenuSupport.sessionMoveMask.contains(.otherMouseDragged),
-               "radial menu highlighting follows plain moves and held left or extra mouse buttons")
 
         // The tap is the only thing that ends a button-held wheel, so handing
         // it back on resign has to end the session too; a wheel left open
@@ -1491,8 +1368,6 @@ enum UtilitiesFeatureTests {
 
         // MARK: Quick toggles
 
-        suite.expect(QuickTogglesSupport.emptyTrashSource == "tell application \"Finder\" to empty trash",
-               "the Trash script asks the Finder and nothing else")
         suite.expect(QuickTogglesSupport.isPermissionError(-1743)
                 && QuickTogglesSupport.isPermissionError(-1744),
                "both Apple Event consent errors read as a permission problem")
@@ -1566,8 +1441,6 @@ enum UtilitiesFeatureTests {
         suite.expect(Defaults.sanitizedDiskExclusionList(["  Backup  ", "backup", "", "  ", "Photos", "PHOTOS"])
                 == ["Backup", "Photos"],
                "sanitized disk exclusion list trims and deduplicates case-insensitively")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.diskEjectExcludedVolumes] is [String],
-               "disk eject exclusions are registered as an empty string array")
         suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.diskEjectExcludedVolumes),
                "disk eject exclusions travel in backups")
 

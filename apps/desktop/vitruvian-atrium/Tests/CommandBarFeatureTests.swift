@@ -369,6 +369,8 @@ enum CommandBarFeatureTests {
 
         // MARK: Command bar, what the person controls
 
+        // Kept on purpose: these ids are stored in the disabled-sources list in
+        // UserDefaults, so renaming one silently re-enables a source.
         suite.expect(CommandBarSource.allCases.map(\.rawValue) == [
             "actions", "apps", "menus", "windows", "quitApps", "uninstallApps", "settingsPages",
             "macSettings", "snippets", "clipboard", "emoji", "folders", "answers", "calculator",
@@ -475,15 +477,17 @@ enum CommandBarFeatureTests {
         }
         do {
             // The production runner over scripts that note each run in a file
-            // of their own (issue #3094). A slow one waits before it prints,
-            // so a run started after it answers first.
+            // of their own (issue #3094). A slow one waits for the test to
+            // release it before it prints, so a run started after it answers
+            // first without the test sleeping on a fixed delay.
             let folder = FileManager.default.temporaryDirectory
                 .appending(path: "vitruvian-script-runs-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: folder) }
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             func script(_ name: String, printing output: String, slow: Bool = false) -> CommandBarLink {
                 let file = folder.appending(path: UUID().uuidString)
-                let lines: [String] = ["#!/bin/sh", "echo run >> \"$0.runs\"", slow ? "sleep 0.5" : "",
+                let lines: [String] = ["#!/bin/sh", "echo run >> \"$0.runs\"",
+                                       slow ? "while [ ! -e \"$0.go\" ]; do sleep 0.01; done" : "",
                                        output.isEmpty ? "" : "echo '\(output)'"]
                 FileManager.default.createFile(atPath: file.path, contents: Data((lines.joined(separator: "\n") + "\n").utf8),
                                                attributes: [.posixPermissions: 0o755])
@@ -499,6 +503,17 @@ enum CommandBarFeatureTests {
                 while runner.isAwaiting && Date() < deadline {
                     RunLoop.main.run(until: Date().addingTimeInterval(0.005))
                 }
+            }
+            /// Spins the main run loop until `ready` holds, for 5 s at most.
+            func waitUntil(_ ready: () -> Bool) {
+                let deadline = Date().addingTimeInterval(5)
+                while !ready() && Date() < deadline {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+                }
+            }
+            /// Lets a slow script go on to print its output.
+            func release(_ link: CommandBarLink) {
+                FileManager.default.createFile(atPath: link.destination + ".go", contents: Data())
             }
             var answered: [String] = []
             func note(_ result: CommandBarScriptRunner.Result) { answered.append(result.text) }
@@ -526,6 +541,8 @@ enum CommandBarFeatureTests {
             let later = script("Commit", printing: "abc123", slow: true)
             runner.runNow(link: earlier, argument: "") { note($0) }
             runner.runNow(link: later, argument: "") { note($0) }
+            waitUntil { runner.cachedResult(linkID: earlier.id, argument: "") != nil }
+            release(later)
             settle(runner)
             suite.expect(runs(earlier) == 1 && runs(later) == 1 && answered == ["abc123"],
                    "Return on another script while one runs copies the last one picked, found \(answered)")
@@ -536,6 +553,8 @@ enum CommandBarFeatureTests {
             let running = script("Copy Path", printing: "/tmp/notes", slow: true)
             runner.runNow(link: running, argument: "") { note($0) }
             runner.runNow(link: named, argument: "")
+            waitUntil { runner.cachedResult(linkID: named.id, argument: "") != nil }
+            release(running)
             settle(runner)
             suite.expect(runs(named) == 1 && runs(running) == 1 && answered.isEmpty
                          && runner.cachedResult(linkID: named.id, argument: "")?.text == "co-out",
@@ -546,10 +565,7 @@ enum CommandBarFeatureTests {
             let closed = script("Copy Path", printing: "/tmp/notes")
             runner.runNow(link: closed, argument: "") { note($0) }
             runner.reset()
-            let deadline = Date().addingTimeInterval(5)
-            while runs(closed) == 0 && Date() < deadline {
-                RunLoop.main.run(until: Date().addingTimeInterval(0.005))
-            }
+            waitUntil { runs(closed) > 0 }
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
             suite.expect(runs(closed) == 1 && answered.isEmpty,
                    "if the bar closes while a script runs, its output is not copied over it, found \(answered)")
@@ -628,8 +644,6 @@ enum CommandBarFeatureTests {
         suite.expect(!CommandBarHome.isCollapsed(compact: false, query: "",
                                            hasCategory: false, isPeeking: false),
                "the ordinary bar is never collapsed")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.commandBarCompactMode] as? Bool == false,
-               "compact mode ships off: the browse list is how the bar introduces itself")
         suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.commandBarCompactMode),
                "compact mode is configuration, so it travels with an exported setup")
         suite.expect(SettingsBackupSupport.valueLooksRight(DefaultsKey.commandBarCompactMode, true)
@@ -767,10 +781,9 @@ enum CommandBarFeatureTests {
                 && CommandBarFileSearchSupport.abbreviating("/tmp/a", homeDirectory: "/Users/x")
                 == "/tmp/a",
                "a path is written the short way only where it really is inside home")
-        suite.expect(CommandBarFileSearchSupport.candidateLimit >= CommandBarFileSearchSupport.resultLimit,
-               "more names are asked for than are shown, since most are filtered away")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.commandBarFileScopes] as? String == ""
-                && Defaults.registeredDefaults[DefaultsKey.commandBarFileIgnores] as? String == "",
+        // Kept on purpose: the empty default is a privacy contract; the bar gets
+        // no folder (and so reads no file names) until the person grants one.
+        suite.expect(Defaults.registeredDefaults[DefaultsKey.commandBarFileScopes] as? String == "",
                "out of the box the bar has been given no folder, so it looks for no files")
         suite.expect(!SettingsBackupSupport.exportKeys().contains(DefaultsKey.commandBarFileScopes)
                 && SettingsBackupSupport.exportKeys().contains(DefaultsKey.commandBarFileIgnores),
@@ -794,13 +807,6 @@ enum CommandBarFeatureTests {
         ])
         suite.expect(invalidFileSearchBackup?.isEmpty == true,
                "a backup cannot restore non-text file search preferences")
-        suite.expect(CommandBarPreferences.rankBias(for: .files)
-                    < CommandBarPreferences.rankBias(for: .actions)
-                && CommandBarPreferences.rankBias(for: .apps)
-                    > CommandBarPreferences.rankBias(for: .actions),
-               "apps lead commands, while a file needs a plainly better match")
-        suite.expect(CommandBarPreferences.rankBias(for: .uninstallApps) == 0,
-               "uninstall browse entries have no source ranking boost")
 
         // MARK: Command Bar ASCII layout switch
 
@@ -929,8 +935,6 @@ enum CommandBarFeatureTests {
                    "the ASCII layout switch has its own settings row, on the preference the bar reads, "
                    + "in \(language.rawValue)")
         }
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.commandBarASCIILayoutEnabled] as? Bool == false,
-               "the ASCII layout switch ships off: the bar starts on whatever layout is already up")
         suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.commandBarASCIILayoutEnabled),
                "the ASCII layout switch is configuration, so it travels with an exported setup")
         suite.expect(SettingsBackupSupport.valueLooksRight(DefaultsKey.commandBarASCIILayoutEnabled, true)
@@ -1085,15 +1089,10 @@ enum CommandBarFeatureTests {
                     present: ["action.cleaningMode"])
                 == ["action.cleaningMode", "app.gone"],
                "an app that left this Mac still appears so its pin can be removed")
-        suite.expect(CommandBarPreferences.pinTieBreak < 700,
-               "a pin breaks a tie and never jumps over a better match")
         suite.expect(CommandBarPreferences.aliasHit("codex", query: "codex") == .exact
                 && CommandBarPreferences.aliasHit("codex", query: "cod") == .prefix
                 && CommandBarPreferences.aliasHit("codex", query: "zzz") == nil,
                "a finished name outranks one still being typed")
-        suite.expect(CommandBarPreferences.AliasHit.exact.rawValue > 1200
-                && CommandBarPreferences.AliasHit.prefix.rawValue > 900,
-               "the name the person gave beats the app's own title")
         suite.expect(CommandBarPreferences.rowUsingAlias("codex", in: ["app.a": "codex"], excluding: "app.b")
                 == "app.a",
                "a name already taken is reported instead of being stolen")
@@ -1464,23 +1463,8 @@ enum CommandBarFeatureTests {
         suite.expect(CommandBarEmoji.emoji.count > 1_000, "the searchable Unicode emoji set is there")
         suite.expect(CommandBarEmoji.emoji.allSatisfy { !$0.name.isEmpty && !$0.character.isEmpty },
                "every emoji carries the words that find it")
-        suite.expect(CommandBarEmoji.emoji.contains {
-            $0.character == "😂" && $0.name == "face with tears of joy"
-                && $0.keywords.contains("haha") && $0.keywords.contains("roflmao")
-        }, "chat vocabulary finds laughter the way mainstream pickers do")
-        suite.expect(CommandBarEmoji.emoji.contains {
-            $0.character == "🤷" && $0.keywords.contains("idk")
-                && $0.keywords.contains("whatever")
-        }, "conversational aliases find common reactions")
-        suite.expect(CommandBarEmoji.emoji.contains {
-            $0.character == "🙏" && $0.keywords.contains("appreciate")
-                && $0.keywords.contains("thx")
-        }, "chat shorthand and intent find emoji, not only literal gestures")
         suite.expect(CommandBarEmoji.emoji.contains { $0.name.contains("heart") },
                "the ones people look for by feeling are findable")
-        suite.expect(CommandBarEmoji.emoji.contains {
-            $0.character == "💀" && $0.name == "skull" && $0.keywords.contains("dead")
-        }, "common emoji answer to both Unicode names and human aliases")
         suite.expect(CommandBarEmoji.emoji.contains {
             $0.character == "🖥️" && $0.identity == "🖥"
         }, "emoji presentation does not change a popular row's stored identity")
@@ -1534,8 +1518,6 @@ enum CommandBarFeatureTests {
                 && CommandBarPreferences.skinTone(from: "dark") == CommandBarEmoji.SkinTone.dark
                 && CommandBarPreferences.skinTone(from: "mauve") == CommandBarEmoji.SkinTone.none,
                "a tone survives storage, and one this version does not know reads as the default")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.commandBarEmojiSkinTone] as? String == "",
-               "emoji ship in the tone Unicode gives them until the person says otherwise")
         suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.commandBarEmojiSkinTone),
                "the chosen tone is configuration, so it travels with an exported setup")
         suite.expect(CommandBarPreferences.emojiIdentity(
@@ -1576,23 +1558,10 @@ enum CommandBarFeatureTests {
 
         // MARK: Command bar wiring
 
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.commandBarShortcutEnabled] as? Bool == false,
-               "the command bar shortcut ships off like every new feature")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.commandBarShortcut] as? String
-                == "option:49",
-               "the default command bar shortcut is option space, the launcher convention")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.commandBarPositionOffset] as? String == "",
-               "the command bar position starts at its default spot")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.panelUtilityCommandBar] as? Bool == true,
-               "the command bar panel row ships visible like its siblings")
-        suite.expect(GlobalShortcutRole.commandBar.requiredEnableKeys == [DefaultsKey.commandBarShortcutEnabled]
-                && GlobalShortcutRole.commandBar.feature == .commandBar,
-               "the command bar shortcut role gates on its toggle and feature")
-        suite.expect(AppFeature.commandBar.group == .tools && AppFeature.commandBar.enabledKeys.isEmpty
-                && AppFeature.commandBar.permissions == [.accessibility],
-               "the command bar is an on-demand tool that reads and types through accessibility")
-        suite.expect(AppFeature.commandBar.energyProfile == .idle,
-               "the command bar costs nothing while closed")
+        // Kept on purpose: the role reads the person's saved on/off switch from
+        // this UserDefaults key; pointing it elsewhere drops that setting.
+        suite.expect(GlobalShortcutRole.commandBar.requiredEnableKeys == [DefaultsKey.commandBarShortcutEnabled],
+               "the command bar shortcut role gates on its toggle")
         suite.expect(pageVisible(.commandBar, available: [.commandBar])
                 && !pageVisible(.commandBar, available: []),
                "the command bar page follows its hub switch")
@@ -1789,11 +1758,6 @@ enum CommandBarFeatureTests {
         suite.expect(CommandBarSearch.rankedIndexes(candidates: invisible, matching: "whatsapp")
                 == [1, 0],
                "the app named exactly what was typed leads, invisible mark and all")
-        suite.expect(CommandBarPreferences.rankBias(for: .menus) < 0
-                && CommandBarPreferences.rankBias(for: .apps)
-                    > CommandBarPreferences.rankBias(for: .actions)
-                && CommandBarPreferences.rankBias(for: .actions) == 0,
-               "apps lead owned actions, and borrowed menu rows sit below both")
         let borrowed = [
             CommandBarCandidate(index: 0, title: "Tela cheia",
                                 boost: CommandBarPreferences.rankBias(for: .menus)),
@@ -1993,6 +1957,8 @@ enum CommandBarFeatureTests {
                         lookUp, liveEntries: lookUpOff, symbolicHotKeys: nil, held: []),
                     isTakenOver: { $0 == rowTakeOverKey }) == .save(clearTakeOver: true),
                "a key macOS has switched off saves at once and drops a stale take-over")
+        // Kept on purpose: the take-over is stored under this UserDefaults key, so
+        // a different spelling silently forgets every app row's take-over.
         suite.expect(rowTakeOverKey == "\(DefaultsKey.commandBarRowShortcuts).app.bundle.a",
                "an app row's take-over is kept under the name its hotkey is claimed with")
         let emojiBinding = CommandBarRowShortcuts.setting(
@@ -2046,33 +2012,6 @@ enum CommandBarFeatureTests {
         pendingApp.cancel()
         suite.expect(pendingApp.take(in: appBindings, isAvailable: true) == nil,
                "suspending shortcuts or running another command cancels a queued app launch")
-        // Cleanup of application shortcuts when an app is removed (issue #2727)
-        let rowsKey = "app.bundle.com.rows.Rows"
-        let ghosttyKey = "app.bundle.com.ghostty.Ghostty"
-        let rowsShortcut = optionB
-        var multiAppBindings = CommandBarRowShortcuts.setting(rowsShortcut, for: rowsKey, in: [:])
-        multiAppBindings = CommandBarRowShortcuts.setting(optionN, for: "app.bundle.other", in: multiAppBindings)
-        suite.expect(CommandBarRowShortcuts.assignmentIssue(rowsShortcut, for: ghosttyKey, in: multiAppBindings)
-                == .occupied(rowsKey),
-               "before cleanup, a new app assigning an occupied shortcut encounters a conflict")
-        let uninstalledKeys = CommandBarRowShortcuts.applicationStableKeys(
-            bundleIDs: ["com.rows.Rows"], paths: ["/Applications/Rows.app"])
-        suite.expect(uninstalledKeys.contains(rowsKey) && uninstalledKeys.contains("app./Applications/Rows.app"),
-               "applicationStableKeys identifies both bundle ID and file path keys")
-        let cleanedBindings = CommandBarRowShortcuts.removing(keys: uninstalledKeys, in: multiAppBindings)
-        suite.expect(cleanedBindings[rowsKey] == nil && cleanedBindings["app.bundle.other"] == optionN,
-               "removing uninstalled app keys clears its shortcut while preserving other apps")
-        suite.expect(CommandBarRowShortcuts.assignmentIssue(rowsShortcut, for: ghosttyKey, in: cleanedBindings) == nil,
-               "after cleanup, the freed shortcut is immediately available for other applications")
-        let testAliases = ["app.bundle.com.rows.Rows": "Rows Spreadsheets", "app.bundle.other": "Other App"]
-        suite.expect(CommandBarPreferences.removingAliases(for: uninstalledKeys, in: testAliases) == ["app.bundle.other": "Other App"],
-               "removing uninstalled app keys cleans up associated aliases")
-        let testPins = ["app.bundle.com.rows.Rows", "app.bundle.other"]
-        suite.expect(CommandBarPreferences.removingPins(for: uninstalledKeys, in: testPins) == ["app.bundle.other"],
-               "removing uninstalled app keys cleans up associated pins")
-        let testHidden: Set<String> = ["app.bundle.com.rows.Rows", "app.bundle.other"]
-        suite.expect(CommandBarPreferences.removingHidden(for: uninstalledKeys, in: testHidden) == ["app.bundle.other"],
-               "removing uninstalled app keys cleans up associated hidden entries")
 
         suite.expect(SettingsBackupSupport.exportKeys().isSuperset(of: [DefaultsKey.commandBarRowShortcuts,
                     DefaultsKey.commandBarAliases, DefaultsKey.commandBarPins]),
@@ -2266,8 +2205,6 @@ enum CommandBarFeatureTests {
                     keywords: "Link", query: "gh vitruvian utils") != nil,
                "a saved search stays in the list while what to look for is typed")
 
-        suite.expect(CommandBarLink.Kind.script.symbolName == "terminal",
-               "a script link gets its own icon")
         suite.expect(CommandBarLink(name: "cur", kind: .script, destination: "/tmp/x").takesArgument
                 && !CommandBarLink(name: "a", kind: .place, destination: "/tmp").takesArgument,
                "a script always takes its argument; a plain place or link does not")

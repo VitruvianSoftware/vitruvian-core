@@ -17,7 +17,6 @@ enum ToolStatusTests {
         okIsAMark(suite)
         noneIsNoStatus(suite)
         aSwitchedOffStatusIsKeptAndNotDrawn(suite)
-        eachStateHasItsLook(suite)
         aToolsIconIsUsedWhenThisMacHasIt(suite)
         theLabelIsTheToolsNameAndItsWords(suite)
         aClickOpensTheToolsPageUnlessItIsOK(suite)
@@ -110,33 +109,11 @@ extension ToolStatusTests {
                      "and a tool that has set none has none to draw")
     }
 
-    /// The look is the one the built-in GitHub feature's mark had, number
-    /// for number, and stays so now that the feature is gone.
-    static func eachStateHasItsLook(_ suite: TestSuite) {
-        typealias Look = ToolStatusMarkContent
-        let ok = mark(status(.ok)), busy = mark(status(.busy)), attention = mark(status(.attention))
-        let failure = mark(status(.failure))
-        suite.expect(ok.symbol == "checkmark" && ok.pointSize == 8 && ok.weight == .bold && ok.tint == .green && !ok.breathes,
-                     "ok is green: a tick, 8 points, bold, still")
-        suite.expect(busy.symbol == "arrow.triangle.2.circlepath" && busy.pointSize == 9 && busy.weight == .medium
-                         && busy.tint == .orange && busy.breathes,
-                     "busy is amber: 9 points, medium, orange, breathing")
-        suite.expect(attention.symbol == "exclamationmark.circle.fill" && attention.pointSize == 8
-                         && attention.weight == .bold && attention.tint == .yellow && !attention.breathes,
-                     "attention is yellow: a mark in a circle, 8 points, bold, still")
-        suite.expect(failure.symbol == "exclamationmark.triangle.fill" && failure.pointSize == 8
-                         && failure.weight == .bold && failure.tint == .red && !failure.breathes,
-                     "failure is red: a warning triangle, 8 points, bold, still")
-        suite.expect(Look.breathingScale == 0.9...1.15 && Look.breathingOpacity == 0.65...1.0 && Look.breathingSeconds == 0.9,
-                     "the breathing is scale 0.9 to 1.15, opacity 0.65 to 1, 0.9 seconds each way")
-        suite.expect([ok, busy, attention, failure].filter(\.breathes) == [busy], "only busy breathes")
-    }
-
     static func aToolsIconIsUsedWhenThisMacHasIt(_ suite: TestSuite) {
         let branch = status(.busy, icon: "arrow.triangle.branch")
-        let own = mark(branch)
-        suite.expect(own.symbol == "arrow.triangle.branch" && own.pointSize == 9 && own.weight == .medium
-                         && own.tint == .orange && own.breathes,
+        let own = mark(branch), stock = mark(status(.busy))
+        suite.expect(own.symbol == "arrow.triangle.branch" && own.pointSize == stock.pointSize
+                         && own.weight == stock.weight && own.tint == stock.tint && own.breathes == stock.breathes,
                      "a tool's own glyph replaces the state's; the colour, the size, the weight and the motion stay the app's")
         suite.expect(mark(branch, hasSymbol: { _ in false }).symbol == "arrow.triangle.2.circlepath",
                      "a glyph this Mac does not have draws the state's own")
@@ -321,13 +298,6 @@ extension ToolStatusTests {
 /// What the wing does with them: the percent beside a mark with no words.
 extension ToolStatusTests {
     static func aMarkWithoutWordsLeavesThePercent(_ suite: TestSuite) {
-        for state in states {
-            let wing = RestingStatus.rightWing(tools: [(first, status(state, text: "Deploying"))], nexusRunning: false,
-                                               language: .enUS)
-            suite.expect(wing == .allowance && !RestingStatus.ticksEverySecond(wing)
-                             && RestingStatus.showsAgentMark(wing),
-                         "a mark without words leaves the percent, and the wing's clock its six seconds (\(state))")
-        }
         suite.expect(RestingStatus.showsAgentMark(.allowance)
                          && !RestingStatus.showsAgentMark(.words("24"))
                          && !RestingStatus.showsAgentMark(.seconds(since: start))

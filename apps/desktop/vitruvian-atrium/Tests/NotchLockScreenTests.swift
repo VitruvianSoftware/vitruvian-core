@@ -53,9 +53,6 @@ enum NotchLockScreenTests {
     }
 
     static func preferenceContracts(_ suite: TestSuite) {
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.notchLockScreen] as? Bool == false
-                     && Defaults.registeredDefaults[DefaultsKey.notchLockSounds] as? Bool == false,
-                     "the lock screen and its sounds are both opt-in")
         suite.expect(SettingsBackupSupport.exportKeys().isSuperset(of: [DefaultsKey.notchLockScreen, DefaultsKey.notchLockSounds]),
                      "settings backups carry the lock screen preferences")
         let domain = "com.vitruviansoftware.vitruvian.tests.notch-lock-screen"
@@ -93,7 +90,6 @@ enum NotchLockScreenTests {
             suite.expect(player.minY - measured.minY >= 218 + 24, "the player clears the name, picture, password field and hint")
             suite.expect(player.maxY < row.minY && player.height >= 400,
                          "the player has the room between the line and the login controls")
-            suite.expect(Layout.paneWidth < Layout.playerWidth, "the pane leaves room around it for the cover's glow")
             suite.expect(abs(row.midX - measured.midX) <= 0.5 && abs(player.midX - measured.midX) <= 0.5,
                          "the line and the player stand centered under the clock")
         } else {

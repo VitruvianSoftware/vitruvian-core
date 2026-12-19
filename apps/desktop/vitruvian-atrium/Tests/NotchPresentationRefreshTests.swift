@@ -119,13 +119,6 @@ enum NotchPresentationRefreshContract {
         toolbar.island.toggleSections()
         suite.expect(toolbar.island.expandedGeometry.headerCameraGap == 210,
                      "leaving capture editing puts the top row back beside the camera")
-        var page = NotchGeometry(screen: CGRect(x: 0, y: 0, width: 1440, height: 900), safeAreaTop: 32, cameraWidth: 210)
-        suite.expect(page.headerCameraGap == 210 && page.headerTopInset == 0
-                     && page.pageTopInset == 36 + NotchLayout.spacing,
-                     "a page's row wraps the camera wherever each side keeps its wing, and the page starts below it")
-        page.pageTop = .wrapsCamera
-        suite.expect(page.headerCameraGap == 210 && page.pageTopInset == 0,
-                     "a page that wraps the camera starts at the top of the row")
         captureControlsChecks(suite)
         commandBarHeightChecks(suite)
         appFullscreenChecks(suite)

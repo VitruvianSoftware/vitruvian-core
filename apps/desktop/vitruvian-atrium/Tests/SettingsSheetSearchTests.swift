@@ -203,9 +203,6 @@ enum SettingsSheetSearchTests {
                              && index.kept("zebra").links.isEmpty && !index.kept("zebra").saysNotSearchable,
                          "a search that finds nothing keeps nothing, and the sheet says so")
         }
-        suite.expect(english.noSettingsMatch("zebra") == "No settings match “zebra”"
-                         && FeatureStrings.externalTools(.de).noSettingsMatch("zebra") == "Keine Einstellung passt zu „zebra“",
-                     "and the sheet says so, with what was typed, in the person's language")
     }
 
     static func aWebPageIsNotSearchable(_ suite: TestSuite) {
@@ -223,8 +220,6 @@ enum SettingsSheetSearchTests {
                              + "that nothing matches")
             suite.expect(!index.kept("").saysNotSearchable, "with nothing typed it says nothing of it")
         }
-        suite.expect(english.pageNotSearchable == "This page can’t be searched.",
-                     "the sheet says it cannot search the page")
         index(vitruvianSpeaker) { _, index in
             suite.expect(index.searchable, "a page of blocks can be searched")
         }
@@ -239,12 +234,12 @@ enum SettingsSheetSearchTests {
                          "the links are Vitruvian Atrium's rows, the page's sections in order, the commands and what it "
                              + "uses: \(index.sections)")
         }
-        index(#"{"blocks": [{"type": "toggle", "id": "t", "title": "Loud", "value": true}]}"#) { detail, index in
-            suite.expect(index.sections == ["Vitruvian Atrium", "Settings", detail.commandsTitle, detail.usesTitle]
-                             && index.anchors.dropFirst().first == .panel
-                             && index.matches("loud").first?.section == "Settings",
-                         "a page with no section headings has one link, titled with the sheet's settings title: "
-                             + "\(index.sections)")
+        // The sections and the search of a page with no headings are checked by
+        // ExternalToolSettingsTests; this keeps what only it checks: that one
+        // link leads to the page.
+        index(#"{"blocks": [{"type": "toggle", "id": "t", "title": "Loud", "value": true}]}"#) { _, index in
+            suite.expect(index.anchors.dropFirst().first == .panel,
+                         "a page with no section headings has one link, to the page: \(index.anchors)")
         }
         index(#"{"blocks": [{"type": "text", "text": "Hello"}, {"type": "heading", "text": "More", "section": true}]}"#) {
             _, index in

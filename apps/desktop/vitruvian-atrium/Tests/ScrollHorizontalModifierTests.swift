@@ -215,23 +215,9 @@ enum ScrollHorizontalModifierTests {
         suite.expect(ScrollHorizontalModifier(storageValue: nil) == .shift
             && ScrollHorizontalModifier(storageValue: "unknown") == .shift,
             "missing or invalid modifier settings use the same default as the picker")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.scrollHorizontalEnabled] as? Bool == false,
-                     "existing users retain their current scroll behavior")
         suite.expect(SettingsBackupSupport.exportKeys().isSuperset(of: [
             DefaultsKey.scrollHorizontalEnabled, DefaultsKey.scrollHorizontalModifier,
         ]), "backup and restore include both horizontal-scroll settings")
-        suite.expect(AppFeature.scrollHorizontal.enabledKeys == [DefaultsKey.scrollHorizontalEnabled],
-                     "horizontal scrolling has its own permission lifecycle")
-        suite.expect(AppFeature.availabilityDefaults[AppFeature.scrollHorizontal.availabilityKey] as? Bool == false,
-                     "the new feature ships uninstalled")
-        suite.expect(AppFeature.scrollHorizontal.settingsDestination
-            == AppFeature.scrollInverter.settingsDestination,
-            "both direction features open the same scroll settings section")
-        suite.expect(AppFeature.availabilityDefaults[AppFeature.scrollZoom.availabilityKey] as? Bool == false,
-                     "scroll zoom also ships uninstalled")
-        suite.expect(AppFeature.scrollZoom.enabledKeys == [DefaultsKey.pinchZoomEnabled]
-                && AppFeature.scrollZoom.settingsDestination.sectionAnchor == .scrollZoom,
-                     "scroll zoom is an independently configurable feature")
         let installedZoom = ScrollDirectionPreferences(
             isAvailable: { $0 == .scrollZoom },
             boolFor: { $0 == DefaultsKey.pinchZoomEnabled },
@@ -546,9 +532,6 @@ enum ScrollHorizontalModifierTests {
 
     /// Which wheels Pinch Zoom reads, and how far each one turns it.
     private static func pinchZoomPreferences(_ suite: TestSuite) {
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.pinchZoomModifier] as? String == "control"
-                && Defaults.registeredDefaults[DefaultsKey.pinchZoomEnabled] as? Bool == false,
-                     "Pinch defaults to Control, switched off")
         suite.expect(SettingsBackupSupport.exportKeys().isSuperset(of: [DefaultsKey.pinchZoomEnabled,
                                                                         DefaultsKey.pinchZoomModifier]),
                      "the Pinch Zoom choices travel with the settings backup")

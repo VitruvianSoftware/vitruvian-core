@@ -57,7 +57,19 @@ enum ExternalToolDetailHeightTests {
         window.contentView = view
         window.orderFrontRegardless()
         view.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        // Turn the run loop in 5 ms passes until the row has reported a frame
+        // for every link and the frames held still for two passes; give up
+        // after two seconds, and the checks on the frames then fail.
+        let deadline = Date().addingTimeInterval(2)
+        var last: [CGRect]?
+        var steady = 0
+        while Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+            view.layoutSubtreeIfNeeded()
+            steady = seen.frames == last ? steady + 1 : 0
+            last = seen.frames
+            if seen.frames.count == links.count && steady >= 2 { break }
+        }
         defer {
             window.orderOut(nil)
             window.contentView = nil
@@ -175,8 +187,6 @@ enum ExternalToolDetailHeightTests {
                          && SheetColumn.fill(ideal: 100, least: 250, floor: 160, rest: 300, budget: 746) == 250,
                      "the region takes what is left, up to all it holds, at least its least while that fits, and "
                          + "never less than its floor")
-        suite.expect(ToolAgreementContent.pageListsHeight > ToolAgreementContent.listsHeight,
-                     "the scrolling region of a detail with a Settings panel is taller than the agreement sheet's")
     }
 
     /// No link is hidden past the sheet's edge: they wrap onto rows.

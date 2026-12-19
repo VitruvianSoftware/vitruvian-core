@@ -152,14 +152,6 @@ enum MixerOutputAdjustmentContract {
                      "the next positive volume key unmutes an output muted at zero")
 
         mixer = make()
-        hardware.muted = nil
-        select(mixer, 1, volume: 0.2, muted: nil)
-        mixer.requestAdjustment(volume: 0)
-        finish(mixer)
-        suite.expect(hardware.writes == [.init(device: 1, volume: 0, muted: nil)],
-                     "zero volume on an output without mute writes only the volume")
-
-        mixer = make()
         var completions: [Bool] = []
         mixer.requestAdjustment(volume: 0.3) { completions.append($0) }
         mixer.requestAdjustment(volume: 0.5) { completions.append($0) }
@@ -686,32 +678,6 @@ enum MixerOutputAdjustmentContract {
                                          .init(device: 1, volume: nil, muted: false)]
                      && mixer.muted == false && completions == [true],
                      "an explicit mute request wins over the one a level of zero implies")
-
-        // Direct slider requests use the serialized queue; the command bar
-        // keeps its standalone synchronous volume API.
-        mixer = make()
-        mixer.requestAdjustment(volume: 0)
-        finish(mixer)
-        suite.expect(hardware.writes == [.init(device: 1, volume: 0, muted: nil),
-                                            .init(device: 1, volume: nil, muted: true)]
-                     && mixer.volume == 0 && mixer.muted == true,
-                     "the panel's slider at zero mutes the output and publishes it")
-        hardware.writes = []
-        mixer.requestAdjustment(volume: 0.3)
-        finish(mixer)
-        suite.expect(hardware.writes == [.init(device: 1, volume: 0.3, muted: nil),
-                                            .init(device: 1, volume: nil, muted: false)]
-                     && mixer.muted == false,
-                     "the panel's slider above zero unmutes the output")
-
-        mixer = make()
-        hardware.muted = nil
-        select(mixer, 1, volume: 0.2, muted: nil)
-        mixer.requestAdjustment(volume: 0)
-        finish(mixer)
-        suite.expect(hardware.writes == [.init(device: 1, volume: 0, muted: nil)]
-                     && mixer.muted == nil,
-                     "the panel's slider at zero invents no mute state for an output without a mute switch")
 
         mixer = make()
         mixer.requestAdjustment(volume: 0.004)

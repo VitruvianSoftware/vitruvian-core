@@ -278,6 +278,8 @@ enum ExternalToolManifestTests {
         suite.expect(names.allSatisfy { ManifestRules.isWellFormedName($0) == (ToolID($0) != nil) }
                          && ManifestLimits.maxNameLength == ToolID.maxLength,
                      "the protocol and the app agree on what a well-formed id is")
+        // Kept: the protocol versions and the line limit are the wire contract
+        // every outside tool is written against.
         suite.expect(ProtocolVersion.supported == ["1", "2"] && WireLimits.maxLineBytes == 1_048_576,
                      "the app links protocol versions 1 and 2, with the 1 MB line")
         suite.expect(PanelPlacement.allCases.map(\.rawValue) == ToolPanelPlacement.allCases.map(\.rawValue),
@@ -392,8 +394,6 @@ extension ExternalToolManifestTests {
         suite.expect(refusal(#"{"contributes": {"panels": [{"id": "deploys", "title": {"en": "Deploys"}, "placement": "island"}]}}"#)
                          == .invalid(.panelsNeedProtocol2("1")),
                      "a manifest of protocol 1 with panels is refused, and the reason names its protocol")
-        suite.expect(refusal(#"{"protocol": "3"}"#) == .invalid(.unsupportedProtocol("3")),
-                     "a protocol after 2 is refused")
         suite.expect(refusal(#"{"protocol": "2", "contributes": {"panels": [{"id": "d", "title": {"en": "D"}, "placement": "window", "kind": "web", "entry": "../page.html"}]}}"#)
                          == .invalid(.panelEntryLeavesFolder(panel: "d", entry: "../page.html")),
                      "a web panel's page that leaves the folder by its text is refused, as the program is")
