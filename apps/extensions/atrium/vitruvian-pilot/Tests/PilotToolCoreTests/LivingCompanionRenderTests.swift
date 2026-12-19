@@ -198,23 +198,127 @@ final class LivingCompanionRenderTests: XCTestCase {
     }
 
     @MainActor
-    func testOverlayBinderRegistersAndResetsFreefallHooks() {
+    func testOverlayBinderRegistersAndResetsFreefallHooks() throws {
         defer { CompanionOverlayBinder.apply(.default) }
 
         CompanionOverlayBinder.apply(.default)
         XCTAssertFalse(CompanionRendererRegistry.isCustomized)
 
         let luna = CompanionDesigner.designOffline(prompt: "cosmic purple owl named Luna with golden wings")
+        // Default size parameter uses .medium (64 pt).
         CompanionOverlayBinder.apply(luna)
         XCTAssertTrue(CompanionRendererRegistry.isCustomized)
         XCTAssertEqual(Brand.name, "Luna")
+        XCTAssertEqual(CompanionRendererRegistry.theme?(.idle)?.bodySize, CompanionSize.medium.points)
         XCTAssertNotNil(CompanionRendererRegistry.theme?(.idle)?.renderTrail)
         XCTAssertNil(CompanionRendererRegistry.theme?(.waiting)?.glowColor, "Waiting state must defer to Freefall's amber safety glow")
         XCTAssertNil(CompanionRendererRegistry.theme?(.error)?.glowColor, "Error state must defer to Freefall's crimson error glow")
 
-        CompanionOverlayBinder.apply(.default)
+        // Every selectable size updates CompanionOverlayTheme.bodySize for both living and image companions.
+        let spriteCG = try XCTUnwrap(
+            CompanionPreviewRenderer.renderCGImage(
+                LivingCompanionView(profile: luna, size: 64, showPointerPip: false, reduceMotion: true),
+                size: CGSize(width: 64, height: 64),
+                scale: 2.0
+            )
+        )
+        let imageProfile = CompanionProfile(
+            mode: .image,
+            prompt: "painted owl",
+            name: "Luna",
+            palette: .cosmicPurple,
+            trailStyle: .sparkles,
+            imageFilename: CompanionProfile.defaultAvatarFilename,
+            engineUsed: "gemini"
+        )
+        for size in CompanionSize.allCases {
+            CompanionOverlayBinder.apply(luna, size: size)
+            XCTAssertTrue(CompanionRendererRegistry.isCustomized)
+            XCTAssertEqual(CompanionRendererRegistry.theme?(.idle)?.bodySize, size.points)
+
+            CompanionOverlayBinder.apply(imageProfile, avatarImage: spriteCG, size: size)
+            XCTAssertTrue(CompanionRendererRegistry.isCustomized)
+            XCTAssertEqual(CompanionRendererRegistry.theme?(.working)?.bodySize, size.points)
+        }
+
+        // Default profile always restores upstream uncustomized 28 pt droplet regardless of size setting.
+        CompanionOverlayBinder.apply(.default, size: .extraLarge)
         XCTAssertFalse(CompanionRendererRegistry.isCustomized)
         XCTAssertEqual(Brand.name, "Pilot Under Test")
+    }
+
+    @MainActor
+    func testAllCompanionSizesRenderCrispWithCappedPointerPip() throws {
+        let luna = CompanionDesigner.designOffline(prompt: "cosmic purple owl named Luna with golden wings")
+        let spriteCG = try XCTUnwrap(
+            CompanionPreviewRenderer.renderCGImage(
+                LivingCompanionView(profile: luna, size: 128, showPointerPip: false, reduceMotion: true),
+                size: CGSize(width: 128, height: 128),
+                scale: 2.0
+            )
+        )
+
+        var previousLivingOpaque = 0
+        var previousImageOpaque = 0
+        var pipCounts: [CompanionSize: Int] = [:]
+
+        for size in CompanionSize.allCases {
+            let pts = size.points
+            let expectedPx = Int(pts * 2.0)
+
+            let livingView = LivingCompanionView(
+                profile: luna,
+                state: .idle,
+                time: 1.2,
+                breath: 0.35,
+                size: pts,
+                showPointerPip: true,
+                reduceMotion: true
+            )
+            let livingImg = try XCTUnwrap(
+                CompanionPreviewRenderer.renderCGImage(livingView, size: CGSize(width: pts, height: pts), scale: 2.0)
+            )
+            XCTAssertEqual(livingImg.width, expectedPx)
+            XCTAssertEqual(livingImg.height, expectedPx)
+            let livingPixels = try XCTUnwrap(rgbaPixels(livingImg))
+            let livingOpaque = countOpaquePixels(livingPixels)
+            XCTAssertGreaterThan(livingOpaque, previousLivingOpaque, "Larger size \(size) should render more pixels")
+            previousLivingOpaque = livingOpaque
+
+            // Pointer pip stays anchored cleanly at (3, 3) pt -> (6, 6) px at 2x across all 4 sizes.
+            let pipRect = CGRect(x: 4, y: 4, width: 26, height: 26)
+            let pipPixels = countOpaquePixels(livingPixels, width: livingImg.width, rect: pipRect)
+            XCTAssertGreaterThan(pipPixels, 12, "Pointer pip missing near (3, 3) at size \(size)")
+            pipCounts[size] = pipPixels
+
+            // Raster ImageCompanionView scales cleanly across all 4 sizes and preserves pointer pip.
+            let imageView = ImageCompanionView(
+                image: spriteCG,
+                palette: .cosmicPurple,
+                state: .waiting,
+                time: 1.2,
+                breath: 0.35,
+                size: pts,
+                showPointerPip: true,
+                reduceMotion: true
+            )
+            let rasterImg = try XCTUnwrap(
+                CompanionPreviewRenderer.renderCGImage(imageView, size: CGSize(width: pts, height: pts), scale: 2.0)
+            )
+            XCTAssertEqual(rasterImg.width, expectedPx)
+            XCTAssertEqual(rasterImg.height, expectedPx)
+            let rasterPixels = try XCTUnwrap(rgbaPixels(rasterImg))
+            let rasterOpaque = countOpaquePixels(rasterPixels)
+            XCTAssertGreaterThan(rasterOpaque, previousImageOpaque, "Larger raster size \(size) should render more pixels")
+            previousImageOpaque = rasterOpaque
+            let rasterPip = countOpaquePixels(rasterPixels, width: rasterImg.width, rect: pipRect)
+            XCTAssertGreaterThan(rasterPip, 12, "Raster pointer pip missing near (3, 3) at size \(size)")
+        }
+
+        // Because pipScale is capped at 1.45, the pointer pip stays sleek rather than exploding at 96/128 pt.
+        let largePip = try XCTUnwrap(pipCounts[.large])
+        let extraLargePip = try XCTUnwrap(pipCounts[.extraLarge])
+        XCTAssertLessThanOrEqual(abs(extraLargePip - largePip), 40, "Capped pointer pip should stay consistent between Large and Extra Large")
     }
 
     @MainActor
@@ -264,6 +368,46 @@ final class LivingCompanionRenderTests: XCTestCase {
             try png.write(to: outURL)
         }
         if let explicitPath = env["COMPANION_SHOWCASE_OUT"], !explicitPath.isEmpty {
+            let url = URL(fileURLWithPath: explicitPath)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try png.write(to: url)
+        }
+    }
+
+    @MainActor
+    func testRenderSizeComparisonShowcasePNG() throws {
+        let rawFox = try XCTUnwrap(
+            CompanionPreviewRenderer.renderCGImage(
+                LivingCompanionView(
+                    traits: LivingTraits(silhouette: .fox, eyes: .catSlit, mouth: .cat, headgear: .wizardHat, flair: .scarf),
+                    palette: .emberFox,
+                    state: .idle,
+                    size: 128,
+                    showPointerPip: false,
+                    reduceMotion: true
+                ),
+                size: CGSize(width: 128, height: 128),
+                scale: 2.0
+            )
+        )
+        let rawFoxPNG = try XCTUnwrap(CompanionImageCutout.encodePNG(rawFox))
+        let foxCutout = try CompanionImageCutout.process(data: rawFoxPNG, useVision: false)
+        let foxSprite = try XCTUnwrap(CompanionImageCutout.decodeImage(from: foxCutout.avatarPNG))
+        let showcase = CompanionSizeShowcaseView(rasterSprite: foxSprite)
+        let canvasSize = CGSize(width: 1080, height: 680)
+        let cg = try XCTUnwrap(CompanionPreviewRenderer.renderCGImage(showcase, size: canvasSize, scale: 2.0))
+        let png = try XCTUnwrap(CompanionImageCutout.encodePNG(cg))
+
+        XCTAssertEqual(cg.width, 2160)
+        XCTAssertEqual(cg.height, 1360)
+        XCTAssertGreaterThan(png.count, 30_000, "Size comparison showcase PNG should contain rich visual detail")
+
+        let env = ProcessInfo.processInfo.environment
+        if let outDir = env["TEST_UNDECLARED_OUTPUTS_DIR"], !outDir.isEmpty {
+            let outURL = URL(fileURLWithPath: outDir).appendingPathComponent("companion-sizes.png")
+            try png.write(to: outURL)
+        }
+        if let explicitPath = env["COMPANION_SIZES_OUT"], !explicitPath.isEmpty {
             let url = URL(fileURLWithPath: explicitPath)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try png.write(to: url)
@@ -657,5 +801,268 @@ private struct LivingCompanionShowcaseView: View {
         case .done: return Color(red: 0.22, green: 0.80, blue: 0.54).opacity(0.45)
         default: return Color.white.opacity(0.10)
         }
+    }
+}
+
+// MARK: - Companion Size Comparison Showcase Poster
+
+private struct CompanionSizeShowcaseView: View {
+    let rasterSprite: CGImage
+
+    private let lunaTraits = LivingTraits(
+        silhouette: .owl,
+        eyes: .starry,
+        mouth: .beak,
+        headgear: .halo,
+        flair: .wings
+    )
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.06, green: 0.07, blue: 0.12), Color(red: 0.10, green: 0.12, blue: 0.19)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            VStack(alignment: .leading, spacing: 20) {
+                // Header
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Vitruvian Pilot: Selectable Companion Sizes")
+                            .font(.system(size: 25, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                        Text("True 1:1 point scale from 42 pt to 128 pt with sleek capped (3, 3) pointer pip and balanced state halos")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.70))
+                    }
+                    Spacer()
+                    Text("Default: Medium (64 pt)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(red: 0.77, green: 0.71, blue: 1.0))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color.white.opacity(0.08)))
+                }
+
+                // Section 1: Living Companion true-scale comparison on dark and light surfaces
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("LIVING COMPANION (DARK & LIGHT WALLPAPER + POINTER PIP LEGIBILITY)")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.58))
+
+                    HStack(alignment: .bottom, spacing: 14) {
+                        ForEach(CompanionSize.allCases, id: \.rawValue) { size in
+                            VStack(spacing: 10) {
+                                HStack(alignment: .bottom, spacing: 10) {
+                                    // Dark surface cell with subtle hotspot reticle corner
+                                    sizeCell(dark: true, size: size) {
+                                        LivingCompanionView(
+                                            traits: lunaTraits,
+                                            palette: .cosmicPurple,
+                                            state: .idle,
+                                            time: 1.2,
+                                            breath: 0.35,
+                                            gazeOffset: CGSize(width: -1.1, height: -0.6),
+                                            size: size.points,
+                                            showPointerPip: true,
+                                            reduceMotion: false
+                                        )
+                                    }
+
+                                    // Light surface cell
+                                    sizeCell(dark: false, size: size) {
+                                        LivingCompanionView(
+                                            traits: lunaTraits,
+                                            palette: .cosmicPurple,
+                                            state: .idle,
+                                            time: 1.2,
+                                            breath: 0.35,
+                                            gazeOffset: CGSize(width: 1.1, height: -0.4),
+                                            size: size.points,
+                                            showPointerPip: true,
+                                            reduceMotion: false
+                                        )
+                                    }
+                                }
+                                .frame(minHeight: 142, alignment: .bottom)
+
+                                VStack(spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(size.title)
+                                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                                            .foregroundStyle(.white)
+                                        if size == .medium {
+                                            Text("DEFAULT")
+                                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                                .foregroundStyle(Color(red: 0.12, green: 0.08, blue: 0.24))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(Capsule().fill(Color(red: 0.77, green: 0.71, blue: 1.0)))
+                                        }
+                                    }
+                                    Text("raw: \"\(size.rawValue)\"")
+                                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(Color.white.opacity(0.55))
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(12)
+                            .background(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(Color.white.opacity(size == .medium ? 0.08 : 0.045))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .stroke(
+                                                size == .medium
+                                                    ? Color(red: 0.65, green: 0.55, blue: 1.0).opacity(0.60)
+                                                    : Color.white.opacity(0.10),
+                                                lineWidth: size == .medium ? 1.5 : 1.0
+                                            )
+                                    )
+                            )
+                        }
+                    }
+                }
+
+                // Section 2: Safety Halos, State Badges & Raster Image Companion Scaling
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("STATE BADGES, HALOS & RASTER IMAGE COMPANION ACROSS SIZES")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.58))
+
+                    HStack(alignment: .bottom, spacing: 14) {
+                        badgeSampleCard(title: "Small • Thinking", subtitle: "42 pt • Orbiting stars") {
+                            LivingCompanionView(
+                                traits: lunaTraits,
+                                palette: .cosmicPurple,
+                                state: .thinking,
+                                time: 1.4,
+                                breath: 0.3,
+                                size: CompanionSize.small.points,
+                                showPointerPip: true,
+                                reduceMotion: false
+                            )
+                        }
+
+                        badgeSampleCard(title: "Medium • Waiting", subtitle: "64 pt • Amber halo") {
+                            LivingCompanionView(
+                                traits: lunaTraits,
+                                palette: .cosmicPurple,
+                                state: .waiting,
+                                time: 1.4,
+                                breath: 0.3,
+                                size: CompanionSize.medium.points,
+                                showPointerPip: true,
+                                reduceMotion: false
+                            )
+                        }
+
+                        badgeSampleCard(title: "Large • Error", subtitle: "96 pt • Crimson alert") {
+                            LivingCompanionView(
+                                traits: lunaTraits,
+                                palette: .cosmicPurple,
+                                state: .error,
+                                time: 1.4,
+                                breath: 0.3,
+                                size: CompanionSize.large.points,
+                                showPointerPip: true,
+                                reduceMotion: false
+                            )
+                        }
+
+                        badgeSampleCard(title: "Extra Large • Done", subtitle: "128 pt • Emerald burst") {
+                            LivingCompanionView(
+                                traits: lunaTraits,
+                                palette: .cosmicPurple,
+                                state: .done,
+                                time: 1.4,
+                                breath: 0.3,
+                                burst: 0.2,
+                                size: CompanionSize.extraLarge.points,
+                                showPointerPip: true,
+                                reduceMotion: false
+                            )
+                        }
+
+                        badgeSampleCard(title: "Large • Raster", subtitle: "96 pt • Waiting state") {
+                            ImageCompanionView(
+                                image: rasterSprite,
+                                palette: .emberFox,
+                                state: .waiting,
+                                time: 1.4,
+                                breath: 0.3,
+                                size: CompanionSize.large.points,
+                                showPointerPip: true,
+                                reduceMotion: false
+                            )
+                        }
+
+                        badgeSampleCard(title: "Extra Large • Raster", subtitle: "128 pt • Idle state") {
+                            ImageCompanionView(
+                                image: rasterSprite,
+                                palette: .emberFox,
+                                state: .idle,
+                                time: 1.4,
+                                breath: 0.3,
+                                size: CompanionSize.extraLarge.points,
+                                showPointerPip: true,
+                                reduceMotion: false
+                            )
+                        }
+                    }
+                }
+            }
+            .padding(26)
+        }
+    }
+
+    @ViewBuilder
+    private func sizeCell<Content: View>(dark: Bool, size: CompanionSize, @ViewBuilder content: () -> Content) -> some View {
+        let box = size.points + 12
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(dark ? Color(red: 0.07, green: 0.08, blue: 0.14) : Color(red: 0.95, green: 0.96, blue: 0.98))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08), lineWidth: 1)
+                )
+            content()
+                .padding(6)
+        }
+        .frame(width: box, height: box)
+    }
+
+    @ViewBuilder
+    private func badgeSampleCard<Content: View>(title: String, subtitle: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(red: 0.08, green: 0.09, blue: 0.15))
+                content()
+            }
+            .frame(width: 142, height: 142)
+
+            VStack(spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(0.045))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color.white.opacity(0.09), lineWidth: 1)
+                )
+        )
     }
 }

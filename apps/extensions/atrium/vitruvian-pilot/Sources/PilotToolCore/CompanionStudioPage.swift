@@ -25,6 +25,7 @@ import VitruvianToolProtocol
 public enum CompanionBlocks {
     public static let toggleStudio = "companion.toggle"
     public static let prompt = "companion.prompt"
+    public static let size = "companion.size"
     public static let engine = "companion.engine"
     public static let modelPick = "companion.modelPick"
     public static let modelCustom = "companion.modelCustom"
@@ -129,6 +130,17 @@ public extension CompanionStudioState {
                 subtitle: .plain(activeProfile.tone.isEmpty ? "Default Pilot speaking tone" : activeProfile.tone),
                 icon: "sparkles",
                 trailing: .plain(activeEngineLabel)
+            )
+
+            // On-screen companion size picker (updates the live overlay immediately).
+            let sizeOptions = CompanionSize.allCases.map {
+                UIChoiceOption(value: $0.rawValue, title: .plain($0.title))
+            }
+            choice(
+                CompanionBlocks.size,
+                title: "Companion size",
+                value: settings.size.rawValue,
+                options: sizeOptions
             )
 
             // Prompt input.

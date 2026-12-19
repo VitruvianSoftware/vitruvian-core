@@ -134,6 +134,57 @@ final class CompanionStudioTests: XCTestCase {
         XCTAssertEqual(store.load(), CompanionImageSettings())
     }
 
+    func testCompanionSizeSettingsBackwardCompatibilityAndRoundTrip() throws {
+        // Legacy settings.json without "size" decodes cleanly to .medium (64 pt).
+        let legacyJSON = Data(#"{"engine":"gemini","model":"auto","baseURL":""}"#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(CompanionImageSettings.self, from: legacyJSON)
+        XCTAssertEqual(decodedLegacy.engine, .gemini)
+        XCTAssertEqual(decodedLegacy.model, "auto")
+        XCTAssertEqual(decodedLegacy.size, .medium)
+        XCTAssertEqual(decodedLegacy.size.points, 64)
+
+        // Unknown size value degrades gracefully to .medium without discarding engine/model/baseURL.
+        let unknownSizeJSON = Data(#"{"engine":"custom","model":"flux","baseURL":"https://images.example.com/v1","size":"giant"}"#.utf8)
+        let decodedUnknown = try JSONDecoder().decode(CompanionImageSettings.self, from: unknownSizeJSON)
+        XCTAssertEqual(decodedUnknown.engine, .custom)
+        XCTAssertEqual(decodedUnknown.model, "flux")
+        XCTAssertEqual(decodedUnknown.baseURL, "https://images.example.com/v1")
+        XCTAssertEqual(decodedUnknown.size, .medium)
+
+        // Expected raw values, points, titles, JSON round-trip, key-value loader, and atomic store persistence for all 4 sizes.
+        let expected: [(CompanionSize, String, CGFloat, String)] = [
+            (.small, "small", 42, "Small (42 pt)"),
+            (.medium, "medium", 64, "Medium (64 pt)"),
+            (.large, "large", 96, "Large (96 pt)"),
+            (.extraLarge, "extra-large", 128, "Extra Large (128 pt)"),
+        ]
+        XCTAssertEqual(CompanionSize.allCases.count, expected.count)
+
+        let dir = try makeTestTempDir("size-settings")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = CompanionSettingsStore(toolDataDirectory: dir)
+
+        for (size, rawValue, points, title) in expected {
+            XCTAssertEqual(size.rawValue, rawValue)
+            XCTAssertEqual(size.points, points)
+            XCTAssertEqual(size.title, title)
+
+            let settings = CompanionImageSettings(engine: .living, model: "", baseURL: "", size: size)
+            let encoded = try JSONEncoder().encode(settings)
+            let decoded = try JSONDecoder().decode(CompanionImageSettings.self, from: encoded)
+            XCTAssertEqual(decoded, settings)
+
+            let kvLoaded = CompanionImageSettings.load { key in
+                key == CompanionImageSettings.sizeKey ? rawValue : nil
+            }
+            XCTAssertEqual(kvLoaded.size, size)
+
+            let saved = try store.save(settings)
+            XCTAssertEqual(saved.size, size)
+            XCTAssertEqual(store.load(), saved)
+        }
+    }
+
     // MARK: - Studio State Transitions
 
     func testStudioStateTransitionsAndEngineModelOptions() {
@@ -219,6 +270,15 @@ final class CompanionStudioTests: XCTestCase {
         studio.applyReset()
         XCTAssertTrue(studio.activeProfile.isDefault)
         XCTAssertEqual(studio.activeProfile.name, CompanionProfile.defaultName)
+
+        // Size picker state transitions work for both default and custom companions.
+        studio.selectSize(.large)
+        XCTAssertEqual(studio.settings.size, .large)
+        XCTAssertTrue(studio.statusMessage?.contains("Large (96 pt)") == true)
+        studio.activeProfile = luna
+        studio.selectSize(.extraLarge)
+        XCTAssertEqual(studio.settings.size, .extraLarge)
+        XCTAssertEqual(studio.statusMessage, "Companion size set to Extra Large (128 pt).")
     }
 
     // MARK: - UITree Encoding, Protocol Validation & Size Budget
@@ -361,6 +421,45 @@ final class CompanionStudioTests: XCTestCase {
         let geminiJSON = String(decoding: try JSONEncoder().encode(pilot.settingsPage(companion: geminiReused, composer: true)), as: UTF8.self)
         XCTAssertTrue(geminiJSON.contains("reused from Pilot"))
         XCTAssertTrue(geminiJSON.contains("Auto (Latest: gemini-nano-banana-3)"))
+
+        // Verify CompanionBlocks.size picker appears with all 4 options in both island and Settings panels.
+        for size in CompanionSize.allCases {
+            var sized = CompanionStudioState()
+            sized.isOpen = true
+            sized.activeProfile = luna
+            sized.activePreviewDataURI = previewURI
+            sized.selectSize(size)
+
+            for (pageName, tree) in [
+                ("island", pilot.islandPage(agent: agent, companion: sized, composer: true)),
+                ("settings", pilot.settingsPage(companion: sized, composer: true)),
+            ] {
+                let encoded = try JSONEncoder().encode(tree)
+                XCTAssertLessThan(encoded.count, UILimits.maxTreeBytes, "\(pageName) exceeded 256 KB for size \(size)")
+                XCTAssertLessThanOrEqual(tree.blocks.count, UILimits.maxBlocks, "\(pageName) exceeded 200 blocks for size \(size)")
+
+                let sizeBlock = try XCTUnwrap(
+                    tree.blocks.first { $0.id == CompanionBlocks.size },
+                    "\(pageName) missing \(CompanionBlocks.size) picker"
+                )
+                guard case .choice(let choice) = sizeBlock.content else {
+                    XCTFail("\(CompanionBlocks.size) in \(pageName) should be a choice block")
+                    return
+                }
+                XCTAssertEqual(choice.title, .plain("Companion size"))
+                XCTAssertEqual(choice.value, size.rawValue)
+                XCTAssertEqual(choice.options.map(\.value), ["small", "medium", "large", "extra-large"])
+                XCTAssertEqual(
+                    choice.options.map(\.title),
+                    [
+                        .plain("Small (42 pt)"),
+                        .plain("Medium (64 pt)"),
+                        .plain("Large (96 pt)"),
+                        .plain("Extra Large (128 pt)"),
+                    ]
+                )
+            }
+        }
     }
 
     // MARK: - AgentRunner Companion Env & Intent Interception
