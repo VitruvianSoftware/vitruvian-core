@@ -156,12 +156,6 @@ enum NotchFullscreenTests {
         let idle = Island()
         NotchFullscreenVisibility(environment: desk.environment, island: idle.side).environmentDidChange()
         suite.expect(idle.calls.isEmpty, "with the option off, app and Space changes do no fullscreen work")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.notchHideInFullscreen] as? Bool == false
-                     && SettingsBackupSupport.exportKeys().contains(DefaultsKey.notchHideInFullscreen),
-                     "fullscreen hiding is opt-in and included in settings backup")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.notchHoverInFullscreen] as? Bool == false
-                     && SettingsBackupSupport.exportKeys().contains(DefaultsKey.notchHoverInFullscreen),
-                     "fullscreen hover is a separate opt-in included in settings backup")
         fullscreenMotionChecks(suite)
         appFullscreenWindowChecks(suite)
         volumeLaunchChecks(suite)

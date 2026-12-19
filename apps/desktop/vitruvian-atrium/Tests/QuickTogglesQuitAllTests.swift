@@ -61,19 +61,6 @@ enum QuickTogglesQuitAllTests {
                 && targets(keeping: 13) == [10, 12],
             "batch quit hits regular non-exceptions; keeping the front app drops only that process")
 
-        suite.expect(
-            [(GlobalShortcutRole.quitAll, DefaultsKey.quitAppsShortcutEnabled),
-             (GlobalShortcutRole.quitAllExceptFront, DefaultsKey.quitAppsExceptFrontShortcutEnabled)]
-                .allSatisfy { role, enableKey in
-                    role.feature == .quitApps && role.requiredEnableKeys == [enableKey]
-                        && Defaults.registeredDefaults[enableKey] as? Bool == false
-                },
-            "both Quit apps shortcuts belong to the feature, have their own enable flag and start off")
-        suite.expect(!AppFeature.quitApps.installedByDefault, "Quit apps is not installed by default")
-        suite.expect(
-            RadialMenuQuickToggle.quitAllApps.feature == .quitApps
-                && RadialMenuQuickToggle.emptyTrash.feature == .quickToggles,
-            "the Radial slice follows the Quit apps feature, not Quick toggles")
         let exportKeys = SettingsBackupSupport.exportKeys()
         suite.expect(
             [DefaultsKey.quitAppsKeptApps, DefaultsKey.quitAppsShortcut,

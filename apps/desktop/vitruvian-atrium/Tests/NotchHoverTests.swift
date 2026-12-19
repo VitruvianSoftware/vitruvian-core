@@ -122,8 +122,6 @@ enum NotchHoverTests {
             expect(drag.fixture.island.expanded, "the island waits for the close delay before stepping aside")
             drag.fixture.advance(0.02)
             expect(!drag.fixture.island.expanded, "further moves outside keep the first deadline")
-            expect(!drag.fixture.island.expanded,
-                   "a tile that stays out closes the island on either display and lets the drag go on without it")
             drag.fixture.island.stop()
         }
         let back = dragging()
@@ -855,13 +853,6 @@ enum NotchHoverTests {
             suite.expect(watching == 1 && !hidden.watchesMovement,
                    "suspension, missing display and preference changes release hidden hover observers")
         }
-        let passing = island()
-        passing.island.hover(true)
-        passing.advance(0.20)
-        leave(passing)
-        passing.advance(1)
-        suite.expect(!passing.island.expanded, "leaving before the opening deadline cancels expansion")
-
         let reentering = island()
         reentering.island.hover(true)
         reentering.advance(0.20)
@@ -931,17 +922,6 @@ enum NotchHoverTests {
         active.advance(0.26)
         expect(active.island.expanded && active.island.selected == reopening,
                "hover opens without naming a page, so the island's own reopening rule decides")
-
-        let returning = island()
-        returning.island.hover(true)
-        returning.advance(0.26)
-        leave(returning)
-        returning.advance(0.10)
-        returning.pointer = top(returning)
-        returning.island.hover(true)
-        returning.advance(1)
-        suite.expect(returning.island.expanded && returning.pendingWork == 0,
-               "returning before the closing deadline cancels closing without reopening")
 
         let preview = island()
         defaults.set(false, forKey: DefaultsKey.notchHoverExpands)

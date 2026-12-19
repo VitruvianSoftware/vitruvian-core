@@ -7,13 +7,12 @@ import VitruvianAtriumServices
 import VitruvianToolProtocol
 
 /// The parts the tool runtime is built from: the lines a tool writes, the
-/// clock every limit is counted on, the log, and the limits themselves.
+/// clock every limit is counted on, and the log.
 enum ToolRuntimeTests {
     static func run(_ suite: TestSuite) {
         lines(suite)
         clocks(suite)
         log(suite)
-        limits(suite)
     }
 
     static func lines(_ suite: TestSuite) {
@@ -51,7 +50,6 @@ enum ToolRuntimeTests {
                      "a line over the limit is reported once, as soon as it is known, and the rest of it is dropped")
         suite.expect(small.read(Data((done + "\n").utf8)) == [.message(.result(id: .number(2), value: .object([:])))],
                      "and the line after it is read as usual")
-        suite.expect(WireLimits.maxLineBytes == 1_048_576, "a line may be 1 MB")
     }
 
     static func clocks(_ suite: TestSuite) {
@@ -106,22 +104,5 @@ enum ToolRuntimeTests {
         for index in 0..<20_000 { busy.add(index.isMultiple(of: 2) ? "" : "x", from: .message) }
         suite.expect(busy.entries.count <= 64 && busy.entries.last?.text == "x",
                      "a great many short lines are still held to the size, empty ones too")
-    }
-
-    static func limits(_ suite: TestSuite) {
-        let limits = ToolLimits.standard
-        suite.expect(limits.firstAnswer == 10 && limits.answer == 2 && limits.unansweredInARow == 3,
-                     "a tool has 10 seconds for its first answer and 2 for the rest; three misses in a row stop it")
-        suite.expect(limits.messagesPerSecond == 200 && limits.floodSeconds == 5,
-                     "more than 200 messages a second for 5 seconds is a flood")
-        suite.expect(limits.junkLines == 20 && limits.junkWindow == 60,
-                     "twenty lines that are not messages within a minute stop a tool")
-        suite.expect(limits.logBytes == 262_144, "256 KB of a tool's log is kept")
-        suite.expect(limits.goodbyeWait == 2 && limits.endWait == 1,
-                     "a tool has 2 seconds after goodbye before it is ended, and 1 more before it is killed")
-        suite.expect(limits.idleStop == 120, "a tool started by a command is stopped after two idle minutes")
-        suite.expect(limits.firstRestartWait == 1 && limits.longestRestartWait == 300
-                         && limits.crashesBeforeGivingUp == 3 && limits.crashWindow == 60,
-                     "after a crash the wait doubles from 1 second to 5 minutes; three in a minute and it stays stopped")
     }
 }

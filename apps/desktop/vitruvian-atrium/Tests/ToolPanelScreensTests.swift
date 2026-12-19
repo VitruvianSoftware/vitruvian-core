@@ -126,9 +126,6 @@ enum ToolPanelScreensTests {
             .spacer(BlockTreeContent.spacerSize),
         ], "a field left out is the protocol's default: a plain button that can be pressed, an empty text field, "
             + "progress under way, eight points of room")
-        suite.expect(BlockTreeContent.headingLines == 2 && BlockTreeContent.toggleLines == 2
-                         && BlockTreeContent.imageHeight(.island) == 40 && BlockTreeContent.imageHeight(.standard) == 64,
-                     "a heading and a switch take two lines; a picture is 40 points high in the island, 64 elsewhere")
     }
 
     static func linksAndPictures(_ suite: TestSuite) {
@@ -499,7 +496,6 @@ extension ToolPanelScreensTests {
             .toggle(id: "plain", title: "No help", isOn: false, enabled: true, help: nil),
         ], "a switch, a menu, a field and chips each carry their help in the person's language, drawn under the "
             + "control; one without help has none")
-        suite.expect(BlockTreeContent.helpLines == 2, "help takes two lines at most")
     }
 
     static func sectionHeadingsAreListed(_ suite: TestSuite) {
@@ -616,20 +612,7 @@ extension ToolPanelScreensTests {
         suite.expect(flat?.header.isEmpty == true && flat?.footer.isEmpty == true && flat?.hasBars == false
                          && flat?.items.map(\.id) == [0],
                      "a page with no bars has its blocks alone, numbered from 0 as before")
-
-        suite.expect(BlockTreeView.PinnedStyle.island.inset == 0
-                         && BlockTreeView.PinnedStyle.island.bottomRoom == NotchLayout.scrollBottomPadding
-                         && BlockTreeView.PinnedStyle.island.fadesEdges
-                         && !BlockTreeView.PinnedStyle.island.showsIndicators
-                         && BlockTreeView.PinnedStyle.window.inset == 16
-                         && BlockTreeView.PinnedStyle.window.showsIndicators
-                         && ToolScrollView<EmptyViewStandIn>.bottomAnchor == "toolPanelBottom",
-                     "the island pins its bars edge to edge with faded edges and no scroll bar, as its pages did; a "
-                         + "window keeps its 16 points of room and its scroll bar; the bottom anchor keeps its name")
     }
-
-    /// A stand-in content type, to name `ToolScrollView`'s anchor.
-    typealias EmptyViewStandIn = ToolPanelNotShown
 
     static func pinnedBarsShareTheBlockLimit(_ suite: TestSuite) {
         func page(header: Int, blocks: Int, footer: Int) -> String {

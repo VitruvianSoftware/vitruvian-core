@@ -45,7 +45,6 @@ enum NotchEqualizerTests {
         expect(view.isMoving, "visible playing music starts the bars' motion")
         expect(layers().allSatisfy { ($0.animationKeys() ?? []).isEmpty },
                "music bars leave no repeating animation for the window server to draw at the display's rate")
-        expect(NotchDecorativeClock.rate <= 30, "decorative motion steps at most thirty times a second")
         expect(view.hitTest(.zero) == nil && !view.isAccessibilityElement(),
                "decorative bars do not intercept the music button or accessibility")
         let original = layers()

@@ -65,6 +65,9 @@ enum HomebrewOwnershipTests {
         suite.expect(packageName(HomebrewOwnershipSupport.packageManagingApplication(
             atPath: "/Users/test/Applications/Renamed.app", installed: [custom])) == "editor",
                      "exact ownership supports a renamed app in a custom app directory")
+        // Kept although the audit called it a duplicate: its original in
+        // RepositoryFeatureTests was removed in the same sweep, and this is now
+        // the only check that an uninstall never adds --zap or --force.
         if let package = try? HomebrewOwnershipSupport.packageManagingApplication(atPath: app.path, installed: records).get() {
             suite.expect(HomebrewCommandBuilder.uninstall(brewPath: "/opt/homebrew/bin/brew", package: package).arguments
                          == ["uninstall", "--cask", "editor"],
@@ -105,10 +108,17 @@ enum HomebrewOwnershipTests {
             suite.expect(false, "the stand-in brew is staged")
             return
         }
-        let manager = HomebrewManager(locateBrew: { stub.path })
-        // The first brew run waits on the login shell for its environment.
+        // The stand-in runs with this process's own environment: the production
+        // process factory would first run the person's real login shell for
+        // its exports, which is slow, machine-dependent and not under test here.
+        let manager = HomebrewManager(locateBrew: { stub.path }, processForCommand: { command in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: command.executable)
+            process.arguments = command.arguments
+            return process
+        })
         func wait(until done: () -> Bool) {
-            let deadline = Date().addingTimeInterval(60)
+            let deadline = Date().addingTimeInterval(10)
             while Date() < deadline, !done() {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.01))
             }

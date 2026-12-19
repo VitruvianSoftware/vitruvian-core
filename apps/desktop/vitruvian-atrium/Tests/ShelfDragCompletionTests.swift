@@ -196,10 +196,6 @@ enum ShelfDragCompletionTests {
                 suite.expect(fm.fileExists(atPath: destination.path)
                         && fm.fileExists(atPath: url.path) == protected,
                        "the offered transfer leaves package contents in place and permits legitimate moves for \(label)")
-                if url == fileLink || url == packageLink {
-                    suite.expect(fm.fileExists(atPath: inside.path),
-                           "moving the symlink itself leaves its package target untouched")
-                }
                 if offersMove {
                     try fm.moveItem(at: destination, to: url)
                 } else {

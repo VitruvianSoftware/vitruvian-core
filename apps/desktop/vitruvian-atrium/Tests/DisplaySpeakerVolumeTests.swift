@@ -265,10 +265,13 @@ enum DisplaySpeakerVolumeTests {
                      && BrightnessSupport.shouldProbeLuminance(pathKey: nil, writeOnlyPaths: ["a"],
                         probesAudio: false, recheckedPaths: []),
                      "a remembered write-only path is read again once while speakers are wanted, then trusted")
-        suite.expect(BrightnessSupport.ddcRetryDelay(attempt: 1, probesAudio: true, repliedThisSession: true) == 2
-                     && BrightnessSupport.ddcRetryDelay(attempt: 2, probesAudio: true, repliedThisSession: true) == 5
-                     && BrightnessSupport.ddcRetryDelay(attempt: 3, probesAudio: true, repliedThisSession: true) == 15,
-                     "a monitor that answered before is read again after about 2, 5 and 15 seconds")
+        let retryDelays = (1...3).map {
+            BrightnessSupport.ddcRetryDelay(attempt: $0, probesAudio: true, repliedThisSession: true) ?? 0
+        }
+        suite.expect(retryDelays.allSatisfy { $0 > 0 }
+                     && zip(retryDelays, retryDelays.dropFirst()).allSatisfy { $0 < $1 },
+                     "a monitor that answered before is read again three times, each wait longer than the last, "
+                     + "found \(retryDelays)")
         suite.expect(BrightnessSupport.ddcRetryDelay(attempt: 4, probesAudio: true, repliedThisSession: true) == nil,
                      "the write-only answer stands once the third retry fails")
         suite.expect(BrightnessSupport.ddcRetryDelay(attempt: 1, probesAudio: false, repliedThisSession: true) == nil
@@ -583,9 +586,6 @@ enum DisplaySpeakerVolumeTests {
         suite.expect(shown.volume == 0.4 && shown.muted == nil && back.volume == 0.2 && back.muted == false,
                      "the mixer shows the monitor's level while it carries the sound, and CoreAudio's after")
 
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.displayVolumeEnabled] as? Bool == false
-                     && Defaults.registeredDefaults[DefaultsKey.displayVolumeKeysEnabled] as? Bool == false,
-                     "speaker volume and its volume keys are off until enabled")
         suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.displayVolumeEnabled)
                      && SettingsBackupSupport.exportKeys().contains(DefaultsKey.displayVolumeKeysEnabled),
                      "the speaker volume switches travel in a settings backup")

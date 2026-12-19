@@ -17,6 +17,8 @@ enum TransientPasteTests {
         /// What the pasteboard held as each Command-V went down.
         var inserted: [String] = []
         var keyUps = 0
+        /// Restores the paste scheduled, run by the test instead of a timer.
+        var restores: [DispatchWorkItem] = []
 
         var environment: TransientPaste.Environment {
             // Read on the lane, which this rig runs on the main queue.
@@ -29,7 +31,8 @@ enum TransientPasteTests {
                     ({ self.inserted.append(self.pasteboard.string(forType: .string) ?? "") },
                      { self.keyUps += 1 })
                 },
-                ignoreHistory: { _ in })
+                ignoreHistory: { _ in },
+                after: { [unowned self] _, work in self.restores.append(work) })
         }
     }
 
@@ -55,6 +58,16 @@ enum TransientPasteTests {
         defer { pasteboard.releaseGlobally() }
         let host = TransientPaste(environment: rig.environment)
         let rich = Data("{\\rtf1 original}".utf8)
+        /// The restore delay running out: runs what the paste scheduled, then
+        /// lets the pasteboard lane, the main queue here, finish the restore.
+        func restoreNow() {
+            let due = rig.restores
+            rig.restores = []
+            for work in due where !work.isCancelled { work.perform() }
+            var drained = false
+            DispatchQueue.main.async { drained = true }
+            pump { drained }
+        }
         func reset() {
             rig.inserted = []
             rig.keyUps = 0
@@ -79,7 +92,7 @@ enum TransientPasteTests {
                      "a copy made while modifiers are held cancels both synthetic paste keys")
         suite.expect(before == 0 && posted == 0 && failed == 1,
                      "cancellation reports failure once without deleting a snippet trigger")
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
+        restoreNow()
         suite.expect(pasteboard.string(forType: .string) == "new copy",
                      "a cancelled paste does not restore over the newer copy")
 
@@ -95,7 +108,7 @@ enum TransientPasteTests {
                      "an unchanged pasteboard delivers the requested text and a balanced key pair")
         suite.expect(before == 1 && posted == 1 && failed == 0,
                      "a successful paste invokes its callbacks once")
-        pump { pasteboard.string(forType: .string) == "original" }
+        restoreNow()
         suite.expect(pasteboard.string(forType: .string) == "original"
                         && pasteboard.data(forType: .rtf) == rich,
                      "a successful paste restores the original clipboard, rich text included")
@@ -109,7 +122,7 @@ enum TransientPasteTests {
         pump { posted == 1 }
         pasteboard.clearContents()
         pasteboard.setString("copy after paste", forType: .string)
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
+        restoreNow()
         suite.expect(rig.inserted == ["requested"] && failed == 0
                      && pasteboard.string(forType: .string) == "copy after paste",
                      "a copy after delivery is preserved by the existing restore guard")

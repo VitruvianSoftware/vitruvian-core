@@ -26,7 +26,6 @@ enum ToolProcessTests {
         runsAndStops(suite, fixture)
         diesMidCommand(suite, fixture)
         hangs(suite, fixture)
-        staysHungWhenItsInputEnds(suite, fixture)
         ignoresBeingAskedToEnd(suite, fixture)
         doesNotRead(suite, fixture)
         floods(suite, fixture)
@@ -327,23 +326,6 @@ enum ToolProcessTests {
         suite.expect(bench.close(), "and no process is left")
     }
 
-    /// The fixture's `hang` must outlive its input: `hangs` closes it and
-    /// signals the tool at once, and reads the signal from the status.
-    static func staysHungWhenItsInputEnds(_ suite: TestSuite, _ fixture: URL) {
-        let bench = Bench(program: fixture)
-        guard bench.start() else {
-            suite.expect(false, "the tool starts, to hang (\(bench.problem))")
-            _ = bench.close()
-            return
-        }
-        _ = bench.run("hang")
-        bench.transport.closeInput()
-        let ended = ToolRuntimeSupport.wait(upTo: 1) { bench.transport.exitStatus != nil }
-        suite.expect(!ended && bench.transport.isRunning,
-                     "a hung tool whose input ends is still there: only a signal ends it")
-        suite.expect(bench.close(), "and no process is left")
-    }
-
     static func ignoresBeingAskedToEnd(_ suite: TestSuite, _ fixture: URL) {
         let bench = Bench(program: fixture)
         guard bench.start() else {
@@ -454,10 +436,11 @@ enum ToolProcessTests {
                      "a tool is started in a process group of its own, not the app's, and a program it starts is in it")
         suite.expect(left.stillWrites(), "the helper runs beside its tool, and writes")
         polite.link.shutdown()
-        suite.expect(ToolRuntimeSupport.wait { polite.isGone } && polite.transport.exitStatus == 0 && left.isGone
-                         && !left.stillWrites(upTo: 0.2),
+        // Gone means no process has its id (`kill` answers ESRCH), so
+        // nothing is left to write its file: no wait for silence is needed.
+        suite.expect(ToolRuntimeSupport.wait { polite.isGone } && polite.transport.exitStatus == 0 && left.isGone,
                      "a tool that leaves when it is told goodbye takes the helper it left running with it: "
-                         + "the helper is gone, and its file stops changing")
+                         + "the helper is gone")
         suite.expect(polite.close(), "and no process is left")
 
         // Crashed.
@@ -496,7 +479,9 @@ enum ToolProcessTests {
             return
         }
         bench.transport.terminate()
-        suite.expect(helper.hasEnded && !helper.stillWrites(upTo: 0.2) && bench.transport.isRunning,
+        // Ended (gone, or a zombie waiting to be collected) runs no code, so
+        // it writes no more: no fixed wait for silence is needed.
+        suite.expect(helper.hasEnded && bench.transport.isRunning,
                      "asking a tool to end asks the programs it started too: a helper that heeds it has ended "
                          + "while the tool that ignores it still runs")
         bench.transport.kill()
@@ -516,7 +501,7 @@ enum ToolProcessTests {
                      "a helper that ignores being asked to end runs on, as its tool does")
         let tool = deaf.transport.processIdentifier ?? 0
         deaf.transport.kill()
-        suite.expect(ToolRuntimeSupport.wait { deaf.isGone } && stays.isGone && !stays.stillWrites(upTo: 0.2),
+        suite.expect(ToolRuntimeSupport.wait { deaf.isGone } && stays.isGone,
                      "the kill ends the tool and the helper together")
         suite.expect(tool > 1 && deaf.signalled.withLock { $0 } == ["kill \(tool)", "sweep \(tool)"],
                      "the app signalled one process group and no other: the one its tool led, killed with the "

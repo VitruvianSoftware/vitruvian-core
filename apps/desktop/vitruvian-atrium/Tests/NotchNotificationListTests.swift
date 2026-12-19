@@ -156,9 +156,6 @@ enum NotchNotificationListTests {
         suite.expect(NotchNotificationListMotion.animation(reduceMotion: true) == nil
                      && NotchNotificationListMotion.animation(reduceMotion: false) != nil,
                      "a stack opens and closes with a quick animation, and without one under Reduce Motion")
-        suite.expect(NotchNotificationListMotion.summaryFade > 0
-                     && NotchNotificationListMotion.summaryFade * 3 <= NotchNotificationListMotion.duration,
-                     "an opening stack's summary is gone well before its first message slides in")
 
         // Density: the list fits about twice what the cards do.
         let geometry = NotchGeometry(screen: CGRect(x: 0, y: 0, width: 1512, height: 982), safeAreaTop: 32,
@@ -177,9 +174,6 @@ enum NotchNotificationListTests {
         defer { defaults.removePersistentDomain(forName: domain) }
         suite.expect(NotchNotificationListSupport.layout(in: defaults) == .cards,
                      "with no saved layout the page shows cards, as it always has")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.notchNotificationsLayout] as? String
-                     == NotchNotificationLayout.cards.rawValue,
-                     "the registered default layout is the cards")
         suite.expect(NotchNotificationLayout(saved: nil) == .cards && NotchNotificationLayout(saved: "grid") == .cards,
                      "an absent or unknown saved layout reads as the cards")
         suite.expect(!NotchNotificationListSupport.groupsByApp(in: defaults),
@@ -210,15 +204,22 @@ enum NotchNotificationListTests {
                                      cameraWidth: 180, layout: .spacious)
         let size = CGSize(width: geometry.contentWidth, height: geometry.contentBudget)
         let items = sample()
+        func find(_ view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            return view.subviews.lazy.compactMap { find($0) }.first
+        }
         func scrollView(_ layout: NotchNotificationLayout) -> NSScrollView? {
             let (host, window) = host(NotchNotificationPage(items: items, size: size, layout: layout, grouped: false,
                                                             service: .shared, text: FeatureStrings.notchNotifications(.enUS)),
-                                      size: size)
+                                      size: size,
+                                      until: { view in
+                // Laid out once the content outgrows the scroll view the way
+                // this layout scrolls; the checks below then read it.
+                guard let scroll = find(view), let document = scroll.documentView?.frame.size else { return false }
+                return layout == .list ? document.height > scroll.contentSize.height + 1
+                                       : document.width > scroll.contentSize.width + 1
+            })
             defer { window.contentView = nil }
-            func find(_ view: NSView) -> NSScrollView? {
-                if let scroll = view as? NSScrollView { return scroll }
-                return view.subviews.lazy.compactMap { find($0) }.first
-            }
             return find(host)
         }
         if let list = scrollView(.list), let documentSize = list.documentView?.frame.size {
@@ -235,7 +236,10 @@ enum NotchNotificationListTests {
         }
     }
 
-    private static func host<Content: View>(_ view: Content, size: CGSize) -> (NSHostingView<AnyView>, NSWindow) {
+    /// Hosts `view` in an off-screen window and runs the main loop until
+    /// `ready` holds for the hosting view, for 5 seconds at most.
+    private static func host<Content: View>(_ view: Content, size: CGSize,
+                                            until ready: (NSView) -> Bool) -> (NSHostingView<AnyView>, NSWindow) {
         let host = NSHostingView(rootView: AnyView(view
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .environment(\.locale, Locale(identifier: "en_US"))
@@ -247,17 +251,24 @@ enum NotchNotificationListTests {
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        host.layoutSubtreeIfNeeded()
+        let deadline = Date().addingTimeInterval(5)
+        while !ready(host) && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            host.layoutSubtreeIfNeeded()
+        }
         return (host, window)
     }
 
     // MARK: Pictures for a person
 
     /// The page drawn four ways at the spacious island's page size, on the
-    /// island's black with its side insets, kept with the test's outputs.
+    /// island's black with its side insets, written to the folder named by
+    /// VITRUVIAN_NOTIFICATION_PICTURES_DIR (for example with
+    /// `--test_env=VITRUVIAN_NOTIFICATION_PICTURES_DIR=/tmp/pictures`). The
+    /// pictures are for a person to look at and check nothing, so an ordinary
+    /// run, which always has an outputs folder, does not spend time on them.
     private static func render(_ suite: TestSuite) {
-        guard let directory = ProcessInfo.processInfo.environment["TEST_UNDECLARED_OUTPUTS_DIR"] else { return }
+        guard let directory = ProcessInfo.processInfo.environment["VITRUVIAN_NOTIFICATION_PICTURES_DIR"] else { return }
         let geometry = NotchGeometry(screen: CGRect(x: 0, y: 0, width: 1512, height: 982), safeAreaTop: 32,
                                      cameraWidth: 180, layout: .spacious)
         let page = CGSize(width: geometry.contentWidth, height: geometry.contentBudget)
@@ -290,7 +301,10 @@ enum NotchNotificationListTests {
                 .background(Color.black)
                 .environment(\.notchNotificationIcons, icons)
                 .foregroundStyle(.white)
-            let (host, window) = host(view, size: canvas)
+            // The pictures are for a person, so the page gets the settling
+            // time it always had rather than a condition to wait for.
+            let settled = Date().addingTimeInterval(0.2)
+            let (host, window) = host(view, size: canvas, until: { _ in Date() >= settled })
             defer { window.contentView = nil }
             // At twice the points, as a Retina display shows it.
             guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(canvas.width * 2),

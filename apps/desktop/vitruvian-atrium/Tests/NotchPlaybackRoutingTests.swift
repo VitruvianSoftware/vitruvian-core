@@ -713,7 +713,13 @@ enum NotchPlaybackRoutingTests {
         Adapter.sourceMetadata = Dictionary(uniqueKeysWithValues: [Int32(10), 20, 30].map {
             ($0, ["kMRMediaRemoteNowPlayingInfoTitle": "Track \($0)", "kMRMediaRemoteNowPlayingInfoPlaybackRate": 1] as [String: Any])
         })
+        // The fake answers every player at once except the silent ones, whose
+        // replies are held in `lateReads`, so the deadline only has to outlast
+        // a synchronous call; the real one-second wait is not under test.
+        let discoveryTimeout = Playback.discoveryTimeout
+        Playback.discoveryTimeout = 0.05
         defer {
+            Playback.discoveryTimeout = discoveryTimeout
             Adapter.lateReads.forEach { $0() }
             Adapter.lateReads = []
             Adapter.silentPIDs = []

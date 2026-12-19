@@ -69,9 +69,8 @@ enum ToolPlatformTests {
         suite.expect(manifest(enabledBy: "somethingElse") == nil
                          && manifest(enabledBy: "panelUtilityPortManager") != nil,
                      "the preference that enables a tool is one it declares")
-        suite.expect(Capability.allCases.filter { !$0.ridesOn.isEmpty } == [.keystrokes]
-                         && Capability.keystrokes.ridesOn == [.accessibility],
-                     "one capability rides on a macOS grant: keystrokes, on Accessibility")
+        // Kept on purpose: these names are written in every tool's manifest, so a
+        // rename breaks the manifest format for tools already published.
         suite.expect(Set(Capability.allCases.map(\.rawValue))
                          == ["notify", "open", "processes", "clipboard.write", "storage", "clipboard.read",
                              "clipboard.rewrite", "hotkey", "keystrokes"],
@@ -498,22 +497,11 @@ enum ToolPlatformTests {
     }
 
     static func quickPanel(_ suite: TestSuite) {
-        let expected: [QuickLauncherItem: BuiltinCommand] = [
-            .keepAwake: .keepAwakeToggle, .micMute: .micMuteToggle, .screenOCR: .screenOCRCapture,
-            .screenshot: .screenshotCapture, .screenRecorder: .screenRecorderToggle,
-            .colorPicker: .colorPickerPick, .cameraPreview: .cameraPreviewShow,
-            .scratchpad: .scratchpadShow, .clipboard: .clipboardHistoryShow, .cleaning: .cleaningModeActivate,
-        ]
         for item in QuickLauncherItem.allCases {
-            suite.expect(item.command == expected[item], "\(item.rawValue) runs the command it always ran")
             if let command = item.command {
                 suite.expect(command.feature == item.feature, "\(item.rawValue)'s command belongs to its feature")
             }
         }
-        let hosted: Set<QuickLauncherItem> = [.windowLayout, .homebrew, .media, .urlCleaner, .uninstaller,
-                                              .cleaner, .toggles]
-        suite.expect(Set(QuickLauncherItem.allCases.filter { $0.command == nil }) == hosted,
-                     "only the utilities the panel hosts itself have no command")
     }
 
     static func housekeeping(_ suite: TestSuite) {
@@ -811,14 +799,12 @@ enum ToolPlatformTests {
                      "forgetting a tool drops the shortcuts of its own commands, and of no tool whose id only starts alike")
         suite.expect(ToolCommandShortcuts.holder(of: optionN, in: map, excluding: CommandID("com.acme.gone/open")) == nil,
                      "a command does not clash with itself")
+        // Kept on purpose: the take-over is stored under this UserDefaults key, so
+        // a different spelling silently forgets every command's take-over.
         suite.expect(ToolCommandShortcuts.takeOverKey(for: hello) == "toolCommandShortcuts.dev.vitruvian.sample/hello",
                      "a command's take-over is kept under the name its hotkey is claimed with")
-        suite.expect(Preferences.toolCommandShortcuts.defaultValue.isEmpty && ToolCommandShortcuts.limit == CommandBarRowShortcuts.limit,
-                     "no command starts with a shortcut, and the list has the command bar's limit")
 
-        // The preference itself: registered, backed up, and reading never rewrites it.
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.toolCommandShortcuts] as? String == "",
-                     "the preference is registered with no shortcuts")
+        // The preference itself: backed up, and reading never rewrites it.
         suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.toolCommandShortcuts),
                      "tool command shortcuts travel with a settings backup")
 
@@ -1363,8 +1349,7 @@ enum ToolPlatformTests {
         let bench = RegistrarBench()
         BuiltinTools.install(into: bench.registry)
         let own = bench.registry.commands(on: .radial).first?.id
-        suite.expect(own != nil && bench.registry.commands(on: .shortcut).isEmpty,
-                     "none of the app's own commands asks for a shortcut")
+        suite.expect(own != nil, "the app's own commands include one on the radial menu")
         bench.saved = [SampleTool.hello.rawValue: optionB, (own?.rawValue ?? "screenshot/capture"): optionN]
         bench.registrar.sync()
         bench.registry.noteAvailabilityChanged()

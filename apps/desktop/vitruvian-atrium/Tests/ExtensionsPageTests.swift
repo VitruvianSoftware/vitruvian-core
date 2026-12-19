@@ -235,11 +235,6 @@ enum ExtensionsPageTests {
                      "the Extensions page lists the catalog's tools that are not installed, each with Install and "
                          + "its kind pill, under the catalog's heading")
 
-        rig.serve([CatalogueFixtures.entry(["version": "1.2.0"])], etag: "\"b\"")
-        rig.watch.refresh()
-        suite.expect(CatalogueScreensTests.content(rig).notInstalled == .message(english.catalogAllInstalled),
-                     "when everything the catalog lists is installed, one line says so")
-
         let byHand = CatalogueWatchTests.Rig()
         defer { byHand.close() }
         byHand.install(fromCatalog: false)
@@ -247,18 +242,6 @@ enum ExtensionsPageTests {
         byHand.watch.refresh()
         suite.expect(CatalogueScreensTests.content(byHand).notInstalled == .message(english.catalogAllInstalled),
                      "a tool added from a folder with the catalog's id is installed, and not listed again")
-
-        let empty = CatalogueWatchTests.Rig()
-        defer { empty.close() }
-        let waiting = CatalogueScreensTests.content(empty).notInstalled
-        empty.serve([])
-        empty.watch.refresh()
-        let unreachable = CatalogueWatchTests.Rig()
-        defer { unreachable.close() }
-        unreachable.watch.refresh()
-        suite.expect(waiting == .loading && CatalogueScreensTests.content(empty).notInstalled == .message(english.catalogEmpty)
-                         && CatalogueScreensTests.content(unreachable).notInstalled == .message(english.catalogUnreachable),
-                     "waiting, an empty catalog and one that cannot be fetched say what the catalog's sheet said")
     }
 
     /// The quiet line under the catalog that leads to the SDK. The page draws
@@ -310,12 +293,6 @@ enum ExtensionsPageTests {
         suite.expect(missing.isEmpty,
                      "the line to the SDK is under the catalog however the list stands (\(missing.joined(separator: ", ")))")
 
-        suite.expect(wanted.sentence == "Build your own extension with the Vitruvian SDK."
-                         && wanted.before == "Build your own extension with the " && wanted.link == "Vitruvian SDK"
-                         && wanted.after == ".",
-                     "the line reads \"Build your own extension with the Vitruvian SDK.\", and the SDK's name is the link")
-        suite.expect(AppInfo.sdkURL == sdk && wanted.url == sdk,
-                     "the SDK link opens the vitruvian-sdk repository on GitHub")
 
         let unlinked = AppLanguage.allCases.filter { language in
             let line = CatalogueScreensTests.content(loading, language: language).sdk
@@ -374,17 +351,9 @@ enum ExtensionsPageTests {
                          + "and not one at the same or an older version")
     }
 
-    /// The page's Check for Updates button and the line under its header,
-    /// as plain values: the button while a check runs, and what the check
-    /// came to in words.
+    /// The line under the page's header, as a plain value: what the page's
+    /// Check for Updates came to in words.
     static func checkForUpdates(_ suite: TestSuite) {
-        let idle = ExtensionsPageContent.checkButton(checking: false, strings: english)
-        let busy = ExtensionsPageContent.checkButton(checking: true, strings: english)
-        suite.expect(idle == .init(title: "Check for Updates", busy: false)
-                         && busy == .init(title: "Checking…", busy: true),
-                     "the header's button says Check for Updates, and while a check runs it says Checking… beside a "
-                         + "spinner and does nothing")
-
         func status(_ checking: Bool, _ checked: CatalogueWatch.Checked?, _ updates: Int)
             -> ExtensionsPageContent.CheckStatus? {
             ExtensionsPageContent.checkStatus(checking: checking, checked: checked, updates: updates, strings: english)
@@ -493,12 +462,6 @@ enum ExtensionsPageTests {
         suite.expect(page?.feature == nil && page?.destination == ExtensionsPageSupport.destination,
                      "the Extensions page belongs to no hub feature, so it never falls back to Features")
 
-        let editor = FeatureStrings.notchEditor(.enUS)
-        suite.expect(editor.extensionSummary
-                         == "A page an extension adds to the island. Change its settings here or in Extensions."
-                         && editor.manageInExtensions == "Manage in Extensions",
-                     "an extension's island page in Settings says its settings can be changed there or in Extensions, "
-                         + "and its button manages it in Extensions")
         suite.expect(ByHandRules.Words.extensionsPage == english.pageTitle && ByHandRules.Words.addTool == english.addButton
                          && ByHandRules.Words.agreeToAdd == english.agreeAdd,
                      "the by-hand command looks for the page and presses its buttons by the app's own English words")

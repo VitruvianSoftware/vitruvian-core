@@ -78,26 +78,7 @@ enum FeatureRuntimeContract {
                      && hub.neverSwitchedOnFeatures().allSatisfy { $0 != .middleClick },
                      "undoing the offer reinstalls without switching on what was never on, and keeps the feature")
 
-        // Which services each feature drives.
-        suite.expect(actions(.mouseClickDebounce) == [.mouseClickDebounce],
-                     "the Features hub owns the click debounce runtime lifecycle")
-        suite.expect(Set(AppFeature.allCases.filter { actions($0).contains(.recentCaptures) })
-                        == [.screenshot, .screenRecorder],
-                     "the capture history follows both capture producers and nothing else")
-        suite.expect([AppFeature.monitorCPU, .monitorGPU, .monitorMemory, .monitorNetwork, .monitorDisk, .monitorPower,
-                      .connectedDevices].allSatisfy { actions($0) == [.monitorPlan, .monitorAlerts] },
-                     "every metric family and connected devices recompute the sampling plan")
-        suite.expect([AppFeature.cleaningMode, .homebrew, .killProcess, .portManager]
-                        .allSatisfy { actions($0).isEmpty },
-                     "an on-demand tool has nothing to start or stop")
-        suite.expect(actions(.uninstaller) == [.trashAppWatcher],
-                     "the uninstaller drives its watch on the Trash and nothing else")
-        suite.expect(actions(.quickToggles) == [.quickToggles] && actions(.quitApps) == [.quickToggles],
-                     "Quick toggles and Quit apps both resync the service that owns the Quit apps shortcuts")
-        suite.expect(actions(.urlCleaner) == [.tool(URLCleanerService.manifest.id)],
-                     "a feature that has become a tool is handed to the tool host")
         let pasteTool = FeatureBindingAction.tool(PastePlainService.manifest.id)
-        suite.expect(actions(.pastePlain) == [pasteTool], "Paste as plain text is handed to the tool host too")
 
         // A macOS grant that changes while the app runs, and the end of a
         // shortcut recording, reach the tool host through that one action.

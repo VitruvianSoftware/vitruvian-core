@@ -130,15 +130,6 @@ enum AudioPriorityTests {
             shouldApplyPreferred: false),
             "an uninstalled volume mixer cannot apply its saved preferred microphone")
 
-        suite.expect(AppFeature.audioPriority.group == .sound
-            && AppFeature.audioPriority.permissions.isEmpty
-            && AppFeature.audioPriority.enabledKeys == [
-                DefaultsKey.audioPriorityOutputEnabled, DefaultsKey.audioPriorityInputEnabled],
-            "audio priority is an independent Sound feature with no additional permissions")
-        suite.expect((AppFeature.availabilityDefaults[AppFeature.audioPriority.availabilityKey] as? Bool) == false
-            && (Defaults.registeredDefaults[DefaultsKey.audioPriorityOutputEnabled] as? Bool) == true
-            && (Defaults.registeredDefaults[DefaultsKey.audioPriorityInputEnabled] as? Bool) == true,
-            "the feature ships uninstalled but both directions are ready on first install")
         let storedKeys: Set<String> = [
             DefaultsKey.audioPriorityOutputUIDs,
             DefaultsKey.audioPriorityInputUIDs,

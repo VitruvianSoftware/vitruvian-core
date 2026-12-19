@@ -129,6 +129,11 @@ package enum NotchNativePlayback {
     // `nonisolated(unsafe)`: replaced only by a test, before and after it runs.
     nonisolated(unsafe) package static var platform = Platform.live
 
+    /// How long discovery waits for every player's reply before it goes on
+    /// with the ones that answered. A test shortens it, and puts it back after.
+    // `nonisolated(unsafe)`: replaced only by a test, before and after it runs.
+    nonisolated(unsafe) package static var discoveryTimeout: TimeInterval = 1
+
     // `nonisolated(unsafe)`: set once, then only read.
     nonisolated(unsafe) private static let handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY)
     private static let callbacks = DispatchQueue(label: "com.vitruviansoftware.vitruvian.now-playing-selection-callbacks")
@@ -300,7 +305,7 @@ package enum NotchNativePlayback {
             }
         }
         // Keep completed reads when an unrelated client misses the deadline.
-        _ = group.wait(timeout: .now() + 1)
+        _ = group.wait(timeout: .now() + discoveryTimeout)
         _ = stateReads.wait(timeout: .now() + 0.2)
         resultsLock.lock()
         let ready = candidates.map { candidate, source in

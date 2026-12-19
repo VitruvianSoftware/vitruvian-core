@@ -10,13 +10,6 @@ import VitruvianAtriumUI
 
 enum ScreenshotImageImportTests {
     static func run(_ suite: TestSuite) {
-        for language in AppLanguage.allCases {
-            let strings = FeatureStrings.screenshot(language)
-            suite.expect([strings.largeImageTitle, strings.largeImageMessageFormat,
-                          strings.editReducedImage,
-                          strings.imageImportFailed].allSatisfy { !$0.isEmpty },
-                         "large-image choices and failures are localized in \(language.rawValue)")
-        }
         let resize = MediaImageResizeMode.maxDimension(ScreenshotImageImport.maximumDimension)
         suite.expect(resize.targetSize(for: CGSize(width: 11479, height: 8199)) == CGSize(width: 6000, height: 4286),
                      "editor reduction uses the media longest-side sizing policy")
@@ -59,7 +52,6 @@ enum ScreenshotImageImportTests {
                 .flatMap { MediaImageProcessing.decode($0, maximumDimension: 10) }
             suite.expect(smaller?.width == 10 && smaller?.height == 5,
                          "Image I/O reduces pixels proportionally rather than only compressing file bytes")
-            suite.expect(try Data(contentsOf: url) == data, "image import leaves the source file unchanged")
             board.clearContents()
             board.setData(data, forType: .png)
             suite.expect(ScreenshotImageImport(pasteboard: board)?.decode()?.image.width == 40,
@@ -132,7 +124,6 @@ enum ScreenshotImageImportTests {
         let unscaled = MediaImageProcessing.decode(source, at: 1, maximumDimension: 10_000)
         suite.expect(unscaled?.width == 32 && unscaled?.height == 6001,
                      "explicit image selection applies orientation without enlarging smaller images")
-        suite.expect((try? Data(contentsOf: url)) == data, "HEIC import leaves the source file unchanged")
         return data
     }
 

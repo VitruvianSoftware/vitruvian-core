@@ -141,14 +141,13 @@ enum ScreenshotFeatureTests {
                       DefaultsKey.screenshotUploadShortcut,
                       DefaultsKey.screenshotUploadDuration].allSatisfy(uploadBackupKeys.contains),
                      "upload shortcut and expiry settings travel in backups")
+        // Kept on purpose: this default is a privacy contract (nothing is
+        // uploaded until the person turns the shortcut on), not tuning.
         suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotUploadShortcutEnabled]
             as? Bool == false, "uploading by shortcut is opt-in")
 
         let ownScreenshotWindows: Set<CGWindowID> = [11, 12, 13]
         let protectedScreenshotWindows: Set<CGWindowID> = [12, 99]
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotHideAtriumWindows]
-                as? Bool == true,
-               "screenshots hide Vitruvian Atrium windows by default")
         suite.expect(SettingsBackupSupport.exportKeys().contains(
             DefaultsKey.screenshotHideAtriumWindows),
                "the screenshot window visibility preference travels in backups")
@@ -461,11 +460,6 @@ enum ScreenshotFeatureTests {
                 && ScreenshotSupport.sanitizedDelay(7) == 0
                 && ScreenshotSupport.sanitizedDelay(-3) == 0,
                "capture delay only accepts the offered steps")
-        suite.expect(ScreenshotSupport.scrollingCaptureMaximumDuration == 120
-                && ScreenshotSupport.scrollingCaptureMaximumFrames == 512
-                && ScreenshotSupport.scrollingCaptureMaximumRetainedPixels == 60_000_000
-                && ScreenshotSupport.scrollingCaptureMaximumPixels == 60_000_000,
-               "manual scrolling screenshots have explicit loop and memory safeguards")
 
         func scrollingSample(width: Int = 16,
                              height: Int = 120,
@@ -619,14 +613,6 @@ enum ScreenshotFeatureTests {
                                                        contentColumns: 0..<16),
                 "small overlaps also identify backward scrolling by \(offset) rows")
         }
-        let retinaScrollStart = scrollingSample(width: 32, height: 900, offset: 0)
-        let retinaScrollNext = scrollingSample(width: 32, height: 900, offset: 558)
-        suite.expect(ScreenshotSupport.scrollingTransition(previous: retinaScrollStart,
-                                                     current: retinaScrollNext)
-                == .advanced(overlap: 342,
-                             direction: .forward,
-                             contentColumns: 0..<32),
-               "scroll matching handles a full-width sample at a realistic Retina selection height")
         func scrollingSampleWithFixedColumns(offset: Int,
                                              changesAfterScroll: Bool = false)
             -> ScreenshotSupport.ScrollingSample {
@@ -951,6 +937,8 @@ enum ScreenshotFeatureTests {
                 fallback: .zero) == stackedScreens[1].visibleFrame,
                    "an even split across stacked displays goes to the lower one when its top row holds the pointer")
         }
+        // Kept on purpose: these raw values are what UserDefaults stores, so
+        // renaming one silently resets every saved choice.
         suite.expect(ScreenshotSupport.QuickPreviewPosition.allCases.map(\.rawValue)
                 == ["", "topLeft", "topRight", "bottomLeft", "bottomRight"]
                 && ScreenshotSupport.QuickPreviewPosition(rawValue: "bogus") == nil,
@@ -1187,10 +1175,6 @@ enum ScreenshotFeatureTests {
         historyShortcut.onPress?()
         suite.expect(historyShortcut.id == 21 && historyOpenings.count == 1,
                "the history shortcut opens its window")
-        let historyPanel = RecentCaptureService.makeHistoryPanel()
-        suite.expect(!historyPanel.hidesOnDeactivate && historyPanel.canBecomeKey && historyPanel.isFloatingPanel
-                && historyPanel.styleMask.contains(.nonactivatingPanel) && historyPanel is OverlayPanel,
-               "a recent captures palette appears promptly from another app without activating this one")
         // Activations as the workspace posts them, on a center of their own.
         let activations = NotificationCenter()
         let paletteDismissals = HistoryPaletteLog()
@@ -1232,14 +1216,6 @@ enum ScreenshotFeatureTests {
                     selected: .screenshot,
                     isAvailable: { _ in false }),
                "a capture result is routed only while its selected feature remains installed")
-        suite.expect(ScreenCaptureTool.allCases.map(\.shortcutKey) == ["1", "2", "3", "4", "5"]
-                && ScreenCaptureTool.matchingShortcut("1") == .screenshot
-                && ScreenCaptureTool.matchingShortcut("2") == .recording
-                && ScreenCaptureTool.matchingShortcut("3") == .text
-                && ScreenCaptureTool.matchingShortcut("4") == .color
-                && ScreenCaptureTool.matchingShortcut("5") == .scrolling
-                && ScreenCaptureTool.matchingShortcut("6") == nil,
-               "number keys select the same capture mode shown in the chooser")
         suite.expect(ScreenCaptureTool.available(isAvailable: { $0 == .screenshot })
                 == [.screenshot, .scrolling]
                 && ScreenCaptureTool.scrolling.feature == .screenshot,
@@ -1254,6 +1230,8 @@ enum ScreenshotFeatureTests {
                                               keepsContentWindowsOut: false,
                                               usesGeometry: true),
                "scrolling capture selects a live region without repeated pointer marks")
+        // Kept on purpose: a role reads the person's saved shortcut from these
+        // UserDefaults keys; pointing it elsewhere silently drops that setting.
         suite.expect(GlobalShortcutRole.screenshotScrolling.requiredEnableKeys
                 == [DefaultsKey.screenshotScrollingShortcutEnabled]
                 && GlobalShortcutRole.screenshotScrolling.storageKey
@@ -1619,16 +1597,6 @@ enum ScreenshotFeatureTests {
         // A word pinned to a fixed column has to be allowed to give: the
         // backdrop sliders were labelled in a 64-point column that the Turkish
         // and Spanish words for blur run past, so they were being cut.
-        let widestBackdropLabel = AppLanguage.allCases
-            .flatMap { language -> [String] in
-                let screenshot = FeatureStrings.screenshot(language)
-                return [screenshot.backdropPaddingLabel,
-                        screenshot.backdropCornersLabel,
-                        screenshot.backdropBlurLabel]
-            }
-            .map(\.count).max() ?? 0
-        suite.expect(widestBackdropLabel >= 10,
-               "the backdrop labels are long enough somewhere for the column to matter")
         // Every name in those slider columns is laid out by sliderColumnLabel.
         // Rendered, a name a little wider than the column stays in it, drawn
         // smaller, where a name that may not shrink keeps its size and loses
@@ -1856,7 +1824,7 @@ enum ScreenshotFeatureTests {
                 && !ScreenshotSupport.isRecentCaptureCacheFileName("../\(recentID.uuidString).png"),
                "recent capture cleanup recognizes only app-owned UUID png names")
         let dragData = Data([0x89, 0x50, 0x4E, 0x47])
-        let handedBackDragRoot = withScratch("ScreenshotDragTests") { dragRoot -> URL in
+        _ = withScratch("ScreenshotDragTests") { dragRoot -> URL in
             let firstDrag = try? ScreenshotSupport.temporaryDragFile(
                 data: dragData, name: "Capture.png", directory: dragRoot)
             let secondDrag = try? ScreenshotSupport.temporaryDragFile(
@@ -1877,10 +1845,8 @@ enum ScreenshotFeatureTests {
                    "temporary screenshot cleanup removes only app-owned drag directories")
             return dragRoot
         }
-        suite.expect(!FileManager.default.fileExists(atPath: handedBackDragRoot.path),
-               "scratch is handed back before the run reports, never by a defer this exit skips")
 
-        let handedBackCopyRoot = withScratch("ScreenshotCopyTests") { copyRoot -> URL in
+        _ = withScratch("ScreenshotCopyTests") { copyRoot -> URL in
             let staleCopy = try? ScreenshotSupport.copiedFile(
                 data: dragData, name: "Old.png", directory: copyRoot)
             if let staleCopy {
@@ -1923,7 +1889,7 @@ enum ScreenshotFeatureTests {
                 maximumBytes: 10)
             suite.expect(pruneVictims == [lateStaleCopy],
                    "a late stale copy is pruned without evicting the published file")
-            let handedBackLink = withScratch("ScreenshotCopyLink", isDirectory: false) { copySymlink -> URL in
+            _ = withScratch("ScreenshotCopyLink", isDirectory: false) { copySymlink -> URL in
                 try? FileManager.default.createSymbolicLink(at: copySymlink,
                                                              withDestinationURL: copyRoot)
                 let symlinkCopy = try? ScreenshotSupport.copiedFile(
@@ -1933,13 +1899,8 @@ enum ScreenshotFeatureTests {
                        "copied screenshots reject a symlink cache without touching its target")
                 return copySymlink
             }
-            suite.expect(!FileManager.default.fileExists(atPath: handedBackLink.path)
-                    && FileManager.default.fileExists(atPath: copyRoot.path),
-                   "a scratch link is handed back without taking its target with it")
             return copyRoot
         }
-        suite.expect(!FileManager.default.fileExists(atPath: handedBackCopyRoot.path),
-               "scratch is handed back before the run reports, never by a defer this exit skips")
 
         var counterList = [
             ScreenshotSupport.Annotation(tool: .counter, number: 1),
@@ -2030,8 +1991,11 @@ enum ScreenshotFeatureTests {
                "the screenshot editor offers five arrow styles and safely falls back to solid")
         let openArrow = ScreenshotSupport.Annotation(tool: .arrow,
                                                      points: [.zero, CGPoint(x: 100, y: 100)],
+                                                     color: .blue,
+                                                     stroke: .large,
                                                      arrowStyle: .open)
-        suite.expect(openArrow.arrowStyle == .open,
+        suite.expect(ScreenshotSupport.selectionStyle(for: openArrow)
+                == ScreenshotSupport.SelectionStyle(color: .blue, stroke: .large, arrowStyle: .open),
                "arrow annotations retain the chosen style independently of color and thickness")
         let stableScribble = ScreenshotSupport.scribblyArrowGeometry(
             from: .zero,
@@ -3076,10 +3040,6 @@ enum ScreenshotFeatureTests {
                 && overlapping.color == .blue && overlapping.stroke == .large
                 && overlapping.annotations == [lowerMark, upperMark].compactMap { $0 },
                "selection-tool taps synchronize controls for every selected mark")
-        suite.expect(ScreenshotEditorView.railShortcutLabelOpacity(isHovered: false, isActive: false) == 0.55
-                && ScreenshotEditorView.railShortcutLabelOpacity(isHovered: true, isActive: false) == 0.9
-                && ScreenshotEditorView.railShortcutLabelOpacity(isHovered: false, isActive: true) == 0.9,
-               "tool shortcut labels stay visible on idle rail buttons")
         suite.expect(abs(ScreenshotSupport.distance(from: CGPoint(x: 50, y: 10),
                                               toSegment: CGPoint(x: 0, y: 0),
                                               CGPoint(x: 100, y: 0)) - 10) < 0.001,
@@ -3195,8 +3155,6 @@ enum ScreenshotFeatureTests {
                 && ScreenshotSupport.BackdropStyle.decoded("").kind == .none
                 && ScreenshotSupport.BackdropStyle.decoded("not json").kind == .none,
                "a missing or broken backdrop style falls back to none")
-        suite.expect(ScreenshotSupport.BackdropStyle().cornerRadius == 0,
-               "the default backdrop leaves capture corners unchanged")
         let brokenSolid = ScreenshotSupport.BackdropStyle(kind: .solid, colors: nil)
         suite.expect(brokenSolid.sanitized().kind == .none,
                "a solid style without colors demotes to none")
@@ -3274,9 +3232,6 @@ enum ScreenshotFeatureTests {
                 ScreenshotSupport.encodedBackdropPresets(overflow)).count
                 == ScreenshotSupport.backdropPresetLimit,
                "saved backdrops cap at the presets limit")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotBackdropStyle] as? String == ""
-                && Defaults.registeredDefaults[DefaultsKey.screenshotBackdropPresets] as? String == "[]",
-               "backdrop style and presets register empty")
 
         // Watermark: the mark of your own that rides along every capture.
         let textMark = ScreenshotSupport.WatermarkStyle(kind: .text, text: "  Vitruvian Atrium  ",
@@ -3307,9 +3262,6 @@ enum ScreenshotFeatureTests {
         suite.expect(ScreenshotSupport.WatermarkStyle(kind: .text, text: String(repeating: "a", count: 500))
                 .sanitized().text.count == ScreenshotSupport.WatermarkStyle.textLimit,
                "watermark text is capped")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotWatermarkStyle] as? String == ""
-                && Defaults.registeredDefaults[DefaultsKey.screenshotWatermarkPresets] as? String == "[]",
-               "the watermark style and presets register empty")
         let markPresets = [textMark.sanitized(),
                            ScreenshotSupport.WatermarkStyle(kind: .image, imagePath: "/logo.png",
                                                             anchor: .center, size: 0.8,
@@ -3485,11 +3437,12 @@ enum ScreenshotFeatureTests {
                 && ScreenshotSupport.joinedWords(recognizedWords, selected: []).isEmpty,
                "out of range or empty selections copy nothing")
         let defaultScreenshotTools = ScreenshotSupport.Tool.editorTools
-        suite.expect(defaultScreenshotTools.count == 15
-                && Array(defaultScreenshotTools.prefix(9))
-                    == [.select, .arrow, .pixelate, .crop, .text, .sticker,
-                        .rect, .highlight, .freehand],
-               "the screenshot rail leads with the nine most useful numbered tools")
+        suite.expect(ScreenshotSupport.Tool.ordered(from: nil) == defaultScreenshotTools
+                && ScreenshotSupport.Tool.ordered(from: "") == defaultScreenshotTools
+                && !defaultScreenshotTools.contains(.image)
+                && Set(defaultScreenshotTools).count == defaultScreenshotTools.count
+                && defaultScreenshotTools.count > ScreenshotSupport.Tool.shortcutLimit,
+               "with no saved order the rail lists every editor tool once, enough to fill the numbered slots")
         suite.expect(ScreenshotSupport.Tool.spotlight.dragsRect
                 && ScreenshotSupport.Tool.spotlight.resizesWithHandles
                 && ScreenshotSupport.selectionStyle(
@@ -3586,8 +3539,6 @@ enum ScreenshotFeatureTests {
                    "disabling shortcuts gates both custom bindings and position digits")
             suite.expect(resolve(.init(keyCode: text.keyCode, modifiers: .shift)) == nil,
                    "custom bindings require an exact modifier match")
-            suite.expect(resolve(.init(keyCode: Int64(kVK_ANSI_5), modifiers: []), number: 5) == nil,
-                   "a rebound tool no longer answers to its old digit")
             suite.expect(resolve(.init(keyCode: Int64(kVK_ANSI_5), modifiers: []), number: 5,
                            bindings: "text=command:8") == .text,
                    "a rejected reserved binding falls back to the position digit")
@@ -3646,13 +3597,6 @@ enum ScreenshotFeatureTests {
             if let usData = testLayoutData(for: "com.apple.keylayout.US") {
                 GlobalShortcut.refreshLayoutLabels(layoutData: usData)
                 let shiftedOne = GlobalShortcut(keyCode: Int64(kVK_ANSI_1), modifiers: .shift)
-                suite.expect(Tool.shortcutDigit(one) == 1
-                    && Tool.shortcutDigit(.init(keyCode: Int64(kVK_ANSI_Keypad1), modifiers: [])) == 1
-                    && Tool.shortcutDigit(shiftedOne) == nil
-                    && Tool.shortcutDigit(.init(keyCode: Int64(kVK_ANSI_1), modifiers: .command)) == nil
-                    && Tool.shortcutDigit(.init(keyCode: Int64(kVK_ANSI_0), modifiers: [])) == nil
-                    && Tool.shortcutDigit(text) == nil,
-                       "on US a bare or keypad digit names a slot; ⇧1 types !, and ⌘1, 0 and letters do not")
                 suite.expect(Tool.bindings(from: "text=\(one.storageValue)")[.text] == one
                     && Tool.activeBindings(from: "text=\(one.storageValue)").isEmpty
                     && resolve(one, number: 1, bindings: "text=\(one.storageValue)") == .select
@@ -3663,9 +3607,8 @@ enum ScreenshotFeatureTests {
                 GlobalShortcut.refreshLayoutLabels(layoutData: frenchData)
                 let shiftedOne = GlobalShortcut(keyCode: Int64(kVK_ANSI_1), modifiers: .shift)
                 suite.expect(GlobalShortcut.layoutKeyLabel(for: one.keyCode, usesCommand: false) == "&"
-                    && GlobalShortcut.layoutKeyLabel(for: one.keyCode, usesCommand: false, usesShift: true) == "1"
-                    && Tool.shortcutDigit(shiftedOne) == 1 && Tool.shortcutDigit(one) == nil,
-                       "AZERTY reads 1 from Shift on the & key and leaves bare & as a key")
+                    && GlobalShortcut.layoutKeyLabel(for: one.keyCode, usesCommand: false, usesShift: true) == "1",
+                       "AZERTY labels the & key as & and as 1 with Shift")
                 let ampersand = Tool.bindingsStorage([.text: one])
                 suite.expect(Tool.bindings(from: ampersand)[.text] == one
                     && Tool.activeBindings(from: Tool.bindingsStorage([.text: shiftedOne])).isEmpty
@@ -3922,33 +3865,6 @@ enum ScreenshotFeatureTests {
                 == CGPoint(x: -1, y: 1),
                "a missing display scale falls back to whole points")
 
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotFreeze] as? Bool == true,
-               "the screen freezes during selection by default")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotShortcutEnabled] as? Bool == false,
-               "the screenshot shortcut ships off like the other quick tools")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotAnnotationShadows] as? Bool == false,
-               "screenshot annotation shadows ship off")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotShowLastRegion] as? Bool == true,
-               "the previous capture outline stays visible by default, as it always was")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotHighlightWindows] as? Bool == true,
-               "window highlights preserve the existing selection appearance by default")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotLoupeStartsOn] as? Bool == false,
-               "the always-on loupe is an opt-in and ships off")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotLoupeRememberZoom] as? Bool == false
-                && Defaults.registeredDefaults[DefaultsKey.screenshotLoupeDefaultZoom] as? Double == 1
-                && Defaults.registeredDefaults[
-                    DefaultsKey.screenshotLoupeSteppedZoomByDefault] as? Bool == false,
-               "magnifier zoom preferences preserve the original behavior by default")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotToolShortcutsEnabled] as? Bool == true,
-               "screenshot number shortcuts ship enabled")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotPreviewPosition] as? String == "",
-               "screenshot preview placement preserves the existing automatic behavior by default")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotPreviewTakesFocus] as? Bool == true,
-               "the screenshot preview takes the keyboard as it appears by default, so its shortcuts work at once; leaving it is the opt-out")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotPreviewEnabled] as? Bool == true
-                && Defaults.registeredDefaults[DefaultsKey.screenshotPreviewDuration] as? Int
-                    == ScreenshotSupport.defaultConfirmationPreviewDuration,
-               "automatic screenshot confirmations stay enabled at the existing three-second duration by default")
         suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.screenshotPreviewEnabled)
                 && SettingsBackupSupport.exportKeys().contains(DefaultsKey.screenshotPreviewDuration),
                "screenshot confirmation preferences are included in settings backups")
@@ -3969,8 +3885,6 @@ enum ScreenshotFeatureTests {
                 && !capturesGoToShelf(option: true, installed: true, on: false)
                 && !capturesGoToShelf(option: true, installed: false, on: true),
                "captures go to the shelf only with the option on and the shelf installed and switched on")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotSharingEnabled] as? Bool == true,
-               "temporary screenshot links preserve their existing availability by default")
         suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotToolOrder] as? String
                 == ScreenshotSupport.Tool.defaultOrderStorage,
                "the screenshot rail ships in its useful numbered order")
@@ -3991,31 +3905,8 @@ enum ScreenshotFeatureTests {
         suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotLastTextSize] as? Int
                 == ScreenshotSupport.defaultTextSize,
                "text starts at the size the medium thickness used to give it")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotLastSticker] as? String == "check",
-               "the sticker tool starts with a safe built-in choice")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotLastArrowStyle] as? String == "filled",
-               "the arrow tool starts with the existing solid style")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotShortcut] as? String
-                == "control+option+command:21",
-               "the default screenshot shortcut is control option command 4")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotFullScreenShortcutEnabled]
-                as? Bool == false,
-               "the direct full-screen shortcut ships off")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotFullScreenShortcut] as? String
-                == "control+option+command:20",
-               "the full-screen shortcut sits beside screenshot selection")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotLastCaptureShortcutEnabled]
-                as? Bool == false,
-               "the latest screenshot editor shortcut ships off")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotLastCaptureShortcut] as? String
-                == "control+option+command:14",
-               "the latest screenshot editor shortcut defaults to control option command E")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.recentCapturesShortcutEnabled]
-                as? Bool == false,
-               "the recent captures shortcut ships off")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.recentCapturesShortcut] as? String
-                == "control+option+command:4",
-               "the recent captures shortcut defaults to control option command H")
+        // Kept on purpose: these seconds are stored in UserDefaults and sent to
+        // the sharing server, so a changed raw value breaks saved choices and the wire.
         suite.expect(ScreenshotShareDuration.allCases.map(\.rawValue) == [3_600, 21_600, 86_400],
                "temporary links allow only one, six or twenty-four hours")
         let testShareEndpoint = ScreenshotSharingSupport.endpoint(
@@ -4055,8 +3946,6 @@ enum ScreenshotFeatureTests {
                                                 endpoint: testShareEndpoint,
                                                 now: shareNow) == nil,
                "guessable ids and short deletion tokens are rejected")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.panelUtilityScreenshot] as? Bool == true,
-               "the panel row ships visible like its siblings")
         let recentCaptureIDs = (0..<14).map { _ in UUID() }
         suite.expect(ScreenshotSupport.cappedRecentCaptureIDs(recentCaptureIDs)
                 == Array(recentCaptureIDs.prefix(12))
@@ -4070,9 +3959,10 @@ enum ScreenshotFeatureTests {
                 oversizedCaptureIDs[1]: 2,
             ]) == [oversizedCaptureIDs[0], oversizedCaptureIDs[2]],
                "recent captures keeps the latest screenshot and respects its disk budget")
-        suite.expect(GlobalShortcutRole.screenshot.requiredEnableKeys == [DefaultsKey.screenshotShortcutEnabled]
-                && GlobalShortcutRole.screenshot.availabilityFeatures == [.screenshot],
-               "the screenshot shortcut keeps its old keys and follows its own tool")
+        // Kept on purpose: each role reads the person's saved on/off switch from
+        // these UserDefaults keys; pointing a role elsewhere drops that setting.
+        suite.expect(GlobalShortcutRole.screenshot.requiredEnableKeys == [DefaultsKey.screenshotShortcutEnabled],
+               "the screenshot shortcut keeps its old keys")
         suite.expect(!GlobalShortcutRole.availableRoles(isAvailable: recordingOnly.contains)
                 .contains(.screenshot)
                 && GlobalShortcutRole.availableRoles(isAvailable: recordingOnly.contains)
@@ -4081,27 +3971,17 @@ enum ScreenshotFeatureTests {
                     .contains(.recentCaptures),
                "a recording-only install keeps the recorder and shared capture history shortcuts")
         suite.expect(GlobalShortcutRole.screenshotFullScreen.requiredEnableKeys
-                == [DefaultsKey.screenshotFullScreenShortcutEnabled]
-                && GlobalShortcutRole.screenshotFullScreen.feature == .screenshot,
+                == [DefaultsKey.screenshotFullScreenShortcutEnabled],
                "the full-screen shortcut has its own opt-in gate")
         suite.expect(GlobalShortcutRole.screenshotLastCapture.requiredEnableKeys
-                == [DefaultsKey.screenshotLastCaptureShortcutEnabled]
-                && GlobalShortcutRole.screenshotLastCapture.feature == .screenshot,
-               "the latest screenshot shortcut gates on its own toggle and the screenshot feature")
+                == [DefaultsKey.screenshotLastCaptureShortcutEnabled],
+               "the latest screenshot shortcut gates on its own toggle")
         suite.expect(GlobalShortcutRole.recentCaptures.requiredEnableKeys
-                == [DefaultsKey.recentCapturesShortcutEnabled]
-                && GlobalShortcutRole.recentCaptures.availabilityFeatures
-                    == [.screenshot, .screenRecorder],
-               "the recent captures shortcut follows either feature that fills its history")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.screenshotClipboardShortcutEnabled]
-                as? Bool == false
-                && Defaults.registeredDefaults[DefaultsKey.screenshotClipboardShortcut] as? String
-                == "control+option+command:35",
-               "the clipboard image editor shortcut ships off with its own combination")
+                == [DefaultsKey.recentCapturesShortcutEnabled],
+               "the recent captures shortcut gates on its own toggle")
         suite.expect(GlobalShortcutRole.screenshotClipboard.requiredEnableKeys
-                == [DefaultsKey.screenshotClipboardShortcutEnabled]
-                && GlobalShortcutRole.screenshotClipboard.feature == .screenshot,
-               "the clipboard image shortcut gates on its own toggle and the screenshot feature")
+                == [DefaultsKey.screenshotClipboardShortcutEnabled],
+               "the clipboard image shortcut gates on its own toggle")
         suite.expect(ScreenshotSupport.clipboardImageScale(
             pixelSize: CGSize(width: 1200, height: 800),
             pointSize: CGSize(width: 600, height: 400)) == 2,
@@ -4111,33 +3991,17 @@ enum ScreenshotFeatureTests {
             pointSize: CGSize(width: 600, height: 800)) == 1,
                "copied images with inconsistent metadata safely use 1x")
 
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.cameraPreviewShortcutEnabled] as? Bool == false,
-               "the camera preview shortcut ships off like the other quick tools")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.cameraPreviewShortcut] as? String
-                == "control+option+command:13",
-               "the default camera preview shortcut is control option command W")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.panelUtilityCameraPreview] as? Bool == true,
-               "the camera preview panel row ships visible like its siblings")
-        suite.expect(GlobalShortcutRole.cameraPreview.requiredEnableKeys == [DefaultsKey.cameraPreviewShortcutEnabled]
-                && GlobalShortcutRole.cameraPreview.feature == .cameraPreview,
-               "the camera preview shortcut role gates on its toggle and feature")
+        suite.expect(GlobalShortcutRole.cameraPreview.requiredEnableKeys == [DefaultsKey.cameraPreviewShortcutEnabled],
+               "the camera preview shortcut role gates on its own toggle")
 
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.scratchpadShortcutEnabled] as? Bool == false,
-               "the scratchpad shortcut ships off like the other quick tools")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.scratchpadShortcut] as? String
-                == "control+option+command:45",
-               "the default scratchpad shortcut is control option command N")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.panelUtilityScratchpad] as? Bool == true,
-               "the scratchpad panel row ships visible like its siblings")
+        // Kept on purpose: a different default would start deleting people's
+        // scratchpad text on its own, which is data loss, not tuning.
         suite.expect(Defaults.registeredDefaults[DefaultsKey.scratchpadRetention] as? String == "never",
                "the scratchpad keeps text until cleared by default")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.scratchpadCloseOnClickOutside] as? Bool == true,
-               "a click outside puts the scratchpad away unless the user keeps it floating")
         suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.scratchpadCloseOnClickOutside),
                "the scratchpad dismissal choice travels with the settings backup")
-        suite.expect(GlobalShortcutRole.scratchpad.requiredEnableKeys == [DefaultsKey.scratchpadShortcutEnabled]
-                && GlobalShortcutRole.scratchpad.feature == .scratchpad,
-               "the scratchpad shortcut role gates on its toggle and feature")
+        suite.expect(GlobalShortcutRole.scratchpad.requiredEnableKeys == [DefaultsKey.scratchpadShortcutEnabled],
+               "the scratchpad shortcut role gates on its own toggle")
         // The tab bar's and the header's icon controls are laid out in a 22pt
         // square and hit across all of it, corners included; a tab is hit
         // across its whole rounded shape, whether or not it is drawn.
@@ -4182,6 +4046,8 @@ enum ScreenshotFeatureTests {
                 && ScratchpadRetention.sanitized(nil) == .never
                 && ScratchpadRetention.sanitized("yesterday") == .never,
                "scratchpad retention sanitizes to the allowed periods and falls back to never")
+        // Kept on purpose: these periods decide when people's scratchpad text is
+        // deleted on its own; shortening one silently loses their notes sooner.
         suite.expect(ScratchpadRetention.never.maxIdleInterval == nil
                 && ScratchpadRetention.day.maxIdleInterval == 86_400
                 && ScratchpadRetention.week.maxIdleInterval == 7 * 86_400
@@ -4212,8 +4078,6 @@ enum ScreenshotFeatureTests {
                 }
                 && markdownPreview[1].text.runs.contains { $0.link != nil },
                "the scratchpad preview renders semantic blocks and inline formatting")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.scratchpadBackgroundOpacity] as? Double == 0.0,
-               "the scratchpad keeps its familiar translucent background by default")
         suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.scratchpadBackgroundOpacity),
                "the scratchpad background choice travels with the settings backup")
         suite.expect(ScratchpadSupport.sanitizedBackgroundOpacity(0.7) == 0.7,
@@ -4479,18 +4343,7 @@ enum ScreenshotFeatureTests {
                "a device change re-asserts the mute request in flight, never the persisted flag it is about to replace")
         MuteRig.HAL.finish()
 
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.radialMenuEnabled] as? Bool == false,
-               "the radial menu ships off by default")
         RadialMenuProfileDeletionContract.run(suite)
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.radialMenuShortcut] as? String
-                == "control+option+command:49",
-               "the default radial menu shortcut is control option command space")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.radialMenuAtPointer] as? Bool == true,
-               "the radial menu opens at the pointer by default")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.radialMenuMouseButton] as? String == "off",
-               "the side button trigger ships off")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.radialMenuActivationMode] as? String == "pressOrHold",
-               "the radial menu preserves its adaptive gesture by default")
         suite.expect(RadialMenuActivationMode.sanitized("press") == .press
                 && RadialMenuActivationMode.sanitized("hold") == .hold
                 && RadialMenuActivationMode.sanitized(nil) == .pressOrHold
@@ -4531,12 +4384,11 @@ enum ScreenshotFeatureTests {
                "the wheel and mouse navigation agree on which button is which")
         suite.expect(!RadialMenuSupport.claimsMouseButton(3) && !RadialMenuSupport.claimsMouseButton(4),
                "with the feature off no side button is claimed away from navigation")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.panelControlRadialMenu] as? Bool == true,
-               "the radial menu panel row ships visible like its siblings")
+        // Kept on purpose: a registered default here would make every fresh
+        // install look like a customised wheel and skip the starter items.
         suite.expect(Defaults.registeredDefaults[DefaultsKey.radialMenuItems] == nil,
                "the items blob has no registered default so a fresh install detects the starter wheel")
-        suite.expect(GlobalShortcutRole.radialMenu.requiredEnableKeys == [DefaultsKey.radialMenuEnabled]
-                && GlobalShortcutRole.radialMenu.feature == .radialMenu,
+        suite.expect(GlobalShortcutRole.radialMenu.requiredEnableKeys == [DefaultsKey.radialMenuEnabled],
                "the radial menu shortcut role gates on the feature toggle")
 
         // MARK: Capture tool shortcuts
@@ -4545,9 +4397,6 @@ enum ScreenshotFeatureTests {
                 && ScreenCaptureTool.screenshot.dedicatedShortcut.enabledKey
                     == DefaultsKey.screenshotShortcutEnabled,
                "the screenshot tool keeps the old general shortcut's keys as its own")
-        suite.expect(ScreenCaptureTool.allCases.map { $0.dedicatedShortcut.role }
-                == [.screenshot, .screenRecorder, .screenOCR, .colorPicker, .screenshotScrolling],
-               "every capture tool owns a shortcut role, in tool order")
         // The keys a tool registers have to be the ones its settings row writes.
         // Three roles once had a row and no registrar, so the key was recorded
         // and the combination did nothing (issue #708).

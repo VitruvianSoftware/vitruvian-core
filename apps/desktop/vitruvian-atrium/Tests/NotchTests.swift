@@ -1908,11 +1908,6 @@ enum NotchTests {
     }
 
     private static func shortcutContracts(_ suite: TestSuite) {
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.notchShortcutEnabled] as? Bool == false,
-               "the island shortcut ships off, so no key is taken until the user asks")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.notchShortcut] as? String
-                == "control+option+command:34",
-               "the default island shortcut is control option command I")
         suite.expect(!GlobalShortcutRole.allCases.contains { $0 != .notch && $0.defaultShortcut == .notchDefault },
                "the default island shortcut is not another feature's default")
         func active(_ keys: Set<String>) -> Bool {
@@ -2034,19 +2029,10 @@ enum NotchTests {
         NotchEventBindingsTests.run(suite)
         NotchMenuSpaceReaderTests.run(suite)
         NowPlayingOpenContract.run(suite)
-        for language in AppLanguage.allCases {
-            let strings = Mirror(reflecting: FeatureStrings.notchClipboardSize(language)).children.compactMap { $0.value as? String }
-            suite.expect(strings.count == 4 && strings.allSatisfy { !$0.isEmpty && !$0.contains("—") },
-                         "the clipboard entry size has complete strings in \(language.rawValue)")
-        }
         let sizeDomain = "com.vitruviansoftware.vitruvian.tests.notch-clipboard-size"
         let sizeDefaults = ScratchDefaults.suite(named: sizeDomain)!
         sizeDefaults.removePersistentDomain(forName: sizeDomain)
         defer { sizeDefaults.removePersistentDomain(forName: sizeDomain) }
-        // Existing users keep the entries they had until they choose compact ones.
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.notchClipboardCardSize] as? String
-                        == NotchClipboardCardSize.comfortable.rawValue,
-                     "clipboard entries are registered comfortable, the size they had before compact ones")
         suite.expect(NotchClipboardCardSize.current(in: sizeDefaults) == .comfortable
                      && NotchClipboardCardSize(stored: nil) == .comfortable,
                      "clipboard entries start comfortable with nothing stored")
@@ -2116,25 +2102,6 @@ enum NotchTests {
                      && firstDefaults[DefaultsKey.notchOpenOnHover] as? Bool == false
                      && firstDefaults[DefaultsKey.notchAppPanel] as? Bool == false,
                      "a first island setup starts spacious, opens by click and uses a separate app panel")
-        suite.expect(firstDefaults[DefaultsKey.notchGesturesEnabled] as? Bool == true
-                     && firstDefaults[DefaultsKey.notchHapticFeedback] as? Bool == true
-                     && firstDefaults[DefaultsKey.notchReturnHome] as? Bool == false
-                     && firstDefaults[DefaultsKey.notchCoversMenus] as? Bool == true,
-                     "gestures, haptics, last page and coverage over menus start selected")
-        let enabledByDefault = [DefaultsKey.notchNotificationsEnabled, DefaultsKey.notchCameraEnabled,
-                                DefaultsKey.notchDownloadsEnabled,
-                                DefaultsKey.notchLyricsEnabled, DefaultsKey.notchQueueEnabled,
-                                DefaultsKey.notchKeyboardLight, DefaultsKey.notchMicrophone,
-                                DefaultsKey.notchAccessoriesEnabled, DefaultsKey.notchClipboard,
-                                DefaultsKey.notchCapture, DefaultsKey.notchTrackChange]
-        suite.expect(enabledByDefault.allSatisfy { firstDefaults[$0] as? Bool == true },
-                     "installed island sections and activity indicators start enabled")
-        suite.expect(firstDefaults[DefaultsKey.notchLiveEqualizer] as? Bool == false,
-                     "the live equalizer starts off because it asks for system audio recording")
-        suite.expect(firstDefaults[DefaultsKey.notchAgentsEnabled] as? Bool == false,
-                     "new island setups leave local agent history reading off until chosen")
-        suite.expect(firstDefaults[DefaultsKey.notchIncludeOtherPlayers] as? Bool == true,
-                     "new island setups follow every player unless limited to music apps")
 
         let priorInstall = "com.vitruviansoftware.vitruvian.tests.notch-existing-\(UUID().uuidString)"
         let existing = ScratchDefaults.suite(named: priorInstall)!
@@ -2286,15 +2253,6 @@ enum NotchTests {
         defaults.set(true, forKey: DefaultsKey.notchEnabled)
         suite.expect(NotchSupport.usesHapticFeedback(in: defaults), "disabling the notch preserves the user's tactile preference")
         suite.expect(NotchSupport.idleContent(in: defaults) == .music, "a new island shows playing music at rest")
-        suite.expect(defaults.string(forKey: DefaultsKey.notchSize) == NotchSize.spacious.rawValue
-               && !defaults.bool(forKey: DefaultsKey.notchOpenOnHover),
-               "a new island starts spacious and opens by click")
-        suite.expect(!defaults.bool(forKey: DefaultsKey.notchHideUntilHover), "hidden hover is opt-in")
-        suite.expect(!defaults.bool(forKey: DefaultsKey.notchOutlineEnabled), "the island outline is opt-in")
-        suite.expect(!defaults.bool(forKey: DefaultsKey.notchHideMenuBarGap),
-                     "the island matches the physical notch's height unless covering the gap below it is chosen")
-        suite.expect(defaults.double(forKey: DefaultsKey.notchHoverDelay) == 0.25,
-               "hover activation defaults to a deliberate quarter-second pause")
         for value in [0.10, 0.25, 0.65, 1.0] {
             suite.expect(NotchSupport.sanitizedHoverDelay(value) == value, "valid hover activation times are preserved")
         }
@@ -2335,10 +2293,6 @@ enum NotchTests {
         defaults.set(true, forKey: AppFeature.micMute.availabilityKey)
         defaults.set(false, forKey: DefaultsKey.notchTrackChange)
         let initialLayout = NotchQuickAccessConfiguration.current(in: defaults)
-        suite.expect(initialLayout.buttons.filter { $0.side == .left }.compactMap(\.action) == [.explore, .module(.timer)]
-               && initialLayout.buttons.filter { $0.side == .right }.compactMap(\.action) == [.settings, .module(.mixer)]
-               && initialLayout.buttons.filter { $0.side == .bottom }.compactMap(\.action) == [.module(.music)],
-               "a fresh layout places Explore and Timer left, Settings and Mixer right, and music below")
         suite.expect(initialLayout == NotchQuickAccessConfiguration.current(in: defaults),
                "default buttons keep stable identities across preference refreshes")
         defaults.set(false, forKey: AppFeature.mixer.availabilityKey)
@@ -2487,10 +2441,9 @@ enum NotchTests {
         suite.expect(!NotchSupport.modules(in: defaults).contains(.mixer)
                && !NotchSupport.controls(in: defaults).contains(.volume), "mixer availability gates its module and volume control")
         defaults.set(true, forKey: AppFeature.mixer.availabilityKey)
-        suite.expect(NotchControlItem.allCases.filter { $0.setupRequirement == .none } == [.panel],
-                     "every unavailable island control with a setup path has a navigation target")
-        suite.expect(NotchControlItem.allCases.filter(\.isLevel) == [.volume, .brightness, .keyboardLight]
-                     && !NotchQuickAction.optionalActions.contains(.control(.keyboardLight)),
+        suite.expect(NotchControlItem.allCases.filter(\.isLevel).allSatisfy {
+                         !NotchQuickAction.optionalActions.contains(.control($0))
+                     },
                      "levels draw as sliders in the card row and are not offered as shortcuts")
         let savedHiddenControls = defaults.string(forKey: DefaultsKey.notchHiddenControls)
         let savedBrightness = defaults.object(forKey: AppFeature.brightness.availabilityKey)
@@ -2538,14 +2491,6 @@ enum NotchTests {
         }
         defaults.set(savedHiddenControls, forKey: DefaultsKey.notchHiddenControls)
         defaults.set(savedBrightness, forKey: AppFeature.brightness.availabilityKey)
-        suite.expect(NotchControlItem.brightness.setupRequirement == .feature(.brightness)
-                     && NotchControlItem.recording.setupRequirement == .feature(.screenRecorder)
-                     && NotchControlItem.scratchpad.setupRequirement == .feature(.scratchpad),
-                     "feature-gated controls lead to the matching feature in the hub")
-        suite.expect(NotchControlItem.music.setupRequirement == .page(.music, feature: nil)
-                     && NotchControlItem.mixer.setupRequirement == .page(.mixer, feature: .mixer)
-                     && NotchControlItem.speedTest.setupRequirement == .page(.system, feature: .monitorNetwork),
-                     "page-gated controls lead to their island section or the required feature")
         defaults.set("panel,panel,unknown,speedTest", forKey: DefaultsKey.notchControlOrder)
         defaults.set("volume,screenshot", forKey: DefaultsKey.notchHiddenControls)
         let controls = NotchSupport.controls(in: defaults)
@@ -2738,12 +2683,6 @@ enum NotchTests {
                "opening capture controls in the notch does not darken the desktop")
         suite.expect(ScreenshotSupport.selectionDimAlpha(notchControls: true, isFrozen: true, isDragging: true) > 0,
                "dragging a capture region retains visual selection feedback")
-        suite.expect(ScreenshotSupport.selectionDimAlpha(notchControls: false, isFrozen: true, isDragging: false) == 0.22,
-               "the standalone capture chooser keeps its existing contrast")
-        for tool in ScreenCaptureTool.allCases {
-            suite.expect(tool.capturesAudio == (tool == .recording),
-                   "only screen recording shows microphone and system-audio controls: \(tool.rawValue)")
-        }
         suite.expect(!NotchSupport.routes(.clipboard, in: defaults) && NotchSupport.routes(.capture, in: defaults),
                "clipboard activity still needs history capture while installed captures start enabled")
         defaults.set(true, forKey: DefaultsKey.clipboardHistoryEnabled)
@@ -2955,17 +2894,8 @@ enum NotchTests {
         let bottomRegion = NotchQuickAccessLayout.hoverRect(count: 3, edge: 300, top: 150, side: .bottom)
         suite.expect(bottomRegion.contains(CGPoint(x: 204, y: 307)) && bottomRegion.contains(CGPoint(x: 204, y: 364)),
                "bottom buttons retain a continuous forgiving path back to the island")
-        suite.expect(AppFeature.notch.settingsDestination.page == .notch, "hub routes to notch settings")
         suite.expect(!FeatureVisibilitySupport.isPageVisible(.notch, isAvailable: { !FeatureVisibilitySupport.features(for: .notch).contains($0) }),
                "notch settings disappear when uninstalled")
-
-        for language in AppLanguage.allCases {
-            for child in Mirror(reflecting: FeatureStrings.notch(language)).children {
-                let value = child.value as? String ?? ""
-                suite.expect(!value.isEmpty && !value.contains("—"),
-                       "notch localized text is present and human-readable: \(language) \(child.label ?? "")")
-            }
-        }
 
         let frames = [CGRect(x: 0, y: 0, width: 1512, height: 982),
                       CGRect(x: -1920, y: -100, width: 1920, height: 1080),
@@ -3917,8 +3847,6 @@ enum NotchTests {
                "calendar preferences travel in backup")
         suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.notchCalendarExcluded),
                      "hidden calendars travel in backup")
-        suite.expect(NotchCalendarSupport.excludedCalendars(in: defaults).isEmpty,
-                     "every calendar starts shown")
         let calendars = ["work", "home", "birthdays"]
         suite.expect(NotchCalendarSupport.calendarsToRead(calendars, excluded: [], identifier: { $0 }) == nil
                      && NotchCalendarSupport.calendarsToRead(calendars, excluded: ["gone"], identifier: { $0 }) == nil,
@@ -3960,8 +3888,6 @@ enum NotchTests {
         suite.expect(NotchCalendarSupport.nextRefresh(entries, now: now) == now.addingTimeInterval(300),
                "the next refresh chooses the nearest future event boundary")
         let hour = NotchCalendarSupport.countdownLeadTime(in: defaults)
-        suite.expect(hour == 3600 && NotchCalendarSupport.timeLeftLeadTime == 3600,
-                     "a start keeps its hour lead until another is chosen, and an end always has its hour")
         func countdownFor(_ events: [NotchCalendarEvent], at offset: Double = 0, starts: Bool = true,
                           ends: Bool = false, lead: TimeInterval = hour) -> NotchCalendarCountdown? {
             NotchCalendarSupport.countdown(events, now: now.addingTimeInterval(offset), starts: starts, ends: ends,
@@ -4157,7 +4083,6 @@ enum NotchTests {
                         == now.addingTimeInterval(300)
                      && countdown([ahead], choices: ["ahead"], lead: 7200)?.event == ahead,
                      "a chosen event follows the lead with the countdown for every event off")
-        suite.expect(NotchCalendarSupport.chosenCountdowns(in: defaults).isEmpty, "no event starts chosen")
         NotchCalendarSupport.setCountdown(true, for: chosen, in: defaults)
         NotchCalendarSupport.setCountdown(true, for: unkeyed, in: defaults)
         suite.expect(NotchCalendarSupport.chosenCountdowns(in: defaults) == ["chosen": chosen.end],

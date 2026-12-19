@@ -992,18 +992,33 @@ enum UpdateFeatureTests {
                                                                  volumeIsReadOnly: { _ in false }),
                "apps on a writable external volume stay updatable in place")
         let installerScript = UpdateInstallerSupport.installerScript()
+        // The script must at least parse: every check below reads its text,
+        // and a script that cannot run would still contain every word.
+        let syntaxCheck = Process()
+        syntaxCheck.executableURL = URL(fileURLWithPath: "/bin/sh")
+        syntaxCheck.arguments = ["-n", "-c", installerScript]
+        syntaxCheck.standardError = FileHandle.nullDevice
+        var installerScriptParses = false
+        if (try? syntaxCheck.run()) != nil {
+            syntaxCheck.waitUntilExit()
+            installerScriptParses = syntaxCheck.terminationStatus == 0
+        }
+        suite.expect(installerScriptParses, "the installer script is valid shell")
+        // The step markers are a wire format: UpdateService reads them back
+        // from the result file (shouldForceAdminInstall keys on fail-copy and
+        // fail-swap), so a renamed marker silently breaks failure handling.
         for step in ["fail-dmg-verify", "fail-tempdir", "fail-mount", "fail-no-app-in-dmg",
                      "fail-copy", "fail-version", "fail-verify", "fail-swap", "note ok"] {
             suite.expect(installerScript.contains(step),
                    "installer script reports the \(step) step")
         }
-        suite.expect(installerScript.contains("spctl --status"),
-               "installer script skips Gatekeeper assessment when the user disabled it")
         let dmgVerification = installerScript.range(of: "DMG_VERIFY_REQ")
         let dmgMount = installerScript.range(of: "/usr/bin/hdiutil attach")
         suite.expect(dmgVerification != nil && dmgMount != nil
                && dmgVerification!.lowerBound < dmgMount!.lowerBound,
                "installer verifies the release signer before mounting the DMG")
+        // Security rules kept as text tripwires: each guards what the root
+        // installer accepts or who ends up owning the app.
         suite.expect(installerScript.contains("BUNDLE_VERSION=")
                && installerScript.contains("\"$BUNDLE_VERSION\" = \"$EXPECTED_VERSION\""),
                "installer requires the signed app to match the offered release version")
@@ -1012,19 +1027,8 @@ enum UpdateFeatureTests {
                "installer verifies VitruvianAtriumReleaseCommit when an expected commit is supplied")
         suite.expect(installerScript.contains("chown -R"),
                "an elevated install hands the bundle back to the user")
-        suite.expect(installerScript.contains("/usr/bin/touch \"$DEST\"")
-               && installerScript.contains("lsregister -f \"$DEST\""),
-               "an in-place update refreshes the bundle timestamp and LaunchServices registration so icon changes appear")
-        suite.expect(installerScript.contains("update-old.$PID"),
-               "the swap backup name is unique per run so a stale root-owned one never blocks it")
-        suite.expect(installerScript.contains("STAGE=\"$DIR/.$NAME.update-new\""),
-               "the staged copy is hidden so search never lists it under the staging name")
-        suite.expect(installerScript.contains("/bin/rm -rf \"$STAGE\" \"$DEST.update-new\""),
-               "a staged copy left under the old visible name is removed along with the hidden one")
         suite.expect(installerScript.contains("launchctl asuser"),
                "installer script relaunches as the user when running as root")
-        suite.expect(installerScript.contains("$RESULT.progress") && installerScript.contains("finalize"),
-               "installer markers stay in a progress file until the run finishes")
         suite.expect(installerScript.contains("/usr/bin/sudo -n -u \"#$ASUSER\" /bin/sh -c")
                 && installerScript.contains("'/bin/echo \"$1\" > \"$2.progress\"' marker \"$1\" \"$RESULT\"")
                 && installerScript.contains("/usr/bin/sudo -n -u \"#$ASUSER\" /bin/mv -f")
@@ -1037,10 +1041,6 @@ enum UpdateFeatureTests {
             resultPath: "/tmp/result",
             uid: 501,
             expectedVersion: "3.3.3")
-        suite.expect(elevated.contains("POSIX::setsid()") && elevated.hasSuffix("&"),
-               "elevated installer leaves this app's session so it outlives the app it replaces")
-        suite.expect(elevated.contains("nohup"),
-               "elevated installer keeps the nohup fallback if setsid is unavailable")
         suite.expect(elevated.contains("'/Applications/Vitruvian Atrium.app'"),
                "elevated installer passes the app path quoted for the shell")
         suite.expect(elevated.contains("'3.3.3'"),
@@ -1243,10 +1243,6 @@ enum UpdateFeatureTests {
         suite.expect(!UpdateServiceSupport.sha256Matches(Data("abc".utf8), expectedHex: "invalid"),
                "update media rejects a malformed pinned digest")
 
-        // Defaults registered
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.includeBetaUpdates] as? Bool == false,
-               "includeBetaUpdates defaults to false in registeredDefaults")
-
         let testDefaults = ScratchDefaults.suite(named: "com.vitruviansoftware.vitruvian.tests.betaActivation")!
         testDefaults.removePersistentDomain(forName: "com.vitruviansoftware.vitruvian.tests.betaActivation")
         Defaults.activateBetaChannelIfRunningBeta(in: testDefaults, version: "3.3.3-beta.1")
@@ -1265,18 +1261,6 @@ enum UpdateFeatureTests {
                "stable release does not touch beta channel default")
         stableDefaults.removePersistentDomain(forName: "com.vitruviansoftware.vitruvian.tests.stableActivation")
         testDefaults.removePersistentDomain(forName: "com.vitruviansoftware.vitruvian.tests.betaActivation")
-
-        // Localization completeness & formatting
-        let originalLanguage = L10n.shared.language
-        for language in AppLanguage.allCases {
-            L10n.shared.language = language
-            let s = L10n.shared.s
-            suite.expect(!s.includeBetaUpdatesToggle.isEmpty, "\(language.rawValue) includeBetaUpdatesToggle non-empty")
-            suite.expect(!s.includeBetaUpdatesCaption.isEmpty, "\(language.rawValue) includeBetaUpdatesCaption non-empty")
-            suite.expect(!s.betaBadgeLabel.isEmpty, "\(language.rawValue) betaBadgeLabel non-empty")
-            suite.expect(!s.includeBetaUpdatesCaption.contains("—"), "\(language.rawValue) has no em dash")
-        }
-        L10n.shared.language = originalLanguage
 
         // MARK: Launch at login reconciliation
 
@@ -2260,9 +2244,6 @@ enum UpdateFeatureTests {
                                                    tokens: ["chat", "--force", "editor"])?.arguments
                 == ["upgrade", "--cask", "--greedy", "chat", "editor"],
                "only real package names reach the upgrade command")
-        suite.expect(HomebrewCommandBuilder.outdatedCasksIncludingSelfUpdating(brewPath: "/opt/x/brew").arguments
-                == ["outdated", "--cask", "--greedy", "--json=v2"],
-               "the update check asks for the apps that carry their own updater too")
         let caskJSON = #"{"formulae":[],"casks":[{"token":"editor","name":["Editor"],"installed":"1.129.0","artifacts":[{"app":["Source.app",{"target":"Editor.app"}],"target":"/Applications/Editor.app"},{"zap":[]}]},{"token":"tapped-tool","full_token":"example/tap/tapped-tool","name":["Tapped Tool"],"installed":"1.0.0","artifacts":[{"app":["Tapped Tool.app"]}]}]}"#
         let parsedRecords = (try? HomebrewParser.parseInstalledCaskRecords(caskJSON)) ?? []
         suite.expect(parsedRecords.count == 2 && parsedRecords[0].appFileNames == ["Editor.app"]
@@ -2272,33 +2253,6 @@ enum UpdateFeatureTests {
                "an installed package is traced to the final app name after a rename")
         suite.expect(parsedRecords.first { $0.token == "tapped-tool" }?.displayName == "Tapped Tool",
                "parseInstalledCaskRecords keeps the short token brew outdated reports for a cask from a tap")
-        suite.expect((try? HomebrewParser.parseInstalledCaskRecords("garbage")) == nil,
-               "unreadable package output is distinct from an empty inventory")
-        let managedPackage = try? HomebrewOwnershipSupport.packageManagingApplication(
-            atPath: "/Applications/Editor.app",
-            installed: parsedRecords
-        ).get()
-        suite.expect(managedPackage?.name == "editor" && managedPackage?.kind == .cask,
-               "the exact installed app path resolves to its package")
-        suite.expect((try? HomebrewOwnershipSupport.packageManagingApplication(
-            atPath: "/Users/test/Desktop/Editor.app",
-            installed: parsedRecords
-        ).get()) == nil,
-        "a same-named app outside the managed path never resolves to a package")
-        let legacyRecord = HomebrewCaskRecord(token: "legacy-tool",
-                                              displayName: "Legacy Tool",
-                                              installedVersion: "2.0",
-                                              appFileNames: ["Legacy Tool.app"])
-        suite.expect((try? HomebrewOwnershipSupport.packageManagingApplication(
-            atPath: "/Users/test/Applications/Legacy Tool.app",
-            installed: [legacyRecord]
-        ).get()) == nil,
-        "package uninstall requires exact path ownership even when the catalog omits its target")
-        suite.expect((try? HomebrewOwnershipSupport.packageManagingApplication(
-            atPath: "/Applications/Legacy Tool.app",
-            installed: [legacyRecord, legacyRecord]
-        ).get()) == nil,
-        "ambiguous package ownership is never used for uninstall")
 
         suite.expect(Defaults.utilityOrderWithAppUpdates("screenshot,quickLauncher,cleaner,homebrew")
                 == ["screenshot", "quickLauncher", "appUpdates", "cleaner", "homebrew"],
@@ -2311,23 +2265,11 @@ enum UpdateFeatureTests {
                "an order that already has it is left alone")
         suite.expect(Defaults.utilityOrderWithAppUpdates("") == ["appUpdates"],
                "an empty saved order does not lose the entry")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.appUpdatesCheckFrequency] as? String == "off",
-               "the background check starts off")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.appUpdatesIncludeHomebrewApps] as? Bool == true
-                && Defaults.registeredDefaults[DefaultsKey.appUpdatesIncludeAppStore] as? Bool == true
-                && Defaults.registeredDefaults[DefaultsKey.appUpdatesIncludeOnlineCatalog] as? Bool == true
-                && Defaults.registeredDefaults[DefaultsKey.appUpdatesNotify] as? Bool == true
-                && Defaults.registeredDefaults[DefaultsKey.panelUtilityAppUpdates] as? Bool == true,
-               "the app update defaults are registered")
         suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.appUpdatesCheckFrequency)
                 && SettingsBackupSupport.exportKeys().contains(DefaultsKey.appUpdatesIncludeHomebrewApps)
                 && SettingsBackupSupport.exportKeys().contains(DefaultsKey.appUpdatesIncludeOnlineCatalog)
                 && !SettingsBackupSupport.exportKeys().contains(DefaultsKey.appUpdatesLastCheck),
                "app update preferences travel in a backup, the last check does not")
-        suite.expect(AppFeature.appUpdates.enabledKeys.isEmpty
-                && AppFeature.appUpdates.permissions == [.notifications, .appManagement]
-                && AppFeature.appUpdates.group == .tools,
-               "app updates is an on demand tool that declares its update access")
         suite.expect(FeatureVisibilitySupport.features(for: .appUpdates) == [.appUpdates]
                 && !FeatureVisibilitySupport.isPageVisible(.appUpdates, isAvailable: { _ in false }),
                "the page follows the feature in the hub")

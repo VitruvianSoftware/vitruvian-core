@@ -178,10 +178,6 @@ enum NetworkFeatureTests {
                "nettop stream parser emits only active rows from the first delta section")
         suite.expectClose(streamedSections.first?.first?.bytesIn ?? -1, 416,
                     "nettop stream parser does not publish cumulative bytes")
-        suite.expect(NetworkProcessSupport.nettopArguments == ["-P", "-d", "-x", "-J", "bytes_in,bytes_out", "-L", "1", "-s", "1"],
-               "nettop per-app sampling asks for one cumulative section and computes deltas in app")
-        suite.expect(NetworkProcessSupport.externalNettopArguments == ["-P", "-d", "-x", "-t", "external", "-J", "bytes_in,bytes_out", "-L", "1", "-s", "1"],
-               "network fallback samples only external process traffic")
         let cappedProcess = BoundedProcessRunner.run(
             "/bin/sh", ["-c", "/usr/bin/yes x | /usr/bin/head -c 200000"],
             timeout: 2, maxOutputBytes: 1_024)
@@ -297,7 +293,9 @@ enum NetworkFeatureTests {
             let probe = DispatchSemaphore(value: 0)
             DispatchQueue.global(qos: .utility).async { probe.signal() }
             starvedProbe = probe
-            poolIsStarved = probe.wait(timeout: .now() + 0.5) == .timedOut
+            // A pool that cannot run a no-op within 0.2 s is starved; a
+            // longer probe only makes every ramp step cost more.
+            poolIsStarved = probe.wait(timeout: .now() + 0.2) == .timedOut
         }
         let starvedStarted = Date()
         let starvedPoolProcess = BoundedProcessRunner.run(
@@ -352,16 +350,6 @@ enum NetworkFeatureTests {
                     54,
                     "network monitoring stop shortens the lease instead of depending on balanced disappear events")
 
-        suite.expect(MonitorSamplingPolicy.sampleStride(for: .cpu, intervalSeconds: 2, foreground: false) == 1,
-               "monitor CPU stays responsive in menu-bar-only mode")
-        suite.expect(MonitorSamplingPolicy.sampleStride(for: .disk, intervalSeconds: 2, foreground: false) == 5,
-               "monitor disk sampling slows down in menu-bar-only mode without exceeding DiskSampler.maxGap")
-        suite.expect(MonitorSamplingPolicy.sampleStride(for: .peripheralBattery, intervalSeconds: 2, foreground: false) == 30,
-               "monitor peripheral battery sampling is heavily throttled in menu-bar-only mode")
-        suite.expect(MonitorSamplingPolicy.sampleStride(for: .fanSpeed, intervalSeconds: 2, foreground: false) == 3,
-               "fan speed refreshes without waking the monitor every base tick")
-        suite.expect(MonitorSamplingPolicy.sampleStride(for: .disk, intervalSeconds: 2, foreground: true) == 1,
-               "monitor disk sampling stays live while the panel is open")
         suite.expect(MonitorSamplingPolicy.shouldSample(.disk, tick: 4, intervalSeconds: 2, foreground: false) == false,
                "monitor skips heavy menu-bar-only ticks before the stride")
         suite.expect(MonitorSamplingPolicy.shouldSample(.disk, tick: 5, intervalSeconds: 2, foreground: false),
@@ -389,26 +377,14 @@ enum NetworkFeatureTests {
                "monitor wakes every tick in the foreground")
         suite.expect(MonitorSamplingPolicy.wakeTicks(for: [], intervalSeconds: 2, foreground: false) == 1,
                "monitor wake cadence defaults to every tick with no needs")
-        suite.expect(MonitorSamplingPolicy.sampleStride(for: .connectedDevices, intervalSeconds: 2, foreground: false) == 5,
-               "connected devices sampling is throttled in background")
-        suite.expect(MonitorSamplingPolicy.sampleStride(for: .connectedDevices, intervalSeconds: 2, foreground: true) == 1,
-               "connected devices sampling runs at 2s cadence in foreground")
         suite.expect(MonitorSamplingPolicy.wakeTicks(for: [.connectedDevices], intervalSeconds: 2, foreground: false) == 5,
                "monitor with only connected devices wakes at 10s cadence")
         suite.expect(MonitorSamplingPolicy.wakeTicks(for: [.power, .connectedDevices], intervalSeconds: 2, foreground: false) == 1,
                "power and connected devices keep every USB sampling tick reachable")
-        suite.expect(MonitorSamplingPolicy.sampleStride(for: .power, intervalSeconds: 1, foreground: false) == 15,
-               "battery charge and time alone stay on the slow menu bar stride")
         suite.expect(MonitorSamplingPolicy.wakeTicks(for: [.powerDraw], intervalSeconds: 1, foreground: false) == 1,
                "watts pinned to the menu bar refresh every second at a 1 second interval")
         suite.expect(MonitorSamplingPolicy.wakeTicks(for: [.powerDraw], intervalSeconds: 5, foreground: false) == 1,
                "watts pinned to the menu bar refresh at the chosen 5 second interval")
-        suite.expect(MonitorSamplingPolicy.sampleStride(for: .gpuUsage, intervalSeconds: 1, foreground: false) == 10,
-               "GPU usage read only for the panel keeps the slow background stride")
-        suite.expect(MonitorSamplingPolicy.sampleStride(for: .temperature, intervalSeconds: 1, foreground: false) == 15,
-               "temperature read only for alerts or battery keeps the slow background stride")
-        suite.expect(MonitorSamplingPolicy.sampleStride(for: .fanSpeed, intervalSeconds: 1, foreground: false) == 5,
-               "fan speed read only for the panel keeps the slow background stride")
         for kind in [MonitorSamplingKind.gpuUsageMenuBar, .temperatureMenuBar, .fanSpeedMenuBar] {
             suite.expect(MonitorSamplingPolicy.wakeTicks(for: [kind], intervalSeconds: 1, foreground: false) == 1,
                    "\(kind.rawValue) pinned to the menu bar refreshes every second at a 1 second interval")

@@ -57,9 +57,23 @@ enum PanelHomebrewFilterPickerTests {
             if window.contentLayoutRect.width != width {
                 window.setContentSize(CGSize(width: width, height: 120))
             }
-            host.layoutSubtreeIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-            host.layoutSubtreeIfNeeded()
+            // Turn the run loop in 1 ms passes, at least three so SwiftUI
+            // commits its update, until the host has the width and draws the
+            // view's own labels as segments or radio choices; give up after a
+            // second and let the checks below report what is drawn.
+            let deadline = Date().addingTimeInterval(1)
+            var passes = 0
+            while Date() < deadline {
+                host.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.001))
+                host.layoutSubtreeIfNeeded()
+                passes += 1
+                guard passes >= 3, abs(host.bounds.width - width) <= 1 else { continue }
+                let shown = segments(in: host).map { control in
+                    (0..<control.segmentCount).map { control.label(forSegment: $0) ?? "" }
+                } ?? radios(in: host).compactMap(name)
+                if shown == view.labels { break }
+            }
             suite.expect(abs(host.bounds.width - width) <= 1,
                          "the filter stays within \(width) pt, got \(host.bounds.width) pt for \(view.labels)")
         }

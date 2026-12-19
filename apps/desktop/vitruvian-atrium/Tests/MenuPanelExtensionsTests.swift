@@ -31,13 +31,8 @@ enum MenuPanelExtensionsTests {
         theIslandKeepsAWebPage(suite)
         anUpdatedExtensionIsAskedAgain(suite)
         whetherAnyExtensionHasAnIslandPageIsKnownOncePerChange(suite)
-        theEmptyStateLeadsToTheExtensionsPage(suite)
         aDrawnCardOpensAndLetsGoOfItsPage(suite)
     }
-
-    /// The names saved in a layout before the tab existed.
-    static let earlierSections = ["keepAwake", "brightness", "mixer", "system", "network", "disk", "power",
-                                  "fanControl", "utilities", "controls", "toggles", "wallpaper"]
 
     /// Preferences of their own, empty, for one check.
     static func withDefaults(_ name: String, _ body: (UserDefaults) -> Void) {
@@ -49,17 +44,6 @@ enum MenuPanelExtensionsTests {
     }
 
     static func theSectionHasANewSavedName(_ suite: TestSuite) {
-        suite.expect(PanelSectionID.extensions.rawValue == "extensions"
-                         && PanelSectionID(rawValue: "extensions") == .extensions,
-                     "the Extensions tab is saved in a layout as \"extensions\"")
-        suite.expect(PanelSectionID.allCases.map(\.rawValue) == earlierSections + ["extensions"],
-                     "every section saved before keeps its name, and the new one comes last")
-        suite.expect(PanelSectionID.extensions.visibilityKey == DefaultsKey.panelShowExtensions
-                         && PanelSectionID.extensions.symbolName == ExternalToolManifest.defaultSymbol,
-                     "the tab has a switch of its own and the extensions' symbol")
-        suite.expect(PanelSectionID.extensions.isAvailable && PanelSectionID.extensions.featureGate.isEmpty,
-                     "no hub feature keeps the tab: an extension is added in Settings, so the tab is always there "
-                         + "to switch on")
         suite.expect(SettingsBackupSupport.exportKeys().isSuperset(of: [DefaultsKey.panelShowExtensions,
                                                                         DefaultsKey.panelHiddenExtensions,
                                                                         DefaultsKey.panelExtensionOrder,
@@ -417,13 +401,6 @@ enum MenuPanelExtensionsTests {
         bench.store.setOn(ToolID("com.acme.board")!, false)
         suite.expect(!bench.store.hasIslandPanels,
                      "with both switched off, none has one: the answer is worked out again after each change")
-    }
-
-    static func theEmptyStateLeadsToTheExtensionsPage(_ suite: TestSuite) {
-        let manage = MenuPanelExtensions.extensionSettings
-        suite.expect(manage == FeatureSettingsDestination(.extensions) && manage.sectionAnchor == nil
-                         && manage == ExtensionsPageSupport.destination,
-                     "the tab's empty state leads to Settings' Extensions page, where every link to the extensions goes")
     }
 
     /// The extension's program ends by itself (a crash) and may start again

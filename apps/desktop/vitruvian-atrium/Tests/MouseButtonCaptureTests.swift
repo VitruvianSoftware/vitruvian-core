@@ -69,6 +69,8 @@ enum MouseButtonCaptureContract {
                      && MouseButtonCapture.isEngaged(shortcuts: false, spaces: true)
                      && !MouseButtonCapture.isEngaged(shortcuts: false, spaces: false),
                      "either mouse-button switch engages the tap and its permission, the exception list and the panel row")
+        // Kept on purpose: these are the UserDefaults keys the two switches are
+        // saved under; a feature reading other keys ignores the person's switches.
         suite.expect(Set(AppFeature.mouseButtonShortcuts.enabledKeys)
                      == [DefaultsKey.mouseButtonShortcutsEnabled, DefaultsKey.mouseSpacesGestureEnabled],
                      "the feature's engaged keys are the same two switches")

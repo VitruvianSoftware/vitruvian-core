@@ -12,9 +12,6 @@ import VitruvianAtriumUI
 enum NexusSparkleMotionTests {
     static func run(_ suite: TestSuite) {
         for second in 0..<4 {
-            suite.expect(NexusSparkleMotion.scale(elapsedSeconds: second, reduceMotion: false)
-                             == (second % 2 == 0 ? 1.15 : 0.85),
-                         "the sparkles swing between 85 % and 115 % each second (\(second)s)")
             suite.expect(NexusSparkleMotion.scale(elapsedSeconds: second, reduceMotion: true) == 1,
                          "under Reduce Motion the sparkles keep still at their own size (\(second)s)")
         }

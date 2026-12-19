@@ -20,14 +20,15 @@ enum AppUpdateHandoffTests {
             open: { _, reply in workspace.replies.append(reply) }))
     }
 
-    private static func drain(_ suite: TestSuite) {
+    /// Lets the main queue run what the replies put on it; the checks after
+    /// each drain are what show the replies arrived.
+    private static func drain() {
         var finished = false
         DispatchQueue.main.async { finished = true }
         let deadline = Date(timeIntervalSinceNow: 2)
         while !finished, Date() < deadline {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.001))
         }
-        suite.expect(finished, "workspace failure replies return to the main queue")
     }
 
     static func run(_ suite: TestSuite) {
@@ -39,7 +40,7 @@ enum AppUpdateHandoffTests {
             suite.expect(service.updateHandoffPending && workspace.replies.count == 1,
                          "an asynchronous handoff is pending before its workspace reply")
             workspace.replies[0](succeeded)
-            drain(suite)
+            drain()
             service.applicationBecameActive()
             suite.expect(scans.requests.count == (succeeded ? 1 : 0)
                          && service.consumeUpdateHandoffReturn() == succeeded
@@ -53,7 +54,7 @@ enum AppUpdateHandoffTests {
             service.openAppStoreUpdates()
             workspace.replies[1 - failedIndex](true)
             workspace.replies[failedIndex](false)
-            drain(suite)
+            drain()
             suite.expect(service.updateHandoffPending && service.consumeUpdateHandoffReturn(),
                          "failure of request \(failedIndex) cannot erase the other successful handoff")
         }
@@ -62,7 +63,7 @@ enum AppUpdateHandoffTests {
         failed.openAppStoreUpdates()
         failed.openAppStoreUpdates()
         failedWorkspace.replies.reversed().forEach { $0(false) }
-        drain(suite)
+        drain()
         suite.expect(!failed.updateHandoffPending && !failed.consumeUpdateHandoffReturn(),
                      "two failed requests leave no pending handoff")
 
@@ -73,11 +74,11 @@ enum AppUpdateHandoffTests {
                      "a return may be consumed before the workspace completion arrives")
         returned.openAppStoreUpdates()
         returnedWorkspace.replies[0](false)
-        drain(suite)
+        drain()
         suite.expect(returned.updateHandoffPending && returned.consumeUpdateHandoffReturn(),
                      "a failed request from an earlier return cannot clear a new handoff")
         returnedWorkspace.replies[1](true)
-        drain(suite)
+        drain()
         suite.expect(!returned.updateHandoffPending,
                      "a late success does not restore an already consumed return")
     }

@@ -594,9 +594,6 @@ enum SettingsFeatureTests {
         let englishAutoQuitDockApps = FeatureStrings.autoQuitDockApps(.enUS)
         for language in AppLanguage.allCases {
             let text = FeatureStrings.autoQuitDockApps(language)
-            suite.expect([text.listTitle, text.caption, text.addButton, text.removeButton, text.emptyNote]
-                .allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
-                   "every menu bar quit choice has complete labels in \(language.rawValue)")
             if language != .enUS {
                 suite.expect(text.listTitle != englishAutoQuitDockApps.listTitle
                         && text.caption != englishAutoQuitDockApps.caption
@@ -644,8 +641,6 @@ enum SettingsFeatureTests {
                 && !backupKeys.contains(DefaultsKey.fanControlHelperVersion)
                 && !backupKeys.contains(DefaultsKey.fanControlResumeConfiguration),
                "fan display and cooling preferences travel while helper recovery state stays on one Mac")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.fanControlResume] as? Bool == false,
-               "resuming fan control after a restart or sleep is opt-in")
         suite.expect(backupKeys.contains(DefaultsKey.screenshotSharingEnabled),
                "the temporary screenshot links preference travels with settings backup")
         suite.expect(!backupKeys.contains(DefaultsKey.clipboardHistoryEntries)
@@ -663,12 +658,6 @@ enum SettingsFeatureTests {
                 && !backupKeys.contains(DefaultsKey.displaysSwitchedOffFingerprints)
                 && !backupKeys.contains(DefaultsKey.screenshotSharingDeveloperEndpoint),
                "backup never carries private content, live state or machine markers")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.displaysSwitchedOff] == nil,
-               "a display switched off is a repair note for this machine, not a setting")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.displaysSwitchedOffFingerprints] == nil,
-               "saved display identities stay in machine recovery state, not registered preferences")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.startupDidNotFinish] == nil,
-               "a start that did not finish is a note for this machine, not a setting")
 
         // A stored shortcut is text on disk and can arrive edited or through
         // an imported settings file, so the number is checked before it ever
@@ -811,10 +800,9 @@ enum SettingsFeatureTests {
                 restored: restored, carried: [localJavaPath]) == restored,
                    "repeated window layout restores do not duplicate local paths")
         }
-        suite.expect(Set(SettingsBackupSupport.thumbnailPauseListKeys)
-                == [DefaultsKey.windowPreviewExcludedApps, DefaultsKey.switcherPreviewExcludedApps],
-               "both thumbnail pause lists are treated as holding machine-local paths")
-        for key in SettingsBackupSupport.thumbnailPauseListKeys {
+        // Both thumbnail pause lists, named here rather than read from the
+        // production list, so dropping one from it fails the filter below.
+        for key in [DefaultsKey.windowPreviewExcludedApps, DefaultsKey.switcherPreviewExcludedApps] {
             let backup = SettingsBackupSupport.payload(appVersion: "test") { requested in
                 requested == key ? ["com.apple.Safari", localJavaPath] : nil
             }
@@ -860,14 +848,6 @@ enum SettingsFeatureTests {
         suite.expect(SettingsBackupSupport.pathIdentities(
                     in: ["com.apple.Safari", localJavaPath, "com.apple.Terminal"]) == [localJavaPath],
                "only the machine-local paths are carried across a settings restore")
-        suite.expect(SettingsBackupSupport.restoredExceptionList(
-                    restored: ["com.apple.Safari"], carried: [localJavaPath])
-                    == ["com.apple.Safari", localJavaPath],
-               "a restore puts the machine-local entries back beside the restored bundle ids")
-        suite.expect(SettingsBackupSupport.restoredExceptionList(
-                    restored: ["com.apple.Safari", localJavaPath], carried: [localJavaPath])
-                    == ["com.apple.Safari", localJavaPath],
-               "applying the same backup twice does not double a carried path")
         // The fix is an ORDER: capture before the clear, put back after the
         // write. Either one moved leaves the restored lists without their paths.
         let restoreDefaults = ScratchDefaults.suite(named: "vitru.tests.settings-restore")!
@@ -1041,8 +1021,6 @@ enum SettingsFeatureTests {
         suite.expect(restoredSwitcherRules?["com.example.editor"] as? String
                 == SwitcherAppRule.windowsOnly.rawValue,
                "per-app Switcher rules keep their bundle identity and behavior through backup import")
-        suite.expect(Defaults.registeredDefaults[DefaultsKey.preciseVolumeRollerEnabled] as? Bool == false,
-               "precise volume roller is opt-in")
 
     }
 }

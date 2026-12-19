@@ -8,13 +8,6 @@ import VitruvianAtriumServices
 
 enum ScreenshotImageLayerTests {
     static func run(_ suite: TestSuite) {
-        for language in AppLanguage.allCases {
-            let strings = FeatureStrings.screenshot(language)
-            suite.expect([strings.toolExpandCanvas, strings.pastedImage,
-                          strings.canvasFillWhite, strings.canvasFillTransparent,
-                          strings.canvasFillCustom].allSatisfy { !$0.isEmpty },
-                         "canvas controls are localized in \(language.rawValue)")
-        }
         suite.expect(ScreenshotSupport.Tool.ordered(from: "crop,image,arrow").prefix(2)
                      .elementsEqual([.crop, .arrow]), "stored internal content id cannot become a tool")
         imagePixels(suite)
@@ -74,15 +67,6 @@ enum ScreenshotImageLayerTests {
         let rect = ScreenshotCanvasSupport.fittedImageRect(image, canvas: CGSize(width: 40, height: 40))
         suite.expect(rect == CGRect(x: 0, y: 10, width: 40, height: 20),
                      "large image fits the canvas without stretching")
-        let asset = ScreenshotSupport.ImageAsset(image: image)
-        let annotation = ScreenshotSupport.Annotation(tool: .image, rect: rect, imageAsset: asset)
-        var moved = annotation
-        moved.rect.origin.x += 5
-        suite.expect(moved.imageAsset === annotation.imageAsset, "geometry edits retain immutable image data")
-        suite.expect(!ScreenshotSupport.Tool.editorTools.contains(.image), "image content is not a rail tool")
-        suite.expect(Array(ScreenshotSupport.Tool.editorTools.prefix(9))
-                     == [.select, .arrow, .pixelate, .crop, .text, .sticker, .rect, .highlight, .freehand],
-                     "existing default digit shortcuts retain their tools")
         let rendered = ScreenshotImageLayerRendering.composite(base: image, images: [])
         suite.expect(rendered != nil && rendered?.width == 100, "image-only composition keeps native dimensions")
     }

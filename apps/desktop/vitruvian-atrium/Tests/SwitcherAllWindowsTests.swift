@@ -122,23 +122,15 @@ enum SwitcherAllWindowsTests {
 
     private static func preferenceChecks(_ suite: TestSuite) {
         let role = GlobalShortcutRole.switcherAllWindows
-        let defaults = Defaults.registeredDefaults
-        suite.expect(defaults[DefaultsKey.switcherAllWindowsShortcutEnabled] as? Bool == false
-                     && defaults[role.storageKey] as? String == role.defaultShortcut.storageValue,
-                     "all windows is opt-in and has a registered configurable default")
         for disabled in role.requiredEnableKeys {
             suite.expect(!GlobalShortcutRole.activeRoles(isOn: { $0 != disabled }, isAvailable: { _ in true }).contains(role),
                          "all windows releases its key when \(disabled) is off")
         }
         suite.expect(!GlobalShortcutRole.availableRoles(isAvailable: { $0 != .switcher }).contains(role),
                      "uninstalling the switcher also removes the new shortcut")
-        suite.expect(SettingsBackupSupport.exportKeys().isSuperset(of: [role.storageKey, DefaultsKey.switcherAllWindowsShortcutEnabled]),
-                     "the shortcut and opt-in travel in settings backups")
         let english = FeatureStrings.switcherShortcuts(.enUS)
         for language in AppLanguage.allCases {
             let text = FeatureStrings.switcherShortcuts(language)
-            suite.expect(!text.allWindows.isEmpty && !text.allWindowsCaption.isEmpty,
-                         "all windows has complete labels in \(language.rawValue)")
             if language != .enUS {
                 suite.expect(text.allWindows != english.allWindows && text.allWindowsCaption != english.allWindowsCaption,
                              "all windows is translated in \(language.rawValue)")

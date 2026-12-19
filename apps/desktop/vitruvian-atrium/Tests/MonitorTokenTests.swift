@@ -63,6 +63,22 @@ enum MonitorTokenTests {
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.orderFrontRegardless()
+        /// Lets two main-queue hops queued now run, so SwiftUI has applied
+        /// the last state change or event, then waits until `done` holds.
+        /// The deadline only bounds a failure.
+        func settle(until done: () -> Bool = { true }) {
+            var drained = 0
+            DispatchQueue.main.async {
+                drained = 1
+                DispatchQueue.main.async { drained = 2 }
+            }
+            let deadline = Date().addingTimeInterval(5)
+            repeat {
+                host.layoutSubtreeIfNeeded()
+                if drained == 2 && done() { return }
+                RunLoop.current.run(until: min(deadline, Date().addingTimeInterval(0.005)))
+            } while Date() < deadline
+        }
         defer {
             // The control goes first, so SwiftUI dismisses the popover it
             // opened and no popover outlives its window into the next suite.
@@ -75,7 +91,9 @@ enum MonitorTokenTests {
         host.layoutSubtreeIfNeeded()
         settle()
 
-        func click(_ point: NSPoint) {
+        /// Clicks, waits for `done`, then drains once more so an action that
+        /// fired twice is still counted before the caller checks.
+        func click(_ point: NSPoint, until done: () -> Bool = { true }) {
             state.switches = 0
             state.selections = 0
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -87,8 +105,9 @@ enum MonitorTokenTests {
                     return
                 }
                 window.sendEvent(event)
-                settle(0.02)
+                settle()
             }
+            settle(until: done)
             settle()
         }
 
@@ -105,7 +124,7 @@ enum MonitorTokenTests {
         for (area, point) in nameAreas {
             state.included = false
             settle()
-            click(point)
+            click(point, until: { state.selections + state.switches > 0 })
             suite.expect(variant == .block
                          ? state.selections == 1 && state.switches == 0 && !state.included
                          : state.selections == 0 && state.switches == 1 && state.included,
@@ -114,13 +133,13 @@ enum MonitorTokenTests {
         for initiallyIncluded in [false, true] {
             state.included = initiallyIncluded
             settle()
-            click(checkmark)
+            click(checkmark, until: { state.switches + state.selections > 0 })
             suite.expect(state.switches == 1 && state.selections == 0 && state.included != initiallyIncluded,
                          "the \(variant) checkmark only toggles inclusion from \(initiallyIncluded)")
         }
         state.included = true
         settle()
-        click(name)
+        click(name, until: { state.selections + state.switches > 0 })
         suite.expect(variant == .block
                      ? state.selections == 1 && state.switches == 0 && state.included
                      : state.selections == 0 && state.switches == 1 && !state.included,
@@ -151,14 +170,8 @@ enum MonitorTokenTests {
                      "options stay disabled while their reading is hidden")
         state.included = true
         settle()
-        click(trailing)
-        let deadline = Date().addingTimeInterval(1)
-        while state.optionsPresented == 0, Date() < deadline { settle() }
+        click(trailing, until: { state.optionsPresented > 0 })
         suite.expect(state.optionsPresented > 0 && state.switches == 0 && state.selections == 0 && state.included,
                      "the options button opens its popover without switching the reading")
-    }
-
-    private static func settle(_ seconds: TimeInterval = 0.05) {
-        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 }

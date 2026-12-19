@@ -48,6 +48,9 @@ package final class ClipboardHistoryService: ObservableObject {
         package var writePasteboard: (_ write: ClipboardHistoryWrite,
                                       _ then: @escaping @MainActor (ClipboardHistoryWriteResult?) -> Void,
                                       _ didFinish: @escaping @MainActor (ClipboardHistoryWriteResult?) -> Void) -> Void
+        /// How long a search waits before ranking the entries whose index was
+        /// cut short by their full text, so typing does not rank on every key.
+        package var deferredSearchDelay: Duration
 
         // Spelled out because a memberwise initializer never leaves its module.
         package init(defaults: UserDefaults, storeURL: URL?, encodedHistoryByteLimit: Int,
@@ -56,13 +59,15 @@ package final class ClipboardHistoryService: ObservableObject {
                      writePasteboard: @escaping (_ write: ClipboardHistoryWrite,
                                                  _ then: @escaping @MainActor (ClipboardHistoryWriteResult?) -> Void,
                                                  _ didFinish: @escaping @MainActor (ClipboardHistoryWriteResult?) -> Void)
-                         -> Void) {
+                         -> Void,
+                     deferredSearchDelay: Duration = .milliseconds(150)) {
             self.defaults = defaults
             self.storeURL = storeURL
             self.encodedHistoryByteLimit = encodedHistoryByteLimit
             self.imageData = imageData
             self.sweepImages = sweepImages
             self.writePasteboard = writePasteboard
+            self.deferredSearchDelay = deferredSearchDelay
         }
 
         package static var live: Environment {
@@ -604,8 +609,9 @@ package final class ClipboardHistoryService: ObservableObject {
                                         onDeferredResults: (@MainActor @Sendable () -> Void)?) {
         guard candidates.contains(where: \.isIndexTruncated) else { return }
         let snapshot = entries
+        let delay = environment.deferredSearchDelay
         deferredSearchWork[surface] = Task.detached(priority: .utility) { [weak self] in
-            do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return }
+            do { try await Task.sleep(for: delay) } catch { return }
             let complete = ClipboardHistorySearch.rankedIndexes(candidates: candidates, matching: query,
                 completeText: { snapshot[$0].searchableText(imageLabel: imageLabel) },
                 isCancelled: { Task.isCancelled })

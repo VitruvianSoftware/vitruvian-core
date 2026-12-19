@@ -148,27 +148,33 @@ enum ScreenshotScrollingCaptureTests {
             .init(width: image.width, height: image.height,
                   pixels: Array(image.dataProvider!.data! as Data))
         }
-        let matchingStarted = ProcessInfo.processInfo.systemUptime
+        // The time this thread spent matching, not the wall clock: on a busy Mac the wall clock also counts
+        // the time other processes held the cores, and the bound tripped at 1.19 s with nothing wrong.
+        let matchingStarted = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         let transition = ScreenshotSupport.scrollingTransition(
             previous: sample(retinaStart), current: sample(retinaNext))
-        let matchingDuration = ProcessInfo.processInfo.systemUptime - matchingStarted
+        let matchingDuration = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - matchingStarted) / 1e9
         suite.expect(transition == .advanced(overlap: 1257, direction: .forward,
                                              contentColumns: 0..<256),
                      "Retina-height matching preserves the exact native-pixel overlap")
         // A generous bound for a ~0.1 s operation; the original unoptimized
         // nested loops took ~7 s, missing whole viewports during normal input.
         suite.expect(matchingDuration < 1,
-                     "Retina matching must not stall the capture for a second (\(matchingDuration)s)")
+                     "Retina matching must not take a second of CPU (\(matchingDuration)s)")
 
         let region = RecorderSupport.Region(displayID: 1, windowID: nil,
                                             pixelRect: CGRect(x: 0, y: 0, width: 32, height: 120),
                                             anchorRect: CGRect(x: 10, y: 20, width: 16, height: 60),
                                             scale: 2)
+        // The app looks every 0.09 s and calls a frame settled after 0.22 s;
+        // the stitching is the same at a tenth of that, without sitting out
+        // the app's pace on every frame. Done keeps a generous grace.
+        let quick = ScreenshotScrollingCapture.Timing(sample: 0.01, settle: 0.03, finishGrace: 0.5)
         func capture(_ frames: [CGImage?]) async -> ScreenshotScrollingCapture.Result {
             let signal = ScreenshotScrollingCapture.FinishSignal()
             let source = Source(frames, finish: signal)
             let result = await ScreenshotScrollingCapture.capture(
-                region: region, finishSignal: signal, onProgress: { _ in }) {
+                region: region, finishSignal: signal, onProgress: { _ in }, timing: quick) {
                     source.preparations += 1
                     return .init { await source.image() }
                 }

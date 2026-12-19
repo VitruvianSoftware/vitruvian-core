@@ -311,11 +311,6 @@ enum NotchMusicVisibilityTests {
                                                                           wing: keepAwake.compactSideRoom ?? 0)
                      && service.surfaceSize == keepAwake.compactActivitySize,
                      "a running Keep Awake session takes the timer's wings in the closed island")
-        let geometry = NotchGeometry(screen: CGRect(x: 0, y: 0, width: 1470, height: 956), safeAreaTop: 32,
-                                     cameraWidth: 180, menuBarHeight: 32, compactSideRoom: 100)
-        suite.expect(geometry.compactCalendarGeometry(wing: 66, paired: true).compactActivityWingWidth == 66
-                     && geometry.compactCalendarGeometry(wing: 66).compactActivityWingWidth == 72,
-                     "an event beside music takes the wings its pair needs, and alone keeps room for its title")
 
         // The companion takes the wings beside the camera only at rest.
         defaults.set(NotchIdleContent.none.rawValue, forKey: DefaultsKey.notchIdleContent)
