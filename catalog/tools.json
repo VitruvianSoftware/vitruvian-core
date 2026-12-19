@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-19T09:11:06Z",
+  "generated": "2026-12-19T09:48:49Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -658,14 +658,14 @@
       "summary": {
         "en": "Preview of a screen agent for your Mac, built on the open-source Freefall project: type what to do and Pilot plans it with a model and acts through Vitruvian Atrium, in Dry run, Background or Drive."
       },
-      "version": "0.1.22",
+      "version": "0.1.23",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-pilot",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.22/VitruvianPilot-0.1.22-tool.zip",
-        "sha256": "157f626e2f39fa648c33a722cef52658f821c29173967059e2fd507b07ff55a5",
-        "size": 13994697
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.23/VitruvianPilot-0.1.23-tool.zip",
+        "sha256": "f33da96cf74b11716ccdc087698cbdceaa73402ee1b82d2e76793067dae66b2a",
+        "size": 14580196
       },
       "uses": ["notify", "open", "storage"],
       "commands": [
@@ -704,9 +704,15 @@
           "title": {
             "en": "Pilot: Reconnect Brain"
           }
+        },
+        {
+          "id": "customizeCompanion",
+          "title": {
+            "en": "Pilot: Customize Companion"
+          }
         }
       ],
-      "panels": ["island"]
+      "panels": ["island", "settings"]
     },
     {
       "id": "dev.vitruvian.courier",
