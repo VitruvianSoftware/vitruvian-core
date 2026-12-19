@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.21](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.20...vitruvian-pilot-v0.1.21) (2026-12-19)
+
+
+### Features
+
+* **vitruvian-pilot:** MCP for other agents, a local model in one click, timings, languages and hidden apps ([#7026](https://github.com/VitruvianSoftware/vitruvian-core/issues/7026)) ([304aa27](https://github.com/VitruvianSoftware/vitruvian-core/commit/304aa2788082a7653e51e8d56f5652c39f82cbc6))
+
+## [0.1.20](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.19...vitruvian-pilot-v0.1.20) (2026-12-19)
+
+
+### Features
+
+* **vitruvian-pilot:** more gateways, Gemini Computer Use, choose by number, routines and Memory ([#7021](https://github.com/VitruvianSoftware/vitruvian-core/issues/7021)) ([49ea7c8](https://github.com/VitruvianSoftware/vitruvian-core/commit/49ea7c883fdb6d3290e7a714d397a756cf6ed97c))
+
 ## [0.1.19](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.18...vitruvian-pilot-v0.1.19) (2026-12-19)
 
 
