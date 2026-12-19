@@ -190,10 +190,46 @@ The earlier checks stay: `Check screen capture` captures one frame with
 Freefall's `ScreenCapturer` through Atrium's Screen Recording grant, and `Show
 the overlay` shows Freefall's companion overlay for three seconds.
 
-- **The companion.** Freefall's on-screen companion flies to each step (in a
-  dry run, where Pilot would click and what it would type), draws notes and
-  answers, and shows its confirmation pill; it calls itself Vitruvian Pilot
-  (patch 001, see `UPSTREAM.md`).
+- **The companion (customizable).** By default, Pilot draws Freefall's
+  classic orange droplet and calls itself Vitruvian Pilot (patch 001, see
+  `UPSTREAM.md`). You can customize how your companion looks, what it is
+  called, and how it speaks without changing Pilot's safety checks or action
+  accuracy:
+  - **In-chat prompting:** Ask Pilot directly in the **Ask Pilot** box or by
+    voice (for example, *"customize your companion to a sleepy purple cosmic
+    owl named Luna"* or *"turn yourself into a mint cyber robot named Byte"*).
+    Pilot intercepts explicit companion requests before touching your screen,
+    generates a live preview card with **Apply**, **Try again**, and
+    **Cancel**, and keeps your active companion untouched until you apply.
+    Ordinary desktop tasks (such as *"open Chrome and draw a fox"* or
+    *"change my avatar in Slack"*) pass through to the screen agent normally.
+    Say *"reset your companion"* anytime to return to the default orange
+    droplet.
+  - **Companion Studio & Settings panel:** Open **Companion** inside Pilot's
+    island panel, run **Pilot: Customize Companion** from the Command Bar, or
+    open **Vitruvian Atrium -> Settings -> Extensions -> Vitruvian Pilot** to
+    preview your current companion, describe a new one, pick an image engine,
+    upload your own PNG/JPEG/WebP/HEIC image (with on-device background
+    removal on macOS 14+), run a 4-second **Test on screen** flight preview,
+    or **Reset to default**.
+  - **Free out of the box (Living Character Engine):** With zero API keys or
+    extra downloads, Pilot synthesizes a 60 Hz animated character (10
+    sculpted silhouettes, 3D-style shading, blinking and gaze-tracking eyes,
+    headgear, flair, custom particle trails, and all 8 state expressions with
+    amber waiting and crimson error safety halos). Prompt-to-design synthesis
+    runs through on-device Apple Intelligence (`FoundationModels` on macOS
+    26+, weak-linked), then your active Pilot model (`pilot-brain ask`), then
+    a built-in offline keyword designer.
+  - **Optional raster image engines & upload:** Choose **Free: Apple Image
+    Playground** (when available on macOS 15.1+, weak-linked), **On this Mac:
+    Ollama**, **On this Mac: oMLX**, **Gemini** (defaults to `Auto (Latest)`,
+    currently `gemini-nano-banana-3` with native transparent backgrounds),
+    **OpenAI** (`gpt-image-1` / `gpt-image-1-mini`), **OpenRouter**, or a
+    **Custom OpenAI-compatible URL** (HTTPS or loopback HTTP only). Cloud API
+    keys stay in your macOS Keychain under `dev.vitruvian.pilot` and reuse
+    Pilot's existing planner keys automatically. Active companion files are
+    stored locally in `<ToolData>/companion/` (`profile.json`, `settings.json`,
+    and optional `avatar.png`).
 
 - **Guide.** Ask how to do something and Pilot answers in writing, points
   and draws on screen (numbered steps, boxes, arrows), and stops: you do the
@@ -204,15 +240,21 @@ the overlay` shows Freefall's companion overlay for three seconds.
 
 ## Interface
 
-- **Island panel `pilot`:** the task box, the mode, the app, what Pilot is
-  doing, Allow and Deny, its steps, the last tasks, Stop, the model and its key; then both permissions (Screen
-  Recording, Accessibility) with links to their System Settings panes, the
-  last result of each check, and a button for each.
-- **Commands:** `checkScreen` ("Pilot: Check Screen Capture"), `selfTest`
-  ("Pilot: Self-Test"), `showOverlay` ("Pilot: Show the Overlay"), `stop`
-  ("Pilot: Stop", also a shortcut) and `reconnect` ("Pilot: Reconnect
-  Brain": ends the brain; the next task starts a fresh one), in the command
-  bar.
+- **Island panel `pilot`:** the task box, any pending companion draft preview
+  (Apply / Try again / Cancel), the mode, the app, what Pilot is doing, Allow
+  and Deny, its steps, the last tasks, Stop, the expandable **Companion**
+  studio, the model and its key; then both permissions (Screen Recording,
+  Accessibility) with links to their System Settings panes, the last result of
+  each check, and a button for each.
+- **Settings panel `settings`:** Companion Studio inside **Vitruvian Atrium ->
+  Settings -> Extensions -> Vitruvian Pilot** for configuring the image
+  engine, model, custom base URL, API key, uploaded image, on-screen test, and
+  reset.
+- **Commands:** `talk` ("Pilot: Talk"), `checkScreen` ("Pilot: Check Screen
+  Capture"), `selfTest` ("Pilot: Self-Test"), `showOverlay` ("Pilot: Show the
+  Overlay"), `stop` ("Pilot: Stop", also a shortcut), `reconnect` ("Pilot:
+  Reconnect Brain": ends the brain; the next task starts a fresh one), and
+  `customizeCompanion` ("Pilot: Customize Companion"), in the command bar.
 - **Closed-island status:** busy while a check runs, attention when Atrium
   lacks a permission, failure when a check failed, otherwise ok.
 - **Activation:** `onLaunch`. The tool stays running so its status is current,

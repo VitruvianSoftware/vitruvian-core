@@ -64,9 +64,36 @@ swift_library(
     deps = [":FreefallCore"],
 )
 
+# FoundationModels (macOS 26+) and ImagePlayground (macOS 15.1+) are newer
+# than Vitruvian Atrium's oldest supported macOS (14.0): weak-link and disable
+# autolinking so bin/tool still starts on macOS 14.0. :minos_test verifies.
+FOUNDATION_MODELS_WEAK_COPTS = [
+    "-Xfrontend",
+    "-disable-autolink-framework",
+    "-Xfrontend",
+    "FoundationModels",
+]
+
+FOUNDATION_MODELS_WEAK_LINKOPTS = [
+    "-Wl,-weak_framework,FoundationModels",
+]
+
+PILOT_TOOL_WEAK_COPTS = FOUNDATION_MODELS_WEAK_COPTS + [
+    "-Xfrontend",
+    "-disable-autolink-framework",
+    "-Xfrontend",
+    "ImagePlayground",
+]
+
+PILOT_TOOL_WEAK_LINKOPTS = FOUNDATION_MODELS_WEAK_LINKOPTS + [
+    "-Wl,-weak_framework,ImagePlayground",
+]
+
 swift_library(
     name = "PilotToolCore",
     srcs = glob(["Sources/PilotToolCore/*.swift"]),
+    copts = FOUNDATION_MODELS_WEAK_COPTS,
+    linkopts = FOUNDATION_MODELS_WEAK_LINKOPTS,
     module_name = "PilotToolCore",
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
@@ -106,10 +133,13 @@ swift_test(
 swift_binary(
     name = "pilot-tool",
     srcs = glob(["Sources/PilotTool/*.swift"]),
+    copts = PILOT_TOOL_WEAK_COPTS,
+    linkopts = PILOT_TOOL_WEAK_LINKOPTS,
     module_name = "PilotTool",
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
+        ":FreefallClient",
         ":PilotToolCore",
         # Push-to-talk: Vitruvian Scribe's offline dictation (Sources/PilotTool/Voice.swift).
         "//apps/extensions/atrium/vitruvian-scribe:ScribeToolCore",

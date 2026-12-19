@@ -53,7 +53,7 @@ use pilot_brain::app_notes::{self, AppNotes};
 use pilot_brain::planner::{Planner, Scripted};
 use pilot_brain::providers::{Env, Model};
 
-const USAGE: &str = "usage: pilot-brain [--port N] [--provider VENDOR:MODEL] [--coordinates auto|pixels|norm1000] [--decider SPEC]\n       pilot-brain notes [--json] [list | add APP TEXT | remove APP | clear]\n       pilot-brain mcp";
+const USAGE: &str = "usage: pilot-brain [--port N] [--provider VENDOR:MODEL] [--coordinates auto|pixels|norm1000] [--decider SPEC]\n       pilot-brain notes [--json] [list | add APP TEXT | remove APP | clear]\n       pilot-brain image models --provider <gemini|ollama|omlx|openrouter|openai|custom> [--base-url <url>]\n       pilot-brain image generate --provider <gemini|openai|openrouter|ollama|omlx|custom> [--model <id>] [--base-url <url>] --prompt <text> --out <path>\n       pilot-brain mcp";
 
 /// The value after `flag`, if the flag is given; exits when it has none.
 fn value_of(args: &[String], flag: &str) -> Option<String> {
@@ -105,6 +105,14 @@ fn main() {
             std::process::exit(1);
         }
         return;
+    }
+    // `pilot-brain image models|generate`: companion image discovery and generation.
+    if std::env::args().nth(1).as_deref() == Some("image") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        let out = pilot_brain::image_gen::run_cli(&args, &Env::from_process());
+        print!("{}", out.stdout);
+        eprint!("{}", out.stderr);
+        std::process::exit(out.code);
     }
     // Started by an app (`FREEFALL_EXIT_WITH_APP=1`): exit when it goes away.
     if std::env::var("FREEFALL_EXIT_WITH_APP").as_deref() == Ok("1") {

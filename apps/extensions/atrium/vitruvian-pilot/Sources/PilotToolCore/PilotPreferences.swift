@@ -167,4 +167,118 @@ public struct PilotPreferences: Equatable, Sendable {
             unsetenv("FREEFALL_MOTION_NEVER_STOPS")
         }
     }
+
+    /// Validates a custom companion image generation base URL.
+    /// Allows `https://` or loopback `http://` (`127.0.0.1`, `localhost`, `[::1]`).
+    public static func isValidCompanionBaseURL(_ raw: String) -> Bool {
+        CompanionImageSettings.isValidBaseURL(raw)
+    }
+}
+
+/// Persistent image engine settings for Companion Studio, stored atomically at
+/// `<ToolData>/companion/settings.json` beside `profile.json` (Protocol 2
+/// manifests cap `preferences` at 16 entries, which Pilot already uses, and
+/// Pilot exposes these settings in both its Settings panel and island Studio).
+public struct CompanionImageSettings: Codable, Equatable, Sendable {
+    public static let engineKey = "companionImageEngine"
+    public static let modelKey = "companionImageModel"
+    public static let baseURLKey = "companionImageBaseURL"
+    public static let maxModelLength = 128
+    public static let maxBaseURLLength = 512
+
+    public var engine: CompanionImageEngine = .living
+    /// Model ID for the active engine (`""` or `"auto"` for Gemini resolves to latest).
+    public var model: String = ""
+    /// Custom OpenAI-compatible base URL (HTTPS or loopback HTTP only).
+    public var baseURL: String = ""
+
+    public init(engine: CompanionImageEngine = .living, model: String = "", baseURL: String = "") {
+        self.engine = engine
+        self.model = model
+        self.baseURL = baseURL
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawEngine = try container.decodeIfPresent(String.self, forKey: .engine)
+        let rawModel = try container.decodeIfPresent(String.self, forKey: .model)
+        let rawBaseURL = try container.decodeIfPresent(String.self, forKey: .baseURL)
+        self = Self.load { key in
+            switch key {
+            case Self.engineKey: return rawEngine
+            case Self.modelKey: return rawModel
+            case Self.baseURLKey: return rawBaseURL
+            default: return nil
+            }
+        }
+    }
+
+    /// Reads settings from a key-value source, applying safe defaults for missing or invalid values.
+    public static func load(string: (String) -> String?) -> CompanionImageSettings {
+        var s = CompanionImageSettings()
+        if let raw = string(engineKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let parsed = CompanionImageEngine(rawValue: raw) {
+            s.engine = parsed
+        }
+        if let raw = string(modelKey) {
+            s.model = CompanionProfile.sanitizeSingleLine(raw, maxLength: maxModelLength)
+        }
+        if let raw = string(baseURLKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty,
+           isValidBaseURL(raw) {
+            s.baseURL = String(raw.prefix(maxBaseURLLength))
+        }
+        return s
+    }
+
+    /// Validates a custom companion image base URL: allows `https://` to any host or
+    /// cleartext `http://` to loopback hosts only (`127.0.0.1`, `localhost`, `[::1]`,
+    /// or `127.x.x.x`), refusing credentials and non-loopback `http://`.
+    public static func isValidBaseURL(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= maxBaseURLLength,
+              !trimmed.contains(where: { $0.isWhitespace || $0.isNewline }),
+              let comps = URLComponents(string: trimmed),
+              let scheme = comps.scheme?.lowercased(),
+              let host = comps.host?.lowercased(), !host.isEmpty,
+              comps.user == nil, comps.password == nil
+        else { return false }
+        if scheme == "https" {
+            return true
+        }
+        if scheme == "http" {
+            return isLoopbackHost(host)
+        }
+        return false
+    }
+
+    public static func isLoopbackHost(_ host: String) -> Bool {
+        let normalized = host.lowercased()
+            .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if normalized == "localhost" || normalized == "127.0.0.1"
+            || normalized == "::1" || normalized == "0:0:0:0:0:0:0:1" {
+            return true
+        }
+        if normalized.hasPrefix("127.") {
+            let parts = normalized.split(separator: ".", omittingEmptySubsequences: false)
+            if parts.count == 4, parts.allSatisfy({ UInt8($0) != nil }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Effective model string for the active engine (falls back to `engine.defaultModel` when empty).
+    public var effectiveModel: String {
+        let clean = CompanionProfile.sanitizeSingleLine(model, maxLength: Self.maxModelLength)
+        return clean.isEmpty ? engine.defaultModel : clean
+    }
+
+    public func sanitized() -> CompanionImageSettings {
+        var copy = self
+        copy.model = CompanionProfile.sanitizeSingleLine(model, maxLength: Self.maxModelLength)
+        let trimmedURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        copy.baseURL = Self.isValidBaseURL(trimmedURL) ? String(trimmedURL.prefix(Self.maxBaseURLLength)) : ""
+        return copy
+    }
 }

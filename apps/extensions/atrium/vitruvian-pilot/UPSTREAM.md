@@ -97,6 +97,20 @@ does upstream.
   (`app/Sources/FreefallClient/Capture.swift`) leaves those apps' windows
   out of the whole-display capture too. Pilot sets it from its settings.
   Unset, as upstream.
+- **007, `patches/007-custom-companion.patch`:** lets Pilot render a custom
+  companion without replacing Freefall's overlay physics or safety cues.
+  `Brand.setOverride(_:)` (`app/Sources/FreefallClient/Brand.swift`) adds a
+  thread-safe runtime display-name override on top of `FREEFALL_BRAND_NAME` /
+  `"Freefall"`. `CompanionRendererRegistry` (with `CompanionRenderContext`,
+  `CompanionOverlayTheme`, and `CompanionRendererObserver` in
+  `app/Sources/FreefallClient/UI/BuddyViews.swift` and wired into
+  `OverlayRootView` in `app/Sources/FreefallClient/UI/Overlay.swift`) lets a
+  host register an optional custom body view and per-state overlay theme (glow,
+  trail, click ripple, and body frame size) while keeping the `(3, 3)` click
+  hotspot aligned, scaling speech-bubble and pill clearance cleanly, and
+  preserving semantic amber (`waiting`/`paused`) and crimson (`error`) safety
+  glows. When nothing is registered (`nil`), Freefall renders the exact
+  unmodified upstream orange `DropShape`, sizing, glow, trail, and ripple.
 
 ### Branding
 
@@ -106,7 +120,10 @@ The vendored client names itself in text a person can see or hear: the
 companion's VoiceOver announcements and bubble labels (`BuddyModel.swift`,
 `BuddyViews.swift`), the header on note and answer cards (`DrawLayer.swift`)
 and the password-check and brain notices. Patch 001 takes that name from one
-place, so Pilot's companion says "Vitruvian Pilot". The companion itself is a
-drawn shape (no logo, image or artwork from Freefall's `assets/`, which stay
-excluded), so it is shown as upstream draws it. On a sync, look for new text
-naming Freefall in `FreefallClient` and route it through `Brand.name`.
+place, so Pilot's companion says "Vitruvian Pilot", and Patch 007 lets a user's
+custom companion override that name and artwork at runtime via
+`Brand.setOverride(_:)` and `CompanionRendererRegistry`. By default (when no
+custom companion is registered), the companion is drawn as upstream's orange
+droplet shape (no logo, image or artwork from Freefall's `assets/`, which stay
+excluded). On a sync, look for new text naming Freefall in `FreefallClient` and
+route it through `Brand.name`.

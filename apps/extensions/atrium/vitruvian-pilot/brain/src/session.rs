@@ -76,7 +76,7 @@ use crate::frame::{Frame, KIND_FRAME, jpeg_size, parse_header};
 use crate::instant::{self, Intent};
 use crate::planner::{Chunk, Message, ModelCall, Planner};
 use crate::point::dexter::{self as pointer_lane, DexterPointer, PointResult};
-use crate::prompt::{Context, Platform, SystemPrompt};
+use crate::prompt::{CompanionPrompt, Context, Platform, SystemPrompt};
 use crate::pyjson::{Ordered, dumps, envelope_data};
 use crate::routines::{self, Catalog, Recording, Routine};
 use crate::safety::{Assessment, Plan, RISK_THRESHOLD, RISK_TIMEOUT, RiskCheck, TypedLine, check};
@@ -265,6 +265,9 @@ struct Inner {
     /// OpenSky's instant commands in other languages; the language spoken.
     instant_languages: bool,
     language: Option<String>,
+    /// Optional custom companion display name and speaking tone
+    /// (`FREEFALL_COMPANION_NAME`, `FREEFALL_COMPANION_TONE`).
+    companion: CompanionPrompt,
     /// This client proved the owner token of the app that started the
     /// brain (`Session.owner`): only it may loosen the brain's settings.
     owner: bool,
@@ -1033,6 +1036,7 @@ impl Session {
                 numbers: false,
                 instant_languages: false,
                 language: None,
+                companion: CompanionPrompt::from_env(),
                 owner: false,
                 owner_proof: None,
                 modes: vec!["dry-run".into()],
@@ -1093,6 +1097,11 @@ impl Session {
         let mut s = self.inner.lock().unwrap();
         s.instant_languages = instant;
         s.language = language;
+    }
+
+    /// Sets the custom companion identity and speaking tone for system prompts.
+    pub fn set_companion(&self, companion: CompanionPrompt) {
+        self.inner.lock().unwrap().companion = companion;
     }
 
     pub fn set_numbers(&self, on: bool) {
@@ -2673,6 +2682,10 @@ impl Session {
                 zooms.join(". ")
             ));
         }
+        let (language, companion) = {
+            let s = self.inner.lock().unwrap();
+            (s.language.clone(), s.companion.clone())
+        };
         let system = SystemPrompt {
             platform,
             norm1000,
@@ -2684,8 +2697,8 @@ impl Session {
             pointer: st.mode != "guide" && self.pointer().is_some(),
             guide: st.mode == "guide",
         }
-        .text();
-        let system = match self.inner.lock().unwrap().language.as_deref() {
+        .text_with_companion(&companion);
+        let system = match language.as_deref() {
             Some(code) => system + &crate::prompt::language_hint(code),
             None => system,
         };

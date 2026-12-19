@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 date: 2026-12-18
 author: James + Antigravity
 ---
@@ -92,12 +92,14 @@ existing orange droplet, and resetting back to default is always one click or on
   - **Test on screen** button: shows the overlay for 4 seconds with a lively flight arc, state cycle (`listening` -> `thinking` -> `working` -> `done`), and custom particle trail.
   - **Reset to default** button (shown whenever a custom companion is active).
 
-### Atrium Settings Preferences (`vitruvian-tool.json`)
+### Companion Settings Panel & Persistence (`<ToolData>/companion/settings.json`)
 
-Persist engine configuration in Pilot's Atrium preferences (alongside existing settings):
-- `companionImageEngine`: string (`living` default, `apple-playground`, `ollama`, `omlx`, `gemini`, `openai`, `openrouter`, `custom`)
-- `companionImageModel`: string (default `""`; for Gemini empty/`auto` resolves to latest)
-- `companionImageBaseURL`: string (for `custom`, validated by `check_base_url`: HTTPS or loopback HTTP only)
+Because Vitruvian Atrium Protocol 2 manifests cap `preferences` at 16 entries (which Pilot already uses across its existing 12 titled + 4 untitled settings), Pilot keeps its 16 manifest preferences untouched and persists companion image engine settings atomically in `<ToolData>/companion/settings.json` beside `profile.json`:
+- `engine` (`companionImageEngine`): string (`living` default, `apple-playground`, `ollama`, `omlx`, `gemini`, `openai`, `openrouter`, `custom`)
+- `model` (`companionImageModel`): string (default `""`; for Gemini empty/`auto` resolves to latest)
+- `baseURL` (`companionImageBaseURL`): string (for `custom`, validated by `CompanionImageSettings.isValidBaseURL` / `check_base_url`: HTTPS or loopback HTTP only)
+
+Pilot also contributes a Protocol 2 `"placement": "settings"` panel (`id: "settings"`, matching `vitruvian-scribe`) in `vitruvian-tool.json` so users can configure the companion image engine, live-discovered models, custom base URL, API key, image upload, on-screen test, and reset in both **Atrium Settings -> Extensions -> Vitruvian Pilot** and the island's **Companion Studio**.
 
 ## Data Model & Storage
 

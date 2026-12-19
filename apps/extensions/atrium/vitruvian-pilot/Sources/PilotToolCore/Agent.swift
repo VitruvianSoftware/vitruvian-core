@@ -126,6 +126,16 @@ public struct AgentState: Equatable, Sendable {
     public var localPull: LocalPull = .idle
     /// The last steps' clock reports (`PilotTimings`).
     public var clocks: [ClockReport] = []
+    /// Custom display name of the active companion, or `nil` when default.
+    public var companionName: String?
+
+    /// Display name shown beside Pilot's spoken replies (`companionName` when customized, else `"Pilot"`).
+    public var displayName: String {
+        guard let name = companionName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+            return "Pilot"
+        }
+        return name
+    }
 
     public init() {}
 

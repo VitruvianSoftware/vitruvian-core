@@ -33,14 +33,23 @@ public final class AgentRunner {
     public private(set) var state = AgentState()
     /// Atrium's Settings for Pilot; a change applies from the next task.
     public private(set) var preferences = PilotPreferences()
+    /// Active companion profile (`FREEFALL_COMPANION_NAME`, `FREEFALL_COMPANION_TONE`).
+    public private(set) var companion: CompanionProfile = .default
     /// Called on the main thread whenever `state` changed.
     public var changed: () -> Void = {}
+    /// Optional interceptor for explicit companion customize/reset prompts before running
+    /// a screen task (called for both typed prompts and push-to-talk speech). Return `true`
+    /// when handled so no screen task starts.
+    public var companionIntentHandler: ((CompanionIntentResult) -> Bool)?
 
     private var brain: Process?
     private var brainInput: Pipe?
     private var session: ClientSession?
     private var overlay: OverlayController?
     private var confirms: ConfirmBridge?
+    private var celebratingOverlay: OverlayController?
+    private var celebrateToken: UInt64 = 0
+    private var needsCompanionRestart = false
     private let brainPath: String
     private let logURL: URL
 
@@ -59,7 +68,9 @@ public final class AgentRunner {
         logURL = logs.appendingPathComponent("brain.log")
         sessionLogURL = logs.appendingPathComponent("session.log")
         clocksURL = logs.appendingPathComponent("clocks.jsonl")
-        KeychainStore.service = AgentRunner.keychainService
+        if KeychainStore.service != AgentRunner.keychainService {
+            KeychainStore.service = AgentRunner.keychainService
+        }
         state.hasKey = AgentModels.keyName(for: state.model).map { KeychainStore.has(account: $0) } ?? false
     }
 
@@ -87,6 +98,19 @@ public final class AgentRunner {
     public func run(_ text: String) {
         let task = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !task.isEmpty else { return }
+        // Intercept explicit companion customize/reset intents before touching the screen or brain.
+        if !selfTest {
+            let intent = CompanionIntent.classify(task)
+            if intent != .none, companionIntentHandler?(intent) == true {
+                note("companion intent intercepted: \(task)")
+                return
+            }
+        }
+        // If a companion update arrived while the previous task was busy, apply it now before the new task starts.
+        if needsCompanionRestart, !state.busy {
+            needsCompanionRestart = false
+            shutdown()
+        }
         // Background acts inside one app while the person keeps the front
         // one. With no app picked, keys go to whatever is in front: a live
         // run typed into the person's own window. Refuse it.
@@ -155,11 +179,12 @@ public final class AgentRunner {
 
     /// The brain's environment: Pilot's own, the model vendor's key from the
     /// Keychain, a model server on this Mac (oMLX: its address and key), the
-    /// owner token, and exit-with-app.
+    /// active companion's name/tone, the owner token, and exit-with-app.
     public static func brainEnvironment(model: String, base: [String: String], token: String,
                                         key: (String) -> String?,
                                         omlxHome: URL = AgentModels.defaultOMLXHome,
-                                        preferences: PilotPreferences = PilotPreferences()) -> [String: String] {
+                                        preferences: PilotPreferences = PilotPreferences(),
+                                        companion: CompanionProfile = .default) -> [String: String] {
         var env = base
         env.removeValue(forKey: BrainLaunch.ownerTokenEnv)
         if let name = AgentModels.keyName(for: model), let value = key(name) {
@@ -169,7 +194,10 @@ public final class AgentRunner {
         env.removeValue(forKey: "FREEFALL_ASK_EVERY_ACTION")
         env.removeValue(forKey: "FREEFALL_NUMBERS")
         env.removeValue(forKey: "FREEFALL_STT_LANGUAGE")
+        env.removeValue(forKey: "FREEFALL_COMPANION_NAME")
+        env.removeValue(forKey: "FREEFALL_COMPANION_TONE")
         env.merge(preferences.brainEnv) { _, new in new }
+        env.merge(companion.brainEnv) { _, new in new }
         env[BrainLaunch.ownerTokenEnv] = token
         env["FREEFALL_EXIT_WITH_APP"] = "1"
         return env
@@ -271,6 +299,17 @@ public final class AgentRunner {
         changed()
     }
 
+    /// Re-reads `state.hasKey` when a shared Keychain account (e.g. `GEMINI_API_KEY`)
+    /// is saved from Companion Studio, restarting an idle brain if the active model uses it.
+    public func refreshKey(forAccount account: String) {
+        guard AgentModels.keyName(for: state.model) == account else { return }
+        state.hasKey = KeychainStore.has(account: account)
+        if !state.busy, brain != nil || session != nil {
+            shutdown()
+        }
+        changed()
+    }
+
     /// New settings: the brain and session start again with them at the
     /// next task (what the brain is started with may change).
     public func setPreferences(_ p: PilotPreferences) {
@@ -278,6 +317,58 @@ public final class AgentRunner {
         preferences = p
         shutdown()
         changed()
+    }
+
+    /// Updates the active companion identity (`FREEFALL_COMPANION_NAME` / `FREEFALL_COMPANION_TONE`).
+    /// Restarts an idle running brain immediately; if a task is active, applies on the next task.
+    /// When `celebrateIfVisible` is true and the overlay is visible and idle, keeps the overlay up
+    /// briefly (~1.5 s) so the `.done` celebration burst renders even when restarting an idle brain.
+    public func setCompanion(_ profile: CompanionProfile, celebrateIfVisible: Bool = false) {
+        let clean = profile.sanitized()
+        let brainEnvChanged = clean.brainEnv != companion.brainEnv
+        companion = clean
+        state.companionName = clean.effectiveBrandName
+
+        let liveOverlay = (celebrateIfVisible && !selfTest) ? overlay : nil
+        let shouldCelebrate = liveOverlay.map { $0.model.visible && $0.model.state == .idle } ?? false
+        if shouldCelebrate {
+            liveOverlay?.model.set(state: .done, text: "Ready")
+        }
+
+        if brainEnvChanged {
+            if state.busy {
+                needsCompanionRestart = true
+            } else if brain != nil || session != nil {
+                needsCompanionRestart = false
+                if shouldCelebrate, let celebrated = liveOverlay {
+                    // Detach the overlay before shutdown so the 1.5 s happy reaction renders
+                    // while the idle session and brain tear down immediately.
+                    overlay = nil
+                    shutdown()
+                    holdCelebratingOverlay(celebrated)
+                } else {
+                    shutdown()
+                }
+            }
+        }
+        changed()
+    }
+
+    private func holdCelebratingOverlay(_ overlay: OverlayController) {
+        cancelCelebratingOverlay()
+        celebratingOverlay = overlay
+        let token = celebrateToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, self.celebrateToken == token else { return }
+            self.celebratingOverlay?.hide()
+            self.celebratingOverlay = nil
+        }
+    }
+
+    private func cancelCelebratingOverlay() {
+        celebrateToken &+= 1
+        celebratingOverlay?.hide()
+        celebratingOverlay = nil
     }
 
     /// Called with the routines whenever they change (to keep them).
@@ -320,8 +411,10 @@ public final class AgentRunner {
 
     /// Ends the session and the brain.
     public func shutdown() {
+        cancelCelebratingOverlay()
         session?.close()
         session = nil
+        confirms = nil
         overlay?.hide()
         overlay = nil
         brainInput = nil  // closing our end of its stdin ends the brain
@@ -332,10 +425,13 @@ public final class AgentRunner {
     }
 
     private func start() {
+        cancelCelebratingOverlay()
         state.phase = .starting
+        needsCompanionRestart = false
         let token = BrainLaunch.newOwnerToken()
         let env = Self.brainEnvironment(model: state.model, base: ProcessInfo.processInfo.environment, token: token,
-                                        key: { KeychainStore.read(account: $0) }, preferences: preferences)
+                                        key: { KeychainStore.read(account: $0) }, preferences: preferences,
+                                        companion: companion)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: brainPath)
         // No provider: the brain plans with the scripted Demo model.
