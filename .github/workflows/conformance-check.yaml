@@ -58,7 +58,59 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Mirror tidy-check.yaml: if the merge queue already ran conformance-check on
+  # this exact tree, the push to main skips re-running it. Any doubt is a miss
+  # and runs conformance-check in full. `hit-cache-key` also counts as a hit
+  # here: that verdict only matters to jobs that save an Actions cache on main,
+  # and this one saves none (setup-bazel runs with cache-save: false and the
+  # LLVM step is restore-only).
+  queued:
+    name: conformance-queue-already-passed
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      hit: ${{ steps.lookup.outputs.verdict == 'hit' || steps.lookup.outputs.verdict == 'hit-cache-key' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/build-ci-tool
+            tools/ci/src/queue_fast_pass
+            tools/shell-compat
+
+      - name: Build the merge-queue lookup
+        id: tool
+        continue-on-error: true
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: queue_fast_pass
+
+      - name: Did the merge queue already pass this exact code?
+        id: lookup
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_PATH: .github/workflows/conformance-check.yaml
+          PUSH_BEFORE: ${{ github.event.before }}
+          FORCED_PUSH: ${{ github.event.forced }}
+          QUEUE_FAST_PASS_BIN: ${{ steps.tool.outputs.path }}
+        run: |
+          "$QUEUE_FAST_PASS_BIN" queued | tee "$RUNNER_TEMP/queued.out"
+          {
+            echo "### Already passed in the merge queue?"
+            echo ""
+            echo "- verdict: $(sed -n 's/^verdict=//p' "$RUNNER_TEMP/queued.out")"
+            echo "- why: $(sed -n 's/^reason=//p' "$RUNNER_TEMP/queued.out")"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   conformance-check:
+    needs: [queued]
+    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' }}
     # Homelab runner for merge-queue and main jobs when QUEUE_RUNNER is on and the
     # fallback is off; GitHub-hosted otherwise, and always for pull requests
     # (//tools/ci:queue_runner_routing_test holds this line exact).
