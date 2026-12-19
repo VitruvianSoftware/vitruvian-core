@@ -6446,5 +6446,79 @@
     ],
     "replies": ["type #3 \"invoices\"\nclick 12 7\ndone \"archived\""],
     "text": "search invoices then archive the first one"
+  },
+  {
+    "name": "let_go_run_ends_mid_drag",
+    "provider": "fake:script",
+    "text": "drag the box to the right",
+    "replies": ["move 20 30\nhold mouse\nmove 60 70\ndone \"dragged\""]
+  },
+  {
+    "name": "let_go_failed_mid_drag",
+    "provider": "fake:script",
+    "text": "drag the box to the right",
+    "replies": [
+      "move 20 30\nhold mouse\nmove 60 70\nmove 80 80",
+      "done \"dragged\""
+    ],
+    "fail": { "4": "posting_failed: the event tap refused" }
+  },
+  {
+    "name": "let_go_interrupted_mid_drag",
+    "provider": "fake:script",
+    "text": "drag the box into notes",
+    "replies": [
+      "move 20 30\nhold mouse\nmove 60 70\nopen \"Notez\"",
+      "done \"dragged\""
+    ],
+    "fail": { "4": "open_not_found: no app named Notez" }
+  },
+  {
+    "name": "let_go_escape_mid_drag",
+    "provider": "fake:script",
+    "text": "drag the box to the right",
+    "replies": [
+      "move 20 30\nhold mouse\nmove 60 70\nmove 80 80\ndone \"dragged\""
+    ],
+    "escape_at": 3
+  },
+  {
+    "name": "let_go_release_refused",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 100,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Delete"
+          }
+        ]
+      }
+    ],
+    "text": "drag the note to the corner",
+    "replies": [
+      "move 20 30\nhold mouse\nmove 110 7\nrelease mouse",
+      "done \"dragged\""
+    ],
+    "confirm_answers": [false]
+  },
+  {
+    "name": "hold_mouse_needs_a_point",
+    "provider": "fake:script",
+    "text": "drag the box to the right",
+    "replies": ["hold mouse\nmove 60 70\nrelease mouse", "done \"dragged\""]
   }
 ]

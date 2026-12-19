@@ -136,6 +136,17 @@ fn guide_refuses(verb: &str) -> bool {
 const RING: usize = 8;
 /// How long a command may wait for its result (dispatch.py 312).
 const ACK_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a run or batch that ends on a cancel, a timeout or a closed
+/// connection waits for the move back and release that let go of the mouse
+/// (loop.py `LET_GO_TIMEOUT_S`).
+const LET_GO_TIMEOUT: Duration = Duration::from_secs(3);
+/// The gate's reason on the move back and release that let go of a held
+/// mouse button where it went down (loop.py `_release_where_pressed`). The
+/// same words whatever ended the run, as Python's.
+const RELEASE_WHERE_PRESSED: &str = "release where pressed (the release was refused)";
+/// Why a `hold mouse` with no known point is refused (loop.py `_dispatch`).
+const HOLD_NEEDS_A_POINT: &str =
+    "hold mouse needs a move or click first, so a refused release can let go safely";
 /// How long a task waits for the first frame (`ring.wait_first(timeout=5.0)`).
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 /// Client refusals the planner may work around (dispatch.py `RECOVERY_HINTS`),
@@ -226,6 +237,13 @@ struct Inner {
     last_note_id: i64,
     serial: u64,
     pending: HashMap<String, oneshot::Sender<CommandResult>>,
+    /// Where the held mouse button went down (loop.py `_held_at`): set when
+    /// a `hold mouse` ran, cleared when a release of it ran or a let-go took
+    /// it. Here, not in the run's state, so a stop can let go too.
+    held_at: Option<(i64, i64)>,
+    /// The let-go move back is out and not answered yet (loop.py
+    /// `_moving_back`): its command id. Stays set if the wait is cut short.
+    moving_back: Option<String>,
     /// A task is planning (session.py `planning`): draw reports are its
     /// feedback, not the next task's hints.
     planning: bool,
@@ -715,6 +733,10 @@ struct RunState {
     last_mutation: Option<Mutation>,
     /// Each sent line's clocks, filled in as the app responds.
     clocks: Vec<LineClock>,
+    /// The lines running now let go of a held mouse button where it went
+    /// down (loop.py `_release_where_pressed`): they skip the gate, which
+    /// allowed the press they undo, and the mode's refusals.
+    let_go: bool,
     /// The client's platform, for the mode's shortcut rules.
     platform: Platform,
     /// What the replan watch reads while a turn runs.
@@ -807,6 +829,7 @@ impl RunState {
             last_dispatch: None,
             last_mutation: None,
             clocks: vec![],
+            let_go: false,
             platform,
             replan: Arc::default(),
             rules: Rules::new(match platform {
@@ -1034,6 +1057,8 @@ impl Session {
                 last_note_id: 0,
                 serial: 0,
                 pending: HashMap::new(),
+                held_at: None,
+                moving_back: None,
                 planning: false,
                 draw_notes: vec![],
                 guide_history: vec![],
@@ -1699,6 +1724,8 @@ impl Session {
         if let Some(j) = job {
             j.abort();
         }
+        // The cancelled run lets go of a held mouse button first (`run`).
+        self.let_go_now();
         self.label("Paused");
         self.publish_tasks();
     }
@@ -1937,7 +1964,14 @@ impl Session {
         let result = match tokio::time::timeout(MAX_SECONDS, self.run(&title, vec![], record)).await
         {
             Ok(r) => r,
-            Err(_) => RunResult::new("timeout"),
+            Err(_) => {
+                // The run was cut off mid-line: let go of a held mouse
+                // button where it went down, bounded (`_let_go_bounded`).
+                let platform = self.inner.lock().unwrap().platform;
+                let mut st = self.run_state(platform);
+                self.let_go_bounded(&mut st).await;
+                RunResult::new("timeout")
+            }
         };
         // Draw reports from now on are the next task's hints.
         self.inner.lock().unwrap().planning = false;
@@ -2025,6 +2059,12 @@ impl Session {
                 break;
             }
             if st.interrupted {
+                // `_let_go_before_exit("interrupted")`: a drag the refusal
+                // cut off lets go where it went down before the next turn.
+                if let Some(end) = self.let_go(&mut st, None).await {
+                    result = end;
+                    break;
+                }
                 st.feedback
                     .push("The user interrupted; re-check the screen before acting.".into());
                 st.interrupted = false;
@@ -2259,6 +2299,9 @@ impl Session {
                 break;
             }
         }
+        // `_let_go_before_exit(f"run ended: {status}")`: done, max turns, a
+        // timeout, a stop or an error, with the mouse button still down.
+        self.let_go(&mut st, None).await;
         self.report_updates(&mut st);
         if mode == "guide" {
             let shown: String = st.confirmed.join("; ").chars().take(600).collect();
@@ -3066,7 +3109,9 @@ impl Session {
         } = times;
         for cmd in lines {
             out.verbs.insert(cmd.verb.clone());
-            if self.refuse_in_mode(cmd, st) {
+            // The move back and release that let go of the mouse are never
+            // refused by the mode (`refuses` with `_releasing`).
+            if !st.let_go && self.refuse_in_mode(cmd, st) {
                 if st.mode == "guide" {
                     // An instant command in Guide did not run (`guide_mode`).
                     out.failure.get_or_insert_with(|| "guide_mode".into());
@@ -3125,8 +3170,8 @@ impl Session {
             }
             // `skips_past_stroke_limit`: a mouse drawing is bounded per turn.
             let mouse_held = {
-                let held = self.inner.lock().unwrap().held.clone();
-                st.rules.mouse_held(&held)
+                let s = self.inner.lock().unwrap();
+                s.held_at.is_some() || st.rules.mouse_held(&s.held)
             };
             if let Some(why) = st.strokes.check(cmd, mouse_held) {
                 let first = !st.strokes.capped;
@@ -3207,12 +3252,22 @@ impl Session {
                 }
             }
 
+            let key = cmd.args.get("key").and_then(Value::as_str);
+            let mouse = (cmd.verb == "hold" || cmd.verb == "release") && key == Some("mouse");
+            // Where a `hold mouse` presses (`_hold_points`): where the lines
+            // planned before it left the pointer, None when no line moved it.
+            let hold_at = st.pointer_at;
             // Where the line lands (loop.py `_plan`), planned in command order.
+            // The let-go lines are not planned: they come with their verdict.
             let planned_held = {
                 let held = self.inner.lock().unwrap().held.clone();
                 st.rules.held_keys(&held)
             };
-            let plan = plan_line(cmd, table, &planned_held, st);
+            let plan = if st.let_go {
+                Plan::default()
+            } else {
+                plan_line(cmd, table, &planned_held, st)
+            };
             // The repeat guard: a third attempt at the same actions is skipped.
             let mut blocked = false;
             if MUTATING.contains(&cmd.verb.as_str()) {
@@ -3223,11 +3278,40 @@ impl Session {
                     && st.prev_actions[..n] == out.actions[..];
             }
             let held: Vec<String> = self.inner.lock().unwrap().held.clone();
+            // The keys and button the gate counts as down before this line:
+            // a confirmation names them, and a line the user declines leaves
+            // them so (gate.py `finalize` counts a hold only once it may run).
+            let held_before = st.rules.held.clone();
+            // With no known point, a refused release could not move back to
+            // where the button went down: the hold is refused instead,
+            // without asking the gate.
+            let refused_hold =
+                !blocked && !st.let_go && mouse && cmd.verb == "hold" && hold_at.is_none();
             let verdict = if blocked {
                 Assessment {
                     outcome: "block",
                     risk: None,
                     reason: "repeated action".into(),
+                    fast: false,
+                }
+            } else if st.let_go {
+                // They undo a press the gate allowed: allowed, and counted
+                // as run (`finalize`), without a check.
+                st.rules.note_ran(&crate::safety::gate_command(cmd));
+                Assessment {
+                    outcome: "allow",
+                    risk: None,
+                    reason: RELEASE_WHERE_PRESSED.into(),
+                    fast: false,
+                }
+            } else if refused_hold {
+                st.feedback.push(format!(
+                    "{written} refused: move the pointer to the start point first (move X Y), then hold mouse."
+                ));
+                Assessment {
+                    outcome: "block",
+                    risk: None,
+                    reason: HOLD_NEEDS_A_POINT.into(),
                     fast: false,
                 }
             } else {
@@ -3275,20 +3359,24 @@ impl Session {
                 self.inner.lock().unwrap().typed = typed;
                 crate::safety::ask_every_action(v, cmd, ask_every)
             };
-            self.emit(
-                "computer.safety.finished",
-                json!({ "cmd_id": cmd_id, "outcome": verdict.outcome, "risk": verdict.risk, "reason": verdict.reason }),
-            );
+            if !refused_hold {
+                // The refused hold never reached the gate: no verdict event.
+                self.emit(
+                    "computer.safety.finished",
+                    json!({ "cmd_id": cmd_id, "outcome": verdict.outcome, "risk": verdict.risk, "reason": verdict.reason }),
+                );
+            }
             // Live, a line the gate would ask about is asked about: the user
             // answers in the app (`WireGate.ask`, `SafetyGate.finalize`).
             let mut verdict = verdict;
             if verdict.outcome == "confirm" && st.mode != "dry-run" {
-                if self.ask_user(cmd, &verdict, &cmd_id, &st.rules.held).await {
+                if self.ask_user(cmd, &verdict, &cmd_id, &held_before).await {
                     verdict.outcome = "allow";
                     verdict.reason += " (confirmed by user)";
                 } else {
                     verdict.outcome = "block";
                     verdict.reason += " (not confirmed)";
+                    st.rules.held = held_before;
                 }
             }
             let clock = |posted_t: f64| {
@@ -3319,14 +3407,14 @@ impl Session {
                 if moves_focus(cmd) {
                     st.focus = None;
                 }
-                if preview {
-                    self.emit(
-                        "computer.safety.finished",
-                        json!({ "cmd_id": cmd_id, "withdrawn": true }),
-                    );
-                }
-                self.emit("clock.report", clock(self.now()));
                 if blocked {
+                    if preview {
+                        self.emit(
+                            "computer.safety.finished",
+                            json!({ "cmd_id": cmd_id, "withdrawn": true }),
+                        );
+                    }
+                    self.emit("clock.report", clock(self.now()));
                     st.confirmed.push(format!(
                         "{written} (skipped: the same action already ran in the last two turns)"
                     ));
@@ -3337,6 +3425,26 @@ impl Session {
                 st.refused_turn = true;
                 st.confirmed
                     .push(format!("{written} (denied: {})", verdict.reason));
+                // A refused release leaves the button down, and letting go
+                // where the pointer is would fire the control under it: move
+                // back to where it went down and let go there first.
+                let lets_go = cmd.verb == "release"
+                    && (key == Some("mouse")
+                        || (key == Some("all") && self.inner.lock().unwrap().held_at.is_some()));
+                if lets_go {
+                    Box::pin(self.let_go(st, Some(frame))).await;
+                }
+                if preview {
+                    self.emit(
+                        "computer.safety.finished",
+                        json!({ "cmd_id": cmd_id, "withdrawn": true }),
+                    );
+                }
+                // As Python's, the refused line's clock goes out after the
+                // let-go, under the command id sent last (`s.cmd_id`).
+                let mut report = clock(self.now());
+                report["cmd_id"] = json!(format!("c_{:012}", self.inner.lock().unwrap().serial));
+                self.emit("clock.report", report);
                 let mut r = RunResult::new("stopped");
                 r.summary = "command failed or denied".into();
                 out.end = Some(r);
@@ -3415,9 +3523,17 @@ impl Session {
                         // The ring before the line (`changes0`, `seq0`):
                         // counted, not timed, for the no-change check.
                         ring0 = (s.changes, s.frames.last().map_or(0, |f| f.seq));
+                        if st.let_go && cmd.verb == "move" {
+                            // Stays set if this wait is cut short (`_moving_back`).
+                            s.moving_back = Some(cmd_id.clone());
+                        }
                     }
                     self.emit("computer.commands", json!({ "cmds": [item] }));
-                    match tokio::time::timeout(ACK_TIMEOUT, rx).await {
+                    let answer = tokio::time::timeout(ACK_TIMEOUT, rx).await;
+                    if st.let_go {
+                        self.inner.lock().unwrap().moving_back = None;
+                    }
+                    match answer {
                         Ok(Ok(r)) if r.ok => Ok(r),
                         Ok(Ok(r)) => Err(r.error.unwrap_or_else(|| "failed".into())),
                         _ => {
@@ -3430,6 +3546,15 @@ impl Session {
                     }
                 }
             };
+            if outcome.is_ok() {
+                // Where the held button went down, once the line ran.
+                let mut s = self.inner.lock().unwrap();
+                if mouse {
+                    s.held_at = if cmd.verb == "hold" { hold_at } else { None };
+                } else if cmd.verb == "release" && key == Some("all") {
+                    s.held_at = None;
+                }
+            }
             if outcome.is_ok() && cmd.verb == "copy" && st.mode != "dry-run" && !st.clipboard_said {
                 // The picture replaced what the user had copied: say so,
                 // once per task, as the client acknowledges it.
@@ -3605,6 +3730,178 @@ impl Session {
                 out.done = Some(if text.is_empty() { "done".into() } else { text });
             }
         }
+    }
+
+    /// `_release_where_pressed` (and `_let_go_before_exit`): the mouse
+    /// button is still down where a drag got to, as a run ends, after an
+    /// interrupt or a refused release. Letting go there would fire the
+    /// control under the pointer, so move back to where the button went
+    /// down and let go there, the release only once the move ran: dragging
+    /// off a control before letting go cancels it. Both lines skip the gate
+    /// (they undo a press it allowed) and go through `run_lines` as any
+    /// line, in `frame` (the newest when None). Best effort: when a line
+    /// does not run, the button stays down for the client to let go (Stop,
+    /// Esc twice), and the run's end it gave, if any, is returned.
+    async fn let_go(&self, st: &mut RunState, frame: Option<&Frame>) -> Option<RunResult> {
+        let (at, frame) = {
+            let mut s = self.inner.lock().unwrap();
+            let frame = frame.cloned().or_else(|| s.frames.last().cloned())?;
+            (s.held_at.take()?, frame)
+        };
+        let parse = |line: &str| match freefall_lines::commands::parse_line(
+            line,
+            Some(frame.width.into()),
+            Some(frame.height.into()),
+            0,
+            None,
+            false,
+        ) {
+            Some(Parsed::Command(c)) => Some(c),
+            _ => None,
+        };
+        let back = parse(&format!("move {} {}", at.0, at.1))?;
+        let release = parse("release mouse")?;
+        st.pointer_at = Some(at);
+        let was = std::mem::replace(&mut st.let_go, true);
+        let mut end = None;
+        for cmd in [back, release] {
+            let now = self.now();
+            let times = LineTimes {
+                request_t: now,
+                headers_t: now,
+                line_start_t: now,
+                line_done_t: now,
+            };
+            let mut out = TurnOutcome::default();
+            let before = st.confirmed.len();
+            Box::pin(self.run_lines(
+                std::slice::from_ref(&cmd),
+                &frame,
+                None,
+                false,
+                "",
+                times,
+                st,
+                &mut out,
+            ))
+            .await;
+            let ran = out.end.is_none()
+                && st.confirmed.len() > before
+                && st.confirmed.last().is_some_and(|c| c.ends_with(" (ok)"));
+            if !ran {
+                // Not let go here, where the drag got to: the client's own
+                // release of held input takes the button back first.
+                eprintln!(
+                    "pilot-brain: {} did not run: held input is let go where the button went down",
+                    cmd.raw
+                );
+                end = out.end;
+                break;
+            }
+        }
+        st.let_go = was;
+        end
+    }
+
+    /// `_let_go_bounded`: `let_go` within LET_GO_TIMEOUT, for a run or a
+    /// batch that is cut short (a timeout, direct commands ending). When the
+    /// move back stalls (a slow client), the release still goes out after
+    /// it: the client runs lines in order, so it lets go where the move
+    /// left the pointer, not over the control the drag ended on.
+    async fn let_go_bounded(&self, st: &mut RunState) {
+        let was = st.let_go;
+        let _ = tokio::time::timeout(LET_GO_TIMEOUT, self.let_go(st, None)).await;
+        st.let_go = was;
+        if self.stalled_move() {
+            self.release_unanswered();
+        }
+    }
+
+    /// The let-go move back was sent and its answer is no longer awaited:
+    /// forget it, and say whether there was one (`_moving_back`).
+    fn stalled_move(&self) -> bool {
+        let mut s = self.inner.lock().unwrap();
+        match s.moving_back.take() {
+            Some(id) => {
+                s.pending.remove(&id);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// `_release_after_stalled_move`: `release mouse`, sent without waiting
+    /// for it to run.
+    fn release_unanswered(&self) {
+        let (cmd_id, seq, mode) = {
+            let mut s = self.inner.lock().unwrap();
+            let Some(seq) = s.frames.last().map(|f| f.seq) else {
+                return;
+            };
+            s.serial += 1;
+            (format!("c_{:012}", s.serial), seq, s.mode.clone())
+        };
+        self.emit(
+            "computer.commands",
+            json!({ "cmds": [{ "cmd_id": cmd_id, "line": "release mouse", "seq": seq, "frame_seq": seq, "mode": mode }] }),
+        );
+    }
+
+    /// A stop cancelled the run with the mouse button down (loop.py `run`'s
+    /// `except`, `_let_go_bounded`): move back to where it went down, then
+    /// let go. Python's session reads no client event while it waits for
+    /// the cancelled run, so its move back goes out with the gate's events
+    /// and is never answered in time, and the release follows it unanswered
+    /// once LET_GO_TIMEOUT has passed. Both go out here at once, in that
+    /// order, without that wait. A stop during a let-go sends its release.
+    fn let_go_now(&self) {
+        let taken = {
+            let mut s = self.inner.lock().unwrap();
+            match (s.held_at.take(), s.frames.last().cloned()) {
+                (Some(at), Some(frame)) => {
+                    s.serial += 1;
+                    Some((at, frame, format!("c_{:012}", s.serial), s.mode.clone()))
+                }
+                _ => None,
+            }
+        };
+        let Some((at, frame, cmd_id, mode)) = taken else {
+            if self.stalled_move() {
+                self.release_unanswered();
+            }
+            return;
+        };
+        let line = format!("move {} {}", at.0, at.1);
+        let back = match freefall_lines::commands::parse_line(
+            &line,
+            Some(frame.width.into()),
+            Some(frame.height.into()),
+            0,
+            None,
+            false,
+        ) {
+            Some(Parsed::Command(c)) => c,
+            _ => return,
+        };
+        // A move shows no target before the gate (it acts on nothing).
+        self.emit("computer.safety.started", json!({ "cmd_id": cmd_id }));
+        self.emit(
+            "computer.safety.finished",
+            json!({ "cmd_id": cmd_id, "outcome": "allow", "risk": null, "reason": RELEASE_WHERE_PRESSED }),
+        );
+        self.label("Working");
+        let mut item = json!({
+            "cmd_id": cmd_id,
+            "line": back.raw,
+            "seq": frame.seq,
+            "frame_seq": frame.seq,
+            "mode": mode,
+        });
+        if let Some(t) = target(&back, &frame) {
+            item["target"] = t;
+        }
+        self.emit("computer.commands", json!({ "cmds": [item] }));
+        self.release_unanswered();
     }
 
     /// `WireGate.ask`: asks the user in the app whether a line may run, up
@@ -4237,6 +4534,8 @@ impl Session {
             &mut out,
         )
         .await;
+        // `raw` never leaves the mouse button down (`_let_go_bounded`).
+        self.let_go_bounded(&mut st).await;
         // A scroll is done only when the screen shows it (live modes).
         let moved = if out.failure.is_none()
             && ["scroll", "repeat"].contains(&intent.kind)
@@ -4344,6 +4643,8 @@ impl Session {
         if let Some(j) = job {
             j.abort();
         }
+        // As a stop does (`close` stops): never leave the button down.
+        self.let_go_now();
     }
 }
 

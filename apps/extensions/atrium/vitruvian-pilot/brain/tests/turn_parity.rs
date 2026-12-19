@@ -95,7 +95,7 @@ fn scenarios() -> Vec<(String, Value)> {
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     assert!(
-        out.len() >= 193,
+        out.len() >= 199,
         "the recorded scenarios are missing: {}",
         dir.display()
     );
@@ -912,5 +912,94 @@ async fn drive_without_consent_is_refused_and_nothing_is_planned() {
             &s.id()
         ))
         .is_err()
+    );
+}
+
+/// Direct commands (MCP act, Live act) that end with the mouse button down
+/// let go where it went down, bounded: when the move back is never
+/// answered, the release still goes out after it once LET_GO_TIMEOUT (3 s)
+/// has passed, unanswered and with nothing between them (loop.py
+/// `_let_go_bounded`, dispatch.py `_release_after_stalled_move`). No
+/// recording shows this wait: Python's recorder answers every command.
+#[tokio::test]
+async fn a_stalled_move_back_still_lets_go() {
+    let (_, f) = scenarios()
+        .into_iter()
+        .find(|(n, _)| n == "let_go_run_ends_mid_drag")
+        .expect("the recorded drag");
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let s = Session::new(Arc::new(Scripted::demo()), tx);
+    let id = s.id();
+    let client = f["client"].as_array().unwrap();
+    let data = f["client_data"].as_array().unwrap();
+    for (c, d) in client.iter().zip(data) {
+        if c["type"] == "input.text.append" {
+            break;
+        }
+        match c.get("binary") {
+            Some(b) => s.receive_binary(&binary(b)).unwrap(),
+            None => s
+                .receive_text(&envelope_text(
+                    c["type"].as_str().unwrap(),
+                    d.as_str().unwrap(),
+                    &id,
+                ))
+                .unwrap(),
+        }
+    }
+    let args = json!({ "lines": ["move 20 30", "hold mouse", "move 60 70"] });
+    let driver = async {
+        // (line, when it was sent, the events before it since the last one)
+        let mut sent: Vec<(String, std::time::Instant, Vec<String>)> = vec![];
+        let mut between = vec![];
+        while sent.len() < 5 {
+            let ev = next(&mut rx, "stalled move back").await;
+            let kind = ev["type"].as_str().unwrap().to_string();
+            if kind != "computer.commands" {
+                between.push(kind);
+                continue;
+            }
+            let cmd = &ev["data"]["cmds"][0];
+            sent.push((
+                cmd["line"].as_str().unwrap().to_string(),
+                std::time::Instant::now(),
+                std::mem::take(&mut between),
+            ));
+            if sent.len() <= 3 {
+                let result = json!({ "results": [{
+                    "cmd_id": cmd["cmd_id"], "ok": true, "at": 1.0,
+                    "observed": { "via": "dry-run", "planned": [] },
+                }] });
+                s.receive_text(&envelope("computer.command.results", &result, &id))
+                    .unwrap();
+            }
+        }
+        sent
+    };
+    let (ran, sent) = tokio::join!(s.call("act", args.as_object().unwrap()), driver);
+    let lines: Vec<&str> = sent.iter().map(|(l, _, _)| l.as_str()).collect();
+    assert_eq!(
+        lines,
+        [
+            "move 20 30",
+            "hold mouse",
+            "move 60 70",
+            "move 20 30",
+            "release mouse"
+        ]
+    );
+    // The move back went through the gate's events; the release follows it
+    // with none, once the bound passed.
+    assert!(sent[3].2.contains(&"computer.safety.finished".to_string()));
+    assert!(sent[4].2.is_empty(), "between them: {:?}", sent[4].2);
+    let waited = sent[4].1 - sent[3].1;
+    assert!(
+        waited >= Duration::from_millis(2900) && waited < Duration::from_secs(5),
+        "the release went out after {waited:?}"
+    );
+    // The move back did not run as far as the brain knows: not confirmed.
+    assert_eq!(
+        ran.unwrap(),
+        json!(["move 20 30 (ok)", "hold mouse (ok)", "move 60 70 (ok)"])
     );
 }

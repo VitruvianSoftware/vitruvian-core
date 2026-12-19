@@ -392,6 +392,9 @@ impl Session {
             &mut out,
         )
         .await;
+        // MCP act, Live act and Insert end here, then Listening: never
+        // leave the mouse button down (`raw`'s `_let_go_bounded`).
+        self.let_go_bounded(&mut st).await;
         let mut confirmed = st.confirmed;
         // A line this brain cannot run, or one the client never answered,
         // ends the batch: say so rather than drop it.

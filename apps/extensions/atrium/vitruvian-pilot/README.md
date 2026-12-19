@@ -341,7 +341,15 @@ acts, the brain:
 - waits while the app holds frames (a password field it cannot hide), up to
   30 seconds;
 - reports when the app responded to each line, and says once per task when
-  a `copy` replaced the clipboard.
+  a `copy` replaced the clipboard;
+- never lets go of a held mouse button over whatever the drag reached: when
+  a run ends mid-drag (done, an error, a stop or Esc twice, an interrupt, a
+  timeout) or a `release mouse` is refused, it first moves back to
+  where the button went down, then lets go there. Both lines skip the gate,
+  as they undo a press it allowed. When the move back is not answered
+  within 3 seconds, the release still goes out after it. A `hold mouse`
+  with no `move` or click before it is refused, since there would be no
+  safe place to let go.
 
 A refusal the model can work around (an unknown app name) gets another turn
 in Background, never in Drive, where the real pointer and keyboard are in
@@ -586,7 +594,7 @@ rules still hold. Only the app that started the brain can turn them off,
 in its `session.create`; any client can turn them back on.
 `FREEFALL_CONFIRMATIONS=false` turns them off for every session.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays 193
+**How it is held to Python:** `:pilot_brain_parity_test` replays 199
 sessions recorded from the Python brain (Freefall 0.3.0, the pinned commit;
 `brain/tests/fixtures/scenarios/`) and requires the same events, in order
 and field for field, and the same messages to the model, turn for turn. It
@@ -654,9 +662,6 @@ answers.
 
 **Not yet ported, so refused or not done:**
 
-- Letting go of a held mouse button where it went down when a run ends
-  mid-drag (Freefall moves back first); the client still releases held input
-  when a task stops.
 - Realtime voice models as the typed-task planner (`--provider
   openai-realtime:`, `gemini-live:`): refused by name, as Live mode is
   where they run (see above). The Gemini duplex Live backend
