@@ -235,6 +235,30 @@ storing a token for `vitruvian-core`, and GitHub drops many hourly
 cross-repo tokens in mirrors. On timeout, the job fails red and
 `catalog-bump.yaml`'s hourly schedule remains the fallback.
 
+## Required checks
+
+### `ci.yaml` `lints` — seven small checks on one checkout
+
+`license-check`, `lint-naming`, `dupcheck`, `gitops-validate`,
+`migration-safety`, `actionlint` and `osv-scan` run as steps of one job,
+`lints`, which checks out the repository once. They used to be seven jobs,
+each checking out the 410 MB tree for a few seconds of work. On the homelab
+light pool those checkouts were 88 of a median 98 seconds per job, and they
+started together and shared the homelab's link to GitHub, so they slowed one
+another and the heavy Bazel jobs' checkouts (measured on 18 Dec 2026).
+
+Each check keeps its required-check name as a small gate job that needs
+`lints`. A gate is skipped, which GitHub counts as passing, unless `lints`
+did not succeed and that check's own steps did not pass; then it runs and
+fails, naming the check. A green `lints` therefore starts no gate at all,
+and a red one turns red exactly the checks that failed. Every lint runs
+even when another fails. The `lints` job summary has a table of all seven
+results, and its log has the findings.
+
+On a pull request each lint runs only when the `changes` job saw a file it
+reads; the merge queue and `main` run all of them. `//tools/ci:lints_gate_test`
+holds the wiring, and runs the verdict step's script as written.
+
 ## Scheduled checks
 
 ### `delivery-drift.yaml` — did every app ship what is on `main`?
