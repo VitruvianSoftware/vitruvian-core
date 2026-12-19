@@ -57,6 +57,20 @@ panel and Pilot plans it with a model and acts:
   `server.port` in `~/.omlx/settings.json`, else 127.0.0.1:8000) with the
   key oMLX keeps in `~/.omlx/api-key`; no key field. A thinking model there
   reasons before each reply, so its steps are slower.
+  `agy:<model>` plans on your Antigravity sign-in through the Antigravity
+  CLI (`agy acp`, the Agent Client Protocol), for example
+  `agy:gemini-4-neon-high` or `agy:gemini-helium-low` (`agy models` lists
+  them); no key field. agy is an agent that runs commands and reads files
+  by itself, before Pilot's safety gate sees anything, and its settings
+  cannot turn that off, so Pilot runs it under a macOS sandbox
+  (`sandbox-exec`, `brain/src/providers/agy.rs`): it may start no program
+  but itself and `security` (its Keychain sign-in), read only system files,
+  its own `~/.gemini` and an empty working folder, and never open a
+  credential file of its own. Checked live: no shell, none of your files,
+  none of its credential files, no `curl`. It still reaches the network, as
+  any cloud model does. Each call is its own session (about 6 to 10 s);
+  agy adds its own instructions, about 40,000 input tokens a call, to your
+  plan's usage.
 - **Self-test.** `Pilot: Self-Test` runs the scripted Demo model in dry-run
   on blank frames through the real brain and session, as Freefall's app
   `--self-test` does, so it needs no permission.
