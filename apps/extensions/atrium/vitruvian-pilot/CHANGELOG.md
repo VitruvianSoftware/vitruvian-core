@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.25](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.24...vitruvian-pilot-v0.1.25) (2026-12-19)
+
+
+### Features
+
+* **vitruvian-pilot:** pick the model while a task runs, and the choose-by-number switch is back ([#7053](https://github.com/VitruvianSoftware/vitruvian-core/issues/7053)) ([ab16dbd](https://github.com/VitruvianSoftware/vitruvian-core/commit/ab16dbda9149f763d8d66ef7e82ef88e20b11f64))
+
 ## [0.1.24](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.23...vitruvian-pilot-v0.1.24) (2026-12-19)
 
 
