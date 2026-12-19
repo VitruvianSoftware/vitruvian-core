@@ -98,6 +98,7 @@ pub fn run_all(ctx: &Context) {
     delivery::check_deploy_durable_base(ctx);
     delivery::check_delivery(ctx);
     delivery::check_deleted_workflow_references(ctx);
+    delivery::check_release_hold_entries(ctx);
 
     governance::check_renovate_schedule(ctx);
     governance::check_chart_owned_crds(ctx);

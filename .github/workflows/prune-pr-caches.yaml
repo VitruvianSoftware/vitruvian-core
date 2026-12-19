@@ -58,9 +58,15 @@ jobs:
       github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository
     steps:
+      # Only what build-ci-tool compiles: prune_pr_caches calls `gh` and reads
+      # no other repository file.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: |
+            .github/actions/build-ci-tool
+            tools/ci/src/prune_pr_caches
+            tools/shell-compat
 
       - name: Build //tools/ci:prune_pr_caches (no Bazel on this job)
         id: prune-bin

@@ -84,9 +84,17 @@ jobs:
     steps:
       # `mint-sync-app-token` is a LOCAL composite action; GitHub can't resolve
       # `uses: ./...` without the repo already checked out onto the runner.
+      # The two local actions this job uses plus what build-ci-tool compiles:
+      # release_beta_gate reads CODE_PATH through `gh api`, never from the
+      # checkout, so it needs no other repository file.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: |
+            .github/actions/build-ci-tool
+            .github/actions/mint-sync-app-token
+            tools/ci/src/release_beta_gate
+            tools/shell-compat
 
       - name: Mint App token
         id: app-token

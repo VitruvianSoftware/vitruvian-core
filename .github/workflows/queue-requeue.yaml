@@ -72,9 +72,16 @@ jobs:
     timeout-minutes: 25
     steps:
       # Checks out `main` (default on workflow_run), never the queued code.
+      # The two local actions this job uses plus what build-ci-tool compiles:
+      # queue_requeue only calls `gh`, so it reads no other repository file.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: |
+            .github/actions/build-ci-tool
+            .github/actions/mint-sync-app-token
+            tools/ci/src/queue_requeue
+            tools/shell-compat
 
       # Arming auto-merge and commenting need more than the read-only token.
       - name: Mint App token

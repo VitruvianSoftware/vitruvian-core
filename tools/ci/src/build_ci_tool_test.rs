@@ -1506,6 +1506,19 @@ mod callers_and_wiring {
                 };
                 let mut needs: Vec<(String, String)> = Vec::new(); // (checkout path, file)
                 for s in &steps {
+                    // Every local action a step uses resolves from the
+                    // workspace checkout, so a sparse one must hold it too
+                    // (mint-sync-app-token, not only build-ci-tool).
+                    let local = s.0.lines().find_map(|l| {
+                        l.trim()
+                            .trim_start_matches("- ")
+                            .strip_prefix("uses: ./")
+                            .and_then(|p| p.split_whitespace().next())
+                            .map(|p| p.trim_end_matches('/').to_string())
+                    });
+                    if let Some(local) = local {
+                        needs.push((String::new(), format!("{local}/action.yml")));
+                    }
                     if s.0.contains("uses: ./.github/actions/build-ci-tool") {
                         let root = s.get("source-root").unwrap_or_default();
                         let tool = s.get("tool").unwrap_or_default();

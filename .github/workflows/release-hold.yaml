@@ -19,12 +19,12 @@
 # SOFTWARE.
 
 # Hold a release PR out of the auto-merge flow while that component's
-# DEVELOPMENT deploy is red — the fast-feedback half of the dev→nonprod
+# DEVELOPMENT deploy is red, the fast-feedback half of the dev→nonprod
 # interlock (the hard half is the require-dev-soak-job gate on each
 # deploy-nonprod job, which cannot be bypassed by any trigger).
 #
 # Covers every app on the release-gated ladder: vitruvian-tabs-api, vitruvian-tabs-web and
-# oauth-user-inspector all share the same exposure — a release PR opened on a
+# oauth-user-inspector all share the same exposure, a release PR opened on a
 # push (not on a green deploy), auto-merged on green PR CI, promoting into a
 # nonproduction that carries no reviewer.
 #
@@ -45,7 +45,7 @@
 # TOKEN CHOICE. Re-enabling auto-merge uses the same vitruvian-copybara-sync App
 # token release-pr-automerge.yaml uses, because that App is the bypass actor on
 # the merge queue's required-review rule (#804). The default GITHUB_TOKEN is not,
-# so re-enabling with it would leave the PR stuck in REVIEW_REQUIRED — a silent
+# so re-enabling with it would leave the PR stuck in REVIEW_REQUIRED, a silent
 # regression of the automation #804 exists to provide.
 
 name: release-hold
@@ -54,14 +54,16 @@ on:
   workflow_run:
     # Matched by workflow NAME (the `name:` field), not filename.
     #
-    # The development deploys these entries read live in each app's GENERATED
-    # workflow, .github/workflows/delivery-<app>.yaml: every app delivers
-    # through its own, so apps never share a queue. A workflow missing from
-    # this list would never fire this interlock for its app — present, green,
-    # and enforcing nothing — so TestReleaseHoldWatchesTheGeneratedDevLanes
-    # (//tools/delivery/gen) checks each entry's `source:` against the
-    # workflow that renders its dev_job. Each dev_job is "<generated caller
-    # job id> / <_deploy-cloud-run.yaml's job id>", the check-run name.
+    # The development deploys the ENTRIES below read live in each app's
+    # GENERATED workflow, .github/workflows/delivery-<app>.yaml: every app
+    # delivers through its own, so apps never share a queue. A workflow missing
+    # from this list would never fire this interlock for its app (present,
+    # green, and enforcing nothing), so the `release-hold` conformance check
+    # (//tools/conformance, check_release_hold_entries) checks each entry's
+    # source against the workflow that renders its dev_job, and that every
+    # generated dev-soak gate has a matching entry. Each dev_job is
+    # "<generated caller job id> / <_deploy-cloud-run.yaml's job id>", the
+    # check-run name.
     workflows: [delivery-vitruvian-tabs, delivery-oauth-user-inspector]
     types: [completed]
 
@@ -76,11 +78,11 @@ jobs:
     # single-env break-glass. Reacting to either would compare a release PR
     # against a run that never deployed development and hold it for no reason.
     #
-    # Every matrix entry starts on every listed workflow's run, and
-    # //tools/ci:release_hold skips an entry whose `source:` is not the workflow that
-    # triggered it. Within its own app's run, each entry looks up ITS OWN job
-    # name, and "no such job" means "nothing deployable changed — leave the PR
-    # untouched".
+    # One runner per triggering run. It evaluates only the ENTRIES whose
+    # source is the workflow that triggered it (a 3-entry matrix used to start
+    # a runner per entry, two of which always had nothing to do). Within its
+    # own app's run, each entry looks up ITS OWN job name, and "no such job"
+    # means "nothing deployable changed, leave the PR untouched".
     if: >-
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main'
@@ -91,28 +93,20 @@ jobs:
       actions: read
       pull-requests: write
       issues: write # the gate's own hold label is created if the repository lacks it
-    strategy:
-      # Independent per component: vitruvian-tabs-api's red development must never hold
-      # vitruvian-tabs-web's release PR. fail-fast off so one component's API hiccup
-      # does not skip the other's evaluation.
-      fail-fast: false
-      matrix:
-        include:
-          - source: delivery-vitruvian-tabs
-            component: vitruvian-tabs-api
-            dev_job: vitruvian-tabs-api-development / deploy
-          - source: delivery-vitruvian-tabs
-            component: vitruvian-tabs-web
-            dev_job: vitruvian-tabs-web-development / deploy
-          - source: delivery-oauth-user-inspector
-            component: oauth-user-inspector
-            dev_job: oauth-user-inspector-development / deploy
     steps:
-      # `mint-sync-app-token` is a LOCAL composite action; GitHub can't resolve
-      # `uses: ./...` without the repo already checked out onto the runner.
+      # `mint-sync-app-token` and `build-ci-tool` are LOCAL composite actions;
+      # GitHub can't resolve `uses: ./...` without them checked out onto the
+      # runner. The sparse list is exactly those two plus the sources
+      # build-ci-tool compiles: release_hold only calls `gh`, so it reads no
+      # other repository file.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: |
+            .github/actions/build-ci-tool
+            .github/actions/mint-sync-app-token
+            tools/ci/src/release_hold
+            tools/shell-compat
 
       - name: Mint App token
         id: app-token
@@ -126,14 +120,45 @@ jobs:
         with:
           tool: release_hold
 
-      - name: Hold or release this component's open release PR
+      - name: Hold or release each of this workflow's open release PRs
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-          DEV_JOB: ${{ matrix.dev_job }}
-          COMPONENT: ${{ matrix.component }}
-          SOURCE: ${{ matrix.source }}
           TRIGGERED_BY: ${{ github.event.workflow_run.name }}
           HOLD_BIN: ${{ steps.hold-bin.outputs.path }}
-        run: '"$HOLD_BIN"'
+          # One line per component: "<source> <component> <dev_job>". source
+          # is the delivery workflow's `name:`, component the release-please
+          # component whose release PR is held, dev_job the check-run name of
+          # its development deploy (the rest of the line, spaces included).
+          ENTRIES: |
+            delivery-vitruvian-tabs vitruvian-tabs-api vitruvian-tabs-api-development / deploy
+            delivery-vitruvian-tabs vitruvian-tabs-web vitruvian-tabs-web-development / deploy
+            delivery-oauth-user-inspector oauth-user-inspector oauth-user-inspector-development / deploy
+        # Independent per component: vitruvian-tabs-api's red development must
+        # never hold vitruvian-tabs-web's release PR, and one component's
+        # failure (an API hiccup, a crash) must not skip the next one's
+        # evaluation. Each failure is recorded and the step fails at the end.
+        # stdin is /dev/null for the tool so nothing it runs can eat ENTRIES.
+        run: |
+          set -euo pipefail
+          failed=0
+          matched=0
+          while read -r source component dev_job; do
+            [ -n "${source:-}" ] || continue
+            [ "$source" = "$TRIGGERED_BY" ] || continue
+            matched=$((matched + 1))
+            echo "::group::$component ($dev_job)"
+            if ! SOURCE="$source" COMPONENT="$component" DEV_JOB="$dev_job" "$HOLD_BIN" </dev/null; then
+              echo "::error title=release-hold failed for $component::the hold/release for $component did not complete; the other components were still evaluated"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done <<<"$ENTRIES"
+          if [ "$matched" -eq 0 ]; then
+            echo "::error title=release-hold has no entry::'$TRIGGERED_BY' triggered this workflow but no ENTRIES line names it as its source, so no release PR is held for it"
+            exit 1
+          fi
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
