@@ -66,18 +66,22 @@ fn ignore_regex_lines(workflow: &str) -> Vec<String> {
         .collect()
 }
 
-/// license-check's own gate (merge queue and main).
+/// license-check's own gate (merge queue and main), a step of the `lints` job.
 fn license_regex() -> String {
     quoted_after(
         ".github/workflows/ci.yaml",
-        "  license-check:",
+        "id: license-gate",
         "ignore-regex",
     )
 }
 
 /// The PR-only license decision in ci.yaml's `changes` job.
 fn license_pr_regex() -> String {
-    quoted_after(".github/workflows/ci.yaml", "id: license", "ignore-regex")
+    quoted_after(
+        ".github/workflows/ci.yaml",
+        "name: Can the diff change license-check?",
+        "ignore-regex",
+    )
 }
 
 fn tidy_regex() -> String {

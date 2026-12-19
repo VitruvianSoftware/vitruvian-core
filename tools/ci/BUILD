@@ -545,6 +545,17 @@ rust_binary(
     ],
 )
 
+# ci.yaml's `lints` job runs the seven small lint checks on one checkout, and a
+# gate job per required check turns red only when its lint did not pass. Holds
+# that wiring to its text and runs the verdict step's script as written.
+rust_test(
+    name = "lints_gate_test",
+    size = "small",
+    srcs = ["src/lints_gate/tests.rs"],
+    data = ["//:workflow_files"],
+    edition = "2021",
+)
+
 # A workflow may name the homelab runner only through one exact rule, so a pull
 # request (a fork's, too) can never choose it. Scans every workflow.
 rust_test(

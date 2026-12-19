@@ -68,8 +68,9 @@ jobs:
   # rule on `vitruvian-queue` (`build-test`, `go-race`); pushes to main stay
   # hosted on those because only GitHub-hosted jobs on main save the shared
   # Actions caches (setup-bazel). Lightweight non-Bazel Linux jobs (`queued`,
-  # `detect-macos`, `build-macos`, `license-check`, `lint-naming`, `dupcheck`,
-  # `gitops-validate`, `migration-safety`, `actionlint`, `osv-scan`, `changes`,
+  # `detect-macos`, `build-macos`, `lints` and the seven gate jobs that report
+  # its checks (`license-check`, `lint-naming`, `dupcheck`, `gitops-validate`,
+  # `migration-safety`, `actionlint`, `osv-scan`), `changes`,
   # `go-lint-homelab`) route to `vitruvian-queue-light` on `merge_group` and
   # pushes to `main` so they neither consume `vitruvian-queue` slots nor wait
   # behind GitHub-hosted PR concurrency. Still hosted everywhere: the setup-go
@@ -757,44 +758,101 @@ jobs:
             *) echo "::error::macOS build ${MACOS_RESULT}." ; exit 1 ;;
           esac
 
-  license-check:
-    # Whole-repo MIT license-header check, with no Bazel. Two tools:
-    # addlicense (presence of a header) and //tools/license's Rust verifier
-    # (content: MIT + VitruvianSoftware). addlicense is the same pinned v1.2.0
-    # that `bazel run //tools/license:check` uses (tools/tools.lock.json),
-    # installed checksum-verified by ./.github/actions/install-pinned-tool, and
-    # both read one ignore list, tools/license/ignore-globs.txt (generated and
-    # tool-managed files: BUILD = gazelle, lockfiles, baselines, etc.), with the
-    # same flags. So this job and `bazel run //tools/license:check` agree;
-    # `bazel run //tools/license:add` fixes missing headers. The verifier is a
-    # std-only lib.rs + main.rs that the runner's rustc builds from the checkout
-    # with packages/pycompat/vitruvian-pycompat/rustc-build.sh, the build
-    # //packages/pycompat/vitruvian-pycompat:rustc_build_test runs on every PR.
-    #
-    # On a PR this job does not start at all when the `changes` job finds that
-    # every changed file is one neither tool reads (`license-check` there says
-    # which). The merge queue and main still run it as before.
-    # Routed to vitruvian-queue-light on merge_group/main: no Bazel (addlicense
-    # + std-only rustc in a few seconds), so it neither uses the
-    # vitruvian-queue-cache PVC nor contends for vitruvian-queue Bazel slots.
+  # The seven small lint checks run as steps of this one job, on one checkout.
+  # Each used to be a job of its own (and before that, four of them were
+  # workflows of their own), so every queue entry started seven runners and
+  # checked out the whole tree seven times for a few seconds of work each.
+  # Measured over six queue entries on 2026-12-18 (merge_group, homelab
+  # vitruvian-queue-light pool): those jobs took a median 98s, of which 88s
+  # was actions/checkout. Their checkouts start together and share the
+  # homelab's link to GitHub, so six at once took ~120s each where one alone
+  # took 14-40s, and the heavy Bazel jobs' checkouts slowed with them.
+  #
+  # The required checks keep their names. Each old job below is now a gate on
+  # this one: it is skipped (GitHub reports that as passing) unless `lints`
+  # did not succeed and its own lint did not pass, and then it fails with the
+  # lint's name. So a green `lints` takes no extra runner, and a red one turns
+  # exactly the required checks whose lints failed red.
+  #
+  # Every lint runs even when another one fails: each lint's first step has
+  # `!cancelled()` and starts from the checkout, and its later steps follow
+  # its own earlier ones, so one red lint cannot hide another. The `verdict`
+  # step turns the step outcomes into one result per lint; a lint whose steps
+  # were all skipped (nothing it reads changed) passes. When `verdict` never
+  # ran (the job timed out, the runner was lost), every output is empty and
+  # every gate fails: an unknown result never reads as a pass.
+  # //tools/ci:lints_gate_test holds this wiring to its text.
+  #
+  # On a PR each lint runs only when `changes` saw a file it reads, and the
+  # job does not start when none does; dupcheck runs on every PR. The merge
+  # queue and main run them all, as before.
+  lints:
     needs: [queued, changes]
-    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.license-check != 'false') }}
+    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || needs.changes.result != 'success' || needs.changes.outputs.license-check != 'false' || needs.changes.outputs.lint-naming-unit != 'false' || needs.changes.outputs.go-test-lanes != 'false' || needs.changes.outputs.gitops-validate != 'false' || needs.changes.outputs.migration-safety != 'false' || needs.changes.outputs.actionlint != 'false' || needs.changes.outputs.osv-scan != 'false') }}
+    # Routed to vitruvian-queue-light on merge_group/main: no Bazel (addlicense,
+    # kubeconform, squawk, actionlint, osv-scanner and std-only rustc), so it
+    # neither uses the vitruvian-queue-cache PVC nor contends for
+    # vitruvian-queue Bazel slots.
     runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      # Controlled CI run-blocks: info-level shellcheck (e.g. SC2086 on a
+      # secret-key flag that carries no spaces/globs) is acceptable noise. Real
+      # shellcheck warnings/errors still fail, and every native actionlint check
+      # (job graph, expressions, deprecated actions, syntax) runs regardless.
+      SHELLCHECK_OPTS: --severity=warning
+    outputs:
+      license-check: ${{ steps.verdict.outputs.license-check }}
+      lint-naming: ${{ steps.verdict.outputs.lint-naming }}
+      dupcheck: ${{ steps.verdict.outputs.dupcheck }}
+      gitops-validate: ${{ steps.verdict.outputs.gitops-validate }}
+      migration-safety: ${{ steps.verdict.outputs.migration-safety }}
+      actionlint: ${{ steps.verdict.outputs.actionlint }}
+      osv-scan: ${{ steps.verdict.outputs.osv-scan }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
         with:
           persist-credentials: false
-          # The gate below diffs against the merge-base / before-rev: paths
-          # only, so file contents of old commits stay on the server (see the
-          # note on build-test's checkout).
+          # Full history: license-check's gate diffs against the merge-base /
+          # before-rev, migration-safety and dupcheck diff `<base>...HEAD`, and
+          # osv-scan asks whether the change touched a dependency manifest.
+          # Treeless (blob:none): those diffs ask git for paths, and the few
+          # blobs a diff or osv-scan's base tree needs are fetched on demand, so
+          # file contents of old commits stay on the server (see the note on
+          # build-test's checkout). The tree at HEAD is checked out in full:
+          # license-check, lint-naming's go_test_lanes and osv-scan read it all.
           fetch-depth: 0
           filter: blob:none
-      # Deliberately UNGATED and ahead of the changed-paths gate: it is a few
-      # seconds of plain rustc, and it guards the verifier that this required
-      # check's verdict rests on. A silent hole in the verifier (see the
+
+      # --- license-check -------------------------------------------------------
+      # Whole-repo MIT license-header check, with no Bazel. Two tools:
+      # addlicense (presence of a header) and //tools/license's Rust verifier
+      # (content: MIT + VitruvianSoftware). addlicense is the same pinned v1.2.0
+      # that `bazel run //tools/license:check` uses (tools/tools.lock.json),
+      # installed checksum-verified by ./.github/actions/install-pinned-tool, and
+      # both read one ignore list, tools/license/ignore-globs.txt (generated and
+      # tool-managed files: BUILD = gazelle, lockfiles, baselines, etc.), with the
+      # same flags. So this check and `bazel run //tools/license:check` agree;
+      # `bazel run //tools/license:add` fixes missing headers. The verifier is a
+      # std-only lib.rs + main.rs that the runner's rustc builds from the checkout
+      # with packages/pycompat/vitruvian-pycompat/rustc-build.sh, the build
+      # //packages/pycompat/vitruvian-pycompat:rustc_build_test runs on every PR.
+      #
+      # On a PR these steps run only when the `changes` job finds a changed file
+      # either tool reads (`license-check` there says which). The merge queue
+      # and main always run them.
+      #
+      # The self-test is UNGATED by the changed-paths gate and ahead of it: it is
+      # a few seconds of plain rustc, and it guards the verifier that this
+      # required check's verdict rests on. A silent hole in the verifier (see the
       # SIGPIPE case the test pins) is invisible in every other lane.
-      - name: Self-test the license verifier
+      - name: "license-check: self-test the license verifier"
+        id: license-selftest
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.license-check != 'false') }}
         run: |
           set -euo pipefail
           # Fails here, by name, when the runner has no rustc (a missing one must
@@ -807,30 +865,31 @@ jobs:
           fi
           bash packages/pycompat/vitruvian-pycompat/rustc-build.sh --test "$RUNNER_TEMP" license_verify tools/license/src/lib.rs
           "$RUNNER_TEMP/license_verify-test"
-      # On the merge queue and main the job always starts and only the license
-      # steps are gated here, so a docs-only change skips the addlicense
-      # download and the whole-repo scan. (A job skipped by its `if:`, as on a
-      # PR above, still reports the required check as passing; see `changes`.)
+      # On the merge queue and main only the license steps after this one are
+      # gated here, so a docs-only change skips the addlicense download and the
+      # whole-repo scan.
       #
       # ignore-regex is deliberately NARROWER than the script default, which
       # also treats gitops/ as inert. addlicense does not ignore gitops/ (those
-      # manifests carry MIT headers today), and this job is the only place
+      # manifests carry MIT headers today), and this check is the only place
       # either tool runs on a change: //tools/license:{check,verify} are
       # `bazel run` binaries, so `bazel test //...` and the nightly
       # periodic-full-sweep never run them. Treating gitops/ as skippable here
       # would let an unlicensed gitops file dodge a required check with no
       # backstop. docs/ and *.md ARE inert: addlicense ignores **/docs/** and
       # never headers markdown, and the verifier only scans source extensions.
-      - name: Gate on changed paths
-        id: gate
+      - name: "license-check: gate on changed paths"
+        id: license-gate
+        if: ${{ !cancelled() && steps.license-selftest.outcome == 'success' }}
         uses: ./.github/actions/changed-paths-gate
         with:
           ignore-regex: '^docs/|\.md$'
       # The same addlicense that @multitool//tools/addlicense pins for
       # `bazel run //tools/license:check`; install-pinned-tool checks it against
       # the sha256 tools/tools.lock.json records for this URL.
-      - name: Install addlicense (pinned + checksum-verified)
-        if: steps.gate.outputs.relevant != 'false'
+      - name: "license-check: install addlicense (pinned + checksum-verified)"
+        id: license-install
+        if: ${{ !cancelled() && steps.license-gate.outcome == 'success' && steps.license-gate.outputs.relevant != 'false' }}
         uses: ./.github/actions/install-pinned-tool
         with:
           base-url: https://github.com/google/addlicense/releases/download/v1.2.0
@@ -840,8 +899,9 @@ jobs:
       # The flags of //tools/license:check, and the globs of ignore-globs.txt
       # read as its launcher (tools/license/defs.bzl) reads them: whitespace
       # trimmed, blank lines and `#` comments skipped.
-      - name: Check license headers present (whole repo)
-        if: steps.gate.outputs.relevant != 'false'
+      - name: "license-check: check license headers present (whole repo)"
+        id: license-headers
+        if: ${{ !cancelled() && steps.license-install.outcome == 'success' }}
         run: |
           set -euo pipefail
           args=(-c VitruvianSoftware -l mit -check)
@@ -859,44 +919,29 @@ jobs:
       # every first-party LICENSE and any source header present (issue #457).
       # Outside Bazel there is no BUILD_WORKSPACE_DIRECTORY, so the verifier
       # finds the repo root with `git rev-parse --show-toplevel`.
-      - name: Verify license content is MIT + VitruvianSoftware
-        if: steps.gate.outputs.relevant != 'false'
+      - name: "license-check: verify license content is MIT + VitruvianSoftware"
+        id: license-content
+        if: ${{ !cancelled() && steps.license-headers.outcome == 'success' }}
         run: |
           set -euo pipefail
           bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$RUNNER_TEMP" license_verify tools/license/src/lib.rs tools/license/src/main.rs
           "$RUNNER_TEMP/license_verify"
 
-  lint-naming:
-    # Two checks: the naming linter's own unit tests, and "every Go test is run
-    # by a CI lane".
-    #
-    # The first does NOT scan the repo: the test's only data is
-    # tools/lint-naming/testdata, so its result can only change when
-    # tools/lint-naming or the pycompat crate it links changes. It is built with
-    # the runner's rustc (packages/pycompat/vitruvian-pycompat/rustc-build.sh
-    # --test, the build //packages/pycompat/vitruvian-pycompat:rustc_build_test
-    # runs on every PR), so the job sets up no Bazel and no LLVM toolchain.
-    #
-    # On a PR each step runs only when `changes` saw a file it reads, and the
-    # job does not start when neither does. The merge queue and main still run
-    # both, as before.
-    # Routed to vitruvian-queue-light on merge_group/main: no Bazel (plain
-    # rustc unit test + go_test_lanes), so it neither uses the
-    # vitruvian-queue-cache PVC nor contends for vitruvian-queue Bazel slots.
-    needs: [queued, changes]
-    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.lint-naming-unit != 'false' || needs.changes.outputs.go-test-lanes != 'false') }}
-    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # The naming linter's unit tests, built with the runner's rustc and run
-      # from the repo root: testdata_fixtures reads
-      # tools/lint-naming/testdata/... relative to it, as Bazel's runfiles do.
-      - name: Test naming linter harness (no Bazel)
-        if: needs.changes.result != 'success' || needs.changes.outputs.lint-naming-unit != 'false'
+      # --- lint-naming ---------------------------------------------------------
+      # Two checks: the naming linter's own unit tests, and "every Go test is run
+      # by a CI lane". Each runs on a PR only when `changes` saw a file it reads.
+      #
+      # The first does NOT scan the repo: the test's only data is
+      # tools/lint-naming/testdata, so its result can only change when
+      # tools/lint-naming or the pycompat crate it links changes. It is built with
+      # the runner's rustc (packages/pycompat/vitruvian-pycompat/rustc-build.sh
+      # --test, the build //packages/pycompat/vitruvian-pycompat:rustc_build_test
+      # runs on every PR), so no Bazel and no LLVM toolchain. It runs from the
+      # repo root: testdata_fixtures reads tools/lint-naming/testdata/...
+      # relative to it, as Bazel's runfiles do.
+      - name: "lint-naming: test the naming linter (no Bazel)"
+        id: naming-unit
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.lint-naming-unit != 'false') }}
         run: |
           set -euo pipefail
           bash packages/pycompat/vitruvian-pycompat/rustc-build.sh --test "$RUNNER_TEMP" lint_naming tools/lint-naming/src/lib.rs
@@ -911,41 +956,34 @@ jobs:
       # with the runner's rustc (no Bazel), the same tool
       # //tools/ci:go_test_lanes builds; //tools/ci:build_ci_tool_test proves
       # the two agree.
-      - name: Build //tools/ci:go_test_lanes (no Bazel)
+      - name: "lint-naming: build //tools/ci:go_test_lanes (no Bazel)"
         id: go-test-lanes-bin
-        if: needs.changes.result != 'success' || needs.changes.outputs.go-test-lanes != 'false'
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.go-test-lanes != 'false') }}
         uses: ./.github/actions/build-ci-tool
         with:
           tool: go_test_lanes
           deps: transient_lib go_test_with_retry
 
-      - name: Every Go test is run by a CI lane
-        if: needs.changes.result != 'success' || needs.changes.outputs.go-test-lanes != 'false'
+      - name: "lint-naming: every Go test is run by a CI lane"
+        id: go-test-lanes
+        if: ${{ !cancelled() && steps.go-test-lanes-bin.outcome == 'success' }}
         env:
           GO_TEST_LANES: ${{ steps.go-test-lanes-bin.outputs.path }}
         run: |
           set -euo pipefail
           "$GO_TEST_LANES" "$GITHUB_WORKSPACE"
 
-  dupcheck:
-    # Flags code added in a PR or merge-queue commit that duplicates 12+
-    # meaningful lines from a shared package under packages/ (Decision 7 of
-    # docs/superpowers/specs/2026-11-20-shared-packages-convention.md). A
-    # required merge-queue check (the job name is the ruleset context in
-    # infrastructure/pulumi/platform/repo-config/main.go), so findings block
-    # the merge. Rename both together.
-    needs: queued
-    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
-    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Check for copied shared-package code
+      # --- dupcheck ------------------------------------------------------------
+      # Flags code added in a PR or merge-queue commit that duplicates 12+
+      # meaningful lines from a shared package under packages/ (Decision 7 of
+      # docs/superpowers/specs/2026-11-20-shared-packages-convention.md). A
+      # required merge-queue check (the gate job's name is the ruleset context in
+      # infrastructure/pulumi/platform/repo-config/main.go), so findings block
+      # the merge. Rename both together. Not run on a push to main: the queue
+      # already judged the same change.
+      - name: "dupcheck: check for copied shared-package code"
+        id: dupcheck
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
         env:
           BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
           HEAD: ${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
@@ -956,50 +994,34 @@ jobs:
           # vitruvian-pycompat:rustc_build_test builds it this same way.
           bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$RUNNER_TEMP" dupcheck tools/dupcheck/src/lib.rs tools/dupcheck/src/main.rs -O
           "$RUNNER_TEMP/dupcheck" --diff "$BASE...$HEAD" --strict
-      - name: Explain how to resolve duplicate-code findings
-        if: failure()
+      - name: "dupcheck: explain how to resolve duplicate-code findings"
+        if: ${{ !cancelled() && steps.dupcheck.outcome == 'failure' }}
         run: |
           echo "::error::dupcheck found added code that duplicates an existing shared package under packages/."
           echo "Use the shared package named in the finding above instead of copying it."
           echo "If the copy is deliberate, add a reasoned entry to tools/dupcheck/allow.txt."
 
-  # The four required lint checks below used to be one-job workflows of their
-  # own (gitops-validate.yaml, migration-safety.yaml, actionlint.yaml, and
-  # osv-scan in supply-chain.yaml). A required check in its own workflow cannot
-  # skip without a runner: a workflow-level `paths:` filter never reports and
-  # wedges the PR, so each started a hosted runner on EVERY PR, mostly to do
-  # nothing (0.4-0.9 min each, plus the wait for a runner in the account's
-  # shared concurrent-job pool). Here the `changes` job decides for all of them
-  # at once and each skips at the job level, which GitHub reports as passing.
-  # Each skips on a PR only, and only when none of the files its filter lists
-  # changed; the merge queue and main run them as before.
-
-  gitops-validate:
-    # Job name = the required-check context in the merge-queue ruleset. Named
-    # `gitops-validate` (not a bare `validate`) so the required context is
-    # unambiguous.
-    needs: [queued, changes]
-    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.gitops-validate != 'false') }}
-    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # For the goTemplate render simulation in tools/gitops/appset-render. It
-      # uses only the standard library (text/template), so no module download
-      # happens here -- but the toolchain must be pinned rather than inherited
-      # from whatever the runner image ships, or the gate's fidelity to the
-      # ApplicationSet controller drifts with the image.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      # --- gitops-validate -----------------------------------------------------
+      # kubeconform over gitops/**, which reconciles to the LIVE cluster, plus
+      # the ApplicationSet goTemplate render simulation in
+      # tools/gitops/appset-render. That simulation uses only the standard
+      # library (text/template), so no module download happens here -- but the
+      # Go toolchain must be pinned rather than inherited from whatever the
+      # runner image ships, or the gate's fidelity to the ApplicationSet
+      # controller drifts with the image.
+      - name: "gitops-validate: set up Go"
+        id: gitops-go
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.gitops-validate != 'false') }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
 
-      # Shared with actionlint, chart-render, osv-scan and
+      # Shared with the actionlint and osv-scan steps below, chart-render and
       # vitruvian-slack-mcp-image: .github/actions/install-pinned-tool.
-      - name: Install kubeconform (pinned + checksum-verified)
+      - name: "gitops-validate: install kubeconform (pinned + checksum-verified)"
+        id: gitops-kubeconform
+        if: ${{ !cancelled() && steps.gitops-go.outcome == 'success' }}
         uses: ./.github/actions/install-pinned-tool
         with:
           base-url: https://github.com/yannh/kubeconform/releases/download/v0.8.0
@@ -1007,56 +1029,46 @@ jobs:
           bin-name: kubeconform
           mode: tar
 
-      - name: Build //tools/ci:gitops_validate (no Bazel on this job)
+      - name: "gitops-validate: build //tools/ci:gitops_validate (no Bazel)"
         id: gitops-validate-bin
+        if: ${{ !cancelled() && steps.gitops-kubeconform.outcome == 'success' }}
         uses: ./.github/actions/build-ci-tool
         with:
           tool: gitops_validate
           deps: appset_render
 
-      - name: Validate gitops manifests
+      - name: "gitops-validate: validate gitops manifests"
+        id: gitops-validate
+        if: ${{ !cancelled() && steps.gitops-validate-bin.outcome == 'success' }}
         env:
           GITOPS_VALIDATE: ${{ steps.gitops-validate-bin.outputs.path }}
         run: |
           set -euo pipefail
           "$GITOPS_VALIDATE"
 
-  migration-safety:
-    # Squawk-lints Vitruvian Tabs's Prisma migrations (issue #819) so a
-    # backward-INCOMPATIBLE change (drop/rename a column, narrow a type, add a
-    # validated constraint) can't reach main and break the OLD Cloud Run
-    # revision during the blue-green traffic shift (see
-    # tools/ci/src/migration_safety/lib.rs and
-    # apps/suites/vitruvian-tabs/api/prisma/.squawk.toml).
-    #
-    # Routed to vitruvian-queue-light on merge_group/main: no Bazel (std-only
-    # rustc + squawk in a few seconds), so it neither uses the
-    # vitruvian-queue-cache PVC nor contends for vitruvian-queue Bazel slots.
-    needs: [queued, changes]
-    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.migration-safety != 'false') }}
-    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # Full history so the script's three-dot `git diff <base>...HEAD`
-          # against the merge base resolves the migrations THIS branch adds.
-          fetch-depth: 0
-          # Treeless (blob:none): the script asks git only for changed names
-          # (diff --name-status) and lints files from the checkout.
-          filter: blob:none
-
+      # --- migration-safety ----------------------------------------------------
+      # Squawk-lints Vitruvian Tabs's Prisma migrations (issue #819) so a
+      # backward-INCOMPATIBLE change (drop/rename a column, narrow a type, add a
+      # validated constraint) can't reach main and break the OLD Cloud Run
+      # revision during the blue-green traffic shift (see
+      # tools/ci/src/migration_safety/lib.rs and
+      # apps/suites/vitruvian-tabs/api/prisma/.squawk.toml).
+      #
       # On pull_request / merge_group, lint the migrations the change adds
-      # (base = the event's base sha). On push there is no meaningful base, so
-      # the script runs its self-test only and still reports.
-      - name: Build //tools/ci:migration_safety (no Bazel on this job)
+      # (base = the event's base sha); the script's three-dot `git diff
+      # <base>...HEAD` needs the full history the checkout fetched. On push
+      # there is no meaningful base, so the script runs its self-test only and
+      # still reports.
+      - name: "migration-safety: build //tools/ci:migration_safety (no Bazel)"
         id: migration-safety-bin
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.migration-safety != 'false') }}
         uses: ./.github/actions/build-ci-tool
         with:
           tool: migration_safety
 
-      - name: Squawk migration-safety
+      - name: "migration-safety: squawk the added migrations"
+        id: migration-safety
+        if: ${{ !cancelled() && steps.migration-safety-bin.outcome == 'success' }}
         env:
           MIGRATION_SAFETY: ${{ steps.migration-safety-bin.outputs.path }}
           EVENT: ${{ github.event_name }}
@@ -1071,29 +1083,12 @@ jobs:
           esac
           "$MIGRATION_SAFETY" "$BASE"
 
-  actionlint:
-    # Routed to vitruvian-queue-light on merge_group/main: no Bazel (runs
-    # actionlint + std-only rustc in a few seconds), so it neither uses the
-    # vitruvian-queue-cache PVC nor contends for vitruvian-queue Bazel slots.
-    needs: [queued, changes]
-    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.actionlint != 'false') }}
-    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
-    timeout-minutes: 10
-    env:
-      ACTIONLINT_VERSION: 1.7.12
-      # Controlled CI run-blocks: info-level shellcheck (e.g. SC2086 on a
-      # secret-key flag that carries no spaces/globs) is acceptable noise. Real
-      # shellcheck warnings/errors still fail, and every native actionlint check
-      # (job graph, expressions, deprecated actions, syntax) runs regardless.
-      SHELLCHECK_OPTS: --severity=warning
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # Shared with gitops-validate, chart-render, osv-scan and
+      # --- actionlint ----------------------------------------------------------
+      # Shared with the gitops-validate and osv-scan steps, chart-render and
       # vitruvian-slack-mcp-image: .github/actions/install-pinned-tool.
-      - name: Install actionlint (pinned + checksum-verified)
+      - name: "actionlint: install actionlint (pinned + checksum-verified)"
+        id: actionlint-install
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.actionlint != 'false') }}
         uses: ./.github/actions/install-pinned-tool
         with:
           base-url: https://github.com/rhysd/actionlint/releases/download/v${{ env.ACTIONLINT_VERSION }}
@@ -1103,7 +1098,9 @@ jobs:
 
       # actionlint auto-discovers .github/workflows/*.{yml,yaml} when run at the
       # repo root; shellcheck is preinstalled on the runner.
-      - name: Lint workflows
+      - name: "actionlint: lint workflows"
+        id: actionlint
+        if: ${{ !cancelled() && steps.actionlint-install.outcome == 'success' }}
         run: actionlint -color
 
       # Every action from outside this repo is pinned to a full commit SHA
@@ -1117,7 +1114,9 @@ jobs:
       # //tools/ci:require_pinned_actions_test runs the rustc line below as
       # written. Keep ACTIONLINT_VERSION above level with tools/tools.lock.json:
       # //tools/ci:actionlint_test fails when they drift.
-      - name: Require commit-pinned actions
+      - name: "actionlint: require commit-pinned actions"
+        id: pinned-actions
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.actionlint != 'false') }}
         run: |
           set -euo pipefail
           # Fails here, by name, when the runner has no rustc (a missing one must
@@ -1131,36 +1130,23 @@ jobs:
           rustc --edition 2021 -O tools/ci/src/require_pinned_actions/main.rs -o "$RUNNER_TEMP/require-pinned-actions"
           "$RUNNER_TEMP/require-pinned-actions"
 
-  # Blocks a change whose lockfiles add a dependency with a known advisory --
-  # the pre-merge counterpart to Dependabot, which only opens a fix PR once the
-  # vulnerable version is already on main. Why osv-scanner and not GitHub's
-  # dependency-review, and the nightly full-tree run that blocks on every
-  # advisory: supply-chain.yaml (`osv-scan-nightly`).
-  #
-  # On a PR that touches no dependency manifest the scan can only REPORT, never
-  # block (tools/osv-scan: found advisories are pre-existing then), so `changes`
-  # skips it there unless a manifest, the scanner or its install changed.
-  osv-scan:
-    needs: [queued, changes]
-    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.osv-scan != 'false') }}
-    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # The scan always covers the WHOLE tree; the base is used only to ask
-          # whether this change touched a dependency manifest, which decides
-          # block-vs-report when advisories are found. See tools/osv-scan.
-          fetch-depth: 0
-          # Treeless (blob:none): the scan reads the checkout. Only when the
-          # change touches a manifest does it rebuild the base tree (git
-          # archive), and git then fetches just the blobs the change altered.
-          filter: blob:none
-
+      # --- osv-scan ------------------------------------------------------------
+      # Blocks a change whose lockfiles add a dependency with a known advisory --
+      # the pre-merge counterpart to Dependabot, which only opens a fix PR once
+      # the vulnerable version is already on main. Why osv-scanner and not
+      # GitHub's dependency-review, and the nightly full-tree run that blocks on
+      # every advisory: supply-chain.yaml (`osv-scan-nightly`).
+      #
+      # On a PR that touches no dependency manifest the scan can only REPORT,
+      # never block (tools/osv-scan: found advisories are pre-existing then), so
+      # `changes` skips it there unless a manifest, the scanner or its install
+      # changed.
+      #
       # NOTE: this hardens fetching the SCANNER BINARY only. #1192 tracks the
       # separate deps.dev resolution SPOF *inside* the scan itself.
-      - name: Install osv-scanner (pinned + checksum-verified)
+      - name: "osv-scan: install osv-scanner (pinned + checksum-verified)"
+        id: osv-install
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.osv-scan != 'false') }}
         uses: ./.github/actions/install-pinned-tool
         with:
           base-url: https://github.com/google/osv-scanner/releases/download/v2.6.0
@@ -1175,7 +1161,11 @@ jobs:
       # wedged the merge queue on 2026-07-27, GO-2026-5841). A change that DOES
       # touch a manifest is compared against a scan of the base and blocks only
       # on advisories it ADDED, so dependency PRs that remove advisories can merge.
-      - name: Scan lockfiles for known advisories
+      # Only then does it rebuild the base tree (git archive), and git fetches
+      # just the blobs the change altered.
+      - name: "osv-scan: scan lockfiles for known advisories"
+        id: osv-scan
+        if: ${{ !cancelled() && steps.osv-install.outcome == 'success' }}
         env:
           BASE_REF: ${{ github.event_name == 'pull_request' && github.base_ref || '' }}
           BASE_REV: ${{ github.event_name == 'push' && github.event.before || github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}
@@ -1184,10 +1174,162 @@ jobs:
           bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$RUNNER_TEMP" osv_scan tools/osv-scan/src/lib.rs tools/osv-scan/src/main.rs
           "$RUNNER_TEMP/osv_scan"
 
+      # --- verdict -------------------------------------------------------------
+      # One result per lint for its gate job below: `failure` when any of its
+      # steps failed or was cancelled, else `success` (steps skipped because
+      # nothing they read changed count as passing, as a skipped job did). A
+      # step that was skipped because an earlier step of its own lint failed is
+      # covered by that earlier failure. The checkout's outcome counts for every
+      # lint: with no checkout, none of them checked anything. Each outcome is
+      # written `s=<outcome>` so an empty one stays a word and reads as failure.
+      - name: Report each lint's result
+        id: verdict
+        if: ${{ always() }}
+        env:
+          CHECKOUT: "s=${{ steps.checkout.outcome }}"
+          LICENSE_CHECK: "s=${{ steps.license-selftest.outcome }} s=${{ steps.license-gate.outcome }} s=${{ steps.license-install.outcome }} s=${{ steps.license-headers.outcome }} s=${{ steps.license-content.outcome }}"
+          LINT_NAMING: "s=${{ steps.naming-unit.outcome }} s=${{ steps.go-test-lanes-bin.outcome }} s=${{ steps.go-test-lanes.outcome }}"
+          DUPCHECK: "s=${{ steps.dupcheck.outcome }}"
+          GITOPS_VALIDATE: "s=${{ steps.gitops-go.outcome }} s=${{ steps.gitops-kubeconform.outcome }} s=${{ steps.gitops-validate-bin.outcome }} s=${{ steps.gitops-validate.outcome }}"
+          MIGRATION_SAFETY: "s=${{ steps.migration-safety-bin.outcome }} s=${{ steps.migration-safety.outcome }}"
+          ACTIONLINT: "s=${{ steps.actionlint-install.outcome }} s=${{ steps.actionlint.outcome }} s=${{ steps.pinned-actions.outcome }}"
+          OSV_SCAN: "s=${{ steps.osv-install.outcome }} s=${{ steps.osv-scan.outcome }}"
+        run: |
+          set -euo pipefail
+          {
+            echo "| Check | Result |"
+            echo "|---|---|"
+          } >>"$GITHUB_STEP_SUMMARY"
+          for pair in license-check:LICENSE_CHECK lint-naming:LINT_NAMING dupcheck:DUPCHECK \
+            gitops-validate:GITOPS_VALIDATE migration-safety:MIGRATION_SAFETY \
+            actionlint:ACTIONLINT osv-scan:OSV_SCAN; do
+            check="${pair%%:*}"
+            var="${pair#*:}"
+            outcomes="$CHECKOUT ${!var}"
+            result=success
+            for o in $outcomes; do
+              case "$o" in
+                s=success | s=skipped) ;;
+                *) result=failure ;;
+              esac
+            done
+            echo "$check=$result" >>"$GITHUB_OUTPUT"
+            echo "| $check | $result |" >>"$GITHUB_STEP_SUMMARY"
+            echo "$check: $result ($outcomes)"
+          done
+
+  # The required checks of the lints above, one gate job each. A gate runs only
+  # when `lints` neither succeeded nor was skipped AND its own lint did not
+  # pass, and then it fails, naming the lint. (It also needs `queued` and skips
+  # on a hit, as every job in this file does; `lints` is skipped then too.) Otherwise it is skipped, which
+  # GitHub reports as passing, so a green `lints` costs no runner here. The
+  # job name is the ruleset context in
+  # infrastructure/pulumi/platform/repo-config/main.go: rename both together.
+  # //tools/ci:lints_gate_test holds each gate's `if:` to its text.
+  license-check:
+    needs: [queued, lints]
+    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.lints.result != 'success' && needs.lints.result != 'skipped' && needs.lints.outputs.license-check != 'success' }}
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
+    timeout-minutes: 5
+    steps:
+      - name: Fail with the lint's result
+        env:
+          LINTS: ${{ needs.lints.result }}
+          RESULT: ${{ needs.lints.outputs.license-check }}
+        run: |
+          echo "::error::license-check did not pass in the lints job (lints: ${LINTS}, license-check: ${RESULT:-unknown}). Its log has the findings."
+          exit 1
+
+  lint-naming:
+    needs: [queued, lints]
+    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.lints.result != 'success' && needs.lints.result != 'skipped' && needs.lints.outputs.lint-naming != 'success' }}
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
+    timeout-minutes: 5
+    steps:
+      - name: Fail with the lint's result
+        env:
+          LINTS: ${{ needs.lints.result }}
+          RESULT: ${{ needs.lints.outputs.lint-naming }}
+        run: |
+          echo "::error::lint-naming did not pass in the lints job (lints: ${LINTS}, lint-naming: ${RESULT:-unknown}). Its log has the findings."
+          exit 1
+
+  dupcheck:
+    needs: [queued, lints]
+    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.lints.result != 'success' && needs.lints.result != 'skipped' && needs.lints.outputs.dupcheck != 'success' }}
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
+    timeout-minutes: 5
+    steps:
+      - name: Fail with the lint's result
+        env:
+          LINTS: ${{ needs.lints.result }}
+          RESULT: ${{ needs.lints.outputs.dupcheck }}
+        run: |
+          echo "::error::dupcheck did not pass in the lints job (lints: ${LINTS}, dupcheck: ${RESULT:-unknown}). Its log has the findings."
+          exit 1
+
+  gitops-validate:
+    needs: [queued, lints]
+    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.lints.result != 'success' && needs.lints.result != 'skipped' && needs.lints.outputs.gitops-validate != 'success' }}
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
+    timeout-minutes: 5
+    steps:
+      - name: Fail with the lint's result
+        env:
+          LINTS: ${{ needs.lints.result }}
+          RESULT: ${{ needs.lints.outputs.gitops-validate }}
+        run: |
+          echo "::error::gitops-validate did not pass in the lints job (lints: ${LINTS}, gitops-validate: ${RESULT:-unknown}). Its log has the findings."
+          exit 1
+
+  migration-safety:
+    needs: [queued, lints]
+    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.lints.result != 'success' && needs.lints.result != 'skipped' && needs.lints.outputs.migration-safety != 'success' }}
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
+    timeout-minutes: 5
+    steps:
+      - name: Fail with the lint's result
+        env:
+          LINTS: ${{ needs.lints.result }}
+          RESULT: ${{ needs.lints.outputs.migration-safety }}
+        run: |
+          echo "::error::migration-safety did not pass in the lints job (lints: ${LINTS}, migration-safety: ${RESULT:-unknown}). Its log has the findings."
+          exit 1
+
+  actionlint:
+    needs: [queued, lints]
+    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.lints.result != 'success' && needs.lints.result != 'skipped' && needs.lints.outputs.actionlint != 'success' }}
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
+    timeout-minutes: 5
+    steps:
+      - name: Fail with the lint's result
+        env:
+          LINTS: ${{ needs.lints.result }}
+          RESULT: ${{ needs.lints.outputs.actionlint }}
+        run: |
+          echo "::error::actionlint did not pass in the lints job (lints: ${LINTS}, actionlint: ${RESULT:-unknown}). Its log has the findings."
+          exit 1
+
+  osv-scan:
+    needs: [queued, lints]
+    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.lints.result != 'success' && needs.lints.result != 'skipped' && needs.lints.outputs.osv-scan != 'success' }}
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
+    timeout-minutes: 5
+    steps:
+      - name: Fail with the lint's result
+        env:
+          LINTS: ${{ needs.lints.result }}
+          RESULT: ${{ needs.lints.outputs.osv-scan }}
+        run: |
+          echo "::error::osv-scan did not pass in the lints job (lints: ${LINTS}, osv-scan: ${RESULT:-unknown}). Its log has the findings."
+          exit 1
+
   changes:
-    # Decides ONCE, on one runner, whether each small path-gated job below has
-    # any work to do. Those jobs then skip at the JOB level when they do not,
-    # so they never take a runner at all.
+    # Decides ONCE, on one runner, whether each small path-gated job below
+    # (and each lint in `lints`) has any work to do. Those jobs then skip at
+    # the JOB level when they do not, so they never take a runner at all; a
+    # lint skips at the step level, and `lints` does not start when none of
+    # its lints has work.
     #
     # Why: every one of them used to start its own runner, check out the whole
     # history, run a path filter and, on most changes, do nothing. On release
@@ -1220,7 +1362,7 @@ jobs:
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' }}
     # Routed to vitruvian-queue-light on merge_group/main: path-only filter
     # with no Bazel that gates downstream jobs (go-race, go-lint-*, go-test-*,
-    # license-check, lint-naming).
+    # and the steps of `lints`).
     runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
     timeout-minutes: 10
     outputs:
