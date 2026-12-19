@@ -248,8 +248,12 @@ final class AgentRunnerTests: XCTestCase {
         waiting.providerPick = .omlx
         var cloud = AgentState()
         cloud.model = "anthropic:claude-opus-5-5"
+        var code = AgentState()
+        code.model = "claude-code:claude-sonnet-5-5"
+        code.modelLists = ["claude-code": ProviderModels(models: PilotModels.claudeCodeModels),
+                           "copilot": ProviderModels(models: [], problem: "not installed")]
         for (state, composer) in [(AgentState(), true), (s, true), (s, false), (listening, true), (transcribing, true), (heard, true),
-                                  (guide, true), (agy, true), (other, false), (waiting, true), (cloud, true)] {
+                                  (guide, true), (agy, true), (other, false), (waiting, true), (cloud, true), (code, true)] {
             let tree = PilotTool(runner: DryRunChecks()).islandPage(agent: state, composer: composer)
             let data = try JSONEncoder().encode(tree)
             XCTAssertNoThrow(try JSONDecoder().decode(UITree.self, from: data), String(decoding: data, as: UTF8.self))
@@ -422,6 +426,28 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertEqual(s.provider, .agy)
         s.providerPick = .other
         XCTAssertEqual(s.provider, .other, "Other shows the typed field without changing the model")
+    }
+
+    func testClaudeCodeAndCopilotArePickedLikeTheOtherHarnesses() {
+        XCTAssertEqual(ModelProvider.of("claude-code:claude-sonnet-5-5"), .claudeCode)
+        XCTAssertEqual(ModelProvider.of("copilot:auto"), .copilot)
+        XCTAssertEqual(ModelProvider.of("claude:claude-sonnet-5-5"), .anthropic, "claude: stays Anthropic's API")
+        XCTAssertTrue(ModelProvider.claudeCode.isHarness && ModelProvider.copilot.isHarness && ModelProvider.agy.isHarness)
+        XCTAssertFalse(ModelProvider.anthropic.isHarness)
+        XCTAssertNil(AgentModels.keyName(for: "claude-code:claude-sonnet-5-5"), "its own sign-in: no key field")
+        XCTAssertNil(AgentModels.keyName(for: "copilot:auto"))
+        XCTAssertEqual(AgentModels.brainSpec(for: "claude-code:claude-sonnet-5-5"), "claude-code:claude-sonnet-5-5")
+        XCTAssertEqual(AgentModels.decider(for: "copilot:auto"), "structured:copilot:auto")
+        let lists = ["claude-code": ProviderModels(models: PilotModels.claudeCodeModels),
+                     "copilot": ProviderModels(models: PilotModels.copilotModels)]
+        XCTAssertEqual(PilotModels.defaultModel(.claudeCode, lists: lists), "claude-sonnet-5-5")
+        XCTAssertEqual(PilotModels.defaultModel(.copilot, lists: lists), "auto")
+        XCTAssertNil(PilotModels.defaultModel(.claudeCode, lists: [:]), "not installed: nothing to start on")
+        XCTAssertEqual(PilotModels.installed(["/nonexistent/claude"], models: ["m"]), ProviderModels(models: [], problem: "not installed"))
+        XCTAssertEqual(PilotModels.installed(["/bin/ls"], models: ["m"]), ProviderModels(models: ["m"]))
+        for p in [ModelProvider.claudeCode, .copilot] {
+            XCTAssertTrue(AgentState.providerHint(p)?.contains("sandbox") == true, "\(p)")
+        }
     }
 
     func testModelListsAreReadAsEachServerWritesThem() {

@@ -23,7 +23,10 @@ import FreefallCore
 
 /// Where Pilot's model comes from: the panel's Provider picker.
 public enum ModelProvider: String, CaseIterable, Sendable {
-    case ollama, omlx, agy, anthropic, openai, gemini, openrouter
+    case ollama, omlx, agy
+    case claudeCode = "claude-code"
+    case copilot
+    case anthropic, openai, gemini, openrouter
     /// Anything else, typed as vendor:model.
     case other
 
@@ -32,6 +35,8 @@ public enum ModelProvider: String, CaseIterable, Sendable {
         case .ollama: return "On this Mac: Ollama"
         case .omlx: return "On this Mac: oMLX"
         case .agy: return "Antigravity (agy)"
+        case .claudeCode: return "Claude Code"
+        case .copilot: return "GitHub Copilot"
         case .anthropic: return "Anthropic"
         case .openai: return "OpenAI"
         case .gemini: return "Gemini"
@@ -43,8 +48,12 @@ public enum ModelProvider: String, CaseIterable, Sendable {
     /// The spec's vendor (`vendor:model`); none for Other.
     public var vendor: String? { self == .other ? nil : rawValue }
 
-    /// Read from this Mac while Pilot runs (Ollama, oMLX, agy), not a fixed list.
-    public var isLive: Bool { self == .ollama || self == .omlx || self == .agy }
+    /// Read from this Mac while Pilot runs (its models, or whether it is
+    /// installed), not a fixed list.
+    public var isLive: Bool { [.ollama, .omlx, .agy, .claudeCode, .copilot].contains(self) }
+
+    /// An agent harness on the person's own sign-in, run in a sandbox.
+    public var isHarness: Bool { [.agy, .claudeCode, .copilot].contains(self) }
 
     /// The provider a spec belongs to.
     public static func of(_ spec: String) -> ModelProvider {
@@ -83,6 +92,11 @@ public enum PilotModels {
     /// Atrium shows at most 64 options in a picker.
     public static let maxModels = 60
 
+    /// Claude Code's models (it has no list command): Sonnet first.
+    public static let claudeCodeModels = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"]
+    /// Copilot picks its own model with auto; another is typed under Other.
+    public static let copilotModels = ["auto"]
+
     /// Helium Medium: the lowest agy tier that aimed right on a 7680-wide
     /// screen (Low missed; measured 2026-12-18).
     public static let agyDefault = "gemini-helium-medium"
@@ -118,6 +132,8 @@ public enum PilotModels {
         case .agy:
             let models = lists[provider.rawValue]?.models ?? []
             return models.contains(agyDefault) ? agyDefault : models.first
+        case .claudeCode, .copilot:
+            return lists[provider.rawValue]?.models.first
         case .omlx:
             return lists[provider.rawValue]?.models.first
         case .other:
@@ -171,6 +187,10 @@ public enum PilotModels {
             out[ModelProvider.ollama.rawValue] = readOllama()
             out[ModelProvider.omlx.rawValue] = readOMLX()
             if includeAgy { out[ModelProvider.agy.rawValue] = readAgy() }
+            out[ModelProvider.claudeCode.rawValue] = installed(
+                ["/opt/homebrew/bin/claude", "/usr/local/bin/claude", NSHomeDirectory() + "/.local/bin/claude"],
+                models: claudeCodeModels)
+            out[ModelProvider.copilot.rawValue] = installed(copilotPrograms(), models: copilotModels)
             done(out)
         }
     }
@@ -222,6 +242,20 @@ public enum PilotModels {
         guard let data = get(url, headers: headers) else { return ProviderModels(models: [], problem: "not running") }
         let models = omlxModels(data)
         return ProviderModels(models: models, problem: models.isEmpty ? "no chat model" : nil)
+    }
+
+    /// A harness's fixed models when one of `programs` is installed.
+    static func installed(_ programs: [String], models: [String]) -> ProviderModels {
+        programs.contains { FileManager.default.isExecutableFile(atPath: $0) }
+            ? ProviderModels(models: models)
+            : ProviderModels(models: [], problem: "not installed")
+    }
+
+    /// Copilot's native program in npx's cache (as the brain finds it).
+    static func copilotPrograms() -> [String] {
+        let cache = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".npm/_npx")
+        let dirs = (try? FileManager.default.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)) ?? []
+        return dirs.map { $0.appendingPathComponent("node_modules/@github/copilot-darwin-arm64/copilot").path }
     }
 
     static func readAgy() -> ProviderModels {

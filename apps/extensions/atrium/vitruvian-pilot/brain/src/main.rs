@@ -118,6 +118,31 @@ async fn run(owner: Option<String>) {
         eprint!("{}", out.stderr);
         std::process::exit(out.code);
     }
+    // `pilot-brain ask <provider spec> <text>`: one model call, its reply
+    // printed. Checks a model or harness by hand (and its sandbox).
+    if args.get(1).map(String::as_str) == Some("ask") {
+        let (Some(spec), Some(text)) = (args.get(2), args.get(3)) else {
+            eprintln!("usage: pilot-brain ask <provider spec> <text>");
+            std::process::exit(2);
+        };
+        let reply = Model::from_spec(spec, &Env::from_process()).and_then(|m| {
+            m.plan(&pilot_brain::planner::ModelCall {
+                messages: vec![pilot_brain::planner::Message {
+                    role: "user",
+                    content: text.clone(),
+                }],
+                images: vec![],
+            })
+        });
+        match reply {
+            Ok(r) => println!("{r}"),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+        std::process::exit(0);
+    }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("{USAGE}");
         return;
