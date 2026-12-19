@@ -205,6 +205,12 @@ impl Launchctl for SystemLaunchctl {
 /// - Normal end, starting command still there: the exit code is written to
 ///   the file (whole, then renamed, so a reader never sees half of it), and
 ///   the wrapper exits with it.
+/// - The starting command is gone (killed, a dropped connection), whether
+///   noticed by the ticker or only after the command ended: the command is
+///   stopped first and waited for, then the run's folder is removed (nothing
+///   of ours writes to it any more), and last the wrapper replaces itself
+///   with `launchctl bootout`, which ends the job.
+///
 /// The ticker is stopped with SIGKILL, not SIGTERM. A background subshell
 /// starts with the wrapper's own TERM trap and drops it only a moment later;
 /// a SIGTERM that lands in that moment runs the trap instead of ending the
@@ -213,12 +219,6 @@ impl Launchctl for SystemLaunchctl {
 /// 9 of 6,000 runs of a command that ends at once, and 0 of 8,000 with SIGKILL
 /// (#6976); the Mac's `/bin/sh` did not in 3,000, but nothing promises it
 /// never will. SIGKILL cannot be trapped.
-///
-/// - The starting command is gone (killed, a dropped connection), whether
-///   noticed by the ticker or only after the command ended: the command is
-///   stopped first and waited for, then the run's folder is removed (nothing
-///   of ours writes to it any more), and last the wrapper replaces itself
-///   with `launchctl bootout`, which ends the job.
 const SCRIPT: &str = r#"exitfile=$1; outer=$2; launchctl=$3; target=$4; dir=$5; shift 5
 me=$$
 orphaned=
