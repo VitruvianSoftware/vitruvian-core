@@ -70,6 +70,15 @@ pub struct Options {
     /// "show numbers" / "click 2" (`FREEFALL_NUMBERS=1`, Pilot's own, from
     /// OpenSky): off unless set.
     pub numbers: bool,
+    /// OpenSky's instant commands in 67 languages
+    /// (`FREEFALL_INSTANT_LANGUAGES=1`, Pilot's own): off unless set.
+    pub instant_languages: bool,
+    /// The language the person speaks (`FREEFALL_STT_LANGUAGE`, Freefall's
+    /// `--stt-language`): the model is told so. None: not said.
+    pub language: Option<String>,
+    /// Where the owner-only control channel (`control`) finds the sessions
+    /// MCP clients reach. None: no control channel.
+    pub hub: Option<Arc<crate::control::Hub>>,
 }
 
 /// The brain's `drive_allowed` setting from `FREEFALL_DRIVE_ALLOWED`, read
@@ -97,6 +106,9 @@ impl Default for Options {
             stt: "none".into(),
             ask_every_action: false,
             numbers: false,
+            instant_languages: false,
+            language: None,
+            hub: None,
         }
     }
 }
@@ -253,9 +265,13 @@ async fn connection(
     session.set_confirmations(options.confirmations);
     session.set_ask_every_action(options.ask_every_action);
     session.set_numbers(options.numbers);
+    session.set_languages(options.instant_languages, options.language.clone());
     session.set_owner(proof);
     session.set_drive_allowed(options.drive_allowed);
     session.set_stt(&options.stt);
+    // MCP control reaches it once its session.create is taken, until the
+    // connection ends.
+    let _registered = options.hub.as_ref().map(|hub| hub.register(&session));
     // Sends what the session says, in order. When the session is gone (every
     // sender dropped), what it said last (a refusal) is still sent, then a
     // close: with a policy reason when the session could not be taken.

@@ -90,6 +90,13 @@ does upstream.
   the `routines` capability, and `setRoutines` sends the routines Pilot
   keeps (`routines.set`). Pilot sets it unless routines are off in its
   settings. Unset, as upstream.
+- **006, `patches/006-exclude-apps-env.patch`:** Freefall's command line
+  hides an app from capture (`--exclude-app`); its Mac client only hides its
+  own windows. With `FREEFALL_EXCLUDE_APPS` (bundle ids or names,
+  comma-separated), `ScreenCapturer.displayFilter`
+  (`app/Sources/FreefallClient/Capture.swift`) leaves those apps' windows
+  out of the whole-display capture too. Pilot sets it from its settings.
+  Unset, as upstream.
 
 ### Branding
 

@@ -28,6 +28,7 @@
 
 pub mod acting;
 pub mod app_notes;
+pub mod control;
 pub mod crop;
 pub mod decide;
 pub mod drawing;
@@ -35,6 +36,7 @@ pub mod egress;
 pub mod element_gate;
 pub mod frame;
 pub mod instant;
+pub mod mcp;
 pub mod memory;
 pub mod modes;
 pub mod numbers;

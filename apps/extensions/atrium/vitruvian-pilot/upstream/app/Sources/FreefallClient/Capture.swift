@@ -424,16 +424,36 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// The whole display, with Freefall's own windows left out except the
     /// drawing layer while the model may see its drawings (OwnWindowFilter).
+    /// Patch 006 (`FREEFALL_EXCLUDE_APPS`): apps the whole-display capture
+    /// never shows, by bundle id or name, comma-separated (Freefall's
+    /// `--exclude-app`). Unset, as upstream.
+    public static func excludedApps(_ env: [String: String] = ProcessInfo.processInfo.environment) -> Set<String> {
+        Set((env["FREEFALL_EXCLUDE_APPS"] ?? "").split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty })
+    }
+
+    /// Whether an app with this bundle id and name is one to hide.
+    public static func isExcluded(bundleID: String, name: String, in excluded: Set<String>) -> Bool {
+        excluded.contains(bundleID.lowercased()) || excluded.contains(name.lowercased())
+    }
+
     static func displayFilter(_ d: SCDisplay, content: SCShareableContent, includeOwn: Bool, me: pid_t) -> SCContentFilter {
         let layer = OwnWindows.drawLayer()
         let choice = OwnWindowFilter.choose(includeOwn: includeOwn, drawVisible: layer.visible, drawWindows: layer.ids)
+        let excluded = excludedApps()
+        let hidden = content.applications.filter {
+            isExcluded(bundleID: $0.bundleIdentifier, name: $0.applicationName, in: excluded)
+        }
+        let hiddenPIDs = Set(hidden.map(\.processID))
         switch choice {
         case .excludeApp(let except):
             let own = content.applications.filter { $0.processID == me }
             let keep = content.windows.filter { except.contains($0.windowID) }
-            return SCContentFilter(display: d, excludingApplications: own, exceptingWindows: keep)
+            return SCContentFilter(display: d, excludingApplications: own + hidden, exceptingWindows: keep)
         case .excludeWindows(let ids):
-            return SCContentFilter(display: d, excludingWindows: content.windows.filter { ids.contains($0.windowID) })
+            return SCContentFilter(display: d, excludingWindows: content.windows.filter {
+                ids.contains($0.windowID) || $0.owningApplication.map { hiddenPIDs.contains($0.processID) } == true
+            })
         }
     }
 

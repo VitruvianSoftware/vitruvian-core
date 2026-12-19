@@ -229,6 +229,84 @@
       "id": "routines",
       "type": "string",
       "default": "[]"
+    },
+    {
+      "id": "speechLanguage",
+      "title": {
+        "en": "The language I speak to Pilot"
+      },
+      "type": "string",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "title": {
+            "en": "Detect it"
+          }
+        },
+        {
+          "value": "en",
+          "title": {
+            "en": "English"
+          }
+        },
+        {
+          "value": "es",
+          "title": {
+            "en": "Spanish"
+          }
+        },
+        {
+          "value": "fr",
+          "title": {
+            "en": "French"
+          }
+        },
+        {
+          "value": "de",
+          "title": {
+            "en": "German"
+          }
+        },
+        {
+          "value": "it",
+          "title": {
+            "en": "Italian"
+          }
+        },
+        {
+          "value": "pt",
+          "title": {
+            "en": "Portuguese"
+          }
+        },
+        {
+          "value": "ja",
+          "title": {
+            "en": "Japanese"
+          }
+        },
+        {
+          "value": "ko",
+          "title": {
+            "en": "Korean"
+          }
+        },
+        {
+          "value": "zh",
+          "title": {
+            "en": "Chinese"
+          }
+        }
+      ]
+    },
+    {
+      "id": "hideApps",
+      "title": {
+        "en": "Never show Pilot these apps (names, comma-separated)"
+      },
+      "type": "string",
+      "default": ""
     }
   ]
 }

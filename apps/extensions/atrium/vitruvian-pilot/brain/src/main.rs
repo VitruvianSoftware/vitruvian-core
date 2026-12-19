@@ -41,6 +41,11 @@
 //! `FREEFALL_OWNER_TOKEN` (see `owner`): the brain then serves that app only,
 //! and only that app may turn confirmations off for its session.
 //! `FREEFALL_CONFIRMATIONS=false` turns them off for every session.
+//!
+//! The brain also opens Freefall's owner-only control channel
+//! (`~/.freefall/control-<port>.sock`, see `control`), which
+//! `pilot-brain mcp` (an MCP server on stdio, see `mcp`) reaches so other
+//! agents can watch the screen and start tasks in the app's session.
 
 use std::sync::Arc;
 
@@ -48,7 +53,7 @@ use pilot_brain::app_notes::{self, AppNotes};
 use pilot_brain::planner::{Planner, Scripted};
 use pilot_brain::providers::{Env, Model};
 
-const USAGE: &str = "usage: pilot-brain [--port N] [--provider VENDOR:MODEL] [--coordinates auto|pixels|norm1000] [--decider SPEC]\n       pilot-brain notes [--json] [list | add APP TEXT | remove APP | clear]";
+const USAGE: &str = "usage: pilot-brain [--port N] [--provider VENDOR:MODEL] [--coordinates auto|pixels|norm1000] [--decider SPEC]\n       pilot-brain notes [--json] [list | add APP TEXT | remove APP | clear]\n       pilot-brain mcp";
 
 /// The value after `flag`, if the flag is given; exits when it has none.
 fn value_of(args: &[String], flag: &str) -> Option<String> {
@@ -87,6 +92,20 @@ fn main() {
         unsafe { std::env::remove_var(k) };
         token
     });
+    // `pilot-brain mcp`: the MCP server on stdio, a client of the running
+    // brain's control channel. It plans nothing and holds no token.
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        if std::env::args().nth(2).is_some() {
+            eprintln!("usage: pilot-brain mcp");
+            std::process::exit(2);
+        }
+        let bridge = Arc::new(pilot_brain::mcp::SocketBridge::from_env());
+        if let Err(e) = pilot_brain::mcp::serve_stdio(bridge) {
+            eprintln!("pilot-brain mcp: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // Started by an app (`FREEFALL_EXIT_WITH_APP=1`): exit when it goes away.
     if std::env::var("FREEFALL_EXIT_WITH_APP").as_deref() == Ok("1") {
         exit_with_app();
@@ -245,6 +264,20 @@ async fn run(owner: Option<String>) {
             ", confirmations off"
         }
     );
+    // The owner-only control channel, named for the port asked for (as
+    // Freefall names it): the app starts its brain with --port 0. Without
+    // it the brain still serves the app; MCP clients get nothing.
+    let hub = pilot_brain::control::Hub::new();
+    match pilot_brain::control::default_dir()
+        .and_then(|dir| pilot_brain::control::socket_path(&dir, port))
+        .and_then(|path| pilot_brain::control::bind(&path).map(|l| (l, path)))
+    {
+        Ok((control, path)) => {
+            println!("pilot-brain: MCP control on {}", path.display());
+            tokio::spawn(pilot_brain::control::serve(control, hub.clone()));
+        }
+        Err(e) => eprintln!("pilot-brain: no MCP control channel: {e}"),
+    }
     let options = pilot_brain::server::Options {
         notes: app_notes::enabled().then(|| AppNotes::in_data_dir(&data_dir)),
         pointer,
@@ -256,6 +289,11 @@ async fn run(owner: Option<String>) {
         stt: value_of(&args, "--stt").unwrap_or_else(|| "none".into()),
         ask_every_action: std::env::var("FREEFALL_ASK_EVERY_ACTION").as_deref() == Ok("1"),
         numbers: std::env::var("FREEFALL_NUMBERS").as_deref() == Ok("1"),
+        instant_languages: std::env::var("FREEFALL_INSTANT_LANGUAGES").as_deref() == Ok("1"),
+        language: std::env::var("FREEFALL_STT_LANGUAGE")
+            .ok()
+            .filter(|l| pilot_brain::prompt::language_name(l).is_some()),
+        hub: Some(hub),
     };
     if let Err(e) =
         pilot_brain::server::serve_configured(listener, planner, decider, &decider_spec, options)

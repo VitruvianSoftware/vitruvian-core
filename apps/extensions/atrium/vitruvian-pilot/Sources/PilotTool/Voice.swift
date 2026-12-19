@@ -40,6 +40,8 @@ final class PilotVoice: @unchecked Sendable {
     var changed: (AgentVoice, String?) -> Void = { _, _ in }
     /// Called on the main thread with what was said.
     var heard: (String) -> Void = { _ in }
+    /// The language you speak (Pilot's settings; nil: detect it).
+    var language: String?
 
     private let capture = AVAudioEngineAudioCapture()
     private let resolver: ModelResolver
@@ -110,10 +112,11 @@ final class PilotVoice: @unchecked Sendable {
         set(.transcribing)
         let eng = engine
         let vad = resolver.vadModelURL.path
+        let language = self.language
         queue.async { [weak self] in
             let result: Result<String, Error> = Result {
                 _ = try eng.ensureRuntime { _ in }
-                let raw = try eng.transcribeBatch(modelPath: model, pcm: samples, language: nil,
+                let raw = try eng.transcribeBatch(modelPath: model, pcm: samples, language: language,
                                                   useVad: true, vadModelPath: vad)
                 return TextPostProcessor.clean(raw, removeFillerWords: true)
             }

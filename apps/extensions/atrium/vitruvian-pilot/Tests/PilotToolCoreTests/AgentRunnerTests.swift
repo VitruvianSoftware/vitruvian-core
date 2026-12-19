@@ -510,6 +510,52 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertTrue(ChatGPTLogin.waiting(link: nil).running)
     }
 
+    func testALocalModelIsOneClickAndTimingsAreSummed() throws {
+        let line = { (s: String) in PilotModels.pullProgress(Data(s.utf8)) }
+        XCTAssertEqual(line(#"{"status": "pulling manifest"}"#)?.status, "pulling manifest")
+        XCTAssertNil(line(#"{"status": "pulling manifest"}"#)?.fraction)
+        XCTAssertEqual(line(#"{"status": "pulling abc", "completed": 50, "total": 200}"#)?.fraction, 0.25)
+        XCTAssertEqual(line(#"{"status": "x", "completed": 5, "total": 0}"#)?.fraction, nil, "no total: no fraction")
+        XCTAssertEqual(line(#"{"error": "pull model manifest: file does not exist"}"#)?.error, "pull model manifest: file does not exist")
+        XCTAssertNil(line("not json"))
+
+        func page(_ s: AgentState) throws -> String {
+            let tree = PilotTool(runner: DryRunChecks()).islandPage(agent: s, composer: true)
+            let data = try JSONEncoder().encode(tree)
+            XCTAssertNoThrow(try JSONDecoder().decode(UITree.self, from: data))
+            return String(decoding: data, as: UTF8.self)
+        }
+        var s = AgentState()
+        s.model = "ollama:gemma4:26b"
+        s.modelLists = ["ollama": ProviderModels(models: ["gemma4:26b"])]
+        XCTAssertTrue(try page(s).contains(AgentBlocks.localPull), "offered when it is not there")
+        s.modelLists = ["ollama": ProviderModels(models: ["gemma4:26b", PilotModels.localStarter])]
+        XCTAssertFalse(try page(s).contains(AgentBlocks.localPull), "not when it is")
+        s.modelLists = ["ollama": ProviderModels(models: [], problem: "not running")]
+        XCTAssertTrue(try page(s).contains("Get Ollama"), "Ollama is not running: offer to get it")
+        s.modelLists = ["ollama": ProviderModels(models: ["gemma4:26b"])]
+        s.localPull = .pulling(status: "pulling", fraction: 0.5)
+        let pulling = try page(s)
+        XCTAssertFalse(pulling.contains(AgentBlocks.localPull), "no second pull")
+        XCTAssertTrue(pulling.contains("Getting \(PilotModels.localStarter)"))
+
+        let r = { (obs: Double, inf: Double?) -> ClockReport in
+            try! JSONDecoder().decode(ClockReport.self, from: Data(#"{"cmd_id": "c", "obs": \#(obs)\#(inf.map { ", \"inf\": \($0)" } ?? "")}"#.utf8))
+        }
+        let list = [r(0.010, 1.0), r(0.020, nil), r(0.030, 3.0)]
+        let m = PilotTimings.medians(list)
+        XCTAssertEqual(m.first { $0.0 == "Seeing the screen" }?.1, 20)
+        XCTAssertEqual(m.first { $0.0 == "Model" }?.1, 2000, "the median of the steps that reported it")
+        XCTAssertNil(m.first { $0.0 == "Feedback" }, "a clock no step reported is left out")
+        XCTAssertEqual(PilotTimings.keep(r(0.1, nil), in: Array(repeating: r(0.2, nil), count: 60)).count, PilotTimings.kept)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("clocks-\(UUID().uuidString).jsonl")
+        PilotTimings.append(list[0], to: file)
+        PilotTimings.append(list[1], to: file)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8).split(separator: "\n").count, 2)
+        s.clocks = list
+        XCTAssertTrue(try page(s).contains("median of the last 3 steps"))
+    }
+
     func testRoutinesAreKeptNamedAndShown() throws {
         let plan = try JSONDecoder().decode(RoutinePlan.self, from: Data(
             #"{"request": "search for {1}", "target": "Notes", "steps": [{"action": "press", "role": "AXButton", "label": "Search"}]}"#.utf8))
@@ -555,6 +601,25 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertEqual(memory.memory, "I sign 'Best, Sam'")
         let long = PilotPreferences.load(bool: { _ in nil }, string: { $0 == "memory" ? String(repeating: "m", count: 3000) : nil })
         XCTAssertEqual(long.memory.count, PilotPreferences.maxMemory)
+
+        let hide = PilotPreferences.load(bool: { _ in nil }, string: { $0 == "hideApps" ? " 1Password, com.tinyspeck.slackmacgap " : nil })
+        hide.applyProcessEnv()
+        let excluded = ScreenCapturer.excludedApps()
+        XCTAssertEqual(excluded, ["1password", "com.tinyspeck.slackmacgap"])
+        XCTAssertTrue(ScreenCapturer.isExcluded(bundleID: "com.1password.1password", name: "1Password", in: excluded))
+        XCTAssertTrue(ScreenCapturer.isExcluded(bundleID: "com.tinyspeck.slackmacgap", name: "Slack", in: excluded))
+        XCTAssertFalse(ScreenCapturer.isExcluded(bundleID: "com.apple.Notes", name: "Notes", in: excluded))
+        PilotPreferences().applyProcessEnv()
+        XCTAssertEqual(ScreenCapturer.excludedApps(), [], "unset: as upstream")
+
+        XCTAssertNil(PilotPreferences().transcriptionLanguage, "detected unless chosen")
+        let spanish = PilotPreferences.load(bool: { _ in nil }, string: { $0 == "speechLanguage" ? "es" : nil })
+        XCTAssertEqual(spanish.transcriptionLanguage, "es")
+        XCTAssertEqual(spanish.brainEnv["FREEFALL_STT_LANGUAGE"], "es")
+        XCTAssertEqual(PilotPreferences().brainEnv["FREEFALL_INSTANT_LANGUAGES"], "1")
+        XCTAssertNil(PilotPreferences.load(bool: { _ in nil }, string: { $0 == "speechLanguage" ? "klingon" : nil }).transcriptionLanguage)
+        XCTAssertNil(AgentRunner.brainEnvironment(model: "ollama:m", base: ["FREEFALL_STT_LANGUAGE": "fr"], token: "t",
+                                                  key: { _ in nil })["FREEFALL_STT_LANGUAGE"])
     }
 
     func testTheGatewaysArePickedWithTheirOwnKeys() {
@@ -603,7 +668,7 @@ final class AgentRunnerTests: XCTestCase {
         let saved: [String: Bool] = ["confirmations": false, "askEveryAction": true, "speakReplies": true,
                                      "drawingsVisible": false, "flyToTargets": false]
         let p = PilotPreferences.load(bool: { saved[$0] }, string: { $0 == "pointer" ? "keep-going" : nil })
-        XCTAssertEqual(PilotPreferences.load(bool: { _ in nil }, string: { $0 == "memory" ? nil : "nonsense" }), off,
+        XCTAssertEqual(PilotPreferences.load(bool: { _ in nil }, string: { ["memory", "hideApps"].contains($0) ? nil : "nonsense" }), off,
                        "unknown values keep defaults (Memory is free text)")
 
         var config = SessionConfig()
