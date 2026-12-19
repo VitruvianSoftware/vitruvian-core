@@ -42,6 +42,16 @@
 //! and only that app may turn confirmations off for its session.
 //! `FREEFALL_CONFIRMATIONS=false` turns them off for every session.
 //!
+//! Live mode (one always-on realtime session, voice and screen, whose
+//! function calls run as command lines through the same safety gate) is
+//! off unless a provider is set: `--live SPEC` or `FREEFALL_LIVE`
+//! (`gemini-live:gemini-live-1`, `openai-realtime:gpt-realtime-2.1`,
+//! `qwen:...`, `fake:fixture`), its key read from `GEMINI_API_KEY`,
+//! `OPENAI_API_KEY` or `DASHSCOPE_API_KEY`. The app that started the brain
+//! may name the user's own choice in `live.start`. `--grounder SPEC` (or
+//! `FREEFALL_GROUNDER`) finds what the accessibility table does not name;
+//! `FREEFALL_LIVE_SILENCE_MS` is the end-of-speech silence (300 ms).
+//!
 //! The brain also opens Freefall's owner-only control channel
 //! (`~/.freefall/control-<port>.sock`, see `control`), which
 //! `pilot-brain mcp` (an MCP server on stdio, see `mcp`) reaches so other
@@ -53,7 +63,7 @@ use pilot_brain::app_notes::{self, AppNotes};
 use pilot_brain::planner::{Planner, Scripted};
 use pilot_brain::providers::{Env, Model};
 
-const USAGE: &str = "usage: pilot-brain [--port N] [--provider VENDOR:MODEL] [--coordinates auto|pixels|norm1000] [--decider SPEC]\n       pilot-brain notes [--json] [list | add APP TEXT | remove APP | clear]\n       pilot-brain image models --provider <gemini|ollama|omlx|openrouter|openai|custom> [--base-url <url>]\n       pilot-brain image generate --provider <gemini|openai|openrouter|ollama|omlx|custom> [--model <id>] [--base-url <url>] --prompt <text> --out <path>\n       pilot-brain mcp";
+const USAGE: &str = "usage: pilot-brain [--port N] [--provider VENDOR:MODEL] [--coordinates auto|pixels|norm1000] [--decider SPEC] [--live SPEC] [--grounder SPEC]\n       pilot-brain notes [--json] [list | add APP TEXT | remove APP | clear]\n       pilot-brain image models --provider <gemini|ollama|omlx|openrouter|openai|custom> [--base-url <url>]\n       pilot-brain image generate --provider <gemini|openai|openrouter|ollama|omlx|custom> [--model <id>] [--base-url <url>] --prompt <text> --out <path>\n       pilot-brain mcp";
 
 /// The value after `flag`, if the flag is given; exits when it has none.
 fn value_of(args: &[String], flag: &str) -> Option<String> {
@@ -252,8 +262,26 @@ async fn run(owner: Option<String>) {
     let drive_allowed = pilot_brain::server::drive_allowed_from(
         std::env::var_os("FREEFALL_DRIVE_ALLOWED").as_deref(),
     );
+    let live = pilot_brain::live::LiveSettings {
+        provider: pilot_brain::live::setting(
+            value_of(&args, "--live")
+                .or_else(|| std::env::var("FREEFALL_LIVE").ok())
+                .as_deref(),
+        ),
+        grounder: pilot_brain::live::setting(
+            value_of(&args, "--grounder")
+                .or_else(|| std::env::var("FREEFALL_GROUNDER").ok())
+                .as_deref(),
+        ),
+        silence_ms: std::env::var("FREEFALL_LIVE_SILENCE_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|ms| (1..=10_000).contains(ms))
+            .unwrap_or(300),
+        env: Env::from_process(),
+    };
     println!(
-        "pilot-brain: listening on ws://{addr}{} ({}, decider {decider_spec}{}{}{})",
+        "pilot-brain: listening on ws://{addr}{} ({}, decider {decider_spec}{}{}{}{})",
         freefall_protocol::SESSION_PATH,
         planner.provider(),
         if pointer.is_some() {
@@ -270,7 +298,11 @@ async fn run(owner: Option<String>) {
             ""
         } else {
             ", confirmations off"
-        }
+        },
+        live.provider
+            .as_deref()
+            .map(|p| format!(", live {p}"))
+            .unwrap_or_default()
     );
     // The owner-only control channel, named for the port asked for (as
     // Freefall names it): the app starts its brain with --port 0. Without
@@ -302,6 +334,7 @@ async fn run(owner: Option<String>) {
             .ok()
             .filter(|l| pilot_brain::prompt::language_name(l).is_some()),
         hub: Some(hub),
+        live,
     };
     if let Err(e) =
         pilot_brain::server::serve_configured(listener, planner, decider, &decider_spec, options)

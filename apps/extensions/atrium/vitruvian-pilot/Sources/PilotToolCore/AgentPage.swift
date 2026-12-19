@@ -34,6 +34,8 @@ public enum AgentBlocks {
     public static let chatgptSignIn = "chatgptSignIn"
     public static let routineName = "routineName"
     public static let localPull = "localPull"
+    public static let live = "live"
+    public static let liveKey = "liveKey"
     public static let routineDismiss = "routineDismiss"
     public static func routineRun(_ i: Int) -> String { "routine.run.\(i)" }
     public static func routineDelete(_ i: Int) -> String { "routine.delete.\(i)" }
@@ -92,6 +94,20 @@ public extension AgentState {
             text("Listening. Say what Pilot should do, then press it again (or Pilot: Talk).", style: .secondary)
         case .transcribing:
             text("Turning what you said into the task…", style: .secondary)
+        }
+        if let spec = liveSpec, let company = liveCompany {
+            if !hasLiveKey {
+                field(AgentBlocks.liveKey, title: .plain("Live: your \(company) API key"), kind: .secret,
+                      submitTitle: composer ? "Save" : nil, clearOnSubmit: composer ? true : nil)
+            } else if live.on || live.starting {
+                button(AgentBlocks.live, live.on ? "End live" : "Starting live…", style: .prominent, enabled: live.on)
+            } else {
+                button(AgentBlocks.live, "Go live", enabled: !busy)
+            }
+            text(.plain("Live (\(spec)) streams your microphone and screen to \(company) while it is on. Say stop, or press Esc twice, to end what it is doing."),
+                 style: .secondary)
+            if let why = live.error { text(.plain("Live: \(why)"), style: .secondary) }
+            if let heard = live.heard, live.on { text(.plain("Live heard: \(heard)"), style: .secondary) }
         }
         if let heard, voice == .idle {
             text(.plain("Heard: \(heard)"), style: .secondary)

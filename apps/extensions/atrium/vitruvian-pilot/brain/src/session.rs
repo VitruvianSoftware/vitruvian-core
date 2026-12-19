@@ -52,7 +52,7 @@
 //! 0-1000 grid), and a failed call ends the task as "Model call failed".
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -88,6 +88,8 @@ use freefall_lines::elements::{ElementStore, ElementTable, MAX_ELEMENTS};
 /// What `session.created` calls this brain.
 // The owner-only control channel's operations (MCP clients).
 mod call;
+// Live mode: one realtime model that hears the user and sees the screen.
+mod live_session;
 
 pub const BRAIN: &str = "vitruvian-pilot/rust";
 /// Python's `MUTATING` (`freefall/commands.py` 88): lines that change something.
@@ -304,6 +306,14 @@ struct Inner {
     /// per session and per brain process, so an id from an earlier session
     /// or brain never names a newer task.
     mcp_task_base: i64,
+    /// Live's `ax.query` requests the client has not answered, by query id.
+    ax_pending: HashMap<String, oneshot::Sender<Vec<Map<String, Value>>>>,
+    /// When the client last stopped holding frames (session clock): a frame
+    /// from before then never reaches a live model.
+    hold_ended: Option<f64>,
+    /// The Live batch that holds the acting turn now, and how many have.
+    live_turn: Option<u64>,
+    live_turns: u64,
 }
 
 /// What the brain knows of a frame beyond its pixels (Python's
@@ -906,6 +916,14 @@ pub struct Session {
     frame_arrived: Notify,
     /// The pointer lane `point` lines go to (`cfg.pointer`); None: off.
     pointer: Mutex<Option<DexterPointer>>,
+    /// Live mode: the agent while it is on, and what it may use.
+    live: Mutex<live_session::Slot>,
+    live_settings: Mutex<crate::live::LiveSettings>,
+    /// Binary media to the client (the live agent's voice), and its count.
+    media_out: Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>,
+    media_seq: AtomicU32,
+    /// An accessibility table arrived (`ax.elements`): a live lookup waits on it.
+    table_arrived: Notify,
 }
 
 /// A spawned task that ends with its owner: a stopped run takes its pointer
@@ -1051,6 +1069,10 @@ impl Session {
                 asked: BTreeSet::new(),
                 fresh_after: None,
                 mcp_task_base: call::task_base(),
+                ax_pending: HashMap::new(),
+                hold_ended: None,
+                live_turn: None,
+                live_turns: 0,
             }),
             out,
             decider,
@@ -1059,6 +1081,11 @@ impl Session {
             planner,
             frame_arrived: Notify::new(),
             pointer: Mutex::new(None),
+            live: Mutex::default(),
+            live_settings: Mutex::default(),
+            media_out: Mutex::new(None),
+            media_seq: AtomicU32::new(0),
+            table_arrived: Notify::new(),
         })
     }
 
@@ -1267,6 +1294,9 @@ impl Session {
                 let now = self.now();
                 let revoked = {
                     let mut s = self.inner.lock().unwrap();
+                    if s.frames_held.is_some() && state.frames_held.is_none() {
+                        s.hold_ended = Some(now);
+                    }
                     s.frames_held = state
                         .frames_held
                         .clone()
@@ -1375,6 +1405,8 @@ impl Session {
                         "error",
                         json!({ "code": "bad_event", "message": "Invalid event or busy session" }),
                     );
+                } else {
+                    self.table_arrived.notify_waiters();
                 }
                 Ok(())
             }
@@ -1391,9 +1423,26 @@ impl Session {
                 }
                 Ok(())
             }
-            ClientEvent::InputNack(_) => {
+            ClientEvent::InputNack(nack) => {
                 // Any nack stops the task (Esc twice is the one a user presses).
                 self.stop();
+                if nack.scope == freefall_protocol::NackScope::Escape {
+                    // Esc twice ends the live session too.
+                    self.begin_live_stop();
+                }
+                Ok(())
+            }
+            ClientEvent::LiveStart(start) => {
+                // Spoken replies are opt-in: anything but true stays silent.
+                self.begin_live_start(start.provider, start.speak == Some(true));
+                Ok(())
+            }
+            ClientEvent::LiveStop => {
+                self.begin_live_stop();
+                Ok(())
+            }
+            ClientEvent::AxResult(result) => {
+                self.ax_result(result);
                 Ok(())
             }
             other => Err(Rejected::skipped(format!(
@@ -1406,6 +1455,14 @@ impl Session {
     /// One binary frame from the client: a screen frame.
     pub fn receive_binary(&self, msg: &[u8]) -> Result<(), Rejected> {
         let (header, payload) = parse_header(msg).map_err(Rejected::skipped)?;
+        if header.kind == live_session::KIND_AUDIO && self.created() {
+            // The microphone goes to the live model, never buffered here.
+            match self.live_audio(payload) {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                Err(why) => return Err(Rejected::skipped(why)),
+            }
+        }
         if header.kind != KIND_FRAME {
             return Err(Rejected::skipped(
                 "only screen frames are handled by this brain yet",
@@ -1631,8 +1688,12 @@ impl Session {
     /// `Session.stop`: cancel the task, mark it stopped (no note), Paused.
     fn stop(&self) {
         let now = self.now();
+        // Live's tools stop too (not the `task stop` call doing this).
+        self.live_cancel_tools();
         let job = {
             let mut s = self.inner.lock().unwrap();
+            // A Live batch that held the turn lets go of it now.
+            s.live_turn = None;
             // The control channel acts again only on a frame from after this.
             s.fresh_after = Some(now);
             let job = s.job.take();
@@ -4289,9 +4350,11 @@ impl Session {
         }
     }
 
-    /// The client went away: stop planning.
+    /// The client went away: stop planning, and Live ends.
     pub fn close(&self) {
-        if let Some(j) = self.inner.lock().unwrap().job.take() {
+        self.live_close();
+        let job = self.inner.lock().unwrap().job.take();
+        if let Some(j) = job {
             j.abort();
         }
     }

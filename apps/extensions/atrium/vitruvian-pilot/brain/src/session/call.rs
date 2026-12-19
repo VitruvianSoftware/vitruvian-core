@@ -68,7 +68,7 @@ const DIRECT_CONTEXT: &str = "Task: Direct commands\nRecent: ";
 
 impl Inner {
     /// `turn_busy` / `idle`: a task or an MCP act owns the session.
-    fn idle(&self) -> Result<(), String> {
+    pub(super) fn idle(&self) -> Result<(), String> {
         if self.job.as_ref().is_some_and(|j| !j.is_finished()) {
             return Err("busy, stop the active task first".into());
         }
@@ -76,7 +76,7 @@ impl Inner {
     }
 
     /// `validate_mode`, in Python's words.
-    fn validate_mode(&self, mode: &str) -> Result<(), String> {
+    pub(super) fn validate_mode(&self, mode: &str) -> Result<(), String> {
         if !MODES.contains(&mode) || !self.modes.iter().any(|m| m == mode) {
             return Err("mode unavailable on this client".into());
         }
@@ -88,7 +88,7 @@ impl Inner {
 
     /// `held_message`: frames held by the app, so nothing is shown, judged
     /// or acted on.
-    fn held(&self) -> Result<(), String> {
+    pub(super) fn held(&self) -> Result<(), String> {
         match &self.frames_held {
             Some((why, _)) => Err(format!(
                 "held: the app is not sending the screen ({why}); wait until it does"
@@ -198,7 +198,7 @@ impl Session {
     }
 
     /// `fresh`: after a stop, wait (up to 5 s) for a frame from after it.
-    async fn fresh(&self) -> Result<(), String> {
+    pub(super) async fn fresh(&self) -> Result<(), String> {
         let deadline = tokio::time::Instant::now() + FRESH_WAIT;
         loop {
             let waiting = self.frame_arrived.notified();
@@ -331,7 +331,7 @@ impl Session {
 
     /// `Brain.raw`: direct commands on the newest frame. Ok: what ran, as
     /// the planner is told (`confirmed`).
-    async fn direct(&self, lines: Vec<String>) -> Result<Value, String> {
+    pub(super) async fn direct(&self, lines: Vec<String>) -> Result<Value, String> {
         self.fresh().await?;
         let (frame, platform, draw) = {
             let s = self.inner.lock().unwrap();

@@ -510,6 +510,55 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertTrue(ChatGPTLogin.waiting(link: nil).running)
     }
 
+    func testLiveIsOffUntilPickedAndSaysWhoHearsYou() throws {
+        let off = PilotPreferences()
+        XCTAssertNil(off.liveSpec)
+        XCTAssertNil(off.brainEnv["FREEFALL_LIVE"])
+        var config = SessionConfig()
+        off.apply(to: &config)
+        XCTAssertFalse(config.speakLive)
+
+        let gemini = PilotPreferences.load(bool: { _ in nil }, string: { $0 == "live" ? "gemini-live:gemini-live-1" : nil })
+        XCTAssertEqual(gemini.brainEnv["FREEFALL_LIVE"], "gemini-live:gemini-live-1")
+        XCTAssertEqual(gemini.liveKeyName, "GEMINI_API_KEY")
+        XCTAssertEqual(gemini.liveCompany, "Google")
+        gemini.apply(to: &config)
+        XCTAssertTrue(config.speakLive, "Live answers in a voice")
+        let openai = PilotPreferences.load(bool: { _ in nil }, string: { $0 == "live" ? "openai-realtime:gpt-realtime-2.1" : nil })
+        XCTAssertEqual(openai.liveKeyName, "OPENAI_API_KEY")
+        XCTAssertNil(PilotPreferences.load(bool: { _ in nil }, string: { $0 == "live" ? "fake:fixture" : nil }).liveSpec,
+                     "only the models offered")
+
+        let env = AgentRunner.brainEnvironment(model: "ollama:m", base: ["FREEFALL_LIVE": "fake:fixture"], token: "t",
+                                               key: { $0 == "GEMINI_API_KEY" ? "g-key" : nil }, preferences: gemini)
+        XCTAssertEqual(env["FREEFALL_LIVE"], "gemini-live:gemini-live-1", "the setting, never an inherited one")
+        XCTAssertEqual(env["GEMINI_API_KEY"], "g-key", "Live's key from the Keychain")
+        let none = AgentRunner.brainEnvironment(model: "ollama:m", base: ["FREEFALL_LIVE": "fake:fixture"], token: "t",
+                                                key: { _ in "x" })
+        XCTAssertNil(none["FREEFALL_LIVE"])
+        XCTAssertNil(none["GEMINI_API_KEY"], "no key handed over for a Live that is off")
+
+        func page(_ s: AgentState) throws -> String {
+            let tree = PilotTool(runner: DryRunChecks()).islandPage(agent: s, composer: true)
+            let data = try JSONEncoder().encode(tree)
+            XCTAssertNoThrow(try JSONDecoder().decode(UITree.self, from: data))
+            return String(decoding: data, as: UTF8.self)
+        }
+        var s = AgentState()
+        XCTAssertFalse(try page(s).contains(AgentBlocks.live), "off: nothing shown")
+        s.liveSpec = "gemini-live:gemini-live-1"
+        s.liveCompany = "Google"
+        let needsKey = try page(s)
+        XCTAssertTrue(needsKey.contains(AgentBlocks.liveKey))
+        XCTAssertTrue(needsKey.contains("streams your microphone and screen to Google"), "who hears you, always said")
+        s.hasLiveKey = true
+        XCTAssertTrue(try page(s).contains("Go live"))
+        s.live = LiveStatus(on: true)
+        XCTAssertTrue(try page(s).contains("End live"))
+        s.live = LiveStatus(on: false, error: "no GEMINI_API_KEY")
+        XCTAssertTrue(try page(s).contains("Live: no GEMINI_API_KEY"))
+    }
+
     func testALocalModelIsOneClickAndTimingsAreSummed() throws {
         let line = { (s: String) in PilotModels.pullProgress(Data(s.utf8)) }
         XCTAssertEqual(line(#"{"status": "pulling manifest"}"#)?.status, "pulling manifest")

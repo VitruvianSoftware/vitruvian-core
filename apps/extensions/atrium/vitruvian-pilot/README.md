@@ -141,7 +141,7 @@ panel and Pilot plans it with a model and acts:
   drag still does, and Esc twice still stops everything). *Speak replies
   aloud with this Mac's voice* (off). *Pilot sees its own drawings* and *the
   companion flies to each step* (both on). *Choose a control by number*
-  (OpenSky's; on): "show numbers" puts a numbered badge on each control in
+  (OpenSky's; always on, as there): "show numbers" puts a numbered badge on each control in
   the app's accessibility table, "click 2" presses control 2, "hide
   numbers" clears them; no model is called and the lines go through the
   safety gate (`brain/src/numbers.rs`, `FREEFALL_NUMBERS=1`). *Offer to keep
@@ -172,6 +172,18 @@ panel and Pilot plans it with a model and acts:
   model, line, dispatch, app response and feedback times go to
   `~/Library/Logs/Vitruvian Pilot/clocks.jsonl`, and the panel shows each
   one's median over the last 50 steps.
+- **Live mode** (Freefall's; off unless picked in the settings): one
+  realtime model, Gemini Live (`gemini-live:gemini-live-1`, your Gemini key)
+  or OpenAI Realtime (`openai-realtime:gpt-realtime-2.1`, your OpenAI key),
+  hears you and watches the screen while it is on, answers in a voice, and
+  acts through Freefall's Live tools (act, find, check, say, draw, task)
+  and the same safety gate and mode (`brain/src/live/`, a port of
+  Freefall's `live/` and its Gemini Live and OpenAI Realtime providers).
+  **Go live** in the panel starts it (Freefall's microphone streamer sends
+  your voice; its player plays the answer) and **End live**, "stop" or Esc
+  twice ends it. The panel says, every time, which company hears and sees
+  you while it is on. Live costs what the vendor charges for realtime audio
+  and video.
 - **Use it from other agents (MCP)** (Freefall's `freefall mcp`):
   `pilot-brain mcp` is an MCP server over stdio with Freefall's tools as
   `pilot_observe`, `pilot_run_task`, `pilot_task_status`, `pilot_tasks`,
@@ -687,12 +699,13 @@ answers.
 - Letting go of a held mouse button where it went down when a run ends
   mid-drag (Freefall moves back first); the client still releases held input
   when a task stops.
-- Some of Freefall's models: realtime and live voice (`openai-realtime`,
-  `gemini-live`); asked for, they are refused by name. (The ChatGPT plan,
+- Realtime voice models as the typed-task planner (`--provider
+  openai-realtime:`, `gemini-live:`): refused by name, as Live mode is
+  where they run (see above). The Gemini duplex Live backend
+  (`gemini-duplex:`) is refused by name too. (The ChatGPT plan,
   `chatgpt:`/`codex:`, the Vercel gateway and Gemini computer use are
   ported: see above.) No proxy is used.
   The TypeSafe Jev and Nemotron deciders (refused by name).
-- Not yet: Live mode.
 
 ```sh
 bazel run //apps/extensions/atrium/vitruvian-pilot:pilot-brain -- --port 8765

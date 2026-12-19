@@ -50,14 +50,16 @@ public struct PilotPreferences: Equatable, Sendable {
     public static let drawingsVisibleKey = "drawingsVisible"
     public static let flyToTargetsKey = "flyToTargets"
     public static let azureResourceKey = "azureResource"
-    public static let numbersKey = "numbers"
     public static let routinesKey = "keepRoutines"
     public static let memoryKey = "memory"
     public static let languageKey = "speechLanguage"
     public static let hideAppsKey = "hideApps"
+    public static let liveKey = "live"
     public static let keys = [confirmationsKey, askEveryActionKey, pointerKey, speakRepliesKey,
-                              drawingsVisibleKey, flyToTargetsKey, azureResourceKey, numbersKey, routinesKey, memoryKey,
-                              languageKey, hideAppsKey]
+                              drawingsVisibleKey, flyToTargetsKey, azureResourceKey, routinesKey, memoryKey,
+                              languageKey, hideAppsKey, liveKey]
+    /// Freefall's Live models (`live_provider`): off unless one is picked.
+    public static let liveModels = ["off", "gemini-live:gemini-live-1", "openai-realtime:gpt-realtime-2.1"]
     /// The languages push-to-talk understands (Scribe's list).
     public static let languages = ["auto", "en", "es", "fr", "de", "it", "pt", "ja", "ko", "zh"]
     /// Freefall's `MAX_MEMORY_CHARS`: the brain refuses longer.
@@ -77,7 +79,8 @@ public struct PilotPreferences: Equatable, Sendable {
     public var flyToTargets = true
     /// Azure OpenAI's resource address (`https://<name>.openai.azure.com`).
     public var azureResource = ""
-    /// "show numbers" and "click 2" (OpenSky's choose by number; on).
+    /// "show numbers" and "click 2" (OpenSky's choose by number): always
+    /// on, as in OpenSky (Atrium shows at most 16 settings).
     public var numbers = true
     /// Offer a finished task as a routine and keep it (patch 005; on).
     public var keepRoutines = true
@@ -92,6 +95,24 @@ public struct PilotPreferences: Equatable, Sendable {
     /// Apps Pilot never sees on the whole screen (names or bundle ids,
     /// comma-separated; patch 006).
     public var hideApps = ""
+    /// Freefall's Live mode: one realtime model hears you and sees the
+    /// screen while it is on ("off": no Live).
+    public var live = "off"
+
+    /// The Live model, when one is picked.
+    public var liveSpec: String? { live == "off" ? nil : live }
+
+    /// The Keychain account (and environment variable) Live's key is in.
+    public var liveKeyName: String? {
+        guard let spec = liveSpec else { return nil }
+        return spec.hasPrefix("openai-realtime:") ? "OPENAI_API_KEY" : "GEMINI_API_KEY"
+    }
+
+    /// Who hears and sees you while Live is on.
+    public var liveCompany: String? {
+        guard let spec = liveSpec else { return nil }
+        return spec.hasPrefix("openai-realtime:") ? "OpenAI" : "Google"
+    }
 
     /// The language for speech to text: nil when detected.
     public var transcriptionLanguage: String? { speechLanguage == "auto" ? nil : speechLanguage }
@@ -107,9 +128,9 @@ public struct PilotPreferences: Equatable, Sendable {
         if let v = bool(speakRepliesKey) { p.speakReplies = v }
         if let v = bool(drawingsVisibleKey) { p.drawingsVisible = v }
         if let v = bool(flyToTargetsKey) { p.flyToTargets = v }
-        if let v = bool(numbersKey) { p.numbers = v }
         if let v = bool(routinesKey) { p.keepRoutines = v }
         if let v = string(languageKey), languages.contains(v) { p.speechLanguage = v }
+        if let v = string(liveKey), liveModels.contains(v) { p.live = v }
         if let v = string(hideAppsKey) { p.hideApps = String(v.trimmingCharacters(in: .whitespaces).prefix(1000)) }
         if let v = string(memoryKey) {
             p.memory = String(v.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxMemory))
@@ -136,6 +157,8 @@ public struct PilotPreferences: Equatable, Sendable {
         config.speech = SpeechSettings(enabled: speakReplies)
         config.drawingsVisible = drawingsVisible
         config.flyToTargets = flyToTargets
+        // Live answers in a voice (Freefall's app plays it).
+        config.speakLive = liveSpec != nil
     }
 
     /// What the brain is started with for these options.
@@ -146,6 +169,7 @@ public struct PilotPreferences: Equatable, Sendable {
         if !azureResource.isEmpty { env["FREEFALL_AZURE_BASE_URL"] = azureResource }
         if numbers { env["FREEFALL_NUMBERS"] = "1" }
         if let lang = transcriptionLanguage { env["FREEFALL_STT_LANGUAGE"] = lang }
+        if let spec = liveSpec { env["FREEFALL_LIVE"] = spec }
         return env
     }
 

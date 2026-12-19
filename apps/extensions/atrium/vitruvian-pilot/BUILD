@@ -720,6 +720,24 @@ rust_test(
     ],
 )
 
+# Live mode end to end with the offline fake backend: a session driven as
+# the app drives it, and one over a real WebSocket on loopback.
+rust_test(
+    name = "pilot_brain_live_test",
+    size = "small",
+    srcs = ["brain/tests/live.rs"],
+    edition = FREEFALL_RUST_EDITION,
+    deps = [
+        ":freefall_protocol",
+        ":pilot_brain",
+        "@crates//:futures-util",
+        "@crates//:image",
+        "@crates//:serde_json",
+        "@crates//:tokio",
+        "@crates//:tokio-tungstenite",
+    ],
+)
+
 # The owner-only control channel MCP clients reach the app's session
 # through (brain/src/control.rs, `pilot-brain mcp`): a real brain, an app
 # session over WebSocket, requests over the control socket.
