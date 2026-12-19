@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.13](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.12...vitruvian-pilot-v0.1.13) (2026-12-19)
+
+
+### Features
+
+* **vitruvian-pilot:** plan with a model oMLX serves on this Mac (omlx:&lt;model&gt;) ([#6982](https://github.com/VitruvianSoftware/vitruvian-core/issues/6982)) ([4c6fe37](https://github.com/VitruvianSoftware/vitruvian-core/commit/4c6fe373e72feb653176014f71c3e0a4d705ca77))
+
 ## [0.1.12](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.11...vitruvian-pilot-v0.1.12) (2026-12-18)
 
 
