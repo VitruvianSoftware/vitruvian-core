@@ -90,6 +90,7 @@ func show(_ app: App, _ island: Panel) {
 
 let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
     pilot.refresh()
+    refreshModels(includeAgy: false)
     return pilot.islandPage(agent: agentState, composer: app.supports(.composer))
 }, onEvent: { app, panel, event in
     switch event.block {
@@ -117,6 +118,22 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
     case let block? where AgentBlocks.answer(block) != nil:
         let (approved, id) = AgentBlocks.answer(block)!
         withAgent { $0.answerConfirm(approved, id: id) }
+    case AgentBlocks.provider?:
+        guard let value = event.text, let picked = ModelProvider(rawValue: value) else { return .keep }
+        if picked == .other {
+            agentState.providerPick = .other
+        } else if ModelProvider.of(agentState.model) == picked {
+            agentState.providerPick = nil
+        } else if let model = PilotModels.defaultModel(picked, lists: agentState.modelLists), let vendor = picked.vendor {
+            useModel(app, "\(vendor):\(model)")
+        } else {
+            // Its models are not read yet: it starts on its default once they are.
+            agentState.providerPick = picked
+        }
+        if picked.isLive { refreshModels(includeAgy: picked == .agy) }
+    case AgentBlocks.modelPick?:
+        guard let model = event.text, !model.isEmpty, let vendor = agentState.provider.vendor else { return .keep }
+        useModel(app, "\(vendor):\(model)")
     case AgentBlocks.model?:
         guard event.kind == .submit, let spec = event.text else { return .keep }
         let trimmed = spec.trimmingCharacters(in: .whitespaces)
@@ -129,6 +146,31 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
     }
     return .page(pilot.islandPage(agent: agentState, composer: app.supports(.composer)))
 })
+
+/// Plans with `spec` from the next task on, and remembers it.
+func useModel(_ app: App, _ spec: String) {
+    agentState.providerPick = nil
+    agentState.model = spec
+    remember(app, AgentSettings.modelKey, spec)
+    withAgent { $0.setModel(spec) }
+}
+
+/// Reads the models Ollama, oMLX and (with `includeAgy`) agy offer now, off
+/// the toolkit's thread, and shows them.
+func refreshModels(includeAgy: Bool) {
+    let waker = tool.waker
+    PilotModels.readAll(includeAgy: includeAgy) { lists in
+        waker.later { app in
+            for (provider, models) in lists { agentState.modelLists[provider] = models }
+            // A provider picked before its models were read starts on its default.
+            if let p = agentState.providerPick, p != .other, let vendor = p.vendor,
+               let model = PilotModels.defaultModel(p, lists: agentState.modelLists) {
+                useModel(app, "\(vendor):\(model)")
+            }
+            show(app, island)
+        }
+    }
+}
 
 /// Results come back on other threads; the toolkit's waker brings them to
 /// its own thread before they touch `pilot` or the app.
@@ -237,6 +279,7 @@ tool.onStart = { app in
         runner.setModel(saved.model)
     }
     show(app, island)
+    refreshModels(includeAgy: true)
 }
 
 // Permissions can change while Pilot runs; read them again now and then.
@@ -255,7 +298,11 @@ if dryRun {
         runner.changed = {
             let snapshot = runner.state
             waker.later { app in
-                agentState = snapshot
+                // The model lists and the provider picked are the panel's own.
+                var next = snapshot
+                next.modelLists = agentState.modelLists
+                next.providerPick = agentState.providerPick
+                agentState = next
                 noticeConfirm(app, snapshot.confirm)
                 show(app, island)
             }

@@ -47,6 +47,18 @@ panel and Pilot plans it with a model and acts:
   nothing), Background (it clicks and types inside app windows while your
   pointer and keyboard stay yours) and Drive (it moves your pointer and types;
   Esc twice takes over). Changing the mode starts a new session.
+- **Provider and Model.** Two pickers: the provider (on this Mac: Ollama
+  or oMLX; Antigravity through agy; Anthropic, OpenAI, Gemini, OpenRouter;
+  or Other, to type `vendor:model`), then its model. Ollama's models are
+  read live (`/api/tags`, only those whose `/api/show` capabilities include
+  vision), oMLX's too (`/v1/models` with its key, without its speech, voice
+  and embedding models), and agy's from `agy models` (without its
+  orchestrators); a provider not running or not installed says so. A cloud
+  vendor offers Freefall's own default model (`BrainLaunch.providers`), and
+  Anthropic the current Claude family. Picking a provider starts on a model
+  that works: Gemma 4 26B for Ollama, Helium Medium for agy (the lowest tier
+  that aimed right on a 7680-wide screen), the vendor's default for a cloud.
+  At most 60 models a list (Atrium shows 64 options).
 - **Model.** `vendor:model`, by default `ollama:gemma4:26b` on this Mac (no
   key, no cost). A cloud model (`anthropic:`, `openai:`, `gemini:`,
   `openrouter:`, `deepseek:`) takes an API key, saved in your Keychain under
