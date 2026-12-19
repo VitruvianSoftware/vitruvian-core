@@ -451,7 +451,10 @@ fn check_built(
     let built = built_path(&s.github_output, runner_temp, "dev")
         .map_err(|e| format!("{t}: the step's only output is the binary's path: {e}"))?;
     if built.file_name().and_then(|n| n.to_str()) != Some(t) {
-        return Err(format!("{t}: the binary is {}, not named for the tool", built.display()));
+        return Err(format!(
+            "{t}: the binary is {}, not named for the tool",
+            built.display()
+        ));
     }
     let mode = fs::metadata(&built)
         .map_err(|e| format!("{t}: {}: {e}", built.display()))?
@@ -486,7 +489,9 @@ fn built_path(github_output: &str, runner_temp: &Path, tag: &str) -> Result<Path
         .and_then(|l| l.strip_prefix("path="))
         .ok_or_else(|| format!("want one `path=` line, got {github_output:?}"))?;
     let p = PathBuf::from(line);
-    let dir = p.parent().ok_or_else(|| format!("{line} has no directory"))?;
+    let dir = p
+        .parent()
+        .ok_or_else(|| format!("{line} has no directory"))?;
     let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if dir.parent() != Some(runner_temp.join("ci-tools").as_path())
         || !name.ends_with(&format!("-{tag}"))
@@ -1849,7 +1854,12 @@ mod reuse {
         )
         .unwrap_or_else(|e| panic!("{e}"));
         let out = first.parent().unwrap().to_path_buf();
-        for c in ["shell_compat", "transient_lib", "go_test_with_retry", "go_test_lanes"] {
+        for c in [
+            "shell_compat",
+            "transient_lib",
+            "go_test_with_retry",
+            "go_test_lanes",
+        ] {
             assert_eq!(lib_builds(&log, c), 1, "first call builds {c} once");
         }
         let sc = out.join("libshell_compat.rlib");
@@ -1875,14 +1885,26 @@ mod reuse {
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(again.parent(), Some(out.as_path()));
         assert_eq!(other.parent(), Some(out.as_path()));
-        assert_eq!(lib_builds(&log, "shell_compat"), 1, "shell_compat is reused");
-        assert_eq!(lib_builds(&log, "transient_lib"), 1, "transient_lib is reused");
+        assert_eq!(
+            lib_builds(&log, "shell_compat"),
+            1,
+            "shell_compat is reused"
+        );
+        assert_eq!(
+            lib_builds(&log, "transient_lib"),
+            1,
+            "transient_lib is reused"
+        );
         assert_eq!(
             lib_builds(&log, "go_test_with_retry"),
             1,
             "go_test_with_retry is reused"
         );
-        assert_eq!(lib_builds(&log, "go_test_lanes"), 2, "the tool rebuilds every call");
+        assert_eq!(
+            lib_builds(&log, "go_test_lanes"),
+            2,
+            "the tool rebuilds every call"
+        );
         assert_eq!(lib_builds(&log, "release_hold"), 1);
         assert_eq!(mtime(&sc), sc_t, "libshell_compat.rlib was rewritten");
         assert_eq!(mtime(&tl), tl_t, "libtransient_lib.rlib was rewritten");
@@ -1896,10 +1918,22 @@ mod reuse {
         // vitruvian_pycompat): built once, pycompat with it, and the reused
         // rlib still links on the second call.
         for _ in 0..2 {
-            check_built(&script, "gitops_validate", "appset_render", &ws, &rt, &shim, true)
-                .unwrap_or_else(|e| panic!("{e}"));
+            check_built(
+                &script,
+                "gitops_validate",
+                "appset_render",
+                &ws,
+                &rt,
+                &shim,
+                true,
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
         }
-        assert_eq!(lib_builds(&log, "appset_render"), 1, "appset_render is reused");
+        assert_eq!(
+            lib_builds(&log, "appset_render"),
+            1,
+            "appset_render is reused"
+        );
         assert_eq!(
             lib_builds(&log, "vitruvian_pycompat"),
             1,
@@ -1984,7 +2018,11 @@ mod reuse {
         assert!(s.out.status.success(), "{}", text(&s.out.stderr));
         let c = built_path(&s.github_output, &rt, "dev").unwrap();
         assert_eq!(c.parent(), b.parent(), "one checkout, two directories");
-        assert_eq!(lib_builds(&log, "shell_compat"), 3, "shell_compat is reused");
+        assert_eq!(
+            lib_builds(&log, "shell_compat"),
+            3,
+            "shell_compat is reused"
+        );
     }
 
     #[test]
@@ -2010,7 +2048,11 @@ mod reuse {
         assert!(s.out.status.success(), "{}", text(&s.out.stderr));
         assert_eq!(built_path(&s.github_output, &rt, "dev").unwrap(), dev);
         let calls = compiles(&log);
-        assert_eq!(calls.len(), 5, "shell_compat, then lib + main twice: {calls:?}");
+        assert_eq!(
+            calls.len(),
+            5,
+            "shell_compat, then lib + main twice: {calls:?}"
+        );
         for c in &calls {
             assert!(!c.split(' ').any(|a| a == "-O"), "-O without optimize: {c}");
         }
@@ -2061,7 +2103,11 @@ mod reuse {
                 &shim,
                 &[("OPTIMIZE", bad)],
             );
-            assert_eq!(s.out.status.code(), Some(1), "optimize {bad:?} must be refused");
+            assert_eq!(
+                s.out.status.code(),
+                Some(1),
+                "optimize {bad:?} must be refused"
+            );
             assert!(
                 text(&s.out.stdout).contains("::error::build-ci-tool: optimize must be"),
                 "optimize {bad:?}:\n{}",
