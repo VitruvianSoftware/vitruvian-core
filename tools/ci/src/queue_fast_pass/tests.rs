@@ -155,6 +155,8 @@ impl Gh {
             .env_remove("PUSH_BEFORE")
             .env_remove("FORCED_PUSH")
             .env_remove("CACHE_KEY_REGEX")
+            .env_remove("MAC_CACHE_KEY_REGEX")
+            .env_remove("MAC_CACHE_SEED_PREFIX")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null");
         for (k, v) in env {
@@ -791,6 +793,275 @@ fn cache_key_regex_still_overrides_the_list() {
     assert_hit_cache_key(&o, "MODULE.bazel.lock named by CACHE_KEY_REGEX");
 }
 
+// --- queued: a macOS job's own main-only cache (mac_cache)
+
+/// The values ci.yaml passes for vitruvian-speaker's SwiftPM cache.
+const MAC_KEYS: &str = "^(\\.xcode-version|apps/desktop/vitruvian-speaker/(Package\\.swift|Sources/)|packages/(colab-gpu|macos-permissions|macos-test-support)/(Package\\.swift|Sources/))";
+const SEED: &str = "speaker-swiftpm-v1-";
+const CACHES: &str = "repos/o/r/actions/caches?key=speaker-swiftpm-v1-&per_page=1";
+
+#[track_caller]
+fn assert_mac_cache(o: &Output, verdict: &str, what: &str) {
+    assert!(
+        o.code == 0
+            && said(o, &format!("verdict={verdict}"))
+            && said(o, "mac_cache=true")
+            && said(o, "run=300"),
+        "{what}: got {o:?}"
+    );
+    assert_no_mac_skip(o, what);
+}
+
+#[track_caller]
+fn assert_no_mac_cache(o: &Output, what: &str) {
+    assert!(
+        !o.stdout.contains("mac_cache="),
+        "{what}: printed mac_cache: {o:?}"
+    );
+}
+
+/// A Linux key moved and the macOS cache is fine: hit-cache-key with
+/// skip_mac=true, exactly as before, even with both macOS variables set.
+#[test]
+fn a_linux_cache_key_alone_still_skips_the_mac_jobs() {
+    let q = Queued::new();
+    q.changed(&["docs/a.md", "MODULE.bazel"]);
+    q.queue_runs(&q.matching(300));
+    q.g.reply(CACHES, r#"{"total_count":1,"actions_caches":[]}"#);
+    let o = q.run(&[
+        ("MAC_CACHE_KEY_REGEX", MAC_KEYS),
+        ("MAC_CACHE_SEED_PREFIX", SEED),
+    ]);
+    assert_hit_cache_key(&o, "MODULE.bazel with a speaker cache on main");
+    assert_no_mac_cache(&o, "linux key only");
+}
+
+/// Only a macOS key moved: hit-mac-cache-key (Linux jobs skip), mac_cache=true,
+/// no skip_mac. Each file the speaker-swiftpm key hashes counts.
+#[test]
+fn a_moved_mac_cache_key_runs_only_the_mac_job() {
+    for f in [
+        ".xcode-version",
+        "apps/desktop/vitruvian-speaker/Package.swift",
+        "apps/desktop/vitruvian-speaker/Sources/App/main.swift",
+        "packages/colab-gpu/Package.swift",
+        "packages/macos-permissions/Sources/MacPermissions/X.swift",
+        "packages/macos-test-support/Sources/T.swift",
+    ] {
+        let q = Queued::new();
+        q.changed(&["docs/a.md", f]);
+        q.queue_runs(&q.matching(300));
+        let o = q.run(&[("MAC_CACHE_KEY_REGEX", MAC_KEYS)]);
+        assert_mac_cache(&o, "hit-mac-cache-key", f);
+        assert!(o.stdout.contains(f), "the reason does not name {f}: {o:?}");
+    }
+    // Files the key does not hash are a plain hit.
+    for f in [
+        "apps/desktop/vitruvian-speaker/Tests/T.swift",
+        "apps/desktop/vitruvian-speaker/README.md",
+        "packages/colab-gpu/Tests/T.swift",
+    ] {
+        let q = Queued::new();
+        q.changed(&[f]);
+        q.queue_runs(&q.matching(300));
+        let o = q.run(&[("MAC_CACHE_KEY_REGEX", MAC_KEYS)]);
+        assert!(said(&o, "verdict=hit"), "{f}: {o:?}");
+        assert_no_mac_skip(&o, f);
+        assert_no_mac_cache(&o, f);
+    }
+}
+
+/// Both moved: the Linux jobs and the macOS job all run (hit-cache-key, but
+/// mac_cache=true and no skip_mac).
+#[test]
+fn moved_linux_and_mac_cache_keys_run_both() {
+    let q = Queued::new();
+    q.changed(&["MODULE.bazel", ".xcode-version"]);
+    q.queue_runs(&q.matching(300));
+    let o = q.run(&[("MAC_CACHE_KEY_REGEX", MAC_KEYS)]);
+    assert_mac_cache(&o, "hit-cache-key", "MODULE.bazel and .xcode-version");
+}
+
+/// No speaker-swiftpm cache on main yet: the macOS job runs to seed it, on a
+/// plain hit (hit-mac-cache-key) and on a Linux key move (hit-cache-key).
+#[test]
+fn an_empty_mac_cache_on_main_runs_the_mac_job_to_seed_it() {
+    let q = Queued::new();
+    q.changed(&["docs/a.md"]);
+    q.queue_runs(&q.matching(300));
+    q.g.reply(CACHES, r#"{"total_count":0,"actions_caches":[]}"#);
+    let env = [
+        ("MAC_CACHE_KEY_REGEX", MAC_KEYS),
+        ("MAC_CACHE_SEED_PREFIX", SEED),
+    ];
+    let o = q.run(&env);
+    assert_mac_cache(&o, "hit-mac-cache-key", "docs push, empty cache");
+    assert!(
+        q.g.calls().contains(CACHES),
+        "did not list caches: {}",
+        q.g.calls()
+    );
+
+    q.changed(&["docs/a.md", "go.sum"]);
+    let o = q.run(&env);
+    assert_mac_cache(&o, "hit-cache-key", "go.sum push, empty cache");
+}
+
+/// A cache already on main: a plain hit, as before.
+#[test]
+fn a_seeded_mac_cache_leaves_a_plain_hit() {
+    let q = Queued::new();
+    q.changed(&["docs/a.md"]);
+    q.queue_runs(&q.matching(300));
+    q.g.reply(
+        CACHES,
+        r#"{"total_count":1,"actions_caches":[{"key":"speaker-swiftpm-v1-x"}]}"#,
+    );
+    let o = q.run(&[
+        ("MAC_CACHE_KEY_REGEX", MAC_KEYS),
+        ("MAC_CACHE_SEED_PREFIX", SEED),
+    ]);
+    assert!(said(&o, "verdict=hit") && said(&o, "run=300"), "{o:?}");
+    assert_no_mac_skip(&o, "seeded");
+    assert_no_mac_cache(&o, "seeded");
+}
+
+/// A cache listing that fails or reads oddly never claims a macOS runner: a
+/// plain hit (or hit-cache-key with skip_mac when a Linux key moved).
+#[test]
+fn a_cache_listing_that_fails_never_runs_the_mac_job() {
+    for body in [
+        None,
+        Some("not json"),
+        Some("{}"),
+        Some(r#"{"total_count":"0"}"#),
+        Some(r#"{"total_count":null}"#),
+    ] {
+        let q = Queued::new();
+        q.changed(&["docs/a.md"]);
+        q.queue_runs(&q.matching(300));
+        if let Some(b) = body {
+            q.g.reply(CACHES, b);
+        }
+        let env = [
+            ("MAC_CACHE_KEY_REGEX", MAC_KEYS),
+            ("MAC_CACHE_SEED_PREFIX", SEED),
+        ];
+        let o = q.run(&env);
+        assert!(said(&o, "verdict=hit"), "cache reply {body:?}: {o:?}");
+        assert_no_mac_cache(&o, &format!("cache reply {body:?}"));
+        assert_no_mac_skip(&o, &format!("cache reply {body:?}"));
+
+        q.changed(&["docs/a.md", "MODULE.bazel"]);
+        let o = q.run(&env);
+        assert_hit_cache_key(&o, &format!("MODULE.bazel, cache reply {body:?}"));
+        assert_no_mac_cache(&o, &format!("MODULE.bazel, cache reply {body:?}"));
+    }
+}
+
+/// A prefix that is not a plain key prefix is never put in the query.
+#[test]
+fn a_bad_seed_prefix_is_ignored() {
+    let q = Queued::new();
+    q.changed(&["docs/a.md"]);
+    q.queue_runs(&q.matching(300));
+    let o = q.run(&[("MAC_CACHE_SEED_PREFIX", "x&key=y")]);
+    assert!(said(&o, "verdict=hit"), "{o:?}");
+    assert_no_mac_cache(&o, "bad prefix");
+    assert!(
+        !q.g.calls().contains("actions/caches"),
+        "asked anyway: {}",
+        q.g.calls()
+    );
+}
+
+/// Unset (or empty) macOS variables change nothing and ask GitHub nothing
+/// more: a speaker file is a plain hit, a Linux key is hit-cache-key with
+/// skip_mac=true.
+#[test]
+fn unset_mac_variables_keep_the_old_answers() {
+    for env in [
+        vec![],
+        vec![("MAC_CACHE_KEY_REGEX", ""), ("MAC_CACHE_SEED_PREFIX", "")],
+    ] {
+        let q = Queued::new();
+        q.changed(&[
+            ".xcode-version",
+            "apps/desktop/vitruvian-speaker/Package.swift",
+        ]);
+        q.queue_runs(&q.matching(300));
+        let o = q.run(&env);
+        assert!(said(&o, "verdict=hit"), "{env:?}: {o:?}");
+        assert_no_mac_cache(&o, "unset");
+        assert_no_mac_skip(&o, "unset");
+        q.changed(&["MODULE.bazel"]);
+        let o = q.run(&env);
+        assert_hit_cache_key(&o, "unset, MODULE.bazel");
+        assert_no_mac_cache(&o, "unset, MODULE.bazel");
+        assert!(!q.g.calls().contains("actions/caches"), "{}", q.g.calls());
+    }
+}
+
+/// A macOS key without a tree match is still a plain miss.
+#[test]
+fn a_moved_mac_cache_key_without_a_tree_match_is_a_plain_miss() {
+    let q = Queued::new();
+    q.changed(&[".xcode-version"]);
+    q.queue_runs("");
+    q.g.reply(CACHES, r#"{"total_count":0}"#);
+    let o = q.run(&[
+        ("MAC_CACHE_KEY_REGEX", MAC_KEYS),
+        ("MAC_CACHE_SEED_PREFIX", SEED),
+    ]);
+    assert_miss(&o, "no queue run");
+    assert_no_mac_cache(&o, "no queue run");
+    assert!(!q.g.calls().contains("actions/caches"), "{}", q.g.calls());
+}
+
+/// ci.yaml passes the macOS key files and seed prefix, turns mac_cache into
+/// an output that is true only for mac_cache=true, and only detect-macos and
+/// macos-build read it, macos-build only on a push.
+#[test]
+fn ci_yaml_runs_macos_build_on_mac_cache() {
+    let ci = std::fs::read_to_string(".github/workflows/ci.yaml").unwrap();
+    let q = workflow_job_text(&ci, "queued");
+    assert!(
+        q.contains("\n      mac_cache: ${{ steps.lookup.outputs.mac_cache == 'true' }}\n"),
+        "queued's mac_cache output must be exactly mac_cache == 'true':\n{q}"
+    );
+    assert!(
+        q.contains("MAC_CACHE_SEED_PREFIX: speaker-swiftpm-v1-\n"),
+        "{q}"
+    );
+    assert!(q.contains("MAC_CACHE_KEY_REGEX: '"), "{q}");
+    let mb = workflow_job_text(&ci, "macos-build");
+    assert!(
+        mb.contains("key: speaker-swiftpm-v1-"),
+        "macos-build no longer saves speaker-swiftpm-v1-; update MAC_CACHE_SEED_PREFIX"
+    );
+    let mut bad = Vec::new();
+    for j in workflow_jobs(&ci) {
+        let reads = j.cond.contains("mac_cache");
+        match j.id.as_str() {
+            "detect-macos" => {
+                if !j.cond.contains("needs.queued.outputs.mac_cache == 'true'") {
+                    bad.push("detect-macos does not run on mac_cache".to_string());
+                }
+            }
+            "macos-build" => {
+                if !j.cond.contains(
+                    "(github.event_name == 'push' && needs.queued.outputs.mac_cache == 'true')",
+                ) {
+                    bad.push("macos-build does not run on mac_cache for a push".to_string());
+                }
+            }
+            _ if reads => bad.push(format!("{} reads mac_cache", j.id)),
+            _ => {}
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
 #[test]
 fn queued_misses_on_a_forced_push_or_no_usable_before_commit() {
     let q = Queued::new();
@@ -968,11 +1239,19 @@ fn it_refuses_an_unknown_mode() {
 fn ci_yaml_skips_only_on_an_explicit_hit() {
     let ci = std::fs::read_to_string(".github/workflows/ci.yaml").unwrap();
     let q = workflow_job_text(&ci, "queued");
+    // hit-mac-cache-key is a hit for the Linux jobs (only macos-build reads
+    // mac_cache); both are named exactly, so an empty verdict is still false.
+    let hit_line = "hit: ${{ steps.lookup.outputs.verdict == 'hit' || steps.lookup.outputs.verdict == 'hit-mac-cache-key' }}";
     assert!(
-        q.contains("\n      hit: ${{ steps.lookup.outputs.verdict == 'hit' }}\n"),
-        "queued's hit output must be exactly verdict == 'hit':\n{q}"
+        q.contains(&format!("\n      {hit_line}\n")),
+        "queued's hit output must be exactly verdict == 'hit' || == 'hit-mac-cache-key':\n{q}"
     );
-    let bad = verdict_fail_open(&ci, "lookup", "hit");
+    // verdict_fail_open knows only 'hit'; the second comparison on that one
+    // line is checked exactly above, and is the only one it may flag.
+    let bad: Vec<String> = verdict_fail_open(&ci, "lookup", "hit")
+        .into_iter()
+        .filter(|b| !(b.ends_with(hit_line) && b.contains("other than 'hit'")))
+        .collect();
     assert!(bad.is_empty(), "ci.yaml:\n{}", bad.join("\n"));
 }
 
