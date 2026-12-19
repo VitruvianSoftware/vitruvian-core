@@ -153,6 +153,8 @@ public struct AgentState: Equatable, Sendable {
         switch p {
         case .ollama, .omlx: return "Runs on this Mac: no key, no cost."
         case .agy: return "Your Antigravity plan, no key. Runs in a sandbox. Helium Medium or higher aims best on a wide screen."
+        case .claudeCode: return "Your Claude plan through Claude Code, no key. Runs in a sandbox with no tools."
+        case .copilot: return "Your GitHub Copilot plan, no key. Runs in a sandbox; its tools are always refused."
         case .anthropic, .openai, .gemini, .openrouter: return "Needs an API key; billed by the vendor per use."
         case .other: return nil
         }

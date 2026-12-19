@@ -40,7 +40,7 @@
 //! use, the Vercel gateway, and ChatGPT sign-in (`codex`). A reply is read
 //! whole before its lines run; Python runs each line as it arrives.
 
-pub mod agy;
+pub mod harness;
 pub(crate) mod http;
 pub mod redact;
 
@@ -309,7 +309,7 @@ enum Api {
     /// Chat Completions, with what the vendor adds to each request.
     Chat(Map<String, Value>),
     /// The Antigravity CLI over ACP, under its sandbox (Pilot's own).
-    Agy(agy::Agy),
+    Harness(harness::Harness),
 }
 
 /// A model to plan with: Python's `Provider`.
@@ -339,19 +339,21 @@ impl Model {
     /// `get_provider(spec)`, reading keys and base URLs from `env`.
     pub fn from_spec(spec: &str, env: &Env) -> Result<Model, String> {
         let (vendor, model) = split_spec(spec);
-        if vendor == "agy" {
-            // Pilot's own: Freefall has no agy provider, so it is not in
-            // Python's vendor list (its errors stay Python's).
+        if let Some(kind) = harness::Kind::from_vendor(&vendor) {
+            // Pilot's own: Freefall has no harness providers (agy, Copilot,
+            // Claude Code), so they are not in Python's vendor list (its
+            // errors stay Python's).
             if model.is_empty() {
-                return Err(
-                    "provider spec 'agy' needs a model, e.g. agy:gemini-4-neon-high".into(),
-                );
+                return Err(format!(
+                    "provider spec {} needs a model, e.g. {vendor}:<model>",
+                    freefall_pycompat::text::repr(&vendor)
+                ));
             }
             return Ok(Model {
-                api: Api::Agy(agy::Agy::new(&model, env)?),
+                api: Api::Harness(harness::Harness::new(kind, &model, env)?),
                 space: model_space(&model),
                 model,
-                name: format!("agy:{}", split_spec(spec).1),
+                name: format!("{vendor}:{}", split_spec(spec).1),
                 vendor,
                 key: None,
                 base_url: String::new(),
@@ -535,7 +537,7 @@ impl Model {
             Api::Anthropic => self.anthropic(call, max_tokens, emit),
             Api::Gemini(thinking) => self.gemini(call, thinking, max_tokens, emit),
             Api::Chat(extra) => self.chat(call, extra, max_tokens, emit),
-            Api::Agy(agy) => return agy.stream(call, emit),
+            Api::Harness(h) => return h.stream(call, emit),
         };
         result.map_err(|e| error_line(&e, &self.secrets, 300))
     }
