@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.19](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.18...vitruvian-pilot-v0.1.19) (2026-12-19)
+
+
+### Features
+
+* **vitruvian-pilot:** Freefall's and OpenSky's options in Atrium's Settings ([#7015](https://github.com/VitruvianSoftware/vitruvian-core/issues/7015)) ([1c0d842](https://github.com/VitruvianSoftware/vitruvian-core/commit/1c0d8429cb53a0f3b5f3106a6e4c763327fdda81))
+
 ## [0.1.18](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.17...vitruvian-pilot-v0.1.18) (2026-12-19)
 
 
