@@ -6,67 +6,29 @@ import XCTest
 @testable import VitruvianCourierCore
 
 final class PanelMotionTests: XCTestCase {
-    func testSidePaneMotionConstantsAndReduceMotion() {
-        XCTAssertEqual(SidePaneMotion.duration, 0.2, accuracy: 0.001)
-        XCTAssertEqual(SidePaneMotion.riseOffset, 10, accuracy: 0.001)
-        XCTAssertEqual(SidePaneMotion.curve, .cubicBezier(0.165, 0.84, 0.44, 1.0))
-
+    /// Reduce Motion is an accessibility promise: every panel that moves, scales or animates a change stops doing so,
+    /// and each one still animates without it (so a helper that always says "no" can't pass).
+    func testReduceMotionStopsEveryPanelMoving() {
         XCTAssertTrue(SidePaneMotion.usesRise(reduceMotion: false))
         XCTAssertFalse(SidePaneMotion.usesRise(reduceMotion: true))
-
-        XCTAssertEqual(SidePaneMotion.yOffset(isRevealed: false, reduceMotion: false), 10, accuracy: 0.001)
-        XCTAssertEqual(SidePaneMotion.yOffset(isRevealed: true, reduceMotion: false), 0, accuracy: 0.001)
+        XCTAssertGreaterThan(SidePaneMotion.yOffset(isRevealed: false, reduceMotion: false), 0)
         XCTAssertEqual(SidePaneMotion.yOffset(isRevealed: false, reduceMotion: true), 0, accuracy: 0.001)
-        XCTAssertEqual(SidePaneMotion.yOffset(isRevealed: true, reduceMotion: true), 0, accuracy: 0.001)
-
-        XCTAssertEqual(SidePaneMotion.opacity(isRevealed: false), 0, accuracy: 0.001)
-        XCTAssertEqual(SidePaneMotion.opacity(isRevealed: true), 1, accuracy: 0.001)
-
-        XCTAssertEqual(SidePaneMotion.effectiveDuration(reduceMotion: false), 0.2, accuracy: 0.001)
-        XCTAssertEqual(SidePaneMotion.effectiveDuration(reduceMotion: true), SidePaneMotion.reduceMotionFadeDuration, accuracy: 0.001)
-        XCTAssertEqual(SidePaneMotion.effectiveCurve(reduceMotion: false), .cubicBezier(0.165, 0.84, 0.44, 1.0))
-        XCTAssertEqual(SidePaneMotion.effectiveCurve(reduceMotion: true), .easeOut)
-    }
-
-    func testSidePaneEntrancePlaysOncePerOpen() {
-        XCTAssertTrue(SidePaneMotion.playsEntrance(alreadyPlayedThisOpen: false))
-        XCTAssertFalse(SidePaneMotion.playsEntrance(alreadyPlayedThisOpen: true), "a rebuilt pane must not replay it")
-    }
-
-    func testCommandBarMotionTimingsCurvesAndReduceMotion() {
-        XCTAssertEqual(CommandBarMotion.fadeInDuration, 0.12, accuracy: 0.001)
-        XCTAssertEqual(CommandBarMotion.fadeOutDuration, 0.10, accuracy: 0.001)
-        XCTAssertEqual(CommandBarMotion.fadeInCurve, .easeOut)
-        XCTAssertEqual(CommandBarMotion.fadeOutCurve, .easeIn)
-
-        XCTAssertEqual(CommandBarMotion.duration(isPresented: true, reduceMotion: false), 0.12, accuracy: 0.001)
-        XCTAssertEqual(CommandBarMotion.duration(isPresented: false, reduceMotion: false), 0.10, accuracy: 0.001)
-        XCTAssertEqual(CommandBarMotion.duration(isPresented: true, reduceMotion: true), 0.10, accuracy: 0.001)
-        XCTAssertEqual(CommandBarMotion.duration(isPresented: false, reduceMotion: true), 0.10, accuracy: 0.001)
-
-        XCTAssertEqual(CommandBarMotion.curve(isPresented: true, reduceMotion: false), .easeOut)
-        XCTAssertEqual(CommandBarMotion.curve(isPresented: false, reduceMotion: false), .easeIn)
-        XCTAssertEqual(CommandBarMotion.curve(isPresented: true, reduceMotion: true), .easeOut)
-        XCTAssertEqual(CommandBarMotion.curve(isPresented: false, reduceMotion: true), .easeOut)
+        XCTAssertEqual(SidePaneMotion.yOffset(isRevealed: true, reduceMotion: false), 0, accuracy: 0.001, "it rests in place")
 
         XCTAssertFalse(CommandBarMotion.usesMovementOrScaling(reduceMotion: false))
         XCTAssertFalse(CommandBarMotion.usesMovementOrScaling(reduceMotion: true))
         XCTAssertTrue(CommandBarMotion.animatesSelectionScroll(reduceMotion: false))
         XCTAssertFalse(CommandBarMotion.animatesSelectionScroll(reduceMotion: true))
-    }
-
-    func testTypingLineMotionFadeAndDotAnimation() {
-        XCTAssertEqual(TypingLineMotion.fadeDuration, 0.15, accuracy: 0.001)
-        XCTAssertFalse(TypingLineMotion.isVisible(text: nil))
-        XCTAssertTrue(TypingLineMotion.isVisible(text: "Ana is typing…"))
-        XCTAssertEqual(TypingLineMotion.opacity(text: nil), 0, accuracy: 0.001)
-        XCTAssertEqual(TypingLineMotion.opacity(text: "Ana is typing…"), 1, accuracy: 0.001)
 
         XCTAssertTrue(TypingLineMotion.animatesDots(isVisible: true, reduceMotion: false))
-        XCTAssertFalse(TypingLineMotion.animatesDots(isVisible: false, reduceMotion: false))
+        XCTAssertFalse(TypingLineMotion.animatesDots(isVisible: false, reduceMotion: false), "no dots while hidden")
         XCTAssertFalse(TypingLineMotion.animatesDots(isVisible: true, reduceMotion: true))
-        XCTAssertFalse(TypingLineMotion.usesMovement(reduceMotion: false))
         XCTAssertFalse(TypingLineMotion.usesMovement(reduceMotion: true))
+
+        XCTAssertTrue(ChatInfoSectionMotion.animatesExpand(reduceMotion: false))
+        XCTAssertFalse(ChatInfoSectionMotion.animatesExpand(reduceMotion: true))
+        XCTAssertTrue(ChatInfoSectionMotion.animatesChevron(reduceMotion: false))
+        XCTAssertFalse(ChatInfoSectionMotion.animatesChevron(reduceMotion: true))
     }
 
     func testTypingPillTakesNoRoomUntilRaisedAndLeavesASixPointGapUnderIt() {
@@ -259,21 +221,6 @@ final class PanelMotionTests: XCTestCase {
                     locations: [0, 0.05, 0.95, 1])
         assertStops(ScrollEdgeFadeState(top: 0.5, bottom: 1), height: 100, alphas: [0.5, 1, 1, 0],
                     locations: [0, 0.1, 0.9, 1])
-    }
-
-    func testChatInfoSectionMotionConstantsAndReduceMotion() {
-        XCTAssertEqual(ChatInfoSectionMotion.expandDuration, 0.25, accuracy: 0.001)
-        XCTAssertEqual(ChatInfoSectionMotion.expandCurve, .easeInOut)
-        XCTAssertEqual(ChatInfoSectionMotion.chevronDuration, 0.20, accuracy: 0.001)
-        XCTAssertEqual(ChatInfoSectionMotion.chevronCurve, .easeInOut)
-
-        XCTAssertEqual(ChatInfoSectionMotion.chevronRotationDegrees(isOpen: false), 0, accuracy: 0.001)
-        XCTAssertEqual(ChatInfoSectionMotion.chevronRotationDegrees(isOpen: true), 90, accuracy: 0.001)
-
-        XCTAssertTrue(ChatInfoSectionMotion.animatesExpand(reduceMotion: false))
-        XCTAssertFalse(ChatInfoSectionMotion.animatesExpand(reduceMotion: true))
-        XCTAssertTrue(ChatInfoSectionMotion.animatesChevron(reduceMotion: false))
-        XCTAssertFalse(ChatInfoSectionMotion.animatesChevron(reduceMotion: true))
     }
 
     func testScheduledStripMotionBounceKeyframesAndReduceMotion() {

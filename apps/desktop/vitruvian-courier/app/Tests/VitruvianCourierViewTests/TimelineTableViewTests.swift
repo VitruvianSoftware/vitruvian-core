@@ -80,6 +80,33 @@ final class TimelineTableViewTests: XCTestCase {
             }
         }
 
+        /// Pumps until the table has a row for every entry and nothing on screen has moved for a short while (at least
+        /// three passes and 60 ms): what a fixed settle used to wait for, but over as soon as the table is still.
+        func settle(timeout: TimeInterval = 3) {
+            let deadline = Date().addingTimeInterval(timeout)
+            var last: [CGFloat] = []
+            var quietSince: Date?
+            var quietPasses = 0
+            while Date() < deadline {
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+                host.layoutSubtreeIfNeeded()
+                let visible = tableView.rows(in: tableView.visibleRect)
+                let now: [CGFloat] = [
+                    CGFloat(tableView.numberOfRows), tableView.bounds.height, scrollView.contentView.bounds.origin.y,
+                    CGFloat(visible.location), CGFloat(visible.length),
+                ]
+                if now == last, tableView.numberOfRows == coordinator.entries.count {
+                    quietPasses += 1
+                    if quietSince == nil { quietSince = Date() }
+                } else {
+                    quietPasses = 0
+                    quietSince = nil
+                }
+                last = now
+                if quietPasses >= 3, let quietSince, Date().timeIntervalSince(quietSince) >= 0.06 { return }
+            }
+        }
+
         func scrollBy(_ deltaY: CGFloat) {
             coordinator.noteUserScrollForTesting()
             let clip = scrollView.contentView
@@ -208,7 +235,7 @@ final class TimelineTableViewTests: XCTestCase {
             scrollView: scrollView,
             coordinator: coordinator
         )
-        harness.pump(for: 0.2)
+        harness.settle()
         return harness
     }
 
@@ -397,7 +424,7 @@ final class TimelineTableViewTests: XCTestCase {
 
         let harness = try mountTable(items: items)
         defer { harness.tearDown() }
-        harness.pump(for: 0.35)
+        harness.settle()
 
         var hostingIDs = Set<ObjectIdentifier>()
         func captureHostingIDs() {
@@ -440,13 +467,15 @@ final class TimelineTableViewTests: XCTestCase {
             frames[name] = rect
         }
         defer { harness.tearDown() }
-        harness.pump(for: 0.4)
+        harness.pump(for: 5, until: { harness.conversation.isAtBottom })
+        harness.settle()
         XCTAssertTrue(harness.conversation.isAtBottom)
 
         // Append while at bottom -> scrolls to the new message and stays at bottom.
         let appendedEvent = Fixture.text("$m31", "Newest appended message", mine: false, ts: 5)
         harness.conversation.setSnapshotItemsForTesting(Fixture.items(initialEvents + [appendedEvent], isDirect: false))
-        harness.pump(for: 0.2)
+        harness.pump(for: 5, until: { harness.conversation.isAtBottom && frames["item/$m31"] != nil })
+        harness.settle()
         XCTAssertTrue(harness.conversation.isAtBottom, "appending while at bottom keeps timeline pinned to bottom")
         XCTAssertNotNil(frames["item/$m31"], "appended message must be visible at bottom")
 
@@ -454,7 +483,8 @@ final class TimelineTableViewTests: XCTestCase {
         for _ in 0 ..< 8 {
             harness.scrollBy(-120)
         }
-        harness.pump(for: 0.25) // > 150ms leavingBottom confirm delay
+        harness.pump(for: 0.17) // just past the 150 ms leavingBottom confirm delay: no snap back to the bottom
+        harness.settle()
         XCTAssertFalse(harness.conversation.isAtBottom)
         // A message in the middle of what is on screen now (the probe's `frames` also hold rows scrolled away since).
         let visible = harness.tableView.rows(in: harness.tableView.visibleRect)
@@ -469,7 +499,8 @@ final class TimelineTableViewTests: XCTestCase {
         harness.conversation.setSnapshotItemsForTesting(
             Fixture.items(initialEvents + [appendedEvent, secondAppend], isDirect: false)
         )
-        harness.pump(for: 0.15)
+        harness.pump(for: 5, until: { harness.coordinator.entries.contains { $0.id == "$m32" } })
+        harness.settle()
         XCTAssertFalse(harness.conversation.isAtBottom, "appending while scrolled up must not yank user to bottom")
         XCTAssertEqual(try watchedRect().minY, rectBeforeAppend.minY, accuracy: 1.0, "the rows on screen did not move")
 
@@ -486,7 +517,7 @@ final class TimelineTableViewTests: XCTestCase {
         }
         modifiedEvents.removeAll { $0.eventID == "$m32" }
         harness.conversation.setSnapshotItemsForTesting(Fixture.items(modifiedEvents, isDirect: false))
-        harness.pump(for: 0.15)
+        harness.pump(for: 5, until: { ((try? watchedRect().height) ?? 0) > rectBeforeAppend.height })
         XCTAssertGreaterThan(try watchedRect().height, rectBeforeAppend.height, "the edit made the row taller")
 
         // Debounced width resize (~100ms) invalidates old width and re-measures rows.
@@ -495,7 +526,7 @@ final class TimelineTableViewTests: XCTestCase {
         harness.window.setContentSize(resized)
         harness.host.frame = NSRect(origin: .zero, size: resized)
         harness.host.layoutSubtreeIfNeeded()
-        harness.pump(for: 0.28)
+        harness.pump(for: 5, until: { harness.coordinator.heightCache.misses > 0 })
         XCTAssertGreaterThan(harness.coordinator.heightCache.misses, 0, "width resize must invalidate cached heights and re-measure")
     }
 
@@ -510,7 +541,10 @@ final class TimelineTableViewTests: XCTestCase {
         defer { harness.tearDown() }
 
         harness.conversation.selectedMessageID = "$r1"
-        harness.pump(for: 0.15)
+        harness.pump(for: 5, until: {
+            guard let row = harness.coordinator.entries.firstIndex(where: { $0.id == "$r1" }) else { return false }
+            return (harness.tableView.rowView(atRow: row, makeIfNecessary: false) as? TimelineTableRowView)?.isRaisedRow == true
+        })
 
         let row1 = try XCTUnwrap(harness.coordinator.entries.firstIndex { $0.id == "$r1" })
         let row2 = try XCTUnwrap(harness.coordinator.entries.firstIndex { $0.id == "$r2" })
@@ -538,11 +572,11 @@ final class TimelineTableViewTests: XCTestCase {
             member: Member(userID: "@ann:courier.local", name: "Ann Example"),
             network: "slack"
         )
-        harness.pump(for: 0.15)
+        harness.pump(for: 5, until: { harness.coordinator.isSenderPopoverShownForTesting })
         XCTAssertTrue(harness.coordinator.isSenderPopoverShownForTesting)
 
         harness.conversation.dismissSenderCard()
-        harness.pump(for: 0.1)
+        harness.pump(for: 5, until: { !harness.coordinator.isSenderPopoverShownForTesting })
         XCTAssertFalse(harness.coordinator.isSenderPopoverShownForTesting)
 
         harness.conversation.activeSenderCard = SenderHoverCardState(
@@ -551,11 +585,11 @@ final class TimelineTableViewTests: XCTestCase {
             member: Member(userID: "@ann:courier.local", name: "Ann Example"),
             network: "slack"
         )
-        harness.pump(for: 0.15)
+        harness.pump(for: 5, until: { harness.coordinator.isSenderPopoverShownForTesting })
         XCTAssertTrue(harness.coordinator.isSenderPopoverShownForTesting)
 
         NotificationCenter.default.post(name: SystemLifecycleModel.didLockNotification, object: nil)
-        harness.pump(for: 0.1)
+        harness.pump(for: 5, until: { !harness.coordinator.isSenderPopoverShownForTesting })
         XCTAssertFalse(harness.coordinator.isSenderPopoverShownForTesting)
     }
 
@@ -582,7 +616,7 @@ final class TimelineTableViewTests: XCTestCase {
         )
         defer { shortHarness.tearDown() }
         shortHarness.scrollToTop()
-        shortHarness.pump(for: 0.1)
+        shortHarness.pump(for: 0.06) // a short "nothing happens" window: loading earlier is asked for at once, if at all
         XCTAssertFalse(
             shortHarness.conversation.isLoadingEarlier,
             "opening a short chat at top without user scroll must not call loadEarlier"
@@ -626,12 +660,40 @@ final class TimelineTableViewTests: XCTestCase {
         )
         XCTAssertFalse(dummyCell.isAccessibilityElement())
 
-        var previousMinY = -CGFloat.greatestFiniteMagnitude
-        for row in 0 ..< harness.coordinator.entries.count {
-            let rect = harness.tableView.rect(ofRow: row)
-            XCTAssertGreaterThan(rect.minY, previousMinY, "row \(row) must lie below row \(row - 1) top-to-bottom")
-            previousMinY = rect.minY
+        // SwiftUI builds the hosted rows' accessibility tree only when an assistive app asks for it, as VoiceOver does.
+        let enhanced = "AXEnhancedUserInterface"
+        let getter = NSSelectorFromString("accessibilityAttributeValue:")
+        let setter = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        let previous = NSApp.perform(getter, with: enhanced)?.takeUnretainedValue() as? NSNumber ?? false
+        NSApp.perform(setter, with: true, with: enhanced)
+        defer { NSApp.perform(setter, with: previous, with: enhanced) }
+        harness.settle()
+
+        // What VoiceOver reads, walking the table's accessibility tree from the top: each message's text, in order.
+        var order: [Int] = []
+        func visit(_ element: AnyObject, depth: Int) {
+            guard depth < 40 else { return }
+            let label: String? = element.accessibilityLabel?() ?? nil
+            let title: String? = element.accessibilityTitle?() ?? nil
+            let value = element.responds(to: getter)
+                ? element.perform(getter, with: NSAccessibility.Attribute.value.rawValue as NSString)?
+                .takeUnretainedValue() as? String
+                : nil
+            for text in [label, title, value].compactMap({ $0 }) {
+                for line in 1 ... 5 where text.contains("Accessible line \(line)") && !order.contains(line) {
+                    order.append(line)
+                }
+            }
+            var children: [AnyObject] = (element.accessibilityChildren?() ?? []).map { $0 as AnyObject }
+            if element.responds(to: getter),
+               let raw = element.perform(getter, with: NSAccessibility.Attribute.children.rawValue as NSString)?
+               .takeUnretainedValue() as? [AnyObject] {
+                for item in raw where !children.contains(where: { $0 === item }) { children.append(item) }
+            }
+            for child in children { visit(child, depth: depth + 1) }
         }
+        visit(harness.tableView, depth: 0)
+        XCTAssertEqual(order, [1, 2, 3, 4, 5], "every message's text is reachable by VoiceOver, top to bottom")
     }
 
     // MARK: 8. Header inset, scroll-to-message, prepending older messages
@@ -644,7 +706,7 @@ final class TimelineTableViewTests: XCTestCase {
         XCTAssertEqual(harness.scrollView.contentInsets.top, inset, "the chat header's height plus the timeline's padding is the top inset")
         XCTAssertFalse(harness.scrollView.automaticallyAdjustsContentInsets)
         harness.scrollToTop()
-        harness.pump(for: 0.1)
+        harness.settle()
         let firstRowTop = harness.host.convert(harness.tableView.rect(ofRow: 0), from: harness.tableView).minY
         XCTAssertGreaterThanOrEqual(firstRowTop, inset - 0.5, "at the top the first row starts below the header")
     }
@@ -653,9 +715,19 @@ final class TimelineTableViewTests: XCTestCase {
         let events = (1 ... 40).map { Fixture.text("$j\($0)", "Message \($0)", mine: $0 % 2 == 0, ts: 80 - $0) }
         let harness = try mountTable(items: Fixture.items(events, isDirect: false))
         defer { harness.tearDown() }
-        harness.pump(for: 0.3)
+        harness.settle()
         harness.conversation.scrollToMessageForTesting("$j5")
-        harness.pump(for: 0.9, until: nil)
+        func shownBelowHeader() -> Bool {
+            guard let row = harness.coordinator.entries.firstIndex(where: { $0.id == "$j5" }) else { return false }
+            let rect = harness.tableView.rect(ofRow: row)
+            let clip = harness.scrollView.contentView.bounds
+            return rect.minY - clip.minY >= 48 - 1 && rect.maxY <= clip.maxY + 1
+        }
+        harness.pump(for: 5, until: shownBelowHeader)
+        // It stays there through the scroll's follow-ups (+0.05 s and +0.3 s, reading newer messages), not only for a
+        // moment: wait until every follow-up the jump scheduled has run.
+        harness.pump(for: 5, until: { ConversationView.pendingScrollCorrectionsForTesting == 0 })
+        XCTAssertEqual(ConversationView.pendingScrollCorrectionsForTesting, 0, "the jump's follow-ups have all run")
         let row = try XCTUnwrap(harness.coordinator.entries.firstIndex { $0.id == "$j5" })
         let rect = harness.tableView.rect(ofRow: row)
         let clip = harness.scrollView.contentView.bounds
@@ -667,9 +739,9 @@ final class TimelineTableViewTests: XCTestCase {
         let newer = (1 ... 30).map { Fixture.text("$n\($0)", "Newer \($0)", mine: $0 % 2 == 0, ts: 60 - $0) }
         let harness = try mountTable(items: Fixture.items(newer, isDirect: false), hasOlder: true)
         defer { harness.tearDown() }
-        harness.pump(for: 0.4)
+        harness.settle()
         for _ in 0 ..< 5 { harness.scrollBy(-120) }
-        harness.pump(for: 0.2)
+        harness.settle()
         let visible = harness.tableView.rows(in: harness.tableView.visibleRect)
         let watchedID = harness.coordinator.entries[visible.location + visible.length / 2].id
         func watchedMinY() throws -> CGFloat {
@@ -679,7 +751,8 @@ final class TimelineTableViewTests: XCTestCase {
         let before = try watchedMinY()
         let older = (1 ... 12).map { Fixture.text("$o\($0)", "Older \($0)", mine: false, ts: 200 - $0) }
         harness.conversation.setSnapshotItemsForTesting(Fixture.items(older + newer, isDirect: false), hasOlder: true)
-        harness.pump(for: 0.3)
+        harness.pump(for: 5, until: { harness.coordinator.entries.contains { $0.id == "$o1" } })
+        harness.settle()
         XCTAssertEqual(try watchedMinY(), before, accuracy: 1.0, "an older page joining the top does not move what is on screen")
     }
 
@@ -689,16 +762,17 @@ final class TimelineTableViewTests: XCTestCase {
         let newer = (1 ... 30).map { Fixture.text("$n\($0)", "Newer \($0)", mine: $0 % 2 == 0, ts: 60 - $0) }
         let harness = try mountTable(items: Fixture.items(newer, isDirect: false), hasOlder: true)
         defer { harness.tearDown() }
-        harness.pump(for: 0.4)
+        harness.settle()
         for _ in 0 ..< 5 { harness.scrollBy(-120) }
-        harness.pump(for: 0.2)
+        harness.settle()
 
         // Two days of older messages join the top, and the history ends there.
         let older = (1 ... 12).map { Fixture.text("$o\($0)", "Older \($0)", mine: false, ts: 3000 - $0) }
         harness.conversation.setSnapshotItemsForTesting(Fixture.items(older + newer, isDirect: false), hasOlder: false)
-        harness.pump(for: 0.3)
+        harness.pump(for: 5, until: { harness.coordinator.entries.contains { $0.id == "$o1" } })
+        harness.settle()
         harness.scrollToTop()
-        harness.pump(for: 0.3)
+        harness.settle()
 
         // The row above the first message, past the control that offers to load earlier ones from the network.
         let row = try XCTUnwrap(harness.coordinator.entries.firstIndex { $0.kind != .topControl })
@@ -775,7 +849,14 @@ final class TimelineTableViewTests: XCTestCase {
         }
         let first = heights()
         XCTAssertGreaterThan(first[0], 200, "the PDF card, not its file chip, from the first frame")
-        harness.pump(for: 0.8)
+        // Everything a late re-measure could follow is known by now (both files, the PDF read); then a short window in
+        // which a stray re-measure would show.
+        harness.pump(for: 5, until: {
+            rows.paths.allSatisfy { LocalFileFacts.cachedExists($0) == true }
+                && InlinePDFDocumentCache.shared.hasDocument(atPath: rows.paths[0])
+        })
+        harness.settle()
+        harness.pump(for: 0.25)
         XCTAssertEqual(heights(), first, "nothing was learned late, so no row changed height")
     }
 
@@ -877,7 +958,8 @@ final class TimelineTableViewTests: XCTestCase {
         ScrollPerfCounters.enabled = true
         ScrollPerfCounters.reset()
         defer { ScrollPerfCounters.enabled = false }
-        let deadline = Date().addingTimeInterval(1.0)
+        // Past the 0.1 s resize debounce and the 0.05 + 0.3 s scroll follow-ups a live table would still run.
+        let deadline = Date().addingTimeInterval(0.45)
         while Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(ScrollPerfCounters.rowBodies, 0, "a removed table timeline evaluated rows afterwards")
     }
@@ -886,16 +968,18 @@ final class TimelineTableViewTests: XCTestCase {
         let events = (0 ..< 40).map { Fixture.text("$y\($0)", "Message row \($0) with a few more words to make it wrap onto a second line in a narrow chat", mine: $0 % 2 == 0, ts: $0 + 1) }
         let harness = try mountTable(items: Fixture.items(events, isDirect: false), size: NSSize(width: 300, height: 320))
         defer { harness.tearDown() }
-        harness.pump(for: 0.3)
+        harness.settle()
         let row = try XCTUnwrap(harness.coordinator.entries.firstIndex { $0.id == "$y3" })
         let before = harness.tableView.rect(ofRow: row).height
         XCTAssertGreaterThan(before, 44)
         harness.window.contentView = nil
-        harness.pump(for: 0.1)
+        harness.pump(for: 5, until: { harness.coordinator.isShutDown })
         XCTAssertTrue(harness.coordinator.isShutDown)
         harness.window.contentView = harness.host
         harness.host.frame = NSRect(x: 0, y: 0, width: 300, height: 320)
-        harness.pump(for: 0.4)
+        harness.pump(for: 5, until: {
+            !harness.coordinator.isShutDown && harness.tableView.rect(ofRow: row).height == before
+        })
         XCTAssertFalse(harness.coordinator.isShutDown)
         XCTAssertEqual(harness.tableView.rect(ofRow: row).height, before, "measured again, not left at the placeholder")
     }
@@ -908,7 +992,8 @@ final class TimelineTableViewTests: XCTestCase {
         }
         let harness = try mountTable(items: Fixture.items(initialEvents, isDirect: false))
         defer { harness.tearDown() }
-        harness.pump(for: 0.4)
+        harness.pump(for: 5, until: { harness.conversation.isAtBottom })
+        harness.settle()
         XCTAssertTrue(harness.conversation.isAtBottom)
 
         for _ in 0 ..< 6 {
@@ -975,13 +1060,15 @@ final class TimelineTableViewTests: XCTestCase {
 
         let harness = try mountTable(items: Fixture.items(events, isDirect: false))
         defer { harness.tearDown() }
-        harness.pump(for: 0.4)
+        harness.pump(for: 5, until: { harness.conversation.isAtBottom })
+        harness.settle()
 
         // Scroll up so $m2, $m3, $m4 are strictly above the viewport while we are not at bottom.
         for _ in 0 ..< 5 {
             harness.scrollBy(-90)
         }
-        harness.pump(for: 0.25)
+        harness.pump(for: 0.17) // just past the 150 ms leavingBottom confirm delay: no snap back to the bottom
+        harness.settle()
         XCTAssertFalse(harness.conversation.isAtBottom)
 
         let rowM2 = try XCTUnwrap(harness.coordinator.entries.firstIndex { $0.id == "$m2" })
@@ -1001,13 +1088,16 @@ final class TimelineTableViewTests: XCTestCase {
             return harness.host.convert(harness.tableView.rect(ofRow: row), from: harness.tableView).minY
         }
 
-        // (a) Image / link preview turns up on disk above viewport.
-        harness.pump(for: LocalFileFacts.missingLifetime + 0.08)
+        // (a) Image / link preview turns up on disk above viewport. The "missing" answer must expire first: the facts'
+        // clock is moved past `LocalFileFacts.missingLifetime` rather than waiting it out.
+        LocalFileFacts.setClockForTesting { Date().addingTimeInterval(LocalFileFacts.missingLifetime + 0.01) }
+        defer { LocalFileFacts.setClockForTesting(nil) }
         let m2HeightBefore = harness.tableView.rect(ofRow: rowM2).height
         let anchorBeforeImage = try anchorScreenMinY()
         try writePNG(to: lateImageURL, width: 640, height: 360)
         LocalFileFacts.warm(paths: [lateImageURL.path])
-        harness.pump(for: 0.35)
+        harness.pump(for: 5, until: { harness.tableView.rect(ofRow: rowM2).height > m2HeightBefore + 80 })
+        harness.settle()
         XCTAssertGreaterThan(harness.tableView.rect(ofRow: rowM2).height, m2HeightBefore + 80)
         XCTAssertEqual(
             try anchorScreenMinY(),
@@ -1024,7 +1114,8 @@ final class TimelineTableViewTests: XCTestCase {
             .transcribed(text: transcript, provenance: .onThisMac, isCollapsed: false),
             for: "$m3"
         )
-        harness.pump(for: 0.2)
+        harness.pump(for: 5, until: { harness.tableView.rect(ofRow: rowM3).height > m3HeightBefore + 20 })
+        harness.settle()
         XCTAssertGreaterThan(harness.tableView.rect(ofRow: rowM3).height, m3HeightBefore + 20)
         XCTAssertEqual(
             try anchorScreenMinY(),
@@ -1044,7 +1135,8 @@ final class TimelineTableViewTests: XCTestCase {
             ts: 90 - 4
         )
         harness.conversation.setSnapshotItemsForTesting(Fixture.items(editedEvents, isDirect: false))
-        harness.pump(for: 0.2)
+        harness.pump(for: 5, until: { harness.tableView.rect(ofRow: rowM4).height > m4HeightBefore + 20 })
+        harness.settle()
         XCTAssertGreaterThan(harness.tableView.rect(ofRow: rowM4).height, m4HeightBefore + 20)
         XCTAssertEqual(
             try anchorScreenMinY(),
@@ -1058,9 +1150,25 @@ final class TimelineTableViewTests: XCTestCase {
         let events = (1 ... 30).map { idx in
             Fixture.text("$p\(idx)", "Pin test message #\(idx)", mine: idx % 2 == 0, ts: 60 - idx)
         }
-        // mountTable pumps only 0.2s, leaving the ~1.5s pin-to-bottom timer active.
+        // The pin window is lengthened for this test (and put back afterwards), so it surely still holds once the table
+        // has mounted, however slow the machine: the scroll below always lands inside it.
+        let pinDuration = ConversationView.pinToBottomDuration
+        ConversationView.pinToBottomDuration = 3
+        defer { ConversationView.pinToBottomDuration = pinDuration }
+
+        /// Runs until the next of the table's scheduled pin-to-bottom scrolls has come due (at most 0.25 s apart while
+        /// they run, then the last one at the end of the window).
+        func pumpPastNextPinScroll(_ harness: TableHarness) {
+            let ran = harness.coordinator.pinCorrectionsRunForTesting
+            harness.pump(for: ConversationView.pinToBottomDuration + 0.5) {
+                harness.coordinator.pinCorrectionsRunForTesting > ran
+            }
+            XCTAssertGreaterThan(harness.coordinator.pinCorrectionsRunForTesting, ran, "a pin-to-bottom scroll came due")
+        }
+
         let harness = try mountTable(items: Fixture.items(events, isDirect: false))
         defer { harness.tearDown() }
+        XCTAssertTrue(harness.coordinator.isPinningToBottomForTesting, "the chat is held at its newest message after opening")
 
         // Scroll directly on clipView without a scrollWheel event (e.g. scroller thumb drag or key scroll).
         let clip = harness.scrollView.contentView
@@ -1069,9 +1177,10 @@ final class TimelineTableViewTests: XCTestCase {
         harness.scrollView.reflectScrolledClipView(clip)
         harness.pump(for: 0.02)
         let originAfterScroll = clip.bounds.origin.y
+        XCTAssertFalse(harness.coordinator.isPinningToBottomForTesting, "the person's scroll ends the pinning")
 
-        // Pump past several pin-to-bottom timer callbacks (0.3s, 0.5s, 0.75s).
-        harness.pump(for: 0.65)
+        // The next scheduled pin-to-bottom scroll comes due and must leave the person where they scrolled.
+        pumpPastNextPinScroll(harness)
         XCTAssertEqual(
             clip.bounds.origin.y,
             originAfterScroll,
@@ -1082,6 +1191,7 @@ final class TimelineTableViewTests: XCTestCase {
         // Also check PageUp keyDown cancels an active pin timer even when content updates during pin window.
         let keyHarness = try mountTable(items: Fixture.items(events, isDirect: false))
         defer { keyHarness.tearDown() }
+        XCTAssertTrue(keyHarness.coordinator.isPinningToBottomForTesting, "the second chat is held at its newest message")
         let keyClip = keyHarness.scrollView.contentView
         let keyTargetY = max(-keyHarness.scrollView.contentInsets.top, keyClip.bounds.origin.y - 180)
         keyClip.scroll(to: NSPoint(x: keyClip.bounds.origin.x, y: keyTargetY))
@@ -1101,7 +1211,8 @@ final class TimelineTableViewTests: XCTestCase {
             NSApp.sendEvent(pageUp)
         }
         let originAfterKey = keyClip.bounds.origin.y
-        keyHarness.pump(for: 0.65)
+        XCTAssertFalse(keyHarness.coordinator.isPinningToBottomForTesting, "the scroll and PageUp end the pinning")
+        pumpPastNextPinScroll(keyHarness)
         XCTAssertEqual(
             keyClip.bounds.origin.y,
             originAfterKey,
@@ -1156,6 +1267,7 @@ final class TimelineTableViewTests: XCTestCase {
         let h = try mountTable(items: items)
         defer { h.tearDown() }
         let capsule = h.coordinator.containerView.floatingDay
+        capsule.fadeOutDelay = 0.2 // short: this checks that it fades once scrolling stops, not the real second
         XCTAssertFalse(capsule.model.isVisible, "nothing shows before anyone scrolls")
 
         try scrollByPersonUntilTopMessage(h, items: items, in: 1 ... 2)
@@ -1163,8 +1275,8 @@ final class TimelineTableViewTests: XCTestCase {
         XCTAssertTrue(capsule.model.isVisible, "scrolling shows the capsule")
         XCTAssertEqual(capsule.model.text, FloatingDay.text(day: day, now: Date()), "with the day of the topmost message")
 
-        h.pump(for: FloatingDay.fadeOutDelay + 0.6, until: { !capsule.model.isVisible })
-        XCTAssertFalse(capsule.model.isVisible, "and fades about a second after the scrolling stops")
+        h.pump(for: 5, until: { !capsule.model.isVisible })
+        XCTAssertFalse(capsule.model.isVisible, "and fades once the delay after the scrolling stops has passed")
     }
 
     func testTheCapsuleIsHiddenWhileADateDividerIsAtTheTop() throws {
@@ -1184,22 +1296,6 @@ final class TimelineTableViewTests: XCTestCase {
         XCTAssertFalse(capsule.model.isVisible, "the divider already says the day")
     }
 
-    func testTheAppsOwnScrollingDoesNotShowTheCapsule() throws {
-        let items = threeDays()
-        let h = try mountTable(items: items)
-        defer { h.tearDown() }
-        let capsule = h.coordinator.containerView.floatingDay
-        // No wheel, drag or gesture for longer than the grace: what moves the timeline now is the app's (a jump).
-        h.pump(for: 1.0)
-        let clip = h.scrollView.contentView
-        for target in [200.0, 400.0, 600.0, 120.0] {
-            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: target))
-            h.scrollView.reflectScrolledClipView(clip)
-            h.pump(for: 0.05)
-        }
-        XCTAssertFalse(capsule.model.isVisible)
-    }
-
     /// The test seam (`noteUserScrollForTesting`) is not what the app listens to: a real wheel event on the timeline's
     /// own scroll view is. With no such event the timeline moving (a key, an app jump) shows no capsule, and neither
     /// does a wheel event that went to another pane (the inbox's list); after one on the timeline it does.
@@ -1208,7 +1304,7 @@ final class TimelineTableViewTests: XCTestCase {
         let h = try mountTable(items: items)
         defer { h.tearDown() }
         let capsule = h.coordinator.containerView.floatingDay
-        h.pump(for: 1.0) // the grace after the last gesture ends
+        h.coordinator.expireUserScrollGraceForTesting() // as if the grace after the last gesture had ended
         let clip = h.scrollView.contentView
         func moveTimeline(to y: CGFloat) {
             clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
@@ -1231,7 +1327,7 @@ final class TimelineTableViewTests: XCTestCase {
         moveTimeline(to: 300)
         XCTAssertFalse(capsule.model.isVisible, "a key press is not a wheel, a drag or a scroller")
 
-        h.pump(for: 1.0)
+        h.coordinator.expireUserScrollGraceForTesting()
         // A wheel event for another pane: the app routes it (so the monitor sees it) but not to the timeline.
         let otherPane = NSScrollView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
         NSApp.sendEvent(try wheelEvent())
@@ -1239,7 +1335,7 @@ final class TimelineTableViewTests: XCTestCase {
         moveTimeline(to: 360)
         XCTAssertFalse(capsule.model.isVisible, "scrolling the inbox must never show the timeline's capsule")
 
-        h.pump(for: 1.0)
+        h.coordinator.expireUserScrollGraceForTesting()
         h.scrollView.scrollWheel(with: try wheelEvent())
         moveTimeline(to: 420)
         XCTAssertTrue(capsule.model.isVisible, "a wheel event on the timeline's own scroll view lets the capsule show")
@@ -1251,7 +1347,7 @@ final class TimelineTableViewTests: XCTestCase {
         let h = try mountTable(items: items)
         defer { h.tearDown() }
         let capsule = h.coordinator.containerView.floatingDay
-        h.pump(for: 1.0)
+        h.coordinator.expireUserScrollGraceForTesting()
         let drag = try XCTUnwrap(NSEvent.mouseEvent(
             with: .leftMouseDragged, location: NSPoint(x: 5, y: 5), modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil, eventNumber: 0,
@@ -1298,7 +1394,7 @@ final class TimelineTableViewTests: XCTestCase {
         defer { harness.tearDown() }
         harness.messageActions.articleSummaries.reader = SummaryReader()
         harness.messageActions.aiProvider = SummaryProvider()
-        harness.pump(for: 0.2)
+        harness.settle()
 
         func rowHeight() -> CGFloat {
             harness.tableView.rect(ofRow: harness.coordinator.entries.firstIndex { $0.id == id } ?? 0).height

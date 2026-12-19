@@ -9,22 +9,21 @@ import XCTest
 
 @testable import VitruvianCourier
 
-/// The group-threads scenario's group chat (the one the test copy opens with `--seed group-threads`), drawn light and
-/// dark as seed-group-threads-*.png: the same made-up chat a person sees in the running copy. Like the other
-/// snapshots, the asserts check only that it drew, and that the scenario became the timeline it describes.
+/// The seed scenarios the test copy opens with `--seed …` (group-threads, multi-network, direct), drawn light and dark
+/// as seed-group-threads-*, seed-inbox-* and seed-direct-*.png: the same made-up chats a person sees in the running
+/// copy, for them to look at. One smoke test: each scenario loads and draws as a view that is not empty. (What the
+/// rows and bubbles show is checked by the timeline and inbox tests; the counts here would only restate the seed files.)
 @MainActor
 final class SeedScenarioSnapshotTests: XCTestCase {
-    func testGroupThreadsGroupChat() throws {
+    func testSeedScenariosDraw() throws {
+        try drawGroupThreadsGroupChat()
+        try drawMultiNetworkInbox()
+        try drawDirectChat()
+    }
+
+    private func drawGroupThreadsGroupChat() throws {
         let scenario = try SeedScenario.load("group-threads")
         let events = try scenario.events(chat: "grp-launch")
-        let messages = Fixture.messages(events)
-        // m1…m9: the group's messages outside its two threads.
-        XCTAssertEqual(messages.count, 9)
-        let roots = events.filter { $0.thread != nil }
-        XCTAssertEqual(roots.map { $0.thread?.replies }, [3, 2], "both threads' roots carry their summaries")
-        XCTAssertTrue(events.contains { $0.type == "m.reaction" })
-        XCTAssertTrue(events.contains { $0.mine })
-        XCTAssertTrue(events.contains { $0.senderName == "Ann Example" })
 
         let ui = MessageUI()
         var actions = VitruvianCourier.MessageActions(now: { Fixture.now })
@@ -37,20 +36,15 @@ final class SeedScenarioSnapshotTests: XCTestCase {
             }
             .padding(14)
         }
-        XCTAssertEqual(sizes.count, 2)
         for size in sizes {
             XCTAssertGreaterThan(size.width, 100)
-            XCTAssertGreaterThan(size.height, 300, "nine messages, not an empty timeline")
+            XCTAssertGreaterThan(size.height, 300, "the group's messages, not an empty timeline")
         }
     }
 
-    func testMultiNetworkInbox() throws {
+    private func drawMultiNetworkInbox() throws {
         let scenario = try SeedScenario.load("multi-network")
         let rows = scenario.inboxRows()
-        XCTAssertEqual(rows.count, 9)
-        let general = try XCTUnwrap(rows.first { $0.roomID == "ch-general" })
-        XCTAssertTrue(general.previewInThread)
-        XCTAssertEqual(general.formattedPreviewText, "You, in a thread: Thanks for the heads up.")
 
         let suiteName = "courier.seed-inbox.\(UUID().uuidString)"
         defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
@@ -99,20 +93,16 @@ final class SeedScenarioSnapshotTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(sizes.count, 2)
         for size in sizes {
             XCTAssertGreaterThan(size.width, 300)
             XCTAssertGreaterThan(size.height, 300)
         }
     }
 
-    func testDirectChat() throws {
+    private func drawDirectChat() throws {
         let scenario = try SeedScenario.load("direct")
         let events = try scenario.events(chat: "dm-ann")
         let items = Fixture.items(events, isDirect: true)
-        let messages = items.compactMap { if case let .message(message) = $0 { message } else { nil } }
-        XCTAssertEqual(messages.count, 17)
-        XCTAssertTrue(messages.allSatisfy(\.isDirect))
 
         let suiteName = "courier.seed-direct.\(UUID().uuidString)"
         defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
@@ -153,7 +143,6 @@ final class SeedScenarioSnapshotTests: XCTestCase {
                 )
             }
         }
-        XCTAssertEqual(sizes.count, 2)
         for size in sizes {
             XCTAssertGreaterThan(size.width, 400)
             XCTAssertGreaterThan(size.height, 300)

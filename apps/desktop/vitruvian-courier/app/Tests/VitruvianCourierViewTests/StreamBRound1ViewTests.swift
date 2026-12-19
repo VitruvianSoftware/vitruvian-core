@@ -344,8 +344,13 @@ final class StreamBRound1ViewTests: XCTestCase {
         defer { window.orderOut(nil); window.contentView = nil }
         pump(host, for: 0.3) { self.node("composer.send", in: host) != nil }
 
+        var lastReady: Bool?
         func check(_ ready: Bool, _ state: String, line: UInt = #line) {
-            pump(host, for: 0.25)
+            // Until the real button agrees (up to 3 s). When the answer did not change since the last check, a short
+            // window too, in which a late, wrong flip would show.
+            pump(host, for: 3) { self.node("composer.send", in: host).map { self.isEnabled($0) == ready } ?? false }
+            if lastReady == ready { pump(host, for: 0.05) }
+            lastReady = ready
             XCTAssertEqual(composer.canSend, ready, "canSend while \(state)", line: line)
             XCTAssertEqual(
                 composer.sendButtonAppearance, ready ? .activeAccent : .disabledNeutral,
@@ -424,9 +429,25 @@ final class StreamBRound1ViewTests: XCTestCase {
         pump(host, for: 0.03)
         let early = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: early)
-        pump(host, for: 0.6)
-        let settled = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        // Settled: renders 20 ms apart have stayed the same for 0.1 s (up to 3 s).
+        var settled = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: settled)
+        let settleDeadline = Date().addingTimeInterval(3)
+        var sameSince: Date?
+        while Date() < settleDeadline {
+            pump(host, for: 0.02)
+            let next = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: next)
+            if differingBytes(settled, next, width: host.bounds.width, upTo: host.bounds.width) == 0 {
+                let since = sameSince ?? Date()
+                sameSince = since
+                settled = next
+                if Date().timeIntervalSince(since) >= 0.1 { break }
+            } else {
+                sameSince = nil
+                settled = next
+            }
+        }
 
         // The button's settled place, in the picture's pixels (top-left origin).
         let button = try XCTUnwrap(node("composer.send", in: host))
@@ -548,7 +569,7 @@ final class StreamBRound1ViewTests: XCTestCase {
         coordinator.syncPresented(false, composer: composer, anchor: anchor)
         coordinator.buttonHoverChanged(true, composer: composer, anchor: anchor) // AppKit's second "entered"
         XCTAssertFalse(coordinator.hasPendingTimersForTesting)
-        pump(host, for: 0.5)
+        pump(host, for: 0.2) // past the 0.15 s hover-open delay: an open would have happened by now
         XCTAssertEqual(coordinator.state.mode, .closed)
         XCTAssertFalse(composer.isEmojiPickerPresented, "no reopen loop while the pointer stays on the button")
         pointer = Self.farAway
@@ -590,20 +611,20 @@ final class StreamBRound1ViewTests: XCTestCase {
         pointer = NSPoint(x: button.midX, y: button.midY)
         composer.isEmojiPickerPresented = false
         coordinator.syncPresented(false, composer: composer, anchor: anchor)
-        pump(host, for: 0.4)
+        pump(host, for: 2) { !panel.isVisible }
         coordinator.buttonHoverChanged(true, composer: composer, anchor: anchor) // the button is uncovered: "entered"
-        pump(host, for: 0.5)
+        pump(host, for: 0.2) // past the 0.15 s hover-open delay
         XCTAssertEqual(coordinator.state.mode, .closed, "no reopening only because the button was uncovered")
         XCTAssertTrue(coordinator.state.isDisarmed)
 
         // Off the button but still on the picker's old place, and back onto the button: still not.
         pointer = elsewhereOnPicker
         coordinator.buttonHoverChanged(false, composer: composer, anchor: anchor)
-        pump(host, for: 0.3)
+        pump(host, for: 0.15) // three of the pointer watch's 50 ms looks
         XCTAssertTrue(coordinator.state.isDisarmed, "the pointer is still on the former picker")
         pointer = NSPoint(x: button.midX, y: button.midY)
         coordinator.buttonHoverChanged(true, composer: composer, anchor: anchor)
-        pump(host, for: 0.5)
+        pump(host, for: 0.2) // past the 0.15 s hover-open delay
         XCTAssertEqual(coordinator.state.mode, .closed)
 
         // Outside both, seen: armed. Entering the button opens it again.
@@ -655,7 +676,7 @@ final class StreamBRound1ViewTests: XCTestCase {
         coordinator.buttonHoverChanged(true, composer: composer, anchor: anchor)
         XCTAssertTrue(coordinator.hasPendingTimersForTesting)
         composer.open("!other:courier.local")
-        pump(host, for: 0.6)
+        pump(host, for: 0.25) // past the 0.15 s hover-open delay it was waiting out
         XCTAssertEqual(coordinator.state.mode, .closed)
         XCTAssertFalse(composer.isEmojiPickerPresented)
         XCTAssertTrue(pickerPanels(of: window).isEmpty)
@@ -667,7 +688,7 @@ final class StreamBRound1ViewTests: XCTestCase {
         XCTAssertTrue(coordinator.hasPendingTimersForTesting)
         coordinator.dismiss()
         XCTAssertFalse(coordinator.hasPendingTimersForTesting)
-        pump(host, for: 0.5)
+        pump(host, for: 0.2) // past the 0.15 s hover-open delay
         XCTAssertEqual(coordinator.state.mode, .closed)
         XCTAssertTrue(pickerPanels(of: window).isEmpty)
     }

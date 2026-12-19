@@ -293,22 +293,40 @@ final class ProblemReportModelTests: XCTestCase {
         }
     }
 
-    func testAttemptUploadUsesReportUploaderStubAndSetsUploadNotice() async {
-        let uploader = UnavailableReportUploader()
+    func testAttemptUploadShowsWhatTheUploaderAnswered() async {
+        let refused = ScriptedReportUploader(answer: .unavailable(reason: "not today"))
         let model = ProblemReportModel(
             appModel: nil,
             contextRoomID: "!r1:courier.local",
             contextEventID: "$ev1",
-            reportUploader: uploader
+            reportUploader: refused
         )
         XCTAssertNil(model.uploadNotice)
-        XCTAssertFalse(model.isUploading)
-
+        model.descriptionText = "the timeline froze"
         await model.attemptUpload()
         XCTAssertFalse(model.isUploading)
-        XCTAssertEqual(model.uploadNotice, uploader.unavailableReason)
-        XCTAssertTrue(model.uploadNotice?.contains("Vitruvian Courier") == true)
-        XCTAssertFalse(model.uploadNotice?.localizedCaseInsensitiveContains("Beeper") == true)
+        XCTAssertEqual(model.uploadNotice, "not today")
+        XCTAssertEqual(refused.descriptions, ["the timeline froze"], "the description goes with the report")
+
+        let accepted = ScriptedReportUploader(answer: .uploaded(referenceID: "REF-42"))
+        let other = ProblemReportModel(appModel: nil, contextRoomID: nil, contextEventID: nil, reportUploader: accepted)
+        await other.attemptUpload()
+        XCTAssertFalse(other.isUploading)
+        XCTAssertEqual(other.uploadNotice, "REF-42", "the reference to quote is shown")
     }
 }
 
+/// An uploader that answers what it is told and remembers the descriptions it was sent.
+private final class ScriptedReportUploader: ReportUploader, @unchecked Sendable {
+    let answer: ReportUploadDisposition
+    private let lock = NSLock()
+    private var sent: [String] = []
+    init(answer: ReportUploadDisposition) { self.answer = answer }
+    var descriptions: [String] { lock.withLock { sent } }
+    var isAvailable: Bool { true }
+    var unavailableReason: String { "" }
+    func upload(bundleURL _: URL, description: String) async -> ReportUploadDisposition {
+        lock.withLock { sent.append(description) }
+        return answer
+    }
+}

@@ -16,13 +16,6 @@ final class FilmstripPlaceholderTests: XCTestCase {
         CarouselItem(eventID: "$e-\(kind)", roomID: "!r:courier.local", kind: kind, mediaPath: "", thumbnailPath: "")
     }
 
-    func testPlaceholderSymbolFollowsTheKindOfMedia() {
-        XCTAssertEqual(CarouselFilmstripTile.placeholderSymbol(for: .image), "photo")
-        XCTAssertEqual(CarouselFilmstripTile.placeholderSymbol(for: .sticker), "photo")
-        XCTAssertEqual(CarouselFilmstripTile.placeholderSymbol(for: .video), "video")
-        XCTAssertEqual(CarouselFilmstripTile.placeholderSymbolFraction, 0.4, accuracy: 0.001)
-    }
-
     /// Draws the tile in a 48 pt square and returns its pixels (dark appearance) as 8-bit grey, row by row.
     private func render(_ kind: MessageKind) throws -> (grey: [UInt8], side: Int) {
         let name = "filmstrip-tile-\(kind)"
@@ -72,8 +65,11 @@ final class FilmstripPlaceholderTests: XCTestCase {
         }
     }
 
-    func testVideoAndPhotoPlaceholdersDiffer() throws {
-        XCTAssertNotEqual(try render(.image).grey, try render(.video).grey)
+    /// A video gets a symbol of its own; a sticker, which is a picture, gets the photo's.
+    func testVideoAndPhotoPlaceholdersDifferAndAStickerDrawsAsAPhoto() throws {
+        let photo = try render(.image).grey
+        XCTAssertNotEqual(photo, try render(.video).grey)
+        XCTAssertEqual(photo, try render(.sticker).grey)
     }
 }
 

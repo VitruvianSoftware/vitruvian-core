@@ -101,6 +101,33 @@ final class StreamBRound2ViewTests: XCTestCase {
         return bitmap
     }
 
+    /// Whether two snapshots of the same view are the same picture, byte for byte.
+    private func samePicture(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> Bool {
+        guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh, a.bytesPerRow == b.bytesPerRow,
+              let da = a.bitmapData, let db = b.bitmapData else { return false }
+        return memcmp(da, db, a.bytesPerRow * a.pixelsHigh) == 0
+    }
+
+    /// Runs the run loop until every view in `views` has drawn the same picture for `still` seconds in a row: its
+    /// animations are over. Stands in for a fixed wait long enough for any animation. `still` is longer than any pause
+    /// inside the row's selection motion (its width and fade run back to back, `InboxSelectionMotion`), so a row that
+    /// is still moving is not taken for a settled one. Gives up after `timeout`.
+    private func pumpUntilStill(_ views: [NSView], still: TimeInterval = 0.15, timeout: TimeInterval = 3) throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        var last = try views.map { try snapshot($0) }
+        var unchangedSince = Date()
+        while Date() < deadline {
+            pump(views, for: 0.02)
+            let now = try views.map { try snapshot($0) }
+            if zip(last, now).allSatisfy({ samePicture($0, $1) }) {
+                if Date().timeIntervalSince(unchangedSince) >= still { return }
+            } else {
+                unchangedSince = Date()
+            }
+            last = now
+        }
+    }
+
     /// How many bytes differ between two snapshots in the columns from `fromX` to `toX` (points).
     private func differingBytes(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep, width: CGFloat, from fromX: CGFloat,
                                 to toX: CGFloat) -> Int {
@@ -156,7 +183,7 @@ final class StreamBRound2ViewTests: XCTestCase {
                     slot.window.contentView = nil
                 }
             }
-            pump(slots.map(\.host), for: 0.25)
+            try pumpUntilStill(slots.map(\.host))
             for entering in [true, false] {
                 var early: [NSBitmapImageRep] = []
                 for slot in slots {
@@ -164,7 +191,7 @@ final class StreamBRound2ViewTests: XCTestCase {
                     pump(slot.host, for: 0.04)
                     try early.append(snapshot(slot.host))
                 }
-                pump(slots.map(\.host), for: 0.6)
+                try pumpUntilStill(slots.map(\.host))
                 for (slot, early) in zip(slots, early) {
                     let settled = try snapshot(slot.host)
                     let moved = differingBytes(early, settled, width: CGFloat(slot.width), from: 48,

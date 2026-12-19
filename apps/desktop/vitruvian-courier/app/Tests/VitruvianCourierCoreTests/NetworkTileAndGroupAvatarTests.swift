@@ -38,13 +38,6 @@ final class NetworkTileAndGroupAvatarTests: XCTestCase {
         }
     }
 
-    func testBrandColoursAreTheDocumentedOnes() {
-        XCTAssertEqual(NetworkTile.of("whatsapp").top, NetworkTile.RGB(hex: 0x25D366))
-        XCTAssertEqual(NetworkTile.of("telegram").glyph, "paperplane.fill")
-        XCTAssertNotEqual(NetworkTile.of("facebook").top, NetworkTile.of("facebook").bottom, "Messenger is a gradient")
-        XCTAssertEqual(NetworkTile.of("slack").top, NetworkTile.RGB(hex: 0x4A154B))
-    }
-
     // MARK: Group avatars
 
     func testAGroupNamedForItsPeopleShowsThem() {

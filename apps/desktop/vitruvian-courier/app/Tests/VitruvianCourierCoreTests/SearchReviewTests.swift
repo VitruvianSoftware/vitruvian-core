@@ -136,13 +136,15 @@ final class SearchReviewTests: XCTestCase {
 
         await h.search.showMore(.messages)
         XCTAssertTrue(h.search.sections.first?.items.contains { $0.id == "message:$t2" } == true)
-        // The second page's hit is in the same chat, and its read would have been sent by now.
-        try await settle(h)
+        // The second page's hit is in the same chat. A read for it would have been started as the page landed, so
+        // none started means no request can follow: nothing to wait for.
+        XCTAssertEqual(h.search.rowReadsStartedForTesting, 1, "one read under way for the chat, not two")
         XCTAssertEqual(rowReads(h), [["!old"]], "one request in flight for the chat, not two")
 
         h.server.reply(to: held, with: page([room("!old", ts: 1)]))
         try await waitUntil { h.search.hitRows["!old"] != nil }
-        try await settle(h)
+        await h.search.rowReadsFinishedForTesting()
+        XCTAssertEqual(h.search.rowReadsStartedForTesting, 1, "and none started after it answers")
         XCTAssertEqual(rowReads(h), [["!old"]], "and none after it answers")
     }
 
@@ -196,10 +198,11 @@ final class SearchReviewTests: XCTestCase {
         try await h.showHome()
         try await h.type("picnic")
         try await waitUntil { !self.rowReads(h).isEmpty }
-        try await settle(h)
+        await h.search.rowReadsFinishedForTesting() // the engine's "no such chat" is taken in
         try await h.type("pizza")
         try await waitUntil { h.search.sections.first?.items.first?.id == "message:$t2" }
-        try await settle(h)
+        // The new query's read would have been started as its results landed: none was, so none can be sent.
+        XCTAssertEqual(h.search.rowReadsStartedForTesting, 0, "the engine said it has no such chat; once is enough")
         XCTAssertEqual(rowReads(h), [["!gone"]], "the engine said it has no such chat; once is enough")
         XCTAssertNil(h.search.hitRows["!gone"])
     }

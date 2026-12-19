@@ -114,14 +114,4 @@ final class FloatingDayTests: XCTestCase {
         }
         XCTAssertEqual(FloatingDay.formatterBuildCount, built, "no formatter built after the first of each format")
     }
-
-    func testTimings() {
-        XCTAssertEqual(FloatingDay.fadeOutDelay, 1.0)
-        XCTAssertEqual(FloatingDay.fadeDuration, 0.2)
-    }
-
-    func testTheHeaderButtonSaysWhatItDoes() {
-        XCTAssertEqual(ChatInfoHeaderToggle.label(isShowing: false), "Show chat info")
-        XCTAssertEqual(ChatInfoHeaderToggle.label(isShowing: true), "Hide chat info")
-    }
 }

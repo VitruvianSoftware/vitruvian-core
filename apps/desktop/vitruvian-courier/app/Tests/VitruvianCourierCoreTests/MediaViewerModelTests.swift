@@ -760,6 +760,12 @@ final class MediaViewerModelTests: XCTestCase {
         XCTAssertTrue(server.rejectedMergeIDs.isEmpty, "Must never send merge:alice to engine")
         XCTAssertEqual(lock.withLock { observedRoomIDs }, [["!alice-wa:courier.local", "!alice-sig:courier.local"]])
         XCTAssertEqual(viewer.items.map(\.eventID), ["$wa-1", "$sig-1"])
+
+        // The empty list above means something: this server does see a merge ID when one is sent.
+        server.expectMergeIDRejection = true
+        let client = try XCTUnwrap(appModel.client)
+        _ = try? await client.call("room.events", ["room_id": "merge:alice"]) as EventsPage
+        XCTAssertEqual(server.rejectedMergeIDs, ["room.events:merge:alice"])
     }
 
     func testViewerItemsMatchesChatInfoSharedMediaExcludesLinkPreviewsAndPagesOlder() async throws {
@@ -1154,6 +1160,7 @@ final class MediaViewerModelTests: XCTestCase {
 
     /// Chat Info's Shared Media (the engine's `store.SharedMediaKinds`, pinned in its Go test) and the viewer count one
     /// set of kinds. If either changes, both tests fail until they agree again.
+    /// Kept although it restates a literal: the kind names are a contract with the Go engine's list.
     func testViewerKindsAreTheKindsChatInfoCounts() {
         XCTAssertEqual(CarouselItem.viewableKindNames, ["image", "video", "sticker"])
         let kinds: [MessageKind] = [.image, .video, .sticker]

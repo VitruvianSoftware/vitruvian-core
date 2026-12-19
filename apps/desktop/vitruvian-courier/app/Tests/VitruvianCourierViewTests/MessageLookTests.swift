@@ -53,13 +53,57 @@ final class MessageLookTests: XCTestCase {
         return try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: url)))
     }
 
+    /// A pixel's sRGB components, 0 to 1 (named as `NSColor`'s are).
+    private struct Pixel {
+        let redComponent: CGFloat
+        let greenComponent: CGFloat
+        let blueComponent: CGFloat
+    }
+
+    /// An image's pixels in sRGB, row 0 at the top, colour-matched once by Core Graphics. Reading one is a byte
+    /// lookup, where `colorAt(...).usingColorSpace(.sRGB)` made and converted an `NSColor` for every pixel: that was
+    /// most of these tests' time.
+    private struct SRGBPixels {
+        let width: Int
+        let height: Int
+        private let bytes: [UInt8]
+
+        init?(_ rep: NSBitmapImageRep) {
+            guard let image = rep.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+            let w = image.width, h = image.height
+            var bytes = [UInt8](repeating: 0, count: w * h * 4)
+            let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+                guard let context = CGContext(
+                    data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) else { return false }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+                return true
+            }
+            guard drawn else { return nil }
+            width = w
+            height = h
+            self.bytes = bytes
+        }
+
+        subscript(x: Int, y: Int) -> Pixel {
+            let i = (y * width + x) * 4
+            // Stored premultiplied: divide by alpha, as `colorAt` does, so a translucent pixel reads its own colour.
+            let alpha = CGFloat(bytes[i + 3]) / 255
+            func component(_ byte: UInt8) -> CGFloat { alpha > 0 ? min(1, CGFloat(byte) / 255 / alpha) : 0 }
+            return Pixel(redComponent: component(bytes[i]), greenComponent: component(bytes[i + 1]),
+                         blueComponent: component(bytes[i + 2]))
+        }
+    }
+
     /// The box around every pixel `test` accepts, in points (the image's scale is its pixels over `width`).
-    private func box(of rep: NSBitmapImageRep, width: CGFloat, where test: (NSColor) -> Bool) -> CGRect? {
-        let scale = CGFloat(rep.pixelsWide) / width
+    /// Throws when the image can't be read, so "nothing found" never passes on an unreadable picture.
+    private func box(of rep: NSBitmapImageRep, width: CGFloat, where test: (Pixel) -> Bool) throws -> CGRect? {
+        let pixels = try XCTUnwrap(SRGBPixels(rep), "the picture's pixels could not be read")
+        let scale = CGFloat(pixels.width) / width
         var minX = Int.max, minY = Int.max, maxX = -1, maxY = -1
-        for y in 0 ..< rep.pixelsHigh {
-            for x in 0 ..< rep.pixelsWide {
-                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), test(color) else { continue }
+        for y in 0 ..< pixels.height {
+            for x in 0 ..< pixels.width where test(pixels[x, y]) {
                 minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
             }
         }
@@ -68,22 +112,24 @@ final class MessageLookTests: XCTestCase {
                       width: CGFloat(maxX - minX + 1) / scale, height: CGFloat(maxY - minY + 1) / scale)
     }
 
-    private func isBlue(_ c: NSColor) -> Bool { c.blueComponent > 0.85 && c.redComponent < 0.3 && c.greenComponent < 0.3 }
+    private func isBlue(_ c: Pixel) -> Bool { c.blueComponent > 0.85 && c.redComponent < 0.3 && c.greenComponent < 0.3 }
     /// The colour-managed red of a pure red PNG draws a little orange (about 0.94, 0.25, 0.07).
-    private func isRed(_ c: NSColor) -> Bool { c.redComponent > 0.8 && c.greenComponent < 0.4 && c.blueComponent < 0.3 }
+    private func isRed(_ c: Pixel) -> Bool { c.redComponent > 0.8 && c.greenComponent < 0.4 && c.blueComponent < 0.3 }
 
-    /// Pumps the run loop until the view has drawn some pixels `test` accepts (a picture arrived), or a few seconds pass.
-    private func settle(until test: @escaping (NSColor) -> Bool) -> (NSView) -> Void {
+    /// Pumps the run loop until the view has drawn some pixels `test` accepts (a picture arrived), or 5 s pass.
+    private func settle(until test: @escaping (Pixel) -> Bool) -> (NSView) -> Void {
         { view in
-            for _ in 0 ..< 1500 {
-                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.002))
+            let deadline = Date().addingTimeInterval(5)
+            while Date() < deadline {
+                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
                 view.layoutSubtreeIfNeeded()
                 guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
                 view.cacheDisplay(in: view.bounds, to: rep)
+                guard let pixels = SRGBPixels(rep) else { continue }
                 var hits = 0
-                for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
-                    for x in stride(from: 0, to: rep.pixelsWide, by: 2) {
-                        if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), test(c) { hits += 1 }
+                for y in stride(from: 0, to: pixels.height, by: 2) {
+                    for x in stride(from: 0, to: pixels.width, by: 2) where test(pixels[x, y]) {
+                        hits += 1
                     }
                 }
                 if hits > 50 { return }
@@ -153,7 +199,7 @@ final class MessageLookTests: XCTestCase {
         // The time is a dark patch over the picture's bottom-right corner, not a line under it.
         let rep = try bitmap("look-photo-520")
         let image = try XCTUnwrap(box(of: rep, width: 520, where: isBlue), "the picture is drawn")
-        let darkBlue: (NSColor) -> Bool = { $0.blueComponent > 0.35 && $0.blueComponent < 0.65 && $0.redComponent < 0.15 }
+        let darkBlue: (Pixel) -> Bool = { $0.blueComponent > 0.35 && $0.blueComponent < 0.65 && $0.redComponent < 0.15 }
         let capsule = try XCTUnwrap(box(of: rep, width: 520, where: darkBlue), "a translucent dark capsule over the picture")
         XCTAssertGreaterThan(capsule.midX, image.minX + image.width * 0.6, "on the right of the picture")
         XCTAssertGreaterThan(capsule.midY, image.minY + image.height * 0.6, "on the bottom of the picture")
@@ -227,7 +273,7 @@ final class MessageLookTests: XCTestCase {
         XCTAssertEqual(asked.count, 1, "asked once, however many cards are drawn")
         XCTAssertEqual(images.requestCount, 1)
         let rep = try bitmap("look-card-fetched")
-        XCTAssertNotNil(box(of: rep, width: 520, where: isRed), "the fetched picture is drawn on the card")
+        XCTAssertNotNil(try box(of: rep, width: 520, where: isRed), "the fetched picture is drawn on the card")
     }
 
     func testACardAsksForNothingWhenShowLinkPreviewsIsOff() throws {
@@ -237,16 +283,13 @@ final class MessageLookTests: XCTestCase {
             asked += 1
             return LinkPreviewImage(path: path, width: 1200, height: 630)
         }
-        _ = try Snapshot.render("look-card-policy-off", width: 520, prepare: { view in
-            for _ in 0 ..< 100 {
-                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.002))
-                view.layoutSubtreeIfNeeded()
-            }
-        }) {
+        // No fixed wait: Snapshot.render lets the run loop go quiet before drawing, so a request the card's
+        // task made would already have been counted.
+        _ = try Snapshot.render("look-card-policy-off", width: 520) {
             LinkPreviewCardView(preview: noPictureCard(), images: images, allowsRemoteImage: false).padding(14)
         }
         XCTAssertEqual(asked, 0, "Show link previews off: the page is not asked about")
-        XCTAssertNil(box(of: try bitmap("look-card-policy-off"), width: 520, where: isRed))
+        XCTAssertNil(try box(of: try bitmap("look-card-policy-off"), width: 520, where: isRed))
     }
 
     /// A picture fetched for the page stops showing the moment Show link previews goes off, and comes back when on.
@@ -267,17 +310,12 @@ final class MessageLookTests: XCTestCase {
         _ = try Snapshot.render("look-card-pic-on", width: 520, prepare: settle(until: isRed)) {
             LinkPreviewCardView(preview: noPictureCard(), images: images, allowsRemoteImage: true).padding(14)
         }
-        XCTAssertNotNil(box(of: try bitmap("look-card-pic-on"), width: 520, where: isRed), "on: the fetched picture shows")
+        XCTAssertNotNil(try box(of: try bitmap("look-card-pic-on"), width: 520, where: isRed), "on: the fetched picture shows")
 
-        _ = try Snapshot.render("look-card-pic-off", width: 520, prepare: { view in
-            for _ in 0 ..< 60 {
-                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.002))
-                view.layoutSubtreeIfNeeded()
-            }
-        }) {
+        _ = try Snapshot.render("look-card-pic-off", width: 520) {
             LinkPreviewCardView(preview: noPictureCard(), images: images, allowsRemoteImage: false).padding(14)
         }
-        XCTAssertNil(box(of: try bitmap("look-card-pic-off"), width: 520, where: isRed), "off: it is gone at once")
+        XCTAssertNil(try box(of: try bitmap("look-card-pic-off"), width: 520, where: isRed), "off: it is gone at once")
         XCTAssertEqual(images.requestCount, 1, "and nothing was asked")
     }
 
@@ -292,7 +330,7 @@ final class MessageLookTests: XCTestCase {
             LinkPreviewCardView(preview: preview, images: images, allowsRemoteImage: true).padding(14)
         }
         XCTAssertEqual(asked, 0)
-        XCTAssertNotNil(box(of: try bitmap("look-card-has-picture"), width: 520, where: isBlue))
+        XCTAssertNotNil(try box(of: try bitmap("look-card-has-picture"), width: 520, where: isBlue))
     }
 
     // MARK: A4. Inline code chip
@@ -316,16 +354,16 @@ final class MessageLookTests: XCTestCase {
             RichTextView(rich: rich, onBubble: false, revealed: .constant(false)).padding(20)
         }
         let rep = try bitmap("look-code-chip")
-        let scale = CGFloat(rep.pixelsWide) / 240
+        let pixels = try XCTUnwrap(SRGBPixels(rep))
+        let scale = CGFloat(pixels.width) / 240
         // The window background is near white; the chip is a darker grey patch.
-        func background() -> NSColor { rep.colorAt(x: 1, y: 1)!.usingColorSpace(.sRGB)! }
-        let bg = background()
+        let bg = pixels[1, 1]
         let chip = try XCTUnwrap(box(of: rep, width: 240, where: { abs($0.redComponent - bg.redComponent) > 0.03 }),
                                  "a shaded chip behind the code")
         XCTAssertGreaterThan(chip.width, 20, "as wide as the code and its 2 pt either side")
         // Rounded: the chip's own corner pixel is background, a pixel a few points inside is chip.
-        func pixel(_ x: CGFloat, _ y: CGFloat) -> NSColor {
-            rep.colorAt(x: Int(x * scale), y: Int(y * scale))!.usingColorSpace(.sRGB)!
+        func pixel(_ x: CGFloat, _ y: CGFloat) -> Pixel {
+            pixels[Int(x * scale), Int(y * scale)]
         }
         XCTAssertLessThan(abs(pixel(chip.minX + 0.25, chip.minY + 0.25).redComponent - bg.redComponent), 0.02,
                           "square corners would be filled here")

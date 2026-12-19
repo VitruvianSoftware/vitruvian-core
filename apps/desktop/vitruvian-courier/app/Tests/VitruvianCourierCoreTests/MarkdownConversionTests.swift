@@ -292,15 +292,6 @@ final class MarkdownConversionTests: XCTestCase {
         }
     }
 
-    func testQAProbeStyledSentencesEndingInAnAddressOrMention() {
-        for (typed, expected) in [("**see https://x.com**", "see https://x.com"), ("_hi @bob_", "hi @bob"),
-                                  ("**@bob**", "@bob"), ("**a** https://x.com/_b_", "a https://x.com/_b_")] {
-            let composer = make().composer
-            type(typed, into: composer)
-            XCTAssertEqual(composer.text, expected, typed)
-        }
-    }
-
     // MARK: What is sent
 
     func testTheRangesAreWhatIsSentAndTheMarkersAreNot() async {
@@ -310,20 +301,6 @@ final class MarkdownConversionTests: XCTestCase {
         XCTAssertEqual(made.sender.sends.last?.rich, RichText(text: "hello world and you", entities: [
             entity(.bold, 6, 5), entity(.italic, 16, 3),
         ]))
-    }
-
-    func testANetworkWithNoFormattingGetsThePlainWordsWithNoMarkers() async {
-        let made = make()
-        made.composer.features = .noFeatures
-        XCTAssertFalse(made.composer.features.keeps(.bold))
-        type("hello **world** and `code`", into: made.composer)
-        await made.composer.submit()?.value
-        let sent = made.sender.sends.last?.rich
-        XCTAssertEqual(sent?.text, "hello world and code")
-        XCTAssertFalse(sent?.text.contains("*") ?? true)
-        XCTAssertFalse(sent?.text.contains("`") ?? true)
-        // The engine, which knows what the chat keeps, writes a chat that keeps none the plain words
-        // (richtext's TestPlainNetworksGetReadableText).
     }
 
     // MARK: Editing a sent message

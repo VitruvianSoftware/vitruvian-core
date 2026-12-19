@@ -5,15 +5,12 @@ Component package providing implementation for `apps/desktop/vitruvian-courier/a
 
 ## Interface
 - `[Fixtures.swift:Fixture]`
-- `[HeaderLineWindowTests.swift:HeaderLineWindowTests]`
 - `[IntegrationsSnapshotTests.swift:IntegrationsSnapshotTests]`
-- `[LiquidGlassSnapshotTests.swift:LiquidGlassSnapshotTests]`
 - `[MenuEffectTests.swift:MenuEffectTests]`
 - `[MessageActionBarPlacementTests.swift:MessageActionBarPlacementTests]`
 - `[MessageActionBarPlacementTests.swift:ReactionCardPlacementTests]`
 - `[MessageActionBarSnapshotTests.swift:MessageActionBarSnapshotTests]`
 - `[MessageSelectionClickTests.swift:MessageSelectionClickTests]`
-- `[RowLayeringTests.swift:RowLayeringTests]`
 - `[SeedScenario.swift:SeedScenario]`
 - `[SeedScenarioSnapshotTests.swift:SeedScenarioSnapshotTests]`
 - `[Snapshot.swift:Snapshot]`

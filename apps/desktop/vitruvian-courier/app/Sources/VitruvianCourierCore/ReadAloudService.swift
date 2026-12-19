@@ -209,10 +209,13 @@ public protocol VitruvianSpeakerCommandRunning: Sendable {
 
 /// `Foundation.Process` runner executing off the main actor with a hard timeout and no shell interpolation.
 public struct FoundationVitruvianSpeakerCommandRunner: VitruvianSpeakerCommandRunning {
-    public init() {}
-
     /// How long a timed-out Vitruvian Speaker gets after SIGTERM before SIGKILL, and how long its pipes are waited on.
-    static let killGrace: TimeInterval = 2
+    /// 2 s in the app; tests pass a short one so the SIGKILL path doesn't cost them seconds.
+    let killGrace: TimeInterval
+
+    public init(killGrace: TimeInterval = 2) {
+        self.killGrace = killGrace
+    }
 
     /// The variables Vitruvian Speaker reads to credit a `--say` to a coding agent (`BroadcastSource.inferred`). Vitruvian Courier
     /// started from an agent's shell inherits them, and its Read Aloud would then be named as that agent's reply,
@@ -229,7 +232,8 @@ public struct FoundationVitruvianSpeakerCommandRunner: VitruvianSpeakerCommandRu
         arguments: [String],
         timeout: TimeInterval
     ) async throws -> VitruvianSpeakerCommandResult {
-        try await withCheckedThrowingContinuation { continuation in
+        let grace = self.killGrace
+        return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
                 process.executableURL = executableURL
@@ -299,7 +303,7 @@ public struct FoundationVitruvianSpeakerCommandRunner: VitruvianSpeakerCommandRu
                     process.terminate()
                     // A program that ignores SIGTERM is killed after a short grace period.
                     let pid = process.processIdentifier
-                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.killGrace) {
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + grace) {
                         if process.isRunning { kill(pid, SIGKILL) }
                     }
                 }
@@ -308,7 +312,7 @@ public struct FoundationVitruvianSpeakerCommandRunner: VitruvianSpeakerCommandRu
                 process.waitUntilExit()
                 timer.cancel()
                 // A child the program left behind can hold the pipes open: don't wait on them for long.
-                _ = outputGroup.wait(timeout: .now() + Self.killGrace)
+                _ = outputGroup.wait(timeout: .now() + grace)
 
                 continuation.resume(
                     returning: VitruvianSpeakerCommandResult(

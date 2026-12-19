@@ -55,11 +55,26 @@ final class ArticleSummaryWebViewQATests: XCTestCase {
         """
     }
 
-    private func settle(_ view: WKWebView, _ seconds: TimeInterval = 1.5) async {
+    /// Waits, for at most `timeout`, until the server has seen a request tagged `who`; returns how many it saw. `view`
+    /// is held for the wait, so the page making the requests stays alive.
+    private func waitForHits(_ counter: Counter, who: String, from view: WKWebView,
+                             timeout: TimeInterval = 10) async -> Int {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let hits = counter.seen.filter { $0.hasSuffix("who=\(who)") }.count
+            if hits > 0 { return hits }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
         _ = view
-        try? await Task.sleep(for: .seconds(seconds))
+        return 0
     }
 
+    /// A short quiet moment after the subject's page finished loading (its images and style sheets are asked for
+    /// before `didFinish`), so a request already on its way over loopback is counted.
+    private func idle(_ view: WKWebView) async {
+        _ = view
+        try? await Task.sleep(for: .milliseconds(300))
+    }
 
     private func compileBlockEverything() async throws -> WKContentRuleList {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("qa-rules-\(UUID().uuidString)")
@@ -91,8 +106,7 @@ final class ArticleSummaryWebViewQATests: XCTestCase {
         let control = SuggestionsWebView(frame: NSRect(x: 0, y: 0, width: 296, height: 44),
                                          configuration: SearchSuggestionsPolicy.makeConfiguration())
         control.loadHTMLString("<!doctype html><html><body>\(page(port: port, who: "control"))</body></html>", baseURL: nil)
-        await settle(control)
-        let controlHits = counter.seen.filter { $0.hasSuffix("who=control") }.count
+        let controlHits = await waitForHits(counter, who: "control", from: control)
         try XCTSkipIf(controlHits == 0, "the web view could not reach the loopback server here, so blocking can't be shown")
 
         // Subject: the app's block-everything rules (compiled in a store of our own: the shared store isn't writable in
@@ -105,7 +119,7 @@ final class ArticleSummaryWebViewQATests: XCTestCase {
         view.navigationDelegate = loaded
         view.loadHTMLString("<!doctype html><html><body>\(page(port: port, who: "subject"))</body></html>", baseURL: nil)
         try await loaded.finished()
-        await settle(view)
+        await idle(view)
         let subjectHits = counter.seen.filter { $0.hasSuffix("who=subject") }
         XCTAssertEqual(subjectHits, [], "the page made requests: \(subjectHits)")
         let scrollHeight = try await view.evaluateJavaScript("document.documentElement.scrollHeight") as? Int ?? 0

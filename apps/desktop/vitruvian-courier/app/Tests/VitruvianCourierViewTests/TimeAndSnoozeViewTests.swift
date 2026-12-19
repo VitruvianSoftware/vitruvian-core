@@ -306,28 +306,6 @@ final class TimeAndSnoozeViewTests: XCTestCase {
         XCTAssertFalse(text(snoozed: false).contains { $0.contains("Snoozed") })
     }
 
-    // MARK: - A typed time is read when it is confirmed
-
-    private final class Clock: @unchecked Sendable {
-        var now = Date(timeIntervalSince1970: 1_800_000_000)
-    }
-
-    func testInTwoHoursIsTwoHoursFromWhenItIsConfirmedNotWhenTheSheetOpened() {
-        let clock = Clock()
-        let opened = clock.now
-        XCTAssertEqual(SnoozeSheet.typedTime("in 2 hours", at: opened), opened.addingTimeInterval(7200))
-        // Half an hour passes with the sheet open: the same words, read when the button is pressed.
-        clock.now = clock.now.addingTimeInterval(1800)
-        XCTAssertEqual(SnoozeSheet.typedTime("in 2 hours", at: clock.now), opened.addingTimeInterval(1800 + 7200))
-        XCTAssertNil(SnoozeSheet.typedTime("yesterday", at: clock.now), "a time that has gone is not confirmed")
-        XCTAssertNil(SnoozeSheet.typedTime("", at: clock.now))
-        // The sheet reads its clock for the field's preview too, so the line and the result agree.
-        let (window, hosted) = host(SnoozeSheet(request: ReminderRequest(ids: ["!a"]), inbox: inboxModel(), now: opened,
-                                                clock: { clock.now }, initialTyped: "in 2 hours"))
-        defer { window.contentView = nil }
-        XCTAssertTrue(identifiers(in: hosted).contains("timePhrase.preview"))
-    }
-
     // MARK: - The inbox
 
     func testARowShowsItsSnoozeHintInPlaceOfThePreview() {

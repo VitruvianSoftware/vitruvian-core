@@ -463,7 +463,8 @@ struct ConversationView: View {
                         .fill(Color(nsColor: .separatorColor))
                         .frame(height: PaneHeaderMetrics.hairlineHeight)
                 }
-                // NSToolbar handles clicks in the toolbar band (verified by HeaderLineWindowTests).
+                // NSToolbar handles clicks in the toolbar band (it was checked in a window on screen, which CI cannot
+                // run; the test that did was removed).
                 .allowsHitTesting(false)
             }
             if let banner = conversation.unreadThreadsBanner {
@@ -861,10 +862,10 @@ struct ConversationView: View {
                                          isHighlighted: conversation.highlightedMessageID == item.id,
                                          showsSent: conversation.lastOutgoingID == item.id, actions: rowActions, ui: ui)
                             .id(item.id)
-                            .onGeometryChange(for: CGRect.self) {
+                            // Not `.onGeometryChange` here: it would hide a raised row's zIndex from the stack.
+                            .onRowGeometryChange {
                                 $0.frame(in: .named(Self.chatCoordinateSpace))
                             } action: { frame in
-                                ScrollPerfCounters.geometryCallback()
                                 scrollBox.itemFrames[item.id] = frame
                                 conversationLayoutProbe?("item/\(item.id)", frame)
                             }
@@ -1149,9 +1150,13 @@ struct ConversationView: View {
     /// Opened at a message or unread thread: scroll so the target lands below the header. Once there, reaching the
     /// bottom reads newer messages.
     private func scrollToMessage(_ proxy: ScrollViewProxy, _ request: ConversationModel.MessageScrollRequest) {
+        Self.scrollCorrectionScheduled()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            defer { Self.scrollCorrectionRan() }
             scrollToBelowHeader(proxy, id: request.messageID, preferCenter: true)
+            Self.scrollCorrectionScheduled()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                defer { Self.scrollCorrectionRan() }
                 scrolledToMessage = request.serial
                 readNewerIfAtBottom()
             }
@@ -1171,8 +1176,36 @@ struct ConversationView: View {
         return Date() < until
     }
 
-    /// How long after opening the view keeps the newest message in view while rows settle.
+    /// How long after opening the view keeps the newest message in view while rows settle. Tests may shorten it (and
+    /// put it back); the table timeline reads the same value.
+    #if DEBUG
+    @MainActor static var pinToBottomDuration: TimeInterval = 1.5
+    #else
     static let pinToBottomDuration: TimeInterval = 1.5
+    #endif
+
+    /// When the pinning scrolls to the bottom again after opening, as delays from the start, ending at `duration`.
+    static func pinToBottomSchedule(duration: TimeInterval) -> [TimeInterval] {
+        [0.0, 0.05, 0.15, 0.3, 0.5, 0.75, 1.0, 1.25].filter { $0 < duration } + [duration]
+    }
+
+    #if DEBUG
+    /// Tests: how many delayed scroll corrections (the pinning after opening, the steps of a scroll to a message, on
+    /// either timeline engine) are scheduled and have not run yet. Zero means the scroll position is final.
+    @MainActor static var pendingScrollCorrectionsForTesting = 0
+    #endif
+
+    @MainActor static func scrollCorrectionScheduled() {
+        #if DEBUG
+        pendingScrollCorrectionsForTesting += 1
+        #endif
+    }
+
+    @MainActor static func scrollCorrectionRan() {
+        #if DEBUG
+        pendingScrollCorrectionsForTesting -= 1
+        #endif
+    }
 
     /// Opened at its newest message: scroll to the bottom now, and again a few times while rows settle (a picture
     /// takes its real size, a link preview comes in), so the chat opens at the newest message and not above it.
@@ -1190,12 +1223,15 @@ struct ConversationView: View {
             return event
         }
         let room = conversation.roomID
-        for delay in [0.0, 0.05, 0.15, 0.3, 0.5, 0.75, 1.0, 1.25, Self.pinToBottomDuration] {
+        let duration = Self.pinToBottomDuration
+        for delay in Self.pinToBottomSchedule(duration: duration) {
+            Self.scrollCorrectionScheduled()
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                defer { Self.scrollCorrectionRan() }
                 guard pinToBottomUntil != nil, conversation.roomID == room, !conversation.isAwayFromLatest,
                       conversation.scrollToMessageRequest == nil, restoreAnchor == nil else { return }
                 proxy.scrollTo(Self.bottomID, anchor: .bottom)
-                if delay >= Self.pinToBottomDuration { stopPinningToBottom() }
+                if delay >= duration { stopPinningToBottom() }
             }
         }
     }

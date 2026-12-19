@@ -754,13 +754,12 @@ final class LoginFlowModelTests: XCTestCase {
         XCTAssertEqual(harness.caller.calls.first, .start(network: "whatsapp", flow: "qr"))
     }
 
-    func testGoogleChatPreferredFlowIsCookiesAndDisplaysGoogleAccount() {
-        XCTAssertEqual(LoginFlowModel.offeredFlows(network: "gchat", reported: ["cookies"]), ["cookies"])
-        XCTAssertEqual(LoginFlowModel.flowName("cookies", network: "gchat"), "Google account")
-        XCTAssertEqual(
-            NetworkAppearance.of("gchat"),
-            NetworkAppearance(symbol: "bubble.left.and.bubble.right.fill", red: 0.00, green: 0.67, blue: 0.28)
-        )
+    /// Google Chat signs in with the Google account's cookies, even when the engine reports other flows besides.
+    func testGoogleChatOffersOnlyTheCookiesFlowWhenTheEngineReportsMore() {
+        XCTAssertEqual(LoginFlowModel.offeredFlows(network: "gchat", reported: ["password", "cookies", "qr"]),
+                       ["cookies"])
+        XCTAssertEqual(LoginFlowModel.offeredFlows(network: "gchat", reported: ["password"]), ["password"],
+                       "with no preferred flow reported, what the engine has is offered")
     }
 }
 

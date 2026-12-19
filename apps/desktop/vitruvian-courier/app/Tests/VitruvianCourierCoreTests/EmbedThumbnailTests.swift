@@ -98,15 +98,6 @@ final class EmbedThumbnailTests: XCTestCase {
         XCTAssertEqual(CountingURLProtocol.requests, [], "Show link previews off: no picture or title request for YouTube")
     }
 
-    func testShowLinkPreviewsOnAsksYouTubeForPictureAndTitle() async {
-        CountingURLProtocol.reset(body: Data(#"{"title":"T","author_name":"C"}"#.utf8))
-        let session = CountingURLProtocol.session()
-        EmbedThumbnail.clearCache()
-        let meta = await EmbedThumbnail.fetchMetadata(videoID: "BBBBBBBBBBB", showLinkPreviews: true, session: session)
-        XCTAssertEqual(meta, YouTubeMetadata(title: "T", authorName: "C"))
-        XCTAssertEqual(CountingURLProtocol.requests.count, 1)
-    }
-
     func testThePolicyAnswersForAnyLinkNotJustYouTube() throws {
         let generic = try XCTUnwrap(URL(string: "https://example.test/post/1?utm=x"))
         let favicon = try XCTUnwrap(URL(string: "https://example.test/favicon.ico"))

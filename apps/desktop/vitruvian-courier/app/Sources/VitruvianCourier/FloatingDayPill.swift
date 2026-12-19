@@ -68,6 +68,9 @@ final class FloatingDayController {
     private var hideTask: Task<Void, Never>?
     /// How many times the fade-out timer was started, for the test that a run of scroll events starts one.
     private(set) var hideTimerStarts = 0
+    /// How long the capsule stays after the last scroll: `FloatingDay.fadeOutDelay`; tests shorten it so they need not
+    /// wait the real second out.
+    var fadeOutDelay: TimeInterval = FloatingDay.fadeOutDelay
 
     init(words: @escaping (Date, Date) -> String = { FloatingDay.text(day: $0, now: $1) }) {
         self.words = words
@@ -94,7 +97,7 @@ final class FloatingDayController {
         }
         if model.text != cachedWords { model.text = cachedWords }
         setVisible(true)
-        hideAt = now.addingTimeInterval(FloatingDay.fadeOutDelay)
+        hideAt = now.addingTimeInterval(fadeOutDelay)
         if hideTask == nil { startHideTimer() }
     }
 

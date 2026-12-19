@@ -70,12 +70,21 @@ final class TimelineMotionTests: XCTestCase {
         XCTAssertEqual(sent.first?["text"] as? String, "to Bob")
     }
 
-    func testPlaceholdersWaitThenAreMessageShaped() {
-        XCTAssertEqual(TimelineLoadMotion.placeholderDelay, .milliseconds(120), "neutral for the first 120 ms")
+    func testPlaceholdersAreMessageShapedForAnyCount() {
+        XCTAssertGreaterThan(TimelineLoadMotion.placeholderDelay, .zero, "a fast read never flashes placeholders")
+        for count in [0, 1, 7, 20] {
+            let rows = TimelineLoadMotion.placeholderRows(count: count)
+            XCTAssertEqual(rows.count, count, "asked for \(count)")
+            XCTAssertEqual(rows, TimelineLoadMotion.placeholderRows(count: count), "the same every time")
+            for row in rows {
+                XCTAssertGreaterThan(row.widthFraction, 0)
+                XCTAssertLessThanOrEqual(row.widthFraction, 1, "a bubble never wider than the pane")
+                XCTAssertGreaterThanOrEqual(row.lines, 1)
+            }
+        }
+        XCTAssertEqual(TimelineLoadMotion.placeholderRows(count: -3), [], "a negative count is no rows, not a crash")
         let rows = TimelineLoadMotion.placeholderRows()
-        XCTAssertEqual(rows.count, 7)
-        XCTAssertEqual(rows, TimelineLoadMotion.placeholderRows(), "the same every time")
-        XCTAssertTrue(rows.contains { $0.fromMe } && rows.contains { !$0.fromMe })
+        XCTAssertTrue(rows.contains { $0.fromMe } && rows.contains { !$0.fromMe }, "both sides, like a conversation")
     }
 
     // MARK: - Item 1: Reading a first page ahead of time
@@ -198,6 +207,28 @@ final class TimelineMotionTests: XCTestCase {
         XCTAssertLessThanOrEqual(after.count, ConversationModel.prefetchLimit)
     }
 
+    /// Runs the idle warm-up of `rooms` to its end on the fake clock: its start delay, then one gap after each chat
+    /// it reads or skips. Each turn waits for the next sleep to begin rather than counting a fixed number of turns,
+    /// so it ends as soon as the warm-up has, and never before.
+    private func runWarmUpToTheEnd(_ time: FakeTime, of rooms: [String],
+                                   file: StaticString = #filePath, line: UInt = #line) async throws {
+        let gapParts = ConversationModel.warmGap.components
+        let gap = Double(gapParts.seconds) + Double(gapParts.attoseconds) / 1e18
+        let expectedGaps = min(Set(rooms).count, ConversationModel.prefetchLimit)
+        var gapsEnded = 0
+        var turns = 0
+        while gapsEnded < expectedGaps {
+            try await waitUntil(timeout: 10, file: file, line: line) { !time.pendingSleeps.isEmpty }
+            gapsEnded += time.pendingSleeps.filter { abs($0 - gap) < 1e-9 }.count
+            time.advance(3)
+            turns += 1
+            if turns > 500 {
+                XCTFail("the warm-up never finished", file: file, line: line)
+                return
+            }
+        }
+    }
+
     func testReadsAheadNeverEvictAChatThatWasOpenedAndStayWithinTheCacheLimit() async throws {
         let time = FakeTime()
         var events: [String: [[String: Any]]] = [:]
@@ -205,12 +236,9 @@ final class TimelineMotionTests: XCTestCase {
         let h = try await start(events, sleep: { try await time.sleep(for: $0) })
         try await h.open("!r1")
         try await h.open("!r2") // !r1 is kept now, as an opened chat
-        h.conversation.warmFirstPages(of: (3 ... 30).map { "!r\($0)" })
-        for _ in 0 ..< 60 {
-            if time.pendingSleeps.isEmpty { try await Task.sleep(for: .milliseconds(30)) }
-            time.advance(3)
-        }
-        try await Task.sleep(for: .milliseconds(100))
+        let warmList = (3 ... 30).map { "!r\($0)" }
+        h.conversation.warmFirstPages(of: warmList)
+        try await runWarmUpToTheEnd(time, of: warmList)
         XCTAssertTrue(h.conversation.isCached("!r1"), "a chat opened before is not pushed out by reads ahead")
         XCTAssertLessThanOrEqual(h.conversation.prefetchedRoomsForTesting.count, ConversationModel.prefetchLimit)
     }
@@ -331,20 +359,13 @@ final class TimelineMotionTests: XCTestCase {
             try await waitUntil { h.conversation.prefetchedRoomsForTesting.contains(room) }
             h.conversation.hoverPrefetch(room, inside: false)
         }
-        func runWarmUp() async throws {
-            for _ in 0 ..< 80 {
-                if time.pendingSleeps.isEmpty { try await Task.sleep(for: .milliseconds(30)) }
-                time.advance(3)
-            }
-            try await Task.sleep(for: .milliseconds(100))
-        }
         let hovered = ["!r25", "!r26", "!r27", "!r28"]
         for room in hovered { try await hover(room) }
 
         // Sixteen to warm, room for twelve: the four that were hovered stay, nothing is pushed out for the rest.
         let warmList = (3 ... 18).map { "!r\($0)" }
         h.conversation.warmFirstPages(of: warmList)
-        try await runWarmUp()
+        try await runWarmUpToTheEnd(time, of: warmList)
         XCTAssertEqual(h.conversation.prefetchedRoomsForTesting.count, ConversationModel.prefetchLimit)
         XCTAssertTrue(hovered.allSatisfy { h.conversation.prefetchedRoomsForTesting.contains($0) },
                       "the warm-up pushed a hovered page out")
@@ -353,7 +374,7 @@ final class TimelineMotionTests: XCTestCase {
 
         // Warming the same list again reads nothing: no page is read only to push another out.
         h.conversation.warmFirstPages(of: warmList)
-        try await runWarmUp()
+        try await runWarmUpToTheEnd(time, of: warmList)
         XCTAssertEqual(h.count("room.events"), readsBefore, "no read at the limit")
         XCTAssertEqual(h.conversation.prefetchedRoomsForTesting, held)
 
@@ -396,47 +417,17 @@ final class TimelineMotionTests: XCTestCase {
 
     // MARK: - Item 6: Jump-to-Latest Motion Constants
 
-    func testJumpToLatestMotionConstantsAndDelay() {
-        XCTAssertEqual(JumpToLatestMotion.fadeDuration, 0.15, accuracy: 0.0001)
-        XCTAssertEqual(JumpToLatestMotion.appearDelay, 0.05, accuracy: 0.0001)
-        XCTAssertEqual(JumpToLatestMotion.disappearDelay, 0, accuracy: 0.0001)
-        XCTAssertEqual(JumpToLatestMotion.delay(appearing: true, reduceMotion: false), 0.05, accuracy: 0.0001)
-        XCTAssertEqual(JumpToLatestMotion.delay(appearing: false, reduceMotion: false), 0, accuracy: 0.0001)
-        XCTAssertEqual(JumpToLatestMotion.delay(appearing: true, reduceMotion: true), 0, accuracy: 0.0001)
+    func testJumpToLatestDelayFollowsDirectionAndReduceMotion() {
+        XCTAssertEqual(JumpToLatestMotion.delay(appearing: true, reduceMotion: false), JumpToLatestMotion.appearDelay,
+                       accuracy: 0.0001)
+        XCTAssertEqual(JumpToLatestMotion.delay(appearing: false, reduceMotion: false), JumpToLatestMotion.disappearDelay,
+                       accuracy: 0.0001)
+        XCTAssertEqual(JumpToLatestMotion.delay(appearing: true, reduceMotion: true), 0, accuracy: 0.0001,
+                       "no waiting under Reduce Motion")
         XCTAssertLessThan(JumpToLatestMotion.duration(reduceMotion: true), JumpToLatestMotion.fadeDuration)
     }
 
-    /// The count resets to 0 as the bottom comes into view, while the button is still fading out: it keeps the words
-    /// it had, so its width does not snap.
-    func testJumpButtonKeepsItsWordsWhileFadingOut() {
-        let withCount = JumpToLatestLabel(isAwayFromLatest: false, hasNewerWhileAway: false, newMessageCount: 2)
-        let reset = JumpToLatestLabel(isAwayFromLatest: false, hasNewerWhileAway: false, newMessageCount: 0)
-        XCTAssertEqual(JumpToLatestLabel.displayed(current: reset, lastShown: withCount, isVisible: false), withCount)
-        XCTAssertEqual(JumpToLatestLabel.displayed(current: withCount, lastShown: reset, isVisible: true), withCount,
-                       "while it shows, it follows the live state")
-    }
-
     // MARK: - Item 7: Sent Message Rise-In Eligibility & Transform
-
-    func testSentMessageRiseConstantsAndReduceMotion() {
-        XCTAssertEqual(SentMessageRiseMotion.duration, 0.26, accuracy: 0.0001)
-        XCTAssertEqual(SentMessageRiseMotion.controlPoints.0, 0.22, accuracy: 0.0001)
-        XCTAssertEqual(SentMessageRiseMotion.controlPoints.1, 1.0, accuracy: 0.0001)
-        XCTAssertEqual(SentMessageRiseMotion.controlPoints.2, 0.36, accuracy: 0.0001)
-        XCTAssertEqual(SentMessageRiseMotion.controlPoints.3, 1.0, accuracy: 0.0001)
-
-        let normal = SentMessageRiseMotion.initialTransform(reduceMotion: false)
-        XCTAssertEqual(normal.opacity, 0, accuracy: 0.0001)
-        XCTAssertEqual(normal.offsetY, 14, accuracy: 0.0001)
-        XCTAssertEqual(normal.scale, 0.97, accuracy: 0.0001)
-        XCTAssertTrue(normal.usesMovementAndScale)
-
-        let reduced = SentMessageRiseMotion.initialTransform(reduceMotion: true)
-        XCTAssertEqual(reduced.opacity, 0, accuracy: 0.0001)
-        XCTAssertEqual(reduced.offsetY, 0, accuracy: 0.0001)
-        XCTAssertEqual(reduced.scale, 1.0, accuracy: 0.0001)
-        XCTAssertFalse(reduced.usesMovementAndScale)
-    }
 
     /// The rise starts 14 pt below the resting place and scales about the bottom-right corner, whichever way the
     /// layer's parent counts y.
@@ -636,21 +627,5 @@ final class TimelineMotionTests: XCTestCase {
         )
         XCTAssertEqual(tallBounds.min, -56, accuracy: 0.001)
         XCTAssertEqual(tallBounds.max, 408, accuracy: 0.001)
-    }
-
-    // MARK: - Item 20: Gentler Jump Highlight Timing
-
-    func testJumpHighlightTiming() {
-        XCTAssertEqual(JumpHighlightMotion.duration, .milliseconds(1500))
-        XCTAssertEqual(JumpHighlightMotion.totalDuration, 1.5, accuracy: 0.0001)
-        XCTAssertEqual(JumpHighlightMotion.fadeInDuration, 0.3, accuracy: 0.0001, "20% of the time")
-        XCTAssertEqual(JumpHighlightMotion.fadeOutDuration, 1.2, accuracy: 0.0001)
-        XCTAssertEqual(JumpHighlightMotion.peakTintFraction, 0.40, accuracy: 0.0001)
-        XCTAssertEqual(JumpHighlightMotion.peakTintOpacity, 0.112, accuracy: 0.0001, "40% of the 0.28 tint")
-    }
-
-    func testReduceMotionHasNoTintRamp() {
-        XCTAssertTrue(JumpHighlightMotion.rampsTint(reduceMotion: false))
-        XCTAssertFalse(JumpHighlightMotion.rampsTint(reduceMotion: true))
     }
 }

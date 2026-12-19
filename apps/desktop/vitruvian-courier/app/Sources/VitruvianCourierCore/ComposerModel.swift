@@ -1771,6 +1771,8 @@ public final class ComposerModel: ObservableObject {
     public var scratchRoot: URL = PhotoEditScratch.defaultDirectory
     /// How long after a held message's undo window a sent scratch file waits before it goes.
     public var scratchReleaseGrace: Duration = .seconds(2)
+    /// Waits out that time before a sent scratch file goes: a real sleep, unless a test stands in for it.
+    public var scratchReleaseSleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 
     /// Deletes `url` if it is in the scratch folder and no draft holds it (an undone send puts the file back in one).
     private func releaseScratchFile(_ url: URL) {
@@ -1789,8 +1791,9 @@ public final class ComposerModel: ObservableObject {
             return
         }
         let wait = Duration.milliseconds(hold) + scratchReleaseGrace
+        let pause = scratchReleaseSleep
         Task { [weak self] in
-            try? await Task.sleep(for: wait)
+            await pause(wait)
             self?.releaseScratchFile(url)
         }
     }

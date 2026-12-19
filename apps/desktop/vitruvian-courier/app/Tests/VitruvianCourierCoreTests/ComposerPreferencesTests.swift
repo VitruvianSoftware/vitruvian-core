@@ -17,32 +17,32 @@ final class ComposerPreferencesTests: XCTestCase {
         store.remove()
     }
 
-    func testDefaultsMatchTheInventory() {
+    func testReadingDefaultsWritesNothingAndMatchesTheEngine() {
         let preferences = ComposerPreferences(defaults: store.defaults)
-        XCTAssertEqual(preferences.undoSendMillis, 0, "undo send is off until it is chosen")
-        XCTAssertFalse(preferences.clickPendingToUndo)
-        XCTAssertEqual(preferences.upArrow, .focusMessages)
-        XCTAssertTrue(preferences.showFormattingMenu)
-        XCTAssertEqual(preferences.sendLaterDefault, .ifNoReply)
-        XCTAssertEqual(preferences.doubleClickMessage, .reply)
-        XCTAssertEqual(preferences.quickReaction, "❤️")
-        XCTAssertFalse(preferences.copyWithTimestamps)
-        XCTAssertFalse(preferences.hideDeletedMessages)
-        // 02 §1.2 and §1.3: Incognito mode off, Show recipients I'm typing on, Show incognito mode indicator on.
-        XCTAssertFalse(preferences.incognito)
-        XCTAssertTrue(preferences.showTyping)
-        XCTAssertTrue(preferences.showIncognitoMark)
-        XCTAssertTrue(preferences.enableEmojiAutocomplete)
-        XCTAssertFalse(preferences.disableEmoticonReplacement)
-        XCTAssertFalse(preferences.autoSendGIFs)
-        XCTAssertEqual(preferences.timelineEngine, .table)
+        // Touch every setting once so a getter that writes back its default would show up below.
+        _ = preferences.undoSendMillis
+        _ = preferences.clickPendingToUndo
+        _ = preferences.upArrow
+        _ = preferences.showFormattingMenu
+        _ = preferences.sendLaterDefault
+        _ = preferences.doubleClickMessage
+        _ = preferences.quickReaction
+        _ = preferences.copyWithTimestamps
+        _ = preferences.hideDeletedMessages
+        _ = preferences.incognito
+        _ = preferences.showTyping
+        _ = preferences.showIncognitoMark
+        _ = preferences.enableEmojiAutocomplete
+        _ = preferences.disableEmoticonReplacement
+        _ = preferences.autoSendGIFs
+        _ = preferences.timelineEngine
         XCTAssertTrue(store.defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("courier.") }.isEmpty,
                       "reading the defaults writes nothing")
 
-        XCTAssertEqual(ComposerPreferences.undoSendValues, [0, 750, 1000, 2000, 3000, 5000, 10000])
+        XCTAssertTrue(ComposerPreferences.undoSendValues.contains(preferences.undoSendMillis),
+                      "the default undo window is one the picker offers")
         XCTAssertEqual(ComposerPreferences.undoSendValues, SendParams.holdValues, "the windows the engine takes")
-        XCTAssertEqual(MessageDoubleClickAction.allCases,
-                       [.reply, .nothing, .reactionPicker, .forward, .menu, .reactWith])
+        // Wire value sent to the engine and persisted in scheduled sends: renaming it breaks old schedules.
         XCTAssertEqual(SendLaterCondition.ifNoReply.rawValue, "if_no_reply")
         XCTAssertEqual(SendLaterCondition.allCases.map(\.wire), ScheduleCondition.known)
     }

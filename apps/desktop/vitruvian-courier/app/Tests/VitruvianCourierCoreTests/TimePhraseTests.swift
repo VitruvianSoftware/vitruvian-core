@@ -27,10 +27,6 @@ final class TimePhraseTests: XCTestCase {
         TimePhrase.resolve(text, now: now ?? self.now, calendar: calendar, detect: detect)
     }
 
-    func testTheFixedMomentIsATuesday() {
-        XCTAssertEqual(calendar.component(.weekday, from: now), 3, "the tests below say Tuesday")
-    }
-
     // MARK: Days and clock times
 
     func testTomorrowAtAClockTime() {
@@ -290,9 +286,5 @@ final class TimePhraseTests: XCTestCase {
         XCTAssertEqual(TimePhrase.choice(of: "", now: now, calendar: calendar), .picker)
         XCTAssertEqual(TimePhrase.choice(of: "tomorrow at 9", now: now, calendar: calendar), .typed(date(2026, 12, 2, 9)))
         XCTAssertEqual(TimePhrase.choice(of: "tomorow", now: now, calendar: calendar), .blocked)
-    }
-
-    func testThePlaceholderIsBeepersWording() {
-        XCTAssertEqual(TimePhrase.placeholder, "When? (try typing something like “tomorrow at 9”)")
     }
 }

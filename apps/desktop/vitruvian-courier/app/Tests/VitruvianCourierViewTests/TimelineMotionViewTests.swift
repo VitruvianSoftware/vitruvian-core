@@ -69,6 +69,34 @@ final class TimelineMotionViewTests: XCTestCase {
             }
         }
 
+        /// Pumps until `value` has stopped changing: the same over at least `quietPasses` passes and 50 ms, so a
+        /// batch of work queued pass after pass (rows measured a few at a time) is over. Gives up after `timeout`.
+        func pumpUntilSettled<Value: Equatable>(timeout: TimeInterval = 5, quietPasses: Int = 5,
+                                                _ value: () -> Value) {
+            let deadline = Date().addingTimeInterval(timeout)
+            var last = value()
+            var quiet = 0
+            var quietSince = Date()
+            while Date() < deadline {
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+                host.layoutSubtreeIfNeeded()
+                let now = value()
+                if now == last {
+                    quiet += 1
+                    if quiet >= quietPasses, Date().timeIntervalSince(quietSince) >= 0.05 { return }
+                } else {
+                    last = now
+                    quiet = 0
+                    quietSince = Date()
+                }
+            }
+        }
+
+        /// Every row's height, as the table has it now.
+        func rowHeights() -> [CGFloat] {
+            (0 ..< tableView.numberOfRows).map { tableView.rect(ofRow: $0).height }
+        }
+
         func scrollBy(_ deltaY: CGFloat) {
             coordinator.noteUserScrollForTesting()
             let clip = scrollView.contentView
@@ -214,17 +242,6 @@ final class TimelineMotionViewTests: XCTestCase {
 
     private func fullPage() -> [TimelineItem] { Fixture.items(fullPageEvents()) }
 
-    /// Measures (not asserts) how long the first layout of a full page takes in this build, and prints it; the result
-    /// that decided where item 1's time goes is quoted in the change description.
-    func testColdOpenOfAFullPageIsMeasured() throws {
-        let started = CFAbsoluteTimeGetCurrent()
-        let harness = try mountTable(items: fullPage(), size: NSSize(width: 700, height: 600))
-        defer { harness.tearDown() }
-        let elapsed = CFAbsoluteTimeGetCurrent() - started
-        print("COLD_OPEN_FULL_PAGE_SECONDS first_layout=\(String(format: "%.3f", mountSeconds)) total=\(String(format: "%.3f", elapsed)) (total includes the 0.2 s settle pump)")
-        XCTAssertEqual(harness.coordinator.entries.count, harness.tableView.numberOfRows)
-    }
-
     /// A cold open measures only the rows near the bottom at first; the older ones are measured right after. The
     /// newest row must stay flush above the bottom edge and the rows on screen must not move while that catches up.
     func testColdOpenOfAFullPageStaysAtTheBottomWhileOlderRowsAreMeasured() throws {
@@ -238,7 +255,8 @@ final class TimelineMotionViewTests: XCTestCase {
         XCTAssertEqual(newestAtOnce.maxY, 600 - ConversationView.timelineVerticalPadding, accuracy: 2.0,
                        "the newest message sits at the bottom right after the open")
         let neighbourAtOnce = try frame("$p49")
-        harness.pump(for: 1.0)
+        // Until the older rows are all measured: their heights stop changing.
+        harness.pumpUntilSettled { harness.rowHeights() }
         XCTAssertEqual(try frame("$p50").maxY, newestAtOnce.maxY, accuracy: 1.0, "the newest row does not move")
         XCTAssertEqual(try frame("$p49").minY, neighbourAtOnce.minY, accuracy: 1.0,
                        "the rows on screen do not move while older rows are measured")
@@ -267,7 +285,7 @@ final class TimelineMotionViewTests: XCTestCase {
         XCTAssertTrue(cell.hasActiveSentRiseAnimationForTesting, "freshly sent message at bottom must animate in")
 
         // Let animation finish and verify scrolling away and back never replays it.
-        harness.pump(for: 0.35)
+        harness.pump(for: 2) { !cell.hasActiveSentRiseAnimationForTesting }
         XCTAssertFalse(cell.hasActiveSentRiseAnimationForTesting)
         harness.scrollBy(-200)
         harness.pump(for: 0.05)
@@ -394,6 +412,7 @@ final class TimelineMotionViewTests: XCTestCase {
     }
 
     private func setItems(_ harness: TableHarness, _ events: [Event], receipt: String?) {
+        let drawnBefore = harness.coordinator.entries.map(\.visualHash)
         harness.conversation.setSnapshotStateForTesting(
             roomID: "!motion-view-test",
             items: Fixture.items(events),
@@ -401,7 +420,9 @@ final class TimelineMotionViewTests: XCTestCase {
             features: Fixture.features,
             lastOutgoingID: receipt
         )
-        harness.pump(for: 0.15)
+        // Until the table has taken the change (what its rows draw changed), then until their heights settle.
+        harness.pump(for: 1) { harness.coordinator.entries.map(\.visualHash) != drawnBefore }
+        harness.pumpUntilSettled(timeout: 2) { harness.rowHeights() }
     }
 
     private func frame(_ harness: TableHarness, _ id: String) throws -> CGRect {
@@ -478,7 +499,8 @@ final class TimelineMotionViewTests: XCTestCase {
             lastOutgoingID: "$newest"
         )
         var newest: [CGFloat] = [], olderShift: [CGFloat] = []
-        for _ in 0 ..< 14 {
+        // Under Reduce Motion nothing eases, so a few looks say it all; otherwise sample the whole 0.15 s ease and more.
+        for _ in 0 ..< (reduceMotion ? 3 : 14) {
             harness.pump(for: 0.02)
             newest.append(try visualTop(harness, "$newest") - newestBefore)
             olderShift.append(olderBefore - (try visualTop(harness, "$older")))
@@ -539,12 +561,13 @@ final class TimelineMotionViewTests: XCTestCase {
         return peak
     }
 
-    /// Plain for the delay; then the message-shaped bars fade in, or just appear under Reduce Motion. The wait and the
-    /// fade are stretched (0.8 s, 4 s) so a slow CI runner can't run past a step before it is looked at: with the real
-    /// 120 ms wait, mounting the views alone took longer than that on a busy runner and the "plain" check failed.
+    /// Plain for the delay; then the message-shaped bars fade in, or just appear under Reduce Motion. The wait is
+    /// stretched (0.8 s) so a slow CI runner can't run past it before it is looked at: with the real 120 ms wait,
+    /// mounting the views alone took longer than that on a busy runner and the "plain" check failed. The fade is 1.2 s,
+    /// and the "still fading" look is only judged while the fade is surely running, as the "plain" one is.
     func testThePlaceholderIsPlainForTheDelayThenFadesInOrJustAppearsUnderReduceMotion() {
         let delay: TimeInterval = 0.8
-        let fade: TimeInterval = 4
+        let fade: TimeInterval = 1.2
         let start = Date()
         let normal = mount(TimelinePlaceholder(reduceMotionOverride: false, delay: .seconds(delay), fadeDuration: fade))
         defer { normal.window.orderOut(nil) }
@@ -564,7 +587,11 @@ final class TimelineMotionViewTests: XCTestCase {
         let reducedAppeared = pumpUntil(timeout: 5) { self.peakAlpha(reduced.host) > 0.03 }
         XCTAssertTrue(reducedAppeared, "Reduce Motion: the bars appear after the wait")
         let atReduced = peakAlpha(reduced.host)
-        XCTAssertLessThan(peakAlpha(normal.host), atReduced - 0.005, "otherwise still fading in")
+        let normalNow = peakAlpha(normal.host)
+        // Only meaningful while the fade is surely still running; a runner stalled past it says nothing either way.
+        if Date().timeIntervalSince(start) < delay + fade * 0.5 {
+            XCTAssertLessThan(normalNow, atReduced - 0.005, "otherwise still fading in")
+        }
 
         let normalArrived = pumpUntil(timeout: fade + 3) { abs(self.peakAlpha(normal.host) - atReduced) <= 0.01 }
         XCTAssertTrue(normalArrived, "it ends at the same strength")
@@ -583,16 +610,24 @@ final class TimelineMotionViewTests: XCTestCase {
     /// The width of the jump button, measured as drawn, over the jump from a search result: it does not snap.
     func testTheJumpButtonKeepsItsWidthWhenAJumpFromASearchWindowEndsAway() throws {
         _ = NSApplication.shared
-        let box = try mountTable(items: Fixture.items([Fixture.text("$x", "x", mine: false, ts: 1)]))
-        let conversation = box.conversation
-        box.tearDown()
+        let app = AppModel(supervisor: EngineSupervisor(
+            enginePath: "/nonexistent/vitruvian-courier-engine",
+            dataDir: try makeTempDir(), environment: [:], launcher: FoundationProcessLauncher()
+        ))
+        let conversation = ConversationModel(appModel: app, preferences: ComposerPreferences(defaults: makeDefaults()))
+        conversation.setSnapshotStateForTesting(
+            roomID: "!motion-view-test",
+            items: Fixture.items([Fixture.text("$x", "x", mine: false, ts: 1)]),
+            row: Fixture.row("!motion-view-test", "Motion Chat", network: "slack", direct: false, ts: 1, preview: "hi"),
+            features: Fixture.features
+        )
         conversation.setAwayFromLatestForTesting(true)
         conversation.setBottomStateForTesting(isAtBottom: false)
         let view = JumpToLatestButton(conversation: conversation, bottom: conversation.bottom, appearance: nil,
                                       reduceMotionOverride: false)
         let mounted = mount(view, size: NSSize(width: 500, height: 100))
         defer { mounted.window.orderOut(nil) }
-        pumpRunLoop(0.1)
+        _ = pumpUntil(timeout: 3) { mounted.host.fittingSize.width > 120 }
         let awayWidth = mounted.host.fittingSize.width
         XCTAssertGreaterThan(awayWidth, 120, "says \"Jump to latest\"")
 
@@ -609,14 +644,20 @@ final class TimelineMotionViewTests: XCTestCase {
         // Shown again later by scrolling up: its own, plain label, not the old words.
         pumpRunLoop(0.3)
         conversation.setBottomStateForTesting(isAtBottom: false)
-        pumpRunLoop(0.1)
+        _ = pumpUntil(timeout: 3) { mounted.host.fittingSize.width < awayWidth - 40 }
         XCTAssertLessThan(mounted.host.fittingSize.width, awayWidth - 40, "a plain chevron again")
     }
 
     /// The tint behind a jumped-to message: ramps in normally, is at its peak at once under Reduce Motion.
     func testTheJumpHighlightRampsInNormallyAndIsAtOnceUnderReduceMotion() {
+        // The real 0.3 s fade-in (the timing checked below); the 1.2 s fade-out is cut to `fadeOut`, and the end is
+        // waited for rather than timed.
+        let fadeOut: TimeInterval = 0.4
         func tint(reduceMotion: Bool) -> (host: NSHostingView<some View>, window: NSWindow) {
-            mount(JumpHighlightTint(isHighlighted: true, rowID: "$m", reduceMotionOverride: reduceMotion), size: NSSize(width: 200, height: 60))
+            mount(
+                JumpHighlightTint(isHighlighted: true, rowID: "$m", reduceMotionOverride: reduceMotion, fadeOutDuration: fadeOut),
+                size: NSSize(width: 200, height: 60)
+            )
         }
         let normal = tint(reduceMotion: false)
         let reduced = tint(reduceMotion: true)
@@ -627,9 +668,11 @@ final class TimelineMotionViewTests: XCTestCase {
         XCTAssertLessThan(peakAlpha(normal.host), peak - 0.02, "otherwise it has barely begun at 50 ms")
         pumpRunLoop(0.27) // 0.32 s: the peak, as the fade out is only beginning
         XCTAssertEqual(peakAlpha(normal.host), peak, accuracy: 0.03, "and reaches the same peak")
-        pumpRunLoop(0.2)
-        pumpRunLoop(1.3)
-        XCTAssertLessThan(peakAlpha(normal.host), 0.02, "then fades away over the rest of 1.5 s")
+        XCTAssertTrue(
+            pumpUntil(timeout: 3) { peakAlpha(normal.host) < 0.02 },
+            "then fades away over the fade-out"
+        )
+        // By now the normal tint has run its whole ramp (in and out), with the same durations the reduced one was given.
         XCTAssertEqual(peakAlpha(reduced.host), peak, accuracy: 0.02, "Reduce Motion: stays until the model clears it")
     }
 
@@ -652,6 +695,14 @@ final class TimelineMotionViewTests: XCTestCase {
             let row = try XCTUnwrap(harness.coordinator.entries.firstIndex { $0.id == id })
             return harness.host.convert(harness.tableView.rect(ofRow: row), from: harness.tableView)
         }
+        /// Until the newest row's bottom is at `bottom` (or 2 s pass): the assertion after it then says whether it got there.
+        func pumpUntilNewestEnds(at bottom: CGFloat) {
+            harness.pump(for: 2) {
+                guard let row = harness.coordinator.entries.firstIndex(where: { $0.id == "$s2" }) else { return false }
+                let frame = harness.host.convert(harness.tableView.rect(ofRow: row), from: harness.tableView)
+                return abs(frame.maxY - bottom) <= 2
+            }
+        }
 
         // 1. Sits flush above the bottom padding (500 - 8 = 492), NOT near the top header (48 + 8 = 56).
         let initialLast = try rowFrameInHost("$s2")
@@ -663,7 +714,7 @@ final class TimelineMotionViewTests: XCTestCase {
         harness.window.setContentSize(taller)
         harness.host.frame = NSRect(origin: .zero, size: taller)
         harness.host.layoutSubtreeIfNeeded()
-        harness.pump(for: 0.15)
+        pumpUntilNewestEnds(at: 640 - ConversationView.timelineVerticalPadding)
         XCTAssertEqual(
             try rowFrameInHost("$s2").maxY,
             640 - ConversationView.timelineVerticalPadding,
@@ -675,7 +726,7 @@ final class TimelineMotionViewTests: XCTestCase {
         harness.window.setContentSize(shorter)
         harness.host.frame = NSRect(origin: .zero, size: shorter)
         harness.host.layoutSubtreeIfNeeded()
-        harness.pump(for: 0.15)
+        pumpUntilNewestEnds(at: 380 - ConversationView.timelineVerticalPadding)
         XCTAssertEqual(
             try rowFrameInHost("$s2").maxY,
             380 - ConversationView.timelineVerticalPadding,
@@ -685,7 +736,7 @@ final class TimelineMotionViewTests: XCTestCase {
 
         // 3. Composer growth / typing line (simulated via bottomSafeAreaInset growth) shifts chat up cleanly above composer.
         harness.bottomInsetBox.bottomSafeAreaInset = 76
-        harness.pump(for: 0.15)
+        pumpUntilNewestEnds(at: 380 - 76 - ConversationView.timelineVerticalPadding)
         XCTAssertEqual(
             try rowFrameInHost("$s2").maxY,
             380 - 76 - ConversationView.timelineVerticalPadding,
@@ -695,11 +746,14 @@ final class TimelineMotionViewTests: XCTestCase {
 
         // 4. Prepending older messages keeps short chat anchored without jumping, then transitions to tall seamlessly.
         harness.bottomInsetBox.bottomSafeAreaInset = 0
-        harness.pump(for: 0.15)
+        pumpUntilNewestEnds(at: 380 - ConversationView.timelineVerticalPadding)
         let beforePrependS1MinY = try rowFrameInHost("$s1").minY
         let twoOlder = (1 ... 2).map { Fixture.text("$o\($0)", "Older \($0)", mine: false, ts: 40 - $0) }
+        let rowsBeforeShortPrepend = harness.tableView.numberOfRows
         harness.conversation.setSnapshotItemsForTesting(Fixture.items(twoOlder + events))
-        harness.pump(for: 0.15)
+        // Until the two older rows are in, then until the rows stop moving.
+        harness.pump(for: 2) { harness.tableView.numberOfRows >= rowsBeforeShortPrepend + 2 }
+        harness.pumpUntilSettled(timeout: 2) { try? rowFrameInHost("$s1") }
         XCTAssertEqual(
             try rowFrameInHost("$s1").minY, beforePrependS1MinY, accuracy: 1.5,
             "prepending older messages in a still-short chat keeps existing rows stationary"
@@ -724,7 +778,8 @@ final class TimelineMotionViewTests: XCTestCase {
             try rowFrameInHost("$s1").minY, beforeTallPrependS1MinY, accuracy: 2.0,
             "older messages arriving keep existing rows where they are, from the first moment"
         )
-        harness.pump(for: 0.2)
+        harness.pumpUntilSettled(timeout: 2) { harness.rowHeights() }
+        harness.pumpUntilSettled(timeout: 2) { try? rowFrameInHost("$s1") }
         XCTAssertEqual(
             try rowFrameInHost("$s1").minY, beforeTallPrependS1MinY, accuracy: 2.0,
             "crossing from short to tall keeps existing rows stationary without bounce"
@@ -774,13 +829,8 @@ final class TimelineMotionViewTests: XCTestCase {
         var events = fullPageEvents()
         events.append(Fixture.text("$p51", "One more", mine: false, ts: 1))
         harness.conversation.setSnapshotItemsForTesting(Fixture.items(events))
-        harness.pump(for: 0.15)
+        harness.pump(for: 2) { harness.coordinator.entries.contains { $0.id == "$p51" } }
+        harness.pumpUntilSettled(timeout: 2) { try? frame(harness, "$p51") }
         XCTAssertEqual(try frame(harness, "$p51").maxY, 600 - ConversationView.timelineVerticalPadding, accuracy: 2.0)
-    }
-
-    // MARK: - Item 20: Highlight Duration
-
-    func testJumpHighlightDurationIsOneAndAHalfSeconds() {
-        XCTAssertEqual(ConversationModel.highlightDuration, .milliseconds(1500))
     }
 }

@@ -303,8 +303,8 @@ extension View {
     /// the edge strengths (tests).
     ///
     /// Why a SwiftUI mask and not a Core Animation mask on the scroll view's layers: measured on a 600-row list a
-    /// layer mask cost about 0.8 ms more per scroll step than no fade, this one about 0.1 ms
-    /// (`PanelMotionViewTests.testEdgeFadeCostOnALongListIsMeasured`).
+    /// layer mask cost about 0.8 ms more per scroll step than no fade, this one about 0.1 ms (a one-off measurement;
+    /// the log-only benchmark that took it was removed).
     func courierScrollEdgeFade(
         refreshToken: Int = 0,
         onStateChange: ((ScrollEdgeFadeState) -> Void)? = nil

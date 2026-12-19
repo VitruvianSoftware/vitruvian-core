@@ -202,6 +202,17 @@ struct TimelineItemView: View {
     }
 }
 
+extension View {
+    /// `onGeometryChange` for a row of a stack, read off a clear background of the same frame. Put straight on the
+    /// stack's child, `onGeometryChange` hides the row's own `.zIndex` (set inside MessageRowView) from the stack, so
+    /// a raised row's reaction card was drawn under the next message (seen on macOS 27.3). `.id` and `.popover` don't.
+    /// MessageActionBarSnapshotTests' testAReactionCardReachingOverTheNextMessageIsDrawnAboveIt checks it.
+    func onRowGeometryChange(of frame: @escaping @Sendable (GeometryProxy) -> CGRect,
+                             action: @escaping (CGRect) -> Void) -> some View {
+        background { Color.clear.onGeometryChange(for: CGRect.self, of: frame, action: action) }
+    }
+}
+
 private struct DaySeparator: View {
     let day: Date
 
@@ -598,6 +609,8 @@ struct MessageRowView: View {
                         ReactionCard(chip: card, isRedacted: isRedacted)
                             .fixedSize()
                             .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }
+                            // Where it is drawn, for the tests (it takes no clicks; inside the offset, so it counts).
+                            .clickTargetProbe("card/\(message.id)/\(card.key)")
                             .offset(x: spot.x, y: spot.y)
                             .opacity(cardSize == .zero ? 0 : 1)
                             .allowsHitTesting(false)
@@ -695,8 +708,12 @@ struct MessageRowView: View {
             activeDetectedDate = nil
         }
         .accessibilityElement(children: .contain)
-        // Above the rows around it while its bar or a reaction card is up: both reach past the row's top. This is
-        // the stack's own child, through TimelineItemView (RowLayeringTests checks that it takes).
+        // Above the rows around it while its bar or a reaction card is up: they reach past the row's edges, and a
+        // card below its chip reaches down over the next row, which a stack draws later, so over it otherwise. This
+        // is the stack's own child, through TimelineItemView, in the thread pane's LazyVStack and the SwiftUI
+        // timeline's (the table timeline raises its row views itself), as long as nothing between hides it: an
+        // `.onGeometryChange` on the stack's child does (`onRowGeometryChange` doesn't). MessageActionBarSnapshotTests'
+        // testAReactionCardReachingOverTheNextMessageIsDrawnAboveIt checks that it takes.
         .zIndex(isRaised ? 1 : 0)
     }
 
@@ -2532,16 +2549,28 @@ struct JumpHighlightTint: View {
     let rowID: String
     /// Tests: stands in for the system's Reduce Motion setting.
     var reduceMotionOverride: Bool?
+    /// How long the tint takes to come in (and how long it waits before going) and to go. `JumpHighlightMotion`'s
+    /// unless a test shortens them.
+    var fadeInDuration: TimeInterval
+    var fadeOutDuration: TimeInterval
 
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     /// The tint, relative to `JumpHighlightMotion.baseTintOpacity`.
     @State private var tint: Double = 0
     @State private var task: Task<Void, Never>?
 
-    init(isHighlighted: Bool, rowID: String, reduceMotionOverride: Bool? = nil) {
+    init(
+        isHighlighted: Bool,
+        rowID: String,
+        reduceMotionOverride: Bool? = nil,
+        fadeInDuration: TimeInterval = JumpHighlightMotion.fadeInDuration,
+        fadeOutDuration: TimeInterval = JumpHighlightMotion.fadeOutDuration
+    ) {
         self.isHighlighted = isHighlighted
         self.rowID = rowID
         self.reduceMotionOverride = reduceMotionOverride
+        self.fadeInDuration = fadeInDuration
+        self.fadeOutDuration = fadeOutDuration
     }
 
     private var reduceMotion: Bool {
@@ -2575,13 +2604,13 @@ struct JumpHighlightTint: View {
         task = Task { @MainActor in
             await Task.yield()
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: JumpHighlightMotion.fadeInDuration)) {
+            withAnimation(.easeOut(duration: fadeInDuration)) {
                 tint = JumpHighlightMotion.peakTintFraction
             }
-            let fadeInMS = Int((JumpHighlightMotion.fadeInDuration * 1000).rounded())
+            let fadeInMS = Int((fadeInDuration * 1000).rounded())
             try? await Task.sleep(for: .milliseconds(fadeInMS))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: JumpHighlightMotion.fadeOutDuration)) {
+            withAnimation(.easeOut(duration: fadeOutDuration)) {
                 tint = 0
             }
             task = nil
