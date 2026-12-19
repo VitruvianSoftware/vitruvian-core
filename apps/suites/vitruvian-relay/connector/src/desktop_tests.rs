@@ -1261,23 +1261,54 @@ fn the_wrapper_passes_arguments_through_untouched_and_reports_the_exit_code() {
     let _ = std::fs::remove_dir_all(&w.dir);
 }
 
+/// Runs the wrapper and waits for it, but not forever: a wrapper still running
+/// after 30 seconds fails the test by name, where a hang used to run into the
+/// test target's timeout and say nothing of which test it was (#6976).
+fn finishes(mut wrapper: std::process::Command) -> std::process::ExitStatus {
+    let mut child = wrapper.spawn().unwrap();
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        if Instant::now() >= end {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the wrapper was still running after 30 seconds");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn the_wrapper_reports_success_and_a_command_that_cannot_be_started() {
     let w = Wrapper::new("desk-wrap-zero");
-    let st = w
-        .command(std::process::id(), &["/bin/sh", "-c", "exit 0"])
-        .status()
-        .unwrap();
+    let st = finishes(w.command(std::process::id(), &["/bin/sh", "-c", "exit 0"]));
     assert_eq!(st.code(), Some(0));
     assert_eq!(read_exit(&w.dir.join("job/exit")), Some(0));
     // Not found: the shell says 127, and that is what is reported, not a hang.
-    let st = w
-        .command(std::process::id(), &["/nonexistent/vrelay", "status"])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .unwrap();
+    let mut not_found = w.command(std::process::id(), &["/nonexistent/vrelay", "status"]);
+    not_found.stderr(std::process::Stdio::null());
+    let st = finishes(not_found);
     assert_eq!(st.code(), Some(127));
     assert_eq!(read_exit(&w.dir.join("job/exit")), Some(127));
+    let _ = std::fs::remove_dir_all(&w.dir);
+}
+
+/// A command that ends at once ends the wrapper too, every time. It once ended
+/// before the wrapper's ticker had dropped the TERM trap it starts with, the
+/// wrapper's SIGTERM to it ran that trap instead of stopping it, and the
+/// wrapper waited for the ticker forever (#6976: 9 runs in 6,000 under dash,
+/// Linux's `/bin/sh`). 500 runs catch that race about half the time it is
+/// back, and name this test when they do, where it used to be a rare timeout
+/// of the whole target.
+#[test]
+fn the_wrapper_ends_every_time_when_the_command_ends_at_once() {
+    let w = Wrapper::new("desk-wrap-instant");
+    for _ in 0..500 {
+        let st = finishes(w.command(std::process::id(), &["/bin/sh", "-c", "exit 0"]));
+        assert_eq!(st.code(), Some(0));
+    }
     let _ = std::fs::remove_dir_all(&w.dir);
 }
 
