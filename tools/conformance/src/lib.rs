@@ -350,6 +350,7 @@ impl Context {
             ("GATE", "CI gate guard (deploy + test gates use the presubmit planner's global-impact rule)"),
             ("DURABLE", "Deploy durable-base guard (#1351: coalescing deploy lanes must not diff from github.event.before directly)"),
             ("DELIVERY", "Delivery orchestrator (unique units · resolvable run targets · side-effect firewall · §6.1 kill switch)"),
+            ("RELEASEHOLD", "Release-hold entries (each fires on its generated dev lane; every dev-soak gate has one)"),
             ("PREVIEW", "Ephemeral preview governance (auto-teardown on PR close · hourly ghost reaper · non-cancellable)"),
             ("LABHOST", "Lab hostnames (every published *.lab.ipv1337.dev name has a Gateway HTTPS listener)"),
             ("BREWTAP", "Homebrew tap instructions (Homebrew 7: trust vitruviansoftware/tap, install by full name)"),

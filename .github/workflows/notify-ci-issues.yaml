@@ -111,9 +111,15 @@ jobs:
       CUTOFF_MINUTES: ${{ github.event_name == 'schedule' && '20' || '8' }}
     steps:
       # The notifier's source (tools/ci/src/notify_ci_issues) is built from the checkout.
+      # Only what build-ci-tool compiles: notify_ci_issues calls `gh`, `jq` and
+      # `curl` and reads no other repository file.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: |
+            .github/actions/build-ci-tool
+            tools/ci/src/notify_ci_issues
+            tools/shell-compat
 
       - name: Build //tools/ci:notify_ci_issues (no Bazel on this job)
         id: notify-bin

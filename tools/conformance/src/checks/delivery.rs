@@ -1247,6 +1247,197 @@ pub(crate) fn wires_build_ci_tool(content: &str, tool: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------
+// check_release_hold_entries  (group "releasehold")
+// ---------------------------------------------------------------------------
+
+/// One `ENTRIES` line of release-hold.yaml: "<source> <component> <dev_job>".
+struct HoldEntry {
+    source: String,
+    component: String,
+    dev_job: String,
+}
+
+/// The `workflows: [..]` trigger list and the `ENTRIES: |` lines of
+/// release-hold.yaml.
+fn parse_release_hold(text: &str) -> (Vec<String>, Vec<HoldEntry>) {
+    let mut watched = Vec::new();
+    let mut entries = Vec::new();
+    let lines: Vec<&str> = text.lines().collect();
+    for (i, l) in lines.iter().enumerate() {
+        let t = l.trim();
+        if let Some(v) = t.strip_prefix("workflows:") {
+            watched = v
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .split(',')
+                .map(|s| s.trim().trim_matches(|c| c == '"' || c == '\'').to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+        }
+        if t == "ENTRIES: |" {
+            let indent = l.len() - l.trim_start().len();
+            for e in &lines[i + 1..] {
+                if e.trim().is_empty() || e.len() - e.trim_start().len() <= indent {
+                    break;
+                }
+                let mut parts = e.trim().splitn(3, ' ');
+                entries.push(HoldEntry {
+                    source: parts.next().unwrap_or("").to_string(),
+                    component: parts.next().unwrap_or("").to_string(),
+                    dev_job: parts.next().unwrap_or("").trim().to_string(),
+                });
+            }
+        }
+    }
+    (watched, entries)
+}
+
+/// A workflow's top-level `name:`, its job ids, and the DEV_JOB_NAME every
+/// dev-soak gate in it reads.
+fn workflow_shape(text: &str) -> (String, Vec<String>, Vec<String>) {
+    let mut name = String::new();
+    let mut jobs = Vec::new();
+    let mut soak = Vec::new();
+    let mut in_jobs = false;
+    for l in text.lines() {
+        if let Some(v) = l.strip_prefix("name:") {
+            name = v.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+        }
+        if !l.starts_with(' ') && !l.starts_with('#') && !l.trim().is_empty() {
+            in_jobs = l.trim_end() == "jobs:";
+            continue;
+        }
+        if in_jobs {
+            if let Some(id) = l.strip_prefix("  ").and_then(|r| r.strip_suffix(':')) {
+                if !id.starts_with(' ') && !id.starts_with('#') && !id.contains(' ') {
+                    jobs.push(id.to_string());
+                }
+            }
+        }
+        if let Some(v) = l.trim().strip_prefix("DEV_JOB_NAME:") {
+            soak.push(v.trim().trim_matches(|c| c == '"' || c == '\'').to_string());
+        }
+    }
+    (name, jobs, soak)
+}
+
+/// release-hold.yaml holds a release PR while its component's development
+/// deploy is red, but only for the entries it lists. An entry whose source,
+/// job or trigger drifted from the generated delivery workflows never fires,
+/// and a promoting unit with no entry can auto-merge its release PR while
+/// development is red. This replaces the Go TestReleaseHoldWatchesTheGeneratedDevLanes.
+pub fn check_release_hold_entries(ctx: &Context) {
+    let hold_rel = ".github/workflows/release-hold.yaml";
+    let Ok(hold) = fs::read_to_string(format!("{}/{}", ctx.root, hold_rel)) else {
+        return;
+    };
+    let (watched, entries) = parse_release_hold(&hold);
+    let fix = "keep release-hold.yaml's ENTRIES, its workflows: trigger and the generated delivery workflows in step";
+    if entries.is_empty() {
+        ctx.emit_fail(
+            "releasehold",
+            hold_rel,
+            "no ENTRIES lines",
+            "one \"<source> <component> <dev_job>\" line per promoting unit",
+            "the parser or the file layout drifted, so no release PR is ever held",
+            fix,
+        );
+        return;
+    }
+
+    let callee = fs::read_to_string(format!("{}/_deploy-cloud-run.yaml", ctx.workflows_dir))
+        .map(|t| workflow_shape(&t).1)
+        .unwrap_or_default();
+    // name -> (job ids, dev-soak DEV_JOB_NAMEs)
+    let mut by_name: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
+    for wf in list_workflow_files(&ctx.workflows_dir) {
+        let text = fs::read_to_string(&wf).unwrap_or_default();
+        let (name, jobs, soak) = workflow_shape(&text);
+        if !name.is_empty() {
+            by_name.push((name, jobs, soak));
+        }
+    }
+
+    let mut bad: Vec<String> = Vec::new();
+    if callee.len() != 1 {
+        bad.push(format!(
+            "_deploy-cloud-run.yaml declares jobs {callee:?}; each dev_job assumes exactly one callee"
+        ));
+    }
+    for e in &entries {
+        let Some((caller, job)) = e.dev_job.split_once(" / ") else {
+            bad.push(format!(
+                "dev_job '{}' is not a \"<caller> / <callee>\" check-run name",
+                e.dev_job
+            ));
+            continue;
+        };
+        if callee.len() == 1 && job != callee[0] {
+            bad.push(format!(
+                "dev_job '{}' names callee '{job}', but _deploy-cloud-run.yaml declares '{}'",
+                e.dev_job, callee[0]
+            ));
+        }
+        if !caller.starts_with(&format!("{}-", e.component)) {
+            bad.push(format!(
+                "dev_job '{}' is not a job of component '{}'",
+                e.dev_job, e.component
+            ));
+        }
+        match by_name.iter().find(|(n, _, _)| *n == e.source) {
+            None => bad.push(format!(
+                "entry source '{}' is no workflow's name, so the entry never runs",
+                e.source
+            )),
+            Some((_, jobs, _)) if !jobs.iter().any(|j| j == caller) => bad.push(format!(
+                "dev_job '{}' names caller job '{caller}', which '{}' does not declare: the lookup finds nothing and the release PR sails through unheld",
+                e.dev_job, e.source
+            )),
+            _ => {}
+        }
+        if !watched.contains(&e.source) {
+            bad.push(format!(
+                "workflows: {watched:?} does not include '{}', so the trigger never fires for '{}'",
+                e.source, e.component
+            ));
+        }
+    }
+    // Every dev-soak gate (a promoting unit) must have its entry.
+    for (name, _, soak) in &by_name {
+        for dev in soak {
+            if !entries
+                .iter()
+                .any(|e| e.source == *name && e.dev_job == *dev)
+            {
+                bad.push(format!(
+                    "'{name}' gates promotion on '{dev}' but release-hold.yaml has no entry for it: its release PR can auto-merge while development is red"
+                ));
+            }
+        }
+    }
+
+    if bad.is_empty() {
+        ctx.emit_ok(
+            "releasehold",
+            hold_rel,
+            &format!("{} entries", entries.len()),
+            "every entry fires; every dev-soak gate has an entry",
+            "each entry's source, caller job, callee and trigger match the generated delivery workflows",
+        );
+    } else {
+        ctx.emit_fail(
+            "releasehold",
+            hold_rel,
+            &bad.join("; "),
+            "every entry fires; every dev-soak gate has an entry",
+            "a drifted entry never holds its release PR",
+            fix,
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
 // check_deleted_workflow_references  (group "delivery", lines 2214-2239)
 // ---------------------------------------------------------------------------
 
@@ -1346,7 +1537,7 @@ fn walk_md_files(dir: &str, out: &mut Vec<String>, root: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_deploy_durable_base, matches_side_effect};
+    use super::{check_deploy_durable_base, check_release_hold_entries, matches_side_effect};
     use crate::Context;
     use std::fs;
     use std::path::PathBuf;
@@ -1516,5 +1707,107 @@ jobs:
             r#"rustc --edition 2021 -O tools/pulumi/src/bin/guarded_up.rs -o "${RUNNER_TEMP}/guarded-up""#
         ));
         assert!(!matches_side_effect("pulumi preview --diff"));
+    }
+
+    const DEPLOY: &str =
+        "name: deploy\non:\n  workflow_call: {}\njobs:\n  deploy:\n    runs-on: x\n";
+    const DELIVERY: &str = "\
+name: delivery-a
+on:
+  push: {}
+jobs:
+  orchestrate:
+    runs-on: x
+  a-api-development:
+    uses: ./.github/workflows/_deploy-cloud-run.yaml
+  a-api-require-dev-soak:
+    steps:
+      - env:
+          DEV_JOB_NAME: a-api-development / deploy
+        run: true
+";
+
+    fn hold(watched: &str, entries: &str) -> String {
+        format!(
+            "name: release-hold\non:\n  workflow_run:\n    workflows: [{watched}]\njobs:\n  hold:\n    steps:\n      - env:\n          ENTRIES: |\n{entries}        run: true\n"
+        )
+    }
+
+    fn run_hold(tag: &str, release_hold: &str, delivery: &str) -> (u32, u32) {
+        let root = tmp_root(tag);
+        let wf = root.join(".github/workflows");
+        fs::write(wf.join("_deploy-cloud-run.yaml"), DEPLOY).unwrap();
+        fs::write(wf.join("delivery-a.yaml"), delivery).unwrap();
+        fs::write(wf.join("release-hold.yaml"), release_hold).unwrap();
+        let ctx = Context::for_root(&root.to_string_lossy());
+        check_release_hold_entries(&ctx);
+        let r = (ctx.ok_count.get(), ctx.fail_count.get());
+        let _ = fs::remove_dir_all(&root);
+        r
+    }
+
+    #[test]
+    fn release_hold_accepts_entries_matching_the_generated_lanes() {
+        let h = hold(
+            "delivery-a",
+            "            delivery-a a-api a-api-development / deploy\n",
+        );
+        assert_eq!(run_hold("hold-ok", &h, DELIVERY), (1, 0));
+    }
+
+    #[test]
+    fn release_hold_rejects_drift() {
+        let line = "            delivery-a a-api a-api-development / deploy\n";
+        // Trigger does not watch the source.
+        assert_eq!(
+            run_hold("hold-trigger", &hold("other", line), DELIVERY),
+            (0, 1)
+        );
+        // Source is no workflow's name.
+        let h = hold(
+            "delivery-b",
+            "            delivery-b a-api a-api-development / deploy\n",
+        );
+        assert_eq!(run_hold("hold-source", &h, DELIVERY), (0, 1));
+        // Caller job the workflow does not declare.
+        let h = hold(
+            "delivery-a",
+            "            delivery-a a-api a-api-dev / deploy\n",
+        );
+        assert_eq!(run_hold("hold-caller", &h, DELIVERY), (0, 1));
+        // Wrong callee.
+        let h = hold(
+            "delivery-a",
+            "            delivery-a a-api a-api-development / rollout\n",
+        );
+        assert_eq!(run_hold("hold-callee", &h, DELIVERY), (0, 1));
+        // Component does not own the job.
+        let h = hold(
+            "delivery-a",
+            "            delivery-a a-web a-api-development / deploy\n",
+        );
+        assert_eq!(run_hold("hold-component", &h, DELIVERY), (0, 1));
+        // No entries at all.
+        assert_eq!(
+            run_hold("hold-empty", &hold("delivery-a", ""), DELIVERY),
+            (0, 1)
+        );
+    }
+
+    #[test]
+    fn release_hold_rejects_a_dev_soak_gate_without_an_entry() {
+        let delivery = format!(
+            "{DELIVERY}  a-web-development:\n    uses: ./.github/workflows/_deploy-cloud-run.yaml\n  a-web-require-dev-soak:\n    steps:\n      - env:\n          DEV_JOB_NAME: a-web-development / deploy\n        run: true\n"
+        );
+        let h = hold(
+            "delivery-a",
+            "            delivery-a a-api a-api-development / deploy\n",
+        );
+        assert_eq!(run_hold("hold-uncovered", &h, &delivery), (0, 1));
+        let h = hold(
+            "delivery-a",
+            "            delivery-a a-api a-api-development / deploy\n            delivery-a a-web a-web-development / deploy\n",
+        );
+        assert_eq!(run_hold("hold-covered", &h, &delivery), (1, 0));
     }
 }
