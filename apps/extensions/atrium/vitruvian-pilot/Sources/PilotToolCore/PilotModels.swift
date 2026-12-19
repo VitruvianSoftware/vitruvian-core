@@ -245,7 +245,7 @@ public enum PilotModels {
     }
 
     /// A harness's fixed models when one of `programs` is installed.
-    static func installed(_ programs: [String], models: [String]) -> ProviderModels {
+    public static func installed(_ programs: [String], models: [String]) -> ProviderModels {
         programs.contains { FileManager.default.isExecutableFile(atPath: $0) }
             ? ProviderModels(models: models)
             : ProviderModels(models: [], problem: "not installed")
