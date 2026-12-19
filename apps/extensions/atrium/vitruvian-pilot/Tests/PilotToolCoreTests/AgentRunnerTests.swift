@@ -282,6 +282,47 @@ final class AgentRunnerTests: XCTestCase {
         }
     }
 
+    func testWideScreensKeepTheirShortEdgeAndOthersAreAsUpstream() {
+        func size(_ w: Double, _ h: Double, _ scale: Double = 1, short: Int = PilotCapture.minShortEdge,
+                  long: Int = PilotCapture.maxLongEdge) -> [Int] {
+            let (a, b) = Mapping.frameSize(widthPt: w, heightPt: h, scale: scale, maxEdge: 1280,
+                                           minShortEdge: short, maxLongEdge: long)
+            return [a, b]
+        }
+        // Upstream (patch 002 off): the long edge is capped at 1280.
+        XCTAssertEqual(size(7680, 2160, short: 0, long: 0), [1280, 360])
+        // A 32:9 screen keeps 720 pixels on its short edge.
+        XCTAssertEqual(size(7680, 2160), [2560, 720])
+        // 16:9 is as upstream, in points or Retina pixels.
+        XCTAssertEqual(size(2560, 1440), [1280, 720])
+        XCTAssertEqual(size(1512, 982, 2), [1280, 831])
+        // Wider still: the long edge stops at 2560.
+        XCTAssertEqual(size(10000, 1000), [2560, 256])
+        // Portrait: the short edge is the width.
+        XCTAssertEqual(size(1080, 1920), [720, 1280])
+        // Small areas are never enlarged.
+        XCTAssertEqual(size(800, 200), [800, 200])
+    }
+
+    func testPilotTurnsPatch002OnForEveryCapture() {
+        let before = (getenv("FREEFALL_FRAME_MIN_SHORT_EDGE").map { String(cString: $0) },
+                      getenv("FREEFALL_FRAME_MAX_LONG_EDGE").map { String(cString: $0) })
+        defer {
+            for (k, v) in [("FREEFALL_FRAME_MIN_SHORT_EDGE", before.0), ("FREEFALL_FRAME_MAX_LONG_EDGE", before.1)] {
+                if let v { setenv(k, v, 1) } else { unsetenv(k) }
+            }
+        }
+        unsetenv("FREEFALL_FRAME_MIN_SHORT_EDGE")
+        unsetenv("FREEFALL_FRAME_MAX_LONG_EDGE")
+        XCTAssertEqual(CaptureOptions().minShortEdge, 0, "unset, upstream's sizing")
+        PilotCapture.apply()
+        let o = CaptureOptions()
+        XCTAssertEqual([o.maxEdge, o.minShortEdge, o.maxLongEdge], [1280, 720, 2560])
+        XCTAssertEqual(Mapping.envEdge("FREEFALL_FRAME_MIN_SHORT_EDGE"), 720)
+        setenv("FREEFALL_FRAME_MIN_SHORT_EDGE", "-5", 1)
+        XCTAssertEqual(Mapping.envEdge("FREEFALL_FRAME_MIN_SHORT_EDGE"), 0, "nonsense is upstream's sizing")
+    }
+
     func testOMLXModelsGoToTheBrainAsAnOpenAICompatibleServer() throws {
         let spec = "omlx:Qwen4-35B-A3B-oQ6e-mtp"
         XCTAssertEqual(AgentModels.brainSpec(for: spec), "openai-compatible:Qwen4-35B-A3B-oQ6e-mtp")

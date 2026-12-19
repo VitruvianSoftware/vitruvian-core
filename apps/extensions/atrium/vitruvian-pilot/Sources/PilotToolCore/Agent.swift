@@ -332,6 +332,23 @@ public enum AgentApps {
     }
 }
 
+/// How big the screenshots the model sees are (patch 002). Freefall caps a
+/// frame's long edge at 1280 pixels, so a 32:9 screen (7680 x 2160) reached
+/// the model at 1280 x 360, shrunk 6 times, and a play button was 8 pixels
+/// wide. Pilot keeps the short edge at 720 pixels, the long edge growing up
+/// to 2560: a 16:9 screen is unchanged (1280 x 720), a 32:9 one is 2560 x 720.
+public enum PilotCapture {
+    public static let minShortEdge = 720
+    public static let maxLongEdge = 2560
+
+    /// Sets patch 002's environment for Freefall's capture, before a session
+    /// reads it.
+    public static func apply() {
+        setenv("FREEFALL_FRAME_MIN_SHORT_EDGE", String(minShortEdge), 1)
+        setenv("FREEFALL_FRAME_MAX_LONG_EDGE", String(maxLongEdge), 1)
+    }
+}
+
 /// The models Pilot plans with: a Freefall provider spec, and the
 /// environment variable its key goes in.
 public enum AgentModels {

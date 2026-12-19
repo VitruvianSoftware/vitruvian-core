@@ -59,6 +59,14 @@ does upstream.
   `FREEFALL_BRAND_NAME` sets. Pilot's `bin/tool` sets it to "Vitruvian
   Pilot". Unset, it is "Freefall". Log lines, error domains and notification
   names keep upstream's name: a person never sees them.
+- **002, `patches/002-frame-short-edge-env.patch`:** upstream caps a frame's
+  long edge at 1280 pixels, so a 32:9 screen (7680 x 2160) reaches the model
+  at 1280 x 360, six times smaller, and small buttons are a few pixels wide.
+  `Mapping.frameSize` (`app/Sources/FreefallCore/Mapping.swift`) keeps a
+  wide frame's short edge at `FREEFALL_FRAME_MIN_SHORT_EDGE` pixels, its
+  long edge growing up to `FREEFALL_FRAME_MAX_LONG_EDGE`; `CaptureOptions`
+  (`Capture.swift`) reads both. Pilot's `bin/tool` sets 720 and 2560: a 16:9
+  screen is unchanged, a 32:9 one is 2560 x 720. Unset, upstream's sizing.
 
 ### Branding
 

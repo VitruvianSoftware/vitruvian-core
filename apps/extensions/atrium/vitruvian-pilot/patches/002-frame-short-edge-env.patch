@@ -1,0 +1,74 @@
+diff --git a/app/Sources/FreefallClient/Capture.swift b/app/Sources/FreefallClient/Capture.swift
+index e26b6b0a4..43d3bbdfe 100644
+--- a/app/Sources/FreefallClient/Capture.swift
++++ b/app/Sources/FreefallClient/Capture.swift
+@@ -36,6 +36,12 @@ public struct CapturedFrame: Sendable {
+ public struct CaptureOptions: Sendable {
+     public var maxFPS: Double = 4
+     public var maxEdge: Int = 1280
++    /// Patch 002: a wide frame keeps at least this many pixels on its short
++    /// side, its long side growing up to `maxLongEdge`
++    /// (`FREEFALL_FRAME_MIN_SHORT_EDGE`, `FREEFALL_FRAME_MAX_LONG_EDGE`).
++    /// Unset (0), the long edge is capped at `maxEdge` as upstream.
++    public var minShortEdge: Int = Mapping.envEdge("FREEFALL_FRAME_MIN_SHORT_EDGE")
++    public var maxLongEdge: Int = Mapping.envEdge("FREEFALL_FRAME_MAX_LONG_EDGE")
+     public var jpegQuality: Double = 0.7
+     /// Send at least one frame this often even when nothing changed (s).
+     public var heartbeat: Double = 1.0
+@@ -203,7 +209,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
+     func configuration(for area: DisplayGeometry, full: DisplayGeometry? = nil) -> SCStreamConfiguration {
+         let full = full ?? fullDisplay
+         let cfg = SCStreamConfiguration()
+-        let (w, h) = Mapping.frameSize(widthPt: area.widthPt, heightPt: area.heightPt, scale: area.scale, maxEdge: options.maxEdge)
++        let (w, h) = Mapping.frameSize(widthPt: area.widthPt, heightPt: area.heightPt, scale: area.scale, maxEdge: options.maxEdge,
++                                       minShortEdge: options.minShortEdge, maxLongEdge: options.maxLongEdge)
+         cfg.width = w
+         cfg.height = h
+         if area != full {
+@@ -409,7 +416,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
+     func geometry(of pb: CVPixelBuffer, displayTime: UInt64?) -> DisplayGeometry? {
+         if regionPending || movingTo != nil { return nil }
+         if let t = displayTime, t < regionSince { return nil }
+-        let (w, h) = Mapping.frameSize(widthPt: display.widthPt, heightPt: display.heightPt, scale: display.scale, maxEdge: options.maxEdge)
++        let (w, h) = Mapping.frameSize(widthPt: display.widthPt, heightPt: display.heightPt, scale: display.scale, maxEdge: options.maxEdge,
++                                       minShortEdge: options.minShortEdge, maxLongEdge: options.maxLongEdge)
+         guard CVPixelBufferGetWidth(pb) == w, CVPixelBufferGetHeight(pb) == h else { return nil }
+         return display
+     }
+diff --git a/app/Sources/FreefallCore/Mapping.swift b/app/Sources/FreefallCore/Mapping.swift
+index afda0368e..4fc8e26a3 100644
+--- a/app/Sources/FreefallCore/Mapping.swift
++++ b/app/Sources/FreefallCore/Mapping.swift
+@@ -44,13 +44,29 @@ public struct Mapping: Equatable, Sendable {
+     }
+ 
+     /// Size of a frame whose long edge is capped at `maxEdge` pixels.
+-    public static func frameSize(widthPt: Double, heightPt: Double, scale: Double, maxEdge: Int = 1280) -> (Int, Int) {
++    /// Patch 002: with `minShortEdge` (> 0), a wide frame's cap grows so its
++    /// short edge keeps that many pixels, up to `maxLongEdge` (0: no limit);
++    /// a 32:9 screen is then not shrunk twice as much as a 16:9 one.
++    public static func frameSize(widthPt: Double, heightPt: Double, scale: Double, maxEdge: Int = 1280,
++                                 minShortEdge: Int = 0, maxLongEdge: Int = 0) -> (Int, Int) {
+         let pw = widthPt * scale, ph = heightPt * scale
+-        let long = max(pw, ph)
+-        let k = long > Double(maxEdge) ? Double(maxEdge) / long : 1.0
++        let long = max(pw, ph), short = min(pw, ph)
++        var cap = Double(maxEdge)
++        if minShortEdge > 0, short > 0 {
++            var wide = (Double(minShortEdge) * long / short).rounded(.up)
++            if maxLongEdge > 0 { wide = min(wide, Double(maxLongEdge)) }
++            cap = max(cap, wide)
++        }
++        let k = long > cap ? cap / long : 1.0
+         return (max(1, Int((pw * k).rounded())), max(1, Int((ph * k).rounded())))
+     }
+ 
++    /// Patch 002: a positive pixel count from the environment, else 0.
++    public static func envEdge(_ name: String) -> Int {
++        guard let v = ProcessInfo.processInfo.environment[name], let n = Int(v), n > 0 else { return 0 }
++        return n
++    }
++
+     public func toGlobal(_ x: Double, _ y: Double) -> (x: Double, y: Double) {
+         let cx = min(max(x, 0), Double(shotW - 1))
+         let cy = min(max(y, 0), Double(shotH - 1))

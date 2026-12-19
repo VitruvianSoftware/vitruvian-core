@@ -34,6 +34,8 @@ import VitruvianToolProtocol
 // Freefall's client names itself in what a person sees or hears through
 // Brand.name (patch 001): Pilot's own name, set before anything reads it.
 setenv("FREEFALL_BRAND_NAME", "Vitruvian Pilot", 1)
+// Screenshots keep enough detail on a wide screen (patch 002).
+PilotCapture.apply()
 
 // `bin/tool --transcribe-worker`: push-to-talk's transcription runs in a
 // process of its own, as in Vitruvian Scribe, so a native fault never ends
