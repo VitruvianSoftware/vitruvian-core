@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.55](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.54...vitruvian-courier-v0.3.55) (2026-12-19)
+
+
+### Bug Fixes
+
+* **vitruvian-courier:** draw a reaction card over the next message in the SwiftUI timeline; cut tests that catch nothing ([#6984](https://github.com/VitruvianSoftware/vitruvian-core/issues/6984)) ([c98d693](https://github.com/VitruvianSoftware/vitruvian-core/commit/c98d6934ba55f44f05487571a41c0fcd1b08f81f))
+
 ## [0.3.54](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.53...vitruvian-courier-v0.3.54) (2026-12-18)
 
 
