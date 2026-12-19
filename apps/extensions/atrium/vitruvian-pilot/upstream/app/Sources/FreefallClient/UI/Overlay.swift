@@ -59,33 +59,58 @@ struct PillFrameKey: PreferenceKey {
 /// Everything drawn on one screen: ink, trail, ripple, buddy, bubble, pill.
 struct OverlayRootView: View {
     @ObservedObject var model: BuddyModel
+    @ObservedObject private var registry = CompanionRendererRegistry.observer
     /// Quartz origin of this screen (global points, top-left).
     let origin: CGPoint
     let size: CGSize
 
+    init(model: BuddyModel, origin: CGPoint, size: CGSize) {
+        self.model = model
+        self.origin = origin
+        self.size = size
+    }
+
     func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
 
     var body: some View {
+        let _ = registry.revision
+        let (customBody, themeProvider) = CompanionRendererRegistry.snapshot()
+        let hasCustomBody = customBody != nil
+        let customTheme = themeProvider?(model.state)
+        let bodySize: CGFloat = hasCustomBody
+            ? (customTheme?.resolvedBodySize ?? CompanionOverlayTheme.defaultCustomBodySize)
+            : Theme.Buddy.size
+        let sizeScale = bodySize / Theme.Buddy.size
         let pose = model.pose
         let tip = local(pose.tip)
-        let center = CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
-        let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
+        let center: CGPoint = hasCustomBody
+            ? CGPoint(x: tip.x - Theme.Buddy.tip.x + bodySize * (16.0 / 28.0),
+                      y: tip.y - Theme.Buddy.tip.y + bodySize * (16.0 / 28.0))
+            : CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
+        let screenMargin = max(60, bodySize + 32)
+        let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -screenMargin, dy: -screenMargin).contains(tip)
         ZStack(alignment: .topLeading) {
             Color.clear
             if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
             if !pose.trail.isEmpty && !Theme.Motion.reduce {
                 Canvas { ctx, _ in
-                    for d in pose.trail {
-                        let p = local(d.point)
-                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - d.size / 2, y: p.y - d.size / 2, width: d.size, height: d.size)),
-                                 with: .color(Theme.Palette.canopy.opacity(d.alpha)))
+                    if let renderTrail = customTheme?.renderTrail {
+                        renderTrail(&ctx, pose.trail, origin)
+                    } else {
+                        let trailColor = customTheme?.trailColor ?? Theme.Palette.canopy
+                        for d in pose.trail {
+                            let p = local(d.point)
+                            ctx.fill(Path(ellipseIn: CGRect(x: p.x - d.size / 2, y: p.y - d.size / 2, width: d.size, height: d.size)),
+                                     with: .color(trailColor.opacity(d.alpha)))
+                        }
                     }
                 }
                 .allowsHitTesting(false)
             }
             if let r = model.ripple {
                 let k = max(0, (pose.time - r.time) / 0.6)
-                Circle().stroke(Theme.Palette.canopy, lineWidth: 2)
+                let rippleColor = customTheme?.rippleColor ?? Theme.Palette.canopy
+                Circle().stroke(rippleColor, lineWidth: 2)
                     .frame(width: 26, height: 26)
                     .scaleEffect(0.4 + 1.2 * k)
                     .opacity(max(0, 0.7 * (1 - k)))
@@ -93,29 +118,37 @@ struct OverlayRootView: View {
                     .allowsHitTesting(false)
             }
             if model.visible && onThisScreen {
+                let pointerDelta: CGSize = {
+                    guard hasCustomBody else { return .zero }
+                    let target = model.flight?.end ?? model.tracePath?.points.last ?? Displays.pointer
+                    return CGSize(width: target.x - pose.tip.x, height: target.y - pose.tip.y)
+                }()
                 BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
-                          burst: model.burstStart.map { pose.time - $0 })
+                          burst: model.burstStart.map { pose.time - $0 }, pointerDelta: pointerDelta)
                     .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
                     .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
+                    .position(x: tip.x - Theme.Buddy.tip.x + bodySize / 2 + pose.shake,
+                              y: tip.y - Theme.Buddy.tip.y + bodySize / 2)
                     .allowsHitTesting(false)
                 if let b = model.bubble {
-                    let flip = center.x + 24 + 240 > size.width
+                    let bubbleGap: CGFloat = 16 * sizeScale
+                    let flip = center.x + (bubbleGap + 8) + 240 > size.width
                     let w: CGFloat = 264, h: CGFloat = 140
-                    // Tail tip sits 16 pt from the body centre (bubble edge 24 pt).
-                    let x = flip ? center.x - 16 - w / 2 : center.x + 16 + w / 2
+                    // Tail tip sits 16 pt from the body centre at default size (scaled cleanly with bodySize).
+                    let x = flip ? center.x - bubbleGap - w / 2 : center.x + bubbleGap + w / 2
                     SpeechBubble(bubble: b, time: pose.time, tailOnLeft: !flip)
                         .frame(width: w, height: h, alignment: flip ? .trailing : .leading)
                         .position(x: x, y: center.y)
                         .allowsHitTesting(false)
                 }
-                // Pill: centred on the body centre, its centre 22 pt + half height below it.
+                // Pill: centred on the body centre, keeping the same visual clearance below custom body sizes.
+                let pillGap = Theme.Buddy.pillGap + (bodySize - Theme.Buddy.size) * (12.0 / 28.0)
                 PillContent(model: model, time: pose.time)
                     .background(GeometryReader { g in
                         Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
                     })
                     .frame(width: 600, height: 60)
-                    .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
+                    .position(x: center.x, y: center.y + pillGap + 15)
             }
         }
         .coordinateSpace(name: "overlay")

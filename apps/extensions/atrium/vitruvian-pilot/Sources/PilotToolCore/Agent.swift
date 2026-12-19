@@ -126,12 +126,22 @@ public struct AgentState: Equatable, Sendable {
     public var localPull: LocalPull = .idle
     /// The last steps' clock reports (`PilotTimings`).
     public var clocks: [ClockReport] = []
+    /// Custom display name of the active companion, or `nil` when default.
+    public var companionName: String?
     /// Freefall's Live mode, as the brain reports it, the Live model picked
     /// in the settings (nil: off), whose it is and whether its key is saved.
     public var live = LiveStatus()
     public var liveSpec: String?
     public var liveCompany: String?
     public var hasLiveKey = false
+
+    /// Display name shown beside Pilot's spoken replies (`companionName` when customized, else `"Pilot"`).
+    public var displayName: String {
+        guard let name = companionName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+            return "Pilot"
+        }
+        return name
+    }
 
     public init() {}
 

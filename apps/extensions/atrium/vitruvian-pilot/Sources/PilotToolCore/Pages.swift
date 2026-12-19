@@ -28,15 +28,20 @@ public enum PrivacyPane {
 }
 
 public extension PilotTool {
-    /// The island page: what to ask Pilot, then its permissions and checks.
-    func islandPage(agent: AgentState = AgentState(), composer: Bool = false) -> UITree {
+    /// The Settings panel declared in `vitruvian-tool.json` (`placement: "settings"`).
+    static let settingsPanel = "settings"
+
+    /// The island page: what to ask Pilot, Companion Studio, model settings, then permissions and checks.
+    func islandPage(agent: AgentState = AgentState(),
+                    companion: CompanionStudioState = CompanionStudioState(),
+                    composer: Bool = false) -> UITree {
         let r = readiness
         let c = checks
         return UITree {
             heading("Vitruvian Pilot")
             text("Preview. Pilot plans with a model and acts on your Mac through Vitruvian Atrium. Start in Dry run: it shows what it would do and sends nothing.",
                  style: .secondary)
-            agent.blocks(ready: r.ready, composer: composer)
+            agent.blocks(ready: r.ready, composer: composer, companion: companion)
             divider()
             row(nil, "Screen Recording", subtitle: .plain(Self.permissionWords(r.screenRecording)),
                 icon: r.screenRecording ? "checkmark.circle" : "exclamationmark.triangle")
@@ -49,6 +54,14 @@ public extension PilotTool {
             row(nil, "Overlay", subtitle: .plain(c.overlay.summary), icon: c.overlay.icon)
             button("checkScreen", "Check screen capture", enabled: c.screen != .running)
             button("showOverlay", "Show the overlay", enabled: c.overlay != .running)
+        }
+    }
+
+    /// The Settings panel page in Atrium Settings -> Extensions -> Vitruvian Pilot.
+    func settingsPage(companion: CompanionStudioState = CompanionStudioState(),
+                      composer: Bool = false) -> UITree {
+        UITree {
+            companion.studioBlocks(composer: composer, standalone: true)
         }
     }
 

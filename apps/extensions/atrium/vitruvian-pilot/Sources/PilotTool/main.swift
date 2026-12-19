@@ -26,7 +26,9 @@
 // screen and the toolkit runs on the main thread, without AppKit.
 
 import AppKit
+import CoreGraphics
 import Foundation
+import FreefallClient
 import PilotToolCore
 import VitruvianToolKit
 import VitruvianToolProtocol
@@ -38,6 +40,8 @@ setenv("FREEFALL_BRAND_NAME", "Vitruvian Pilot", 1)
 PilotCapture.apply()
 // Drive clicks land even when another app is in front (patch 003).
 PilotClicks.apply()
+// Set Pilot's Keychain service once while single-threaded, before any worker threads start.
+KeychainStore.service = AgentRunner.keychainService
 
 // `bin/tool --transcribe-worker`: push-to-talk's transcription runs in a
 // process of its own, as in Vitruvian Scribe, so a native fault never ends
@@ -52,6 +56,25 @@ let pilot = PilotTool(runner: dryRun ? DryRunChecks() : LiveChecks())
 
 /// The agent's state as the toolkit's thread last saw it.
 var agentState = AgentState()
+/// True once `tool.onStart` has loaded persisted settings/companion on the toolkit thread.
+var didStart = false
+
+/// Companion Studio state (toolkit thread only).
+var companionState = CompanionStudioState()
+
+/// Companion profile & settings persistence under `<ToolData>/companion/`.
+var companionStore = CompanionStore(
+    toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+)
+var companionSettingsStore = CompanionSettingsStore(
+    toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+)
+
+/// Monotonic token cancelling stale in-flight draft previews on Cancel / Try again / Reset.
+var companionDraftGenID: UInt64 = 0
+var lastCompanionPrompt = ""
+var lastCompanionEngine: CompanionImageEngine = .living
+var lastCompanionVariation = 0
 
 /// The agent (main thread only). None in dry-run: nothing starts a brain.
 var agent: AgentRunner?
@@ -75,9 +98,27 @@ func withAgent(_ body: @escaping (AgentRunner) -> Void) {
     }
 }
 
-/// Shows what Pilot knows now: the island page and the closed island's mark.
+/// Checks whether the Keychain under `dev.vitruvian.pilot` holds the active image engine's key.
+func hasCompanionEngineKey(_ engine: CompanionImageEngine) -> Bool {
+    guard !dryRun, let keyName = engine.keyName else { return false }
+    return KeychainStore.has(account: keyName)
+}
+
+/// Closes any open Apple Image Playground window on the main thread.
+func dismissImagePlaygroundIfOpen() {
+    guard !dryRun else { return }
+    DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+            CompanionAppKit.cancelImagePlayground(dryRun: dryRun)
+        }
+    }
+}
+
+/// Shows what Pilot knows now: the island page, Settings panel (if open), and the closed island's mark.
 func show(_ app: App, _ island: Panel) {
-    _ = island.render(pilot.islandPage(agent: agentState, composer: app.supports(.composer)))
+    let composer = app.supports(.composer)
+    _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
+    _ = settingsPanel.render(pilot.settingsPage(companion: companionState, composer: composer))
     let status = pilot.islandStatus()
     // While a task runs, the closed island says what Pilot is doing.
     let activity: UIText? = agentState.busy ? .plain(agentState.label.isEmpty ? "Working" : agentState.label) : nil
@@ -88,17 +129,586 @@ func show(_ app: App, _ island: Panel) {
     }
 }
 
-let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
+/// Renders an off-screen compact preview URI for `profile` on the main queue (FIFO-ordered with
+/// `bindCompanionToOverlay`; skipped in dry-run).
+func refreshActiveCompanionPreview(profile: CompanionProfile, avatarImage: CGImage?) {
+    guard !dryRun else { return }
+    let waker = tool.waker
+    DispatchQueue.main.async {
+        let uri = MainActor.assumeIsolated {
+            CompanionPreviewRenderer.renderPreviewDataURI(profile: profile, avatarImage: avatarImage)
+        }
+        waker.later { app in
+            guard companionState.activeProfile == profile else { return }
+            companionState.activePreviewDataURI = uri
+            show(app, island)
+        }
+    }
+}
+
+/// Discovers live image models for `engine` off the toolkit thread via `pilot-brain image models`.
+func refreshCompanionImageModels(for engine: CompanionImageEngine, baseURL: String) {
+    guard !dryRun, engine.supportsModelListing else { return }
+    let waker = tool.waker
+    DispatchQueue.global(qos: .utility).async {
+        let list = CompanionBrainCLI.listImageModels(
+            brainPath: brainPath,
+            engine: engine,
+            baseURL: engine.requiresBaseURL ? baseURL : nil,
+            key: { KeychainStore.read(account: $0) }
+        )
+        waker.later { app in
+            companionState.updateModelList(list, for: engine)
+            show(app, island)
+        }
+    }
+}
+
+/// Binds `profile` + optional `avatarImage` into Freefall's live overlay and `Brand.name`,
+/// FIFO-ordered on the main queue alongside `refreshActiveCompanionPreview`.
+func bindCompanionToOverlay(_ profile: CompanionProfile, avatarImage: CGImage?) {
+    if dryRun {
+        CompanionOverlayBinder.apply(profile, avatarImage: avatarImage)
+    } else {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                CompanionOverlayBinder.apply(profile, avatarImage: avatarImage)
+            }
+        }
+    }
+}
+
+/// Starts async companion draft generation using `engine` without ever touching the screen or active companion.
+func startCompanionDraft(_ app: App, prompt rawPrompt: String, engine: CompanionImageEngine, variation: Int) {
+    let prompt = CompanionProfile.sanitizeSingleLine(rawPrompt, maxLength: CompanionProfile.maxPromptLength)
+    guard !prompt.isEmpty else {
+        companionState.statusMessage = "Describe your companion first (for example: a purple cosmic owl named Luna)."
+        show(app, island)
+        return
+    }
+    companionDraftGenID &+= 1
+    let genID = companionDraftGenID
+    lastCompanionPrompt = prompt
+    lastCompanionEngine = engine
+    lastCompanionVariation = variation
+    if engine != .applePlayground {
+        dismissImagePlaygroundIfOpen()
+    }
+
+    let settings = companionState.settings
+    if engine.requiresBaseURL {
+        let baseURL = settings.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !baseURL.isEmpty, CompanionImageSettings.isValidBaseURL(baseURL) else {
+            companionState.failGenerating(
+                prompt: prompt,
+                engine: engine,
+                error: "Enter a valid https:// or local loopback http:// Base URL first."
+            )
+            show(app, island)
+            return
+        }
+    }
+
+    companionState.beginGenerating(prompt: prompt, engine: engine)
+    show(app, island)
+
+    let activeModel = agentState.model
+    let prefs = loadPreferences(app)
+    let selectedModel = settings.effectiveModel
+    let customBaseURL = settings.baseURL
+    let store = companionStore
+    let waker = tool.waker
+
+    let llmHandler: CompanionDesigner.LLMHandler?
+    if dryRun {
+        llmHandler = nil
+    } else {
+        llmHandler = { instructions, userPrompt in
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, Error>) in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        let reply = try CompanionBrainCLI.ask(
+                            brainPath: brainPath,
+                            model: activeModel,
+                            instructions: instructions,
+                            prompt: userPrompt,
+                            key: { KeychainStore.read(account: $0) },
+                            preferences: prefs
+                        )
+                        cont.resume(returning: reply)
+                    } catch {
+                        cont.resume(throwing: error)
+                    }
+                }
+            }
+        }
+    }
+
+    if engine == .applePlayground {
+        Task.detached(priority: .userInitiated) {
+            let designer = CompanionDesigner(enableAppleIntelligence: !dryRun, llmHandler: llmHandler)
+            let design = await designer.synthesize(
+                prompt: prompt,
+                variation: variation,
+                engineUsed: CompanionImageEngine.applePlayground.rawValue
+            )
+            await MainActor.run {
+                CompanionAppKit.presentImagePlayground(dryRun: dryRun, prompt: prompt) { result in
+                    switch result {
+                    case .success(let imageURL):
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            do {
+                                let cutout = try CompanionImageCutout.process(url: imageURL, useVision: !dryRun)
+                                _ = try? store.saveDraftAvatar(cutout.avatarPNG)
+                                let profile = CompanionProfile(
+                                    mode: .image,
+                                    prompt: prompt,
+                                    name: design.profile.name,
+                                    tone: design.profile.tone,
+                                    palette: cutout.extractedPalette,
+                                    living: design.profile.living,
+                                    trailStyle: design.profile.trailStyle,
+                                    imageFilename: CompanionProfile.defaultAvatarFilename,
+                                    engineUsed: CompanionImageEngine.applePlayground.rawValue
+                                ).sanitized()
+                                let draft = CompanionDraft(
+                                    profile: profile,
+                                    avatarPNG: cutout.avatarPNG,
+                                    previewDataURI: cutout.previewDataURI,
+                                    designSource: design.source,
+                                    variation: variation,
+                                    engineLabel: CompanionImageEngine.applePlayground.shortTitle
+                                )
+                                waker.later { app in
+                                    guard companionDraftGenID == genID else { return }
+                                    companionState.finishGenerating(draft)
+                                    show(app, island)
+                                }
+                            } catch {
+                                waker.later { app in
+                                    guard companionDraftGenID == genID else { return }
+                                    companionState.failGenerating(prompt: prompt, engine: engine, error: error.localizedDescription)
+                                    show(app, island)
+                                }
+                            }
+                        }
+                    case .failure(let error):
+                        waker.later { app in
+                            guard companionDraftGenID == genID else { return }
+                            if let appKitErr = error as? CompanionAppKitError, appKitErr == .cancelled {
+                                companionState.cancelDraft()
+                            } else {
+                                companionState.failGenerating(prompt: prompt, engine: engine, error: error.localizedDescription)
+                            }
+                            show(app, island)
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    Task.detached(priority: .userInitiated) {
+        let designer = CompanionDesigner(enableAppleIntelligence: !dryRun, llmHandler: llmHandler)
+        let design = await designer.synthesize(prompt: prompt, variation: variation, engineUsed: engine.rawValue)
+
+        if engine == .living {
+            let previewURI: String?
+            if dryRun {
+                previewURI = nil
+            } else {
+                previewURI = await MainActor.run {
+                    CompanionPreviewRenderer.renderPreviewDataURI(profile: design.profile)
+                }
+            }
+            let draft = CompanionDraft(
+                profile: design.profile,
+                avatarPNG: nil,
+                previewDataURI: previewURI,
+                designSource: design.source,
+                variation: variation,
+                engineLabel: CompanionImageEngine.living.shortTitle
+            )
+            waker.later { app in
+                guard companionDraftGenID == genID else { return }
+                companionState.finishGenerating(draft)
+                show(app, island)
+            }
+            return
+        }
+
+        if dryRun {
+            waker.later { app in
+                guard companionDraftGenID == genID else { return }
+                companionState.failGenerating(
+                    prompt: prompt,
+                    engine: engine,
+                    error: "Raster image generation is disabled in dry-run mode."
+                )
+                show(app, island)
+            }
+            return
+        }
+
+        let stickerPrompt = CompanionDesigner.stickerImagePrompt(for: prompt, profile: design.profile)
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pilot-companion-gen-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        do {
+            let genOutput = try CompanionBrainCLI.generateImage(
+                brainPath: brainPath,
+                engine: engine,
+                model: selectedModel.isEmpty ? nil : selectedModel,
+                baseURL: engine.requiresBaseURL ? customBaseURL : nil,
+                prompt: stickerPrompt,
+                outURL: tempURL,
+                key: { KeychainStore.read(account: $0) }
+            )
+            let cutout = try CompanionImageCutout.process(url: tempURL, useVision: true)
+            _ = try? store.saveDraftAvatar(cutout.avatarPNG)
+            let engineUsed = genOutput.model.isEmpty ? engine.rawValue : "\(engine.rawValue):\(genOutput.model)"
+            let profile = CompanionProfile(
+                mode: .image,
+                prompt: prompt,
+                name: design.profile.name,
+                tone: design.profile.tone,
+                palette: cutout.extractedPalette,
+                living: design.profile.living,
+                trailStyle: design.profile.trailStyle,
+                imageFilename: CompanionProfile.defaultAvatarFilename,
+                engineUsed: engineUsed
+            ).sanitized()
+            let draft = CompanionDraft(
+                profile: profile,
+                avatarPNG: cutout.avatarPNG,
+                previewDataURI: cutout.previewDataURI,
+                designSource: design.source,
+                variation: variation,
+                engineLabel: CompanionStudioState.displayEngineLabel(for: engineUsed)
+            )
+            waker.later { app in
+                guard companionDraftGenID == genID else { return }
+                companionState.finishGenerating(draft)
+                show(app, island)
+            }
+        } catch {
+            waker.later { app in
+                guard companionDraftGenID == genID else { return }
+                companionState.failGenerating(prompt: prompt, engine: engine, error: error.localizedDescription)
+                show(app, island)
+            }
+        }
+    }
+}
+
+/// Opens `NSOpenPanel` for local image upload, processes cutout, and opens the Apply/Cancel draft preview.
+func startCompanionUpload(_ app: App) {
+    guard !dryRun else {
+        companionState.statusMessage = "Image upload is unavailable in dry-run mode."
+        show(app, island)
+        return
+    }
+    companionDraftGenID &+= 1
+    let genID = companionDraftGenID
+    let current = companionState.activeProfile
+    let typedPrompt = companionState.promptText
+    let currentEngine = companionState.settings.engine
+    let store = companionStore
+    let waker = tool.waker
+
+    DispatchQueue.main.async {
+        CompanionAppKit.pickImageFile(dryRun: dryRun) { url in
+            guard let url else { return }
+            waker.later { app in
+                guard companionDraftGenID == genID else { return }
+                companionState.beginGenerating(
+                    prompt: typedPrompt,
+                    engine: currentEngine,
+                    status: "Processing uploaded companion image…"
+                )
+                show(app, island)
+            }
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let cutout = try CompanionImageCutout.process(url: url, useVision: true)
+                    _ = try? store.saveDraftAvatar(cutout.avatarPNG)
+                    let extractedName = CompanionDesigner.extractName(from: typedPrompt)
+                    let resolvedName = extractedName ?? current.name
+                    let profile = CompanionProfile(
+                        mode: .image,
+                        prompt: typedPrompt.isEmpty ? current.prompt : typedPrompt,
+                        name: resolvedName,
+                        tone: current.tone,
+                        palette: cutout.extractedPalette,
+                        living: current.living,
+                        trailStyle: current.isDefault ? .sparkles : current.trailStyle,
+                        imageFilename: CompanionProfile.defaultAvatarFilename,
+                        engineUsed: "upload"
+                    ).sanitized()
+                    let draft = CompanionDraft(
+                        profile: profile,
+                        avatarPNG: cutout.avatarPNG,
+                        previewDataURI: cutout.previewDataURI,
+                        designSource: nil,
+                        variation: 0,
+                        engineLabel: "Uploaded image"
+                    )
+                    waker.later { app in
+                        guard companionDraftGenID == genID else { return }
+                        companionState.finishGenerating(draft)
+                        show(app, island)
+                    }
+                } catch {
+                    waker.later { app in
+                        guard companionDraftGenID == genID else { return }
+                        companionState.failGenerating(
+                            prompt: typedPrompt,
+                            engine: currentEngine,
+                            error: error.localizedDescription
+                        )
+                        show(app, island)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Applies the pending companion draft atomically, binds it to `Brand` + overlay, and updates `AgentRunner`.
+func applyCompanionDraft(_ app: App) {
+    guard case .ready(let ready) = companionState.draft else { return }
+    do {
+        let saved = try companionStore.save(ready.profile, avatarPNG: ready.avatarPNG)
+        let avatarImage = companionStore.loadAvatarImage(for: saved)
+        bindCompanionToOverlay(saved, avatarImage: avatarImage)
+        agentState.companionName = saved.effectiveBrandName
+        withAgent { $0.setCompanion(saved, celebrateIfVisible: true) }
+        companionState.applyDraft(activePreviewDataURI: ready.previewDataURI)
+        if companionState.activePreviewDataURI == nil {
+            refreshActiveCompanionPreview(profile: saved, avatarImage: avatarImage)
+        }
+        show(app, island)
+        try? app.showMessage("Companion updated to \(saved.name).", icon: "sparkles")
+    } catch {
+        companionState.statusMessage = "Could not save companion: \(error.localizedDescription)"
+        show(app, island)
+    }
+}
+
+/// Restores Pilot's default orange droplet, clearing stored companion files and restarting an idle brain.
+func resetCompanion(_ app: App) {
+    companionDraftGenID &+= 1
+    dismissImagePlaygroundIfOpen()
+    do {
+        try companionStore.reset()
+    } catch {
+        app.log("companion reset error: \(error)")
+    }
+    bindCompanionToOverlay(.default, avatarImage: nil)
+    agentState.companionName = nil
+    withAgent { $0.setCompanion(.default, celebrateIfVisible: false) }
+    companionState.applyReset(defaultPreviewDataURI: nil)
+    refreshActiveCompanionPreview(profile: .default, avatarImage: nil)
+    show(app, island)
+    try? app.showMessage("Restored Pilot's default companion.", icon: "arrow.counterclockwise")
+}
+
+enum CompanionEventOutcome {
+    case notHandled
+    case keep
+    case render
+}
+
+/// Handles any Companion Studio or draft preview block event (shared across the island and Settings panels).
+func handleCompanionEvent(_ app: App, _ event: PanelEvent) -> CompanionEventOutcome {
+    guard let block = event.block, CompanionBlocks.owns(block) else { return .notHandled }
+    switch block {
+    case CompanionBlocks.toggleStudio:
+        companionState.toggleOpen()
+        if companionState.isOpen {
+            if companionState.activePreviewDataURI == nil {
+                let profile = companionState.activeProfile
+                let avatar = companionStore.loadAvatarImage(for: profile)
+                refreshActiveCompanionPreview(profile: profile, avatarImage: avatar)
+            }
+            if companionState.settings.engine.supportsModelListing {
+                refreshCompanionImageModels(for: companionState.settings.engine, baseURL: companionState.settings.baseURL)
+            }
+        }
+        return .render
+    case CompanionBlocks.prompt:
+        if let text = event.text {
+            companionState.promptText = text
+        }
+        if event.kind == .submit {
+            startCompanionDraft(
+                app,
+                prompt: event.text ?? companionState.promptText,
+                engine: companionState.settings.engine,
+                variation: 0
+            )
+            return .render
+        }
+        return .keep
+    case CompanionBlocks.engine:
+        guard let raw = event.text, let engine = CompanionImageEngine(rawValue: raw) else { return .keep }
+        companionState.selectEngine(engine, hasKey: hasCompanionEngineKey(engine))
+        _ = try? companionSettingsStore.save(companionState.settings)
+        if engine.supportsModelListing {
+            refreshCompanionImageModels(for: engine, baseURL: companionState.settings.baseURL)
+        }
+        return .render
+    case CompanionBlocks.modelPick:
+        guard let value = event.text else { return .keep }
+        companionState.selectModel(value)
+        _ = try? companionSettingsStore.save(companionState.settings)
+        return .render
+    case CompanionBlocks.modelCustom:
+        guard event.kind == .submit, let value = event.text else { return .keep }
+        companionState.selectModel(value)
+        _ = try? companionSettingsStore.save(companionState.settings)
+        return .render
+    case CompanionBlocks.baseURL:
+        guard event.kind == .submit, let value = event.text else { return .keep }
+        if companionState.setBaseURL(value) {
+            _ = try? companionSettingsStore.save(companionState.settings)
+        }
+        return .render
+    case CompanionBlocks.apiKey:
+        guard event.kind == .submit, let rawKey = event.text,
+              let keyName = companionState.settings.engine.keyName else { return .keep }
+        let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .keep }
+        if !dryRun {
+            guard KeychainStore.save(trimmed, account: keyName) else {
+                companionState.statusMessage = "The API key was not saved in the Keychain."
+                return .render
+            }
+        }
+        companionState.hasEngineKey = true
+        companionState.statusMessage = "API key saved in your Keychain."
+        if AgentModels.keyName(for: agentState.model) == keyName {
+            agentState.hasKey = true
+        }
+        withAgent { $0.refreshKey(forAccount: keyName) }
+        if companionState.settings.engine.supportsModelListing {
+            refreshCompanionImageModels(for: companionState.settings.engine, baseURL: companionState.settings.baseURL)
+        }
+        return .render
+    case CompanionBlocks.upload:
+        dismissImagePlaygroundIfOpen()
+        startCompanionUpload(app)
+        return .render
+    case CompanionBlocks.testOnScreen:
+        guard !companionState.testingOnScreen else { return .keep }
+        if dryRun {
+            companionState.statusMessage = "On-screen companion preview is disabled in dry-run mode."
+        } else {
+            companionState.testingOnScreen = true
+            let profile = companionState.activeProfile
+            let waker = tool.waker
+            DispatchQueue.main.async {
+                CompanionAppKit.runOnScreenTest(dryRun: dryRun, profile: profile) {
+                    waker.later { app in
+                        companionState.testingOnScreen = false
+                        show(app, island)
+                    }
+                }
+            }
+        }
+        return .render
+    case CompanionBlocks.reset:
+        resetCompanion(app)
+        return .render
+    case CompanionBlocks.applyDraft:
+        applyCompanionDraft(app)
+        return .render
+    case CompanionBlocks.retryDraft:
+        if case .ready(let ready) = companionState.draft, ready.profile.engineUsed == "upload" {
+            startCompanionUpload(app)
+            return .render
+        }
+        let nextPrompt: String
+        let nextEngine: CompanionImageEngine
+        let nextVariation: Int
+        switch companionState.draft {
+        case .ready(let ready):
+            nextPrompt = ready.profile.prompt.isEmpty ? lastCompanionPrompt : ready.profile.prompt
+            nextEngine = lastCompanionEngine
+            nextVariation = ready.variation + 1
+        case .failed(let prompt, let engine, _):
+            nextPrompt = prompt
+            nextEngine = engine
+            nextVariation = lastCompanionVariation + 1
+        default:
+            nextPrompt = lastCompanionPrompt
+            nextEngine = lastCompanionEngine
+            nextVariation = lastCompanionVariation + 1
+        }
+        startCompanionDraft(app, prompt: nextPrompt, engine: nextEngine, variation: nextVariation)
+        return .render
+    case CompanionBlocks.cancelDraft:
+        companionDraftGenID &+= 1
+        dismissImagePlaygroundIfOpen()
+        companionStore.clearDraft()
+        companionState.cancelDraft()
+        return .render
+    case CompanionBlocks.fallbackLiving:
+        let prompt: String
+        if case .failed(let failedPrompt, _, _) = companionState.draft {
+            prompt = failedPrompt
+        } else {
+            prompt = lastCompanionPrompt
+        }
+        startCompanionDraft(app, prompt: prompt, engine: .living, variation: 0)
+        return .render
+    case CompanionBlocks.refreshModels:
+        if companionState.settings.engine.supportsModelListing {
+            refreshCompanionImageModels(for: companionState.settings.engine, baseURL: companionState.settings.baseURL)
+        }
+        return .render
+    default:
+        return .notHandled
+    }
+}
+
+let island: Panel = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
     pilot.refresh()
     refreshModels(includeAgy: false)
-    return pilot.islandPage(agent: agentState, composer: app.supports(.composer))
+    if companionState.isOpen && companionState.settings.engine.supportsModelListing {
+        refreshCompanionImageModels(for: companionState.settings.engine, baseURL: companionState.settings.baseURL)
+    }
+    return pilot.islandPage(agent: agentState, companion: companionState, composer: app.supports(.composer))
 }, onEvent: { app, panel, event in
+    switch handleCompanionEvent(app, event) {
+    case .render:
+        let composer = app.supports(.composer)
+        _ = settingsPanel.render(pilot.settingsPage(companion: companionState, composer: composer))
+        return .page(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
+    case .keep:
+        return .keep
+    case .notHandled:
+        break
+    }
     switch event.block {
     case "checkScreen"?: startScreen(app, panel)
     case "showOverlay"?: startOverlay(app, panel)
     case AgentBlocks.task?:
         guard event.kind == .submit, let text = event.text else { return .keep }
-        withAgent { $0.run(text) }
+        if dryRun {
+            switch CompanionIntent.classify(text) {
+            case .reset:
+                resetCompanion(app)
+            case .customize(let prompt):
+                startCompanionDraft(app, prompt: prompt, engine: companionState.settings.engine, variation: 0)
+            case .none:
+                break
+            }
+        } else {
+            withAgent { $0.run(text) }
+        }
     case AgentBlocks.mode?:
         guard let value = event.text, let mode = AgentMode(rawValue: value) else { return .keep }
         agentState.mode = mode
@@ -143,13 +753,18 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
     case AgentBlocks.live?:
         guard !dryRun else {
             agentState.error = "Live is off here: Pilot runs without its microphone in this mode."
-            return .page(pilot.islandPage(agent: agentState, composer: app.supports(.composer)))
+            return .page(pilot.islandPage(agent: agentState, companion: companionState, composer: app.supports(.composer)))
         }
         let on = agentState.live.on
         withAgent { on ? $0.stopLive() : $0.startLive() }
     case AgentBlocks.liveKey?:
         guard event.kind == .submit, let key = event.text else { return .keep }
         withAgent { $0.saveLiveKey(key) }
+        if let keyName = loadPreferences(app).liveKeyName,
+           keyName == companionState.settings.engine.keyName,
+           !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            companionState.hasEngineKey = true
+        }
     case AgentBlocks.localPull?:
         guard !agentState.localPull.running, !dryRun else { return .keep }
         pullLocalModel()
@@ -167,9 +782,36 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
     case AgentBlocks.key?:
         guard event.kind == .submit, let key = event.text else { return .keep }
         withAgent { $0.saveKey(key) }
+        if let keyName = AgentModels.keyName(for: agentState.model),
+           keyName == companionState.settings.engine.keyName,
+           !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            companionState.hasEngineKey = true
+        }
     default: return .keep
     }
-    return .page(pilot.islandPage(agent: agentState, composer: app.supports(.composer)))
+    return .page(pilot.islandPage(agent: agentState, companion: companionState, composer: app.supports(.composer)))
+})
+
+let settingsPanel: Panel = tool.panel(PilotTool.settingsPanel, onOpen: { app, _ in
+    companionState.hasEngineKey = hasCompanionEngineKey(companionState.settings.engine)
+    if companionState.activePreviewDataURI == nil {
+        let profile = companionState.activeProfile
+        let avatar = companionStore.loadAvatarImage(for: profile)
+        refreshActiveCompanionPreview(profile: profile, avatarImage: avatar)
+    }
+    if companionState.settings.engine.supportsModelListing {
+        refreshCompanionImageModels(for: companionState.settings.engine, baseURL: companionState.settings.baseURL)
+    }
+    return pilot.settingsPage(companion: companionState, composer: app.supports(.composer))
+}, onEvent: { app, _, event in
+    switch handleCompanionEvent(app, event) {
+    case .render:
+        let composer = app.supports(.composer)
+        _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
+        return .page(pilot.settingsPage(companion: companionState, composer: composer))
+    case .keep, .notHandled:
+        return .keep
+    }
 })
 
 /// Pilot's options in Atrium's Settings, as saved.
@@ -361,6 +1003,20 @@ tool.command("reconnect") { app in
     withAgent { $0.shutdown() }
     show(app, island)
 }
+/// Opens Companion Studio inside Pilot's island panel.
+tool.command("customizeCompanion") { app in
+    companionState.openStudio()
+    if companionState.activePreviewDataURI == nil {
+        let profile = companionState.activeProfile
+        let avatar = companionStore.loadAvatarImage(for: profile)
+        refreshActiveCompanionPreview(profile: profile, avatarImage: avatar)
+    }
+    if companionState.settings.engine.supportsModelListing {
+        refreshCompanionImageModels(for: companionState.settings.engine, baseURL: companionState.settings.baseURL)
+    }
+    show(app, island)
+    try? app.showMessage("Companion Studio opened in the Pilot island panel.", icon: "sparkles")
+}
 
 /// Freefall's self-test: the scripted Demo model in dry-run on blank frames,
 /// through the real brain and session, with no permission needed.
@@ -416,6 +1072,46 @@ func remember(_ app: App, _ key: String, _ value: String) {
 }
 
 tool.onStart = { app in
+    didStart = true
+    // Load persisted companion profile & image engine settings from `<ToolData>/companion/`.
+    companionStore = CompanionStore(toolDataDirectory: app.dataFolder)
+    companionSettingsStore = CompanionSettingsStore(toolDataDirectory: app.dataFolder)
+    let loadedProfile = companionStore.load()
+    let loadedAvatar = companionStore.loadAvatarImage(for: loadedProfile)
+    let loadedImageSettings = companionSettingsStore.load()
+
+    bindCompanionToOverlay(loadedProfile, avatarImage: loadedAvatar)
+    companionState.activeProfile = loadedProfile
+    companionState.settings = loadedImageSettings
+    companionState.hasEngineKey = hasCompanionEngineKey(loadedImageSettings.engine)
+    agentState.companionName = loadedProfile.effectiveBrandName
+
+    if !dryRun {
+        let waker = tool.waker
+        // Enqueued on DispatchQueue.main right after bindCompanionToOverlay for strict FIFO ordering.
+        DispatchQueue.main.async {
+            let (playgroundAvailable, previewURI) = MainActor.assumeIsolated {
+                (
+                    CompanionAppKit.isImagePlaygroundAvailable(dryRun: dryRun),
+                    CompanionPreviewRenderer.renderPreviewDataURI(
+                        profile: loadedProfile,
+                        avatarImage: loadedAvatar
+                    )
+                )
+            }
+            waker.later { app in
+                companionState.imagePlaygroundAvailable = playgroundAvailable
+                if !playgroundAvailable && companionState.settings.engine == .applePlayground {
+                    companionState.settings.engine = .living
+                }
+                if companionState.activeProfile == loadedProfile {
+                    companionState.activePreviewDataURI = previewURI
+                }
+                show(app, island)
+            }
+        }
+    }
+
     // What was picked last time: the mode, the app and the model.
     let saved = AgentSettings.load { key in try? app.value(key).stringValue }
     agentState.mode = saved.mode
@@ -425,6 +1121,7 @@ tool.onStart = { app in
     DispatchQueue.main.async { voice?.language = prefs.transcriptionLanguage }
     let kept = PilotRoutines.decode(try? app.value(PilotRoutines.storageKey).stringValue)
     withAgent { runner in
+        runner.setCompanion(loadedProfile, celebrateIfVisible: false)
         runner.setPreferences(prefs)
         runner.setRoutines(kept)
         runner.routinesChanged = { list in remember(app, PilotRoutines.storageKey, PilotRoutines.encode(list)) }
@@ -434,6 +1131,9 @@ tool.onStart = { app in
     }
     show(app, island)
     refreshModels(includeAgy: true)
+    if loadedImageSettings.engine.supportsModelListing {
+        refreshCompanionImageModels(for: loadedImageSettings.engine, baseURL: loadedImageSettings.baseURL)
+    }
 }
 
 // Permissions can change while Pilot runs; read them again now and then.
@@ -449,6 +1149,20 @@ if dryRun {
     DispatchQueue.main.async {
         let runner = AgentRunner(brainPath: brainPath)
         let waker = tool.waker
+        runner.companionIntentHandler = { intent in
+            switch intent {
+            case .none:
+                return false
+            case .reset:
+                waker.later { app in resetCompanion(app) }
+                return true
+            case .customize(let prompt):
+                waker.later { app in
+                    startCompanionDraft(app, prompt: prompt, engine: companionState.settings.engine, variation: 0)
+                }
+                return true
+            }
+        }
         runner.changed = {
             let snapshot = runner.state
             waker.later { app in
@@ -474,7 +1188,19 @@ if dryRun {
         voice = talker
         let snapshot = runner.state
         waker.later { app in
-            agentState = snapshot
+            if !didStart {
+                var next = snapshot
+                next.modelLists = agentState.modelLists
+                next.providerPick = agentState.providerPick
+                next.chatgptLogin = agentState.chatgptLogin
+                next.localPull = agentState.localPull
+                if next.companionName == nil, let existing = agentState.companionName {
+                    next.companionName = existing
+                }
+                agentState = next
+            } else if agentState.model == snapshot.model {
+                agentState.hasKey = snapshot.hasKey
+            }
             show(app, island)
         }
     }
