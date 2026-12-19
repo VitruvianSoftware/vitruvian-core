@@ -156,7 +156,7 @@ final class ManifestFileTests: XCTestCase {
     func testTheLimits() {
         XCTAssertEqual(ManifestLimits.maxBytes, 65_536)
         XCTAssertEqual(ManifestLimits.maxCommands, 32)
-        XCTAssertEqual(ManifestLimits.maxPreferences, 16)
+        XCTAssertEqual(ManifestLimits.maxPreferences, 32)
         XCTAssertEqual(ManifestLimits.maxNameLength, 128)
         XCTAssertEqual(ManifestLimits.maxPreferenceTitleLength, 60)
         XCTAssertEqual(ManifestLimits.maxPanels, 8)
@@ -176,8 +176,8 @@ final class ManifestFileTests: XCTestCase {
                 .object(["id": .string("p\(index)"), "type": .string("boolean"), "default": .bool(false)])
             })
         }
-        XCTAssertNil(problem(["preferences": preferences(16)]))
-        XCTAssertEqual(problem(["preferences": preferences(17)]), .tooManyPreferences(17))
+        XCTAssertNil(problem(["preferences": preferences(32)]))
+        XCTAssertEqual(problem(["preferences": preferences(33)]), .tooManyPreferences(33))
 
         let longest = "com." + String(repeating: "a", count: 124)
         XCTAssertNil(problem(["id": .string(longest)]))

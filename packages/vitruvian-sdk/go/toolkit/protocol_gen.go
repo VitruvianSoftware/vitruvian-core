@@ -1259,7 +1259,7 @@ type Manifest struct {
 	// What the tool adds to the app.
 	Contributes *Contributes `json:"contributes,omitempty"`
 
-	// The settings the tool keeps through the app. At most 16.
+	// The settings the tool keeps through the app. At most 32.
 	Preferences []Preference `json:"preferences,omitempty"`
 
 	// When the app starts the tool. onCommand: the first time one of its
