@@ -117,6 +117,24 @@ private final class FakeHost: ScribeHost, @unchecked Sendable {
             for work in batch { work() }
         }
     }
+
+    /// Plays the tool thread, as the real host does: runs queued tool-thread work
+    /// on the calling thread, a whole block at a time, until `condition` holds.
+    /// Set `autoFlushScheduled = false` before starting the background work;
+    /// with it on, that work runs inline on a background thread, and the test
+    /// can see a half-finished step (`finishTranscription` sets the transcript
+    /// and state before it writes history and pastes).
+    @discardableResult
+    func runToolThread(until condition: () -> Bool, timeout: TimeInterval = 30) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            flushScheduled()
+            if condition() { return true }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        flushScheduled()
+        return condition()
+    }
 }
 
 private final class FakeAudioCapture: AudioCapturing, @unchecked Sendable {
@@ -500,14 +518,14 @@ final class ScribeToolCoreTests: XCTestCase {
         XCTAssertEqual(host.statuses.last?.state, .busy)
         XCTAssertNotNil(host.statuses.last?.since)
 
-        // Stop recording and wait for background streamQueue to finish
+        // Stop recording and wait for background streamQueue to finish. The
+        // test thread runs the finish step whole, so paste and history are done
+        // once the transcript shows.
         clock.advance(by: 1.5)
+        host.lock.withLock { host.autoFlushScheduled = false }
         try scribe.toggleDictation()
-
-        let deadline = Date().addingTimeInterval(3.0)
-        while scribe.lastTranscript == nil && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.02)
-        }
+        host.runToolThread(until: { scribe.lastTranscript != nil })
+        host.lock.withLock { host.autoFlushScheduled = true }
 
         XCTAssertEqual(scribe.state, .idle)
         XCTAssertEqual(scribe.lastTranscript, "Hello world from Vitruvian Scribe.")
@@ -646,11 +664,10 @@ final class ScribeToolCoreTests: XCTestCase {
         // Complete a dictation so the worker is active.
         try scribe.toggleDictation()
         clock.advance(by: 1.0)
+        host.lock.withLock { host.autoFlushScheduled = false }
         try scribe.toggleDictation()
-        let deadline = Date().addingTimeInterval(3.0)
-        while scribe.state != .idle && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.02)
-        }
+        host.runToolThread(until: { scribe.state == .idle })
+        host.lock.withLock { host.autoFlushScheduled = true }
         XCTAssertEqual(scribe.state, .idle)
 
         // Before the idle timeout expires, tick() must keep the worker warm.

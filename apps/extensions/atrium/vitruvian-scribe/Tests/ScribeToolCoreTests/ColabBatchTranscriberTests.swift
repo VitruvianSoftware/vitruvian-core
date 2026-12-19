@@ -170,7 +170,27 @@ private final class TestScribeHost: ScribeHost, @unchecked Sendable {
     func setRunnable(_ commands: [String]) { lock.withLock { runnableSnapshots.append(commands) } }
     func supports(_ feature: ProtocolFeature) -> Bool { lock.withLock { supportedFeatures.contains(feature) } }
     func log(_ message: String) { lock.withLock { logs.append(message) } }
-    func scheduleOnToolThread(_ work: @escaping @Sendable () -> Void) { work() }
+    // Like the real host, tool-thread work runs one block at a time on a single
+    // thread: it is queued here and the test thread runs it in
+    // `runScheduledWork()`. Running it inline on the caller's thread (the Colab
+    // task's) let the test see `state == .idle` from the start of
+    // `finishTranscription` before its history write and paste had run.
+    var scheduledWork: [@Sendable () -> Void] = []
+
+    func scheduleOnToolThread(_ work: @escaping @Sendable () -> Void) {
+        lock.withLock { scheduledWork.append(work) }
+    }
+
+    func runScheduledWork() {
+        while true {
+            let batch = lock.withLock { () -> [@Sendable () -> Void] in
+                defer { scheduledWork.removeAll() }
+                return scheduledWork
+            }
+            if batch.isEmpty { return }
+            batch.forEach { $0() }
+        }
+    }
 }
 
 private final class TestAudioCapture: AudioCapturing, @unchecked Sendable {
@@ -593,9 +613,13 @@ final class ColabBatchTranscriberTests: XCTestCase {
         XCTAssertLessThanOrEqual(host.statuses.last?.activity?.text(for: "en").count ?? 99, 6)
         XCTAssertEqual(host.runnableSnapshots.last?.contains("cancelDictation"), true)
 
-        // Wait for completion.
-        let deadline = Date().addingTimeInterval(3.0)
-        while scribe.state != .idle && Date() < deadline {
+        // Wait for completion. The test thread plays the tool thread, so the
+        // completion block (state, history, paste) runs whole before the state
+        // is read again. The deadline only bounds the mock's 0.15 s job.
+        let deadline = Date().addingTimeInterval(30.0)
+        while Date() < deadline {
+            host.runScheduledWork()
+            if scribe.state == .idle { break }
             Thread.sleep(forTimeInterval: 0.02)
         }
         XCTAssertEqual(scribe.state, .idle)
