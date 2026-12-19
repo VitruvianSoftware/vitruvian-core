@@ -67,11 +67,6 @@ final class FlightNumbersLookalikeTests: XCTestCase {
         }
     }
 
-    func testAYearBesideAFlightWordIsStillSkipped() {
-        XCTAssertEqual(codes("flight KL 2000"), [])
-        XCTAssertEqual(codes("flight KL 2100"), ["KL2100"])
-    }
-
     /// Only a code of two upper-case letters or digits and one to four digits can make an address.
     func testAFlightNumberNeedsAValidCodeAndDigits() throws {
         let range = NSRange(location: 0, length: 6)

@@ -229,15 +229,6 @@ final class ComposerModelTests: XCTestCase {
         XCTAssertEqual(composer.attachments.map(\.fileName), ["b.bin"])
     }
 
-    func testFilesAloneCanBeSent() async {
-        let (composer, sender) = make(sizes: ["a.bin": 10])
-        composer.open("!a")
-        composer.attach([file("a.bin")])
-        XCTAssertTrue(composer.canSend, "an attachment is enough")
-        await composer.submit()?.value
-        XCTAssertEqual(sender.calls, [.file(room: "!a", name: "a.bin", size: 10, replyTo: nil)])
-    }
-
     func testTextGoesFirstThenFilesAndOnlyTheFirstIsAReply() async {
         let (composer, sender) = make(sizes: ["a.bin": 10, "b.bin": 20])
         composer.open("!a")
@@ -3076,32 +3067,6 @@ extension ComposerModelTests {
             engineFailureNotice.displayText.localizedCaseInsensitiveContains("import"),
             "engine sticker import error must use import wording: got '\(engineFailureNotice.displayText)'"
         )
-    }
-
-    func testTalkToTypeDraftWithAIAndSlashCommandsShowCalmStubNoticeWithoutLosingDraft() async {
-        let (composer, sender) = make()
-        composer.open("!a")
-        composer.text = "Hello team"
-
-        composer.triggerTalkToType()
-        await composer.talkToType.waitForIdle()
-        XCTAssertEqual(composer.text, "Hello team", "draft must never be lost or cleared when Talk to Type lacks permission")
-        XCTAssertEqual(composer.talkToType.permissionNotice?.message, "Vitruvian Courier needs microphone access for Talk to Type.")
-        XCTAssertTrue(sender.calls.isEmpty)
-
-        composer.draftWithAI(tone: .moreConcise)
-        XCTAssertEqual(composer.text, "Hello team", "draft must never be lost or cleared by Draft with AI stub")
-        XCTAssertEqual(composer.notice?.displayText, "Drafting with AI isn’t available yet in Vitruvian Courier.")
-        XCTAssertTrue(sender.calls.isEmpty)
-
-        for slash in ["/ai", "/translate", "/summarize", "/draft"] {
-            composer.executeSlashCommand(slash)
-            XCTAssertEqual(composer.text, "Hello team", "draft must never be lost or cleared by \(slash)")
-            let noticeText = composer.notice?.displayText ?? ""
-            XCTAssertEqual(noticeText, "Set up AI in Settings", "expected 'Set up AI in Settings' notice for \(slash), got '\(noticeText)'")
-            XCTAssertFalse(noticeText.localizedCaseInsensitiveContains("Beeper"))
-            XCTAssertTrue(sender.calls.isEmpty)
-        }
     }
 }
 

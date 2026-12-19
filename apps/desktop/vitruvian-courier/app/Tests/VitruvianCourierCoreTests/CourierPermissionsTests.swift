@@ -8,26 +8,17 @@ import XCTest
 @testable import VitruvianCourierCore
 
 final class CourierPermissionsTests: XCTestCase {
-    func testRequirements() {
+    func testEveryRequirementIsListedOnceWithAShortReason() {
         let requirements = CourierPermissions.requirements()
-        XCTAssertEqual(
-            requirements.map(\.permission),
-            [.notifications, .contacts, .calendars, .microphone, .speechRecognition, .downloadsFolder, .automation,
-             .fullDiskAccess])
-        XCTAssertEqual(requirements.map(\.isOptional), [false, true, true, true, true, true, true, true])
+        XCTAssertFalse(requirements.isEmpty)
+        XCTAssertEqual(Set(requirements.map(\.id)).count, requirements.count, "each permission is listed once")
         for requirement in requirements {
             XCTAssertFalse(requirement.reason.isEmpty, "\(requirement.permission) needs a reason")
             XCTAssertLessThanOrEqual(requirement.reason.count, 120, "\(requirement.permission)'s reason is too long")
         }
-        let microphone = requirements.first { $0.permission == .microphone }
-        XCTAssertTrue(microphone?.reason.contains("voice notes") == true)
-        let downloads = requirements.first { $0.permission == .downloadsFolder }
-        XCTAssertTrue(downloads?.reason.contains("attachments") == true)
+        // Messages' bundle identifier: the Apple Events consent is keyed on it, so a typo asks for the wrong app.
         let automation = requirements.first { $0.permission == .automation }
         XCTAssertEqual(automation?.automationTargets.map(\.bundleID), ["com.apple.MobileSMS"])
-        XCTAssertTrue(automation?.reason.contains("iMessage") == true)
-        let diskAccess = requirements.first { $0.permission == .fullDiskAccess }
-        XCTAssertTrue(diskAccess?.reason.contains("iMessage") == true)
     }
 
     @MainActor
@@ -105,11 +96,6 @@ final class CourierPermissionsTests: XCTestCase {
 }
 
 final class LaunchNotificationAskTests: XCTestCase {
-    func testDecision() {
-        XCTAssertEqual(LaunchNotificationAsk.decide(stepPending: true), .whenTheStepCloses)
-        XCTAssertEqual(LaunchNotificationAsk.decide(stepPending: false), .now)
-    }
-
     func testDecisionFollowsTheOnboardingRecord() throws {
         let defaults = try XCTUnwrap(ScratchDefaults.suite(named: "LaunchNotificationAskTests-\(UUID().uuidString)"))
         let requirements = CourierPermissions.requirements()

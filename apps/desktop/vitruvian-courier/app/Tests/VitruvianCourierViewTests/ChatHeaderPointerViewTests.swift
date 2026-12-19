@@ -79,6 +79,8 @@ final class ChatHeaderPointerViewTests: XCTestCase {
         XCTAssertTrue(view.cursorRects.first?.1 === NSCursor.pointingHand)
     }
 
+    // Kept though it reads two fixed overrides: they are the only guard of two behaviours a person meets (a click on an
+    // inactive window's header works; the window doesn't also move itself under the view's own drag handling).
     func testTheViewIsNotMovableByItsWindowSoItGetsItsOwnClicks() {
         let (view, _) = make()
         XCTAssertFalse(view.mouseDownCanMoveWindow)

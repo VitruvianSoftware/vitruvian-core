@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.17](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.16...vitruvian-pilot-v0.1.17) (2026-12-19)
+
+
+### Features
+
+* **vitruvian-pilot:** Claude Code and GitHub Copilot as sandboxed agent harnesses ([#7003](https://github.com/VitruvianSoftware/vitruvian-core/issues/7003)) ([a98cf91](https://github.com/VitruvianSoftware/vitruvian-core/commit/a98cf915d309a8b9301b8c531cb8c72f5ff8190c))
+
+## [0.1.16](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.15...vitruvian-pilot-v0.1.16) (2026-12-19)
+
+
+### Features
+
+* **vitruvian-pilot:** pick the provider and model instead of typing vendor:model ([#7000](https://github.com/VitruvianSoftware/vitruvian-core/issues/7000)) ([1df7328](https://github.com/VitruvianSoftware/vitruvian-core/commit/1df7328b46c227f5db81dc9757bee521b7df304d))
+
 ## [0.1.15](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.14...vitruvian-pilot-v0.1.15) (2026-12-19)
 
 

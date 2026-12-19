@@ -65,14 +65,6 @@ final class StartNewChatContactOrderTests: XCTestCase {
         XCTAssertEqual(wa.map(\.name), ["Zara Example", "+12134476502", "+12134476599"])
     }
 
-    func testListRendersWithNumbersAfterNames() throws {
-        let draft = StartNewChatDraft(accounts: accounts, candidates: candidates)
-        let sizes = try Snapshot.render("start-new-chat-numbers", width: 520, height: 520) {
-            StartNewChatView(draft: draft)
-        }
-        XCTAssertEqual(sizes.count, 2)
-    }
-
     func testMultiNetworkPersonListsOnceAndExpandsToEndpointSubRows() throws {
         let waAlice = contact("Alice Example", "whatsapp", "wa-1", ["+1 213-447-6502"])
         let sigAlice = contact("Alice Example", "signal", "sig-1", ["(213) 447-6502"])
@@ -120,7 +112,16 @@ final class StartNewChatContactOrderTests: XCTestCase {
         )
     }
 
-    func testMultiNetworkExpandedAndOverflowingChipsSnapshot() throws {
+    /// The list drawn for a person to look at (start-new-chat-numbers-*, start-new-chat-multinetwork-*): numbers after
+    /// names (the order is tested above), and a person on three networks, expanded, with more accounts than chips fit.
+    /// One render test for the list; what the expanded picture shows is checked: the person is one multi-network row,
+    /// and expanding it puts one sub-row per network right under it and leaves every other row where it was.
+    func testStartNewChatListDrawsNumbersAndAnExpandedMultiNetworkPerson() throws {
+        let numbersDraft = StartNewChatDraft(accounts: accounts, candidates: candidates)
+        try Snapshot.render("start-new-chat-numbers", width: 520, height: 520) {
+            StartNewChatView(draft: numbersDraft)
+        }
+
         let waAlice = contact("Alice Example", "whatsapp", "wa-1", ["+1 213-447-6502"])
         let sigAlice = contact("Alice Example", "signal", "sig-1", ["(213) 447-6502"])
         let tgAlice = contact("Alice Example", "telegram", "tg-1", ["+12134476502"])
@@ -135,13 +136,27 @@ final class StartNewChatContactOrderTests: XCTestCase {
         let aliceGroup = try XCTUnwrap(
             StartNewChatPresentation.contactPersonSections(list, accounts: extraAccounts, filter: nil).named.first
         )
+        XCTAssertTrue(aliceGroup.isMultiNetwork)
+        XCTAssertEqual(Set(aliceGroup.networks), Set(["whatsapp", "signal", "telegram"]))
+        let parentRowID = "contact:\(aliceGroup.id)"
         let draft = StartNewChatDraft(accounts: extraAccounts, candidates: list)
-        let sizes = try Snapshot.render("start-new-chat-multinetwork", width: 520, height: 520) {
+        let collapsed = StartNewChatPresentation.navigableRowIDs(draft: draft, recentRows: [])
+        let expanded = StartNewChatPresentation.navigableRowIDs(draft: draft, recentRows: [],
+                                                                expandedRowIDs: [parentRowID])
+        let subRows = aliceGroup.endpoints.map {
+            StartNewChatPresentation.subRowID(parentRowID: parentRowID, endpoint: $0)
+        }
+        XCTAssertEqual(subRows.count, aliceGroup.networks.count, "one sub-row per network")
+        var expected = collapsed
+        let parentIndex = try XCTUnwrap(collapsed.firstIndex(of: parentRowID))
+        expected.insert(contentsOf: subRows, at: parentIndex + 1)
+        XCTAssertEqual(expanded, expected)
+
+        try Snapshot.render("start-new-chat-multinetwork", width: 520, height: 520) {
             StartNewChatView(
                 draft: draft,
-                initialExpandedRowIDs: ["contact:\(aliceGroup.id)"]
+                initialExpandedRowIDs: [parentRowID]
             )
         }
-        XCTAssertEqual(sizes.count, 2)
     }
 }

@@ -19,12 +19,27 @@ private final class LockedStrings: @unchecked Sendable {
     }
 }
 
+/// A clock the test moves by hand, so the "missing" lifetime is stepped past rather than waited out.
+private final class SteppedClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = Date()
+
+    func now() -> Date {
+        lock.withLock { current }
+    }
+
+    func advance(by seconds: TimeInterval) {
+        lock.withLock { current = current.addingTimeInterval(seconds) }
+    }
+}
+
 @MainActor
 final class LocalFileFactsQATests: XCTestCase {
     private var tempDirs: [URL] = []
 
     override func tearDown() async throws {
         LocalFileFacts.setWarmer { _ in }
+        LocalFileFacts.setClockForTesting(nil)
         for dir in tempDirs {
             try? FileManager.default.removeItem(at: dir)
         }
@@ -74,37 +89,36 @@ final class LocalFileFactsQATests: XCTestCase {
         pump(for: 0.08)
         XCTAssertNil(LocalFileFacts.cachedExists(path), "cachedExists must not trigger background disk lookup")
 
+        // The "missing" answer's age is judged by a clock the test steps, so the 0.5 s window is checked on both sides
+        // of its edge without waiting it out, and without the check depending on how fast this machine runs.
+        let clock = SteppedClock()
+        LocalFileFacts.setClockForTesting { clock.now() }
+
         // 2. First exists() returns nil immediately from memory and starts background lookup.
-        let t0 = Date()
         XCTAssertNil(LocalFileFacts.exists(path))
         pump(for: 1.0) { LocalFileFacts.cachedExists(path) != nil }
         XCTAssertEqual(LocalFileFacts.cachedExists(path), false)
         XCTAssertEqual(LocalFileFacts.exists(path), false)
         XCTAssertEqual(notifications, 0, "learning initial missing state must not post didLearnSizeNotification")
 
-        // 3. Create the file on disk while still well inside the 0.5 s negative cache window.
+        // 3. Create the file on disk while still inside the 0.5 s negative cache window (just short of its edge).
         try Data("hello".utf8).write(to: fileURL)
-        let elapsedBeforeExpiry = Date().timeIntervalSince(t0)
-        if elapsedBeforeExpiry < LocalFileFacts.missingLifetime - 0.15 {
-            XCTAssertEqual(
-                LocalFileFacts.exists(path),
-                false,
-                "negative cache must trust missing result during missingLifetime (0.5s)"
-            )
-            pump(for: 0.08)
-            XCTAssertEqual(
-                LocalFileFacts.cachedExists(path),
-                false,
-                "within 0.5s window, exists() must not re-probe disk yet"
-            )
-            XCTAssertEqual(notifications, 0)
-        }
+        clock.advance(by: LocalFileFacts.missingLifetime - 0.01)
+        XCTAssertEqual(
+            LocalFileFacts.exists(path),
+            false,
+            "negative cache must trust missing result during missingLifetime (0.5s)"
+        )
+        pump(for: 0.08)
+        XCTAssertEqual(
+            LocalFileFacts.cachedExists(path),
+            false,
+            "within 0.5s window, exists() must not re-probe disk yet"
+        )
+        XCTAssertEqual(notifications, 0)
 
-        // 4. Wait past the 0.5 s negative cache lifetime, then query exists() again.
-        let remaining = (LocalFileFacts.missingLifetime + 0.08) - Date().timeIntervalSince(t0)
-        if remaining > 0 {
-            pump(for: remaining)
-        }
+        // 4. Step past the 0.5 s negative cache lifetime, then query exists() again.
+        clock.advance(by: 0.02)
 
         // Expired missing still returns false synchronously without blocking, while scheduling background re-probe.
         XCTAssertEqual(LocalFileFacts.exists(path), false)

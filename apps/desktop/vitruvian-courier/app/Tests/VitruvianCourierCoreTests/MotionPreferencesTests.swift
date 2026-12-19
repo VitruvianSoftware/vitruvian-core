@@ -50,6 +50,7 @@ final class MotionPreferencesTests: XCTestCase {
         defer { remove() }
         let prefs = AppearancePreferences(defaults: defaults)
         prefs.autoplayGIFs = .off
+        XCTAssertEqual(prefs.animateAvatarsAndEmoji, .system, "the two switches are independent")
         prefs.animateAvatarsAndEmoji = .on
         XCTAssertEqual(defaults.string(forKey: MotionSettings.autoplayGIFsKey), "off")
         XCTAssertEqual(defaults.string(forKey: MotionSettings.animateAvatarsAndEmojiKey), "on")
@@ -58,15 +59,6 @@ final class MotionPreferencesTests: XCTestCase {
         XCTAssertEqual(reloaded.autoplayGIFs, .off)
         XCTAssertEqual(reloaded.animateAvatarsAndEmoji, .on)
         XCTAssertEqual(MotionSettings.choice(forKey: MotionSettings.autoplayGIFsKey, in: defaults), .off)
-    }
-
-    func testTheTwoSwitchesAreIndependent() {
-        let (defaults, remove) = suite()
-        defer { remove() }
-        let prefs = AppearancePreferences(defaults: defaults)
-        prefs.autoplayGIFs = .off
-        XCTAssertEqual(prefs.animateAvatarsAndEmoji, .system)
-        XCTAssertNotEqual(MotionSettings.autoplayGIFsKey, MotionSettings.animateAvatarsAndEmojiKey)
     }
 
     func testAnUnknownSavedValueIsNotAChoice() {

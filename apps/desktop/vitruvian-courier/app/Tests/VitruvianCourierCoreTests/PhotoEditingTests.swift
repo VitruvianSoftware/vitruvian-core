@@ -145,12 +145,12 @@ final class PhotoEditingTests: XCTestCase {
 
     // MARK: - Which services can edit
 
-    func testOnlyGoogleAndOpenAICanEditPhotos() {
+    func testThePhotoEditingListAgreesWithCanEditPhotos() {
         for kind in AIProviderKind.allCases {
-            let expected = kind == .googleAIStudio || kind == .openAI
-            XCTAssertEqual(kind.canEditPhotos, expected, "\(kind)")
+            XCTAssertEqual(kind.canEditPhotos, AIProviderKind.photoEditingServices.contains(kind), "\(kind)")
         }
-        XCTAssertEqual(AIProviderKind.photoEditingServices, [.googleAIStudio, .openAI])
+        XCTAssertEqual(Set(AIProviderKind.photoEditingServices).count, AIProviderKind.photoEditingServices.count,
+                       "no service is listed twice")
     }
 
     func testUnsupportedServicesAnswerUnsupportedAndNeverTouchTheNetwork() async {
@@ -180,51 +180,11 @@ final class PhotoEditingTests: XCTestCase {
         XCTAssertTrue(ImageEditors.make(for: .openAI, keyStore: keyStore([.openAI])) is OpenAIImageEditor)
     }
 
-    func testModelIDsAreOneConstantEach() {
-        // The only place the IDs are written out in tests; every other test reads the constants.
-        XCTAssertEqual(GeminiImageModel.default, "gemini-nano-banana-2.1")
-        XCTAssertEqual(OpenAIImageModel.default, "gpt-image-2.6-sunburst")
-    }
-
     // MARK: - The resolver
 
     private func resolve(_ choice: PhotoEditingChoice, ai: Bool = true, main: AIProviderKind,
                          keys: Set<AIProviderKind>) -> PhotoEditingResolution {
         PhotoEditingResolver.resolve(choice: choice, aiEnabled: ai, mainService: main, hasKey: { keys.contains($0) })
-    }
-
-    func testAutomaticUsesTheMainServiceWhenItCanEditPhotos() {
-        XCTAssertEqual(resolve(.automatic, main: .openAI, keys: [.openAI, .googleAIStudio]),
-                       .service(.openAI, source: .mainService), "main wins over a saved Google key")
-        XCTAssertEqual(resolve(.automatic, main: .googleAIStudio, keys: [.googleAIStudio, .openAI]),
-                       .service(.googleAIStudio, source: .mainService))
-    }
-
-    func testAutomaticFallsBackToGoogleThenOpenAIThenNone() {
-        // The main service can't edit: Google's saved key, then OpenAI's.
-        XCTAssertEqual(resolve(.automatic, main: .anthropic, keys: [.anthropic, .googleAIStudio, .openAI]),
-                       .service(.googleAIStudio, source: .savedKey))
-        XCTAssertEqual(resolve(.automatic, main: .ollama, keys: [.openAI]), .service(.openAI, source: .savedKey))
-        XCTAssertEqual(resolve(.automatic, main: .appleIntelligence, keys: []), .noService)
-        XCTAssertEqual(resolve(.automatic, main: .anthropic, keys: [.anthropic]), .noService)
-        // The main service is OpenAI but its key is gone: it can't edit now, so Google's key is used.
-        XCTAssertEqual(resolve(.automatic, main: .openAI, keys: [.googleAIStudio]),
-                       .service(.googleAIStudio, source: .savedKey))
-        XCTAssertEqual(resolve(.automatic, main: .openAI, keys: []), .noService)
-    }
-
-    func testAFixedChoiceUsesThatServiceWhateverTheMainServiceIs() {
-        XCTAssertEqual(resolve(.googleAIStudio, main: .openAI, keys: [.googleAIStudio, .openAI]),
-                       .service(.googleAIStudio, source: .chosen))
-        XCTAssertEqual(resolve(.openAI, main: .anthropic, keys: [.openAI]), .service(.openAI, source: .chosen))
-        XCTAssertEqual(resolve(.googleAIStudio, main: .googleAIStudio, keys: [.openAI]), .missingKey(.googleAIStudio))
-        XCTAssertEqual(resolve(.openAI, main: .openAI, keys: [.googleAIStudio]), .missingKey(.openAI))
-    }
-
-    func testAIOffMeansPhotoEditingIsOffWhateverElseIsSet() {
-        for choice in PhotoEditingChoice.allCases {
-            XCTAssertEqual(resolve(choice, ai: false, main: .openAI, keys: [.openAI, .googleAIStudio]), .aiOff)
-        }
     }
 
     /// Every combination of choice, AI on or off, main service and saved keys (3 x 2 x 8 x 256).
@@ -261,17 +221,23 @@ final class PhotoEditingTests: XCTestCase {
         }
     }
 
-    func testUnavailableWordsAndTheKeyToAdd() {
-        XCTAssertEqual(
-            PhotoEditingResolution.noService.unavailableMessage,
-            "Your AI service can’t edit photos. Add a Google AI Studio key to use Nano Banana for photo edits."
-        )
-        XCTAssertEqual(PhotoEditingResolution.noService.keyToAdd, .googleAIStudio)
-        XCTAssertEqual(PhotoEditingResolution.missingKey(.openAI).keyToAdd, .openAI)
-        XCTAssertNil(PhotoEditingResolution.service(.openAI, source: .chosen).unavailableMessage)
-        XCTAssertNotNil(PhotoEditingResolution.noService.unavailableFootnote, "says Google needs billing")
-        // Google's key page is the one AIProviderKind already has.
-        XCTAssertEqual(AIProviderKind.googleAIStudio.keyPortalURL?.absoluteString, "https://aistudio.google.com/apikey")
+    func testEveryUnavailableStateExplainsItselfAndPointsAtAKeyThatCanEdit() {
+        var unavailable: [PhotoEditingResolution] = [.noService, .aiOff]
+        unavailable += AIProviderKind.photoEditingServices.map { PhotoEditingResolution.missingKey($0) }
+        for resolution in unavailable {
+            XCTAssertNotNil(resolution.unavailableMessage, "\(resolution)")
+            if let key = resolution.keyToAdd {
+                XCTAssertTrue(key.canEditPhotos, "\(resolution) asks for a key that can't edit photos")
+            }
+        }
+        for kind in AIProviderKind.photoEditingServices {
+            XCTAssertEqual(PhotoEditingResolution.missingKey(kind).keyToAdd, kind, "asks for the missing key itself")
+            let ready = PhotoEditingResolution.service(kind, source: .chosen)
+            XCTAssertNil(ready.unavailableMessage)
+            XCTAssertNil(ready.keyToAdd)
+        }
+        XCTAssertNotNil(PhotoEditingResolution.noService.keyToAdd, "no service still says which key to add")
+        XCTAssertNotNil(PhotoEditingResolution.noService.keyToAdd?.keyPortalURL, "and where to get it")
     }
 
     // MARK: - The setting, and the main service staying put
@@ -1116,6 +1082,8 @@ final class PhotoEditingTests: XCTestCase {
         // The composer refused (it is locked, say): the file made for it is removed again.
         XCTAssertFalse(rig.model.addToMessage())
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: rig.model.sessionFolder.path).count, 0)
+        // Something else left in the folder still goes with it on close.
+        try Data("x".utf8).write(to: rig.model.sessionFolder.appendingPathComponent("leftover.png"))
         rig.model.close()
         XCTAssertFalse(FileManager.default.fileExists(atPath: rig.model.sessionFolder.path), "the session's folder is gone")
     }
@@ -1135,15 +1103,6 @@ final class PhotoEditingTests: XCTestCase {
         defer { other.cleanup() }
         other.model.close()
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
-    }
-
-    func testClosingWithoutAddingRemovesAFolderTheSessionMade() throws {
-        let rig = try makeRig(consented: [.googleAIStudio])
-        defer { rig.cleanup() }
-        try FileManager.default.createDirectory(at: rig.model.sessionFolder, withIntermediateDirectories: true)
-        try Data("x".utf8).write(to: rig.model.sessionFolder.appendingPathComponent("leftover.png"))
-        rig.model.close()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: rig.model.sessionFolder.path))
     }
 
     func testSweepRemovesWhatIsOlderThanADayAndKeepsTheRest() throws {

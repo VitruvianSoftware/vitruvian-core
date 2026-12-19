@@ -74,19 +74,7 @@ final class SettingsSidebarTests: XCTestCase {
         XCTAssertEqual(SettingsControlTint.hex(forThemeAccent: "not a colour"), SettingsControlTint.fallbackHex)
     }
 
-    // MARK: "Delay notifications for" footnote
-
-    /// The footnote may only say what the code does. The code behind each claim is tested where it lives:
-    /// `NotificationCoordinatorTests.testDelayBatchingHoldsNormalMessageCancelsOnReadAndDeliversWhenUnread` (held, then
-    /// dropped when the chat is read) and `testOTPMessageBypassesDelayAndAutoCopiesOnlyWhenEnabledEvenInMutedChat`
-    /// (a code skips the wait). It must not promise that a burst becomes one notification: each message is sent alone.
-    func testDelayFootnoteMakesOnlyClaimsTheCodeKeeps() {
-        let text = NotificationPreferences.delayFootnote
-        XCTAssertTrue(text.contains("read the chat"))
-        XCTAssertTrue(text.contains("verification code"))
-        XCTAssertFalse(text.localizedCaseInsensitiveContains("burst"))
-        XCTAssertFalse(text.localizedCaseInsensitiveContains("one notification"))
-    }
+    // MARK: "Delay notifications for"
 
     func testAMessageWithACodeSkipsTheDelayAndAPlainOneKeepsIt() throws {
         let suiteName = "settings-sidebar-delay-\(UUID().uuidString)"

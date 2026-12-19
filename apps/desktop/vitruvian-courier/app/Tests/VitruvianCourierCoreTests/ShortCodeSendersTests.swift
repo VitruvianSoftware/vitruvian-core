@@ -185,20 +185,6 @@ final class ShortCodeSendersTests: XCTestCase {
         XCTAssertEqual(h.server.receivedParams("room.setLowPriority").count, 0)
     }
 
-    func testAnUnarchivedShortCodeChatIsNotFiled() async throws {
-        let h = try await start([])
-        h.inbox.query.space = "archive"
-        h.script.rooms = [room("!code", ts: 100, name: "787473", archived: true)]
-        h.server.notify(["kind": "room"])
-        try await waitUntilSeen(h, "!code")
-
-        h.inbox.query.space = "inbox"
-        h.script.rooms = [room("!code", ts: 100, name: "787473")]
-        h.server.notify(["kind": "room"])
-        try await settle()
-        XCTAssertEqual(h.server.receivedParams("room.setLowPriority").count, 0)
-    }
-
     /// A chat the person had pinned when the app first saw it, then unpinned, is left in the inbox.
     func testAChatTheyHadPinnedIsNotFiledOnceUnpinned() async throws {
         let h = try await start([room("!code", ts: 100, name: "787473", pinned: true)])

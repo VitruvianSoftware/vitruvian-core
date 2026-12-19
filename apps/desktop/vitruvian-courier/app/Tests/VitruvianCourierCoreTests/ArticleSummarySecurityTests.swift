@@ -37,8 +37,9 @@ final class ArticleSummaryPromptSecurityTests: XCTestCase {
     }
 
     func testOnlyAWholeWordYesIsAYes() {
-        XCTAssertEqual(AIPrompts.parseYesNo("YES"), true)
-        XCTAssertEqual(AIPrompts.parseYesNo("**Yes.**"), true)
+        for answer in ["YES", "yes", "Yes.", "**YES**", "**Yes.**"] {
+            XCTAssertEqual(AIPrompts.parseYesNo(answer), true, answer)
+        }
         XCTAssertEqual(AIPrompts.parseYesNo("Yes, same event"), true)
         XCTAssertNil(AIPrompts.parseYesNo("Yesterday the bridge opened"))
         XCTAssertNil(AIPrompts.parseYesNo("YESNO"))

@@ -103,6 +103,8 @@ struct ComposerView: View {
     /// Shift+↑ / Shift+↓ (as bound in Settings ▸ Shortcuts) in an empty composer: extends the message selection. True
     /// when it was used.
     var selectionKey: (KeyChord) -> Bool = { _ in false }
+    /// What time it is, for the late-night Send Later nudge: the wall clock unless a test sets it.
+    var now: () -> Date = { Date() }
     @StateObject private var ui = ComposerUI()
 
     static let voiceUserVisibleStrings: [String] = [
@@ -175,7 +177,7 @@ struct ComposerView: View {
     /// Late at night, with a message that can be scheduled in the box, and Send Later on offer.
     private var showsSendLaterNudge: Bool {
         menus.sendLater != nil && composer.entitlement.isEntitled(.sendLater)
-            && SendLaterNudge.shows(hasText: composer.canSchedule, now: Date(), dismissed: nudgeSession.dismissed)
+            && SendLaterNudge.shows(hasText: composer.canSchedule, now: now(), dismissed: nudgeSession.dismissed)
     }
 
     /// The message box's height at one line, with glass: the text's height and the field's padding above and below.

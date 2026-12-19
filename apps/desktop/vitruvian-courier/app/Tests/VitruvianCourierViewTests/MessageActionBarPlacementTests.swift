@@ -18,6 +18,11 @@ final class MessageActionBarPlacementTests: XCTestCase {
         XCTAssertEqual(spot.x, bubble.maxX + MessageActionBarPlacement.gap, "on the right, across the gap")
         XCTAssertEqual(spot.y, bubble.minY, "level with the bubble's top")
         XCTAssertGreaterThanOrEqual(spot.y, 0, "never above the row, over the message before it")
+        for width in [400.0, 1000.0, 2400.0] {
+            let wider = MessageActionBarPlacement.origin(bubble: bubble, row: CGSize(width: width, height: row.height),
+                                                         bar: bar, mine: false)
+            XCTAssertEqual(wider.x, spot.x, "next to the bubble, not at a place that follows the row (\(width))")
+        }
     }
 
     func testBesideMyShortBubble() {
@@ -54,19 +59,6 @@ final class MessageActionBarPlacementTests: XCTestCase {
         XCTAssertEqual(MessageActionBarPlacement.origin(bubble: mine, row: row, bar: bar, mine: true).x,
                        MessageActionBarPlacement.edgeMargin)
     }
-
-    func testCompactHoverPillGoesRightOfTheirsAndLeftOfMine() {
-        let hoverPill = CGSize(width: 84, height: 28)
-        let theirs = CGRect(x: 36, y: 3, width: 120, height: 30)
-        let theirSpot = MessageActionBarPlacement.origin(bubble: theirs, row: row, bar: hoverPill, mine: false)
-        XCTAssertEqual(theirSpot.x, theirs.maxX + MessageActionBarPlacement.gap)
-        XCTAssertEqual(theirSpot.y, theirs.minY)
-
-        let mine = CGRect(x: 520, y: 3, width: 140, height: 30)
-        let mySpot = MessageActionBarPlacement.origin(bubble: mine, row: row, bar: hoverPill, mine: true)
-        XCTAssertEqual(mySpot.x + hoverPill.width, mine.minX - MessageActionBarPlacement.gap)
-        XCTAssertEqual(mySpot.y, mine.minY)
-    }
 }
 
 /// The compact hover pill (React, Reply, More) sits right beside the hovered bubble, centred on its last line.
@@ -74,21 +66,6 @@ final class HoverPillPlacementTests: XCTestCase {
     private let row = CGSize(width: 1000, height: 120)
     private let pill = CGSize(width: 84, height: 28)
     private let gap = MessageActionBarPlacement.gap
-
-    func testSixPointsRightOfAShortBubbleOfTheirsWhateverTheRowsWidth() {
-        let okay = CGRect(x: 36, y: 3, width: 52, height: 30)
-        for width in [400.0, 1000.0, 2400.0] {
-            let spot = MessageActionBarPlacement.origin(bubble: okay, row: CGSize(width: width, height: 40), bar: pill,
-                                                        mine: false, level: .lastLine)
-            XCTAssertEqual(spot.x, okay.maxX + gap, "next to the bubble, not at a place that follows the row")
-        }
-    }
-
-    func testSixPointsLeftOfAShortBubbleOfMine() {
-        let okay = CGRect(x: 900, y: 3, width: 52, height: 30)
-        let spot = MessageActionBarPlacement.origin(bubble: okay, row: row, bar: pill, mine: true, level: .lastLine)
-        XCTAssertEqual(spot.x + pill.width, okay.minX - gap)
-    }
 
     func testCentredOnTheOnlyLineOfAShortBubble() {
         let okay = CGRect(x: 36, y: 3, width: 52, height: 30)
@@ -126,23 +103,6 @@ final class HoverPillPlacementTests: XCTestCase {
                        + pill.height / 2, atLimit.maxY - MessageActionBarPlacement.lastLineCentreInset)
         XCTAssertEqual(MessageActionBarPlacement.origin(bubble: over, row: r, bar: pill, mine: false, level: .lastLine).y
                        + pill.height / 2, over.midY)
-    }
-
-    func testAShortPictureIsCentredToo() {
-        let small = CGRect(x: 36, y: 3, width: 90, height: 60)
-        let spot = MessageActionBarPlacement.origin(bubble: small, row: row, bar: pill, mine: false, level: .centre)
-        XCTAssertEqual(spot.y + pill.height / 2, small.midY)
-    }
-
-    func testOverTheTopCornerWhenThereIsNoRoomBeside() {
-        let wide = CGRect(x: 36, y: 3, width: 900, height: 40)
-        let spot = MessageActionBarPlacement.origin(bubble: wide, row: row, bar: pill, mine: false, level: .lastLine)
-        XCTAssertEqual(spot.y, wide.minY - pill.height + MessageActionBarPlacement.cornerOverlap)
-        XCTAssertLessThanOrEqual(spot.x + pill.width, row.width - MessageActionBarPlacement.edgeMargin)
-        let mine = CGRect(x: 60, y: 3, width: 900, height: 40)
-        let mySpot = MessageActionBarPlacement.origin(bubble: mine, row: row, bar: pill, mine: true, level: .lastLine)
-        XCTAssertEqual(mySpot.y, mine.minY - pill.height + MessageActionBarPlacement.cornerOverlap)
-        XCTAssertGreaterThanOrEqual(mySpot.x, MessageActionBarPlacement.edgeMargin)
     }
 }
 

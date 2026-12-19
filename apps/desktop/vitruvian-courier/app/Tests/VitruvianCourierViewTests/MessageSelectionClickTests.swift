@@ -20,6 +20,8 @@ final class MessageSelectionClickTests: XCTestCase {
     private final class Box: ObservableObject {
         @Published var selected: String?
         @Published var frames: [String: CGRect] = [:]
+        /// Clicks the control square in the window's corner took: none means the window gets no clicks here at all.
+        @Published var controlTaps = 0
     }
 
     /// Two messages in a scrolling timeline, as the chat's, taller than they are so there is empty space below them.
@@ -92,6 +94,14 @@ final class MessageSelectionClickTests: XCTestCase {
                 if box.selected != id { box.selected = id }
             }
             .environment(\.clickTargetProbe) { name, frame in box.frames[name] = frame }
+            // A control, away from the messages and the empty space the tests click: it tells "this window gets no
+            // clicks here" apart from "a click on a message did nothing".
+            .overlay(alignment: .topLeading) {
+                Color.clear
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+                    .onTapGesture { box.controlTaps += 1 }
+            }
             .frame(width: 600, height: 300)
         }
     }
@@ -101,6 +111,8 @@ final class MessageSelectionClickTests: XCTestCase {
     private var suites: [String] = []
     private let box = Box()
     private var lastClickTimestamp: TimeInterval = 0
+    /// Whether this window takes clicks at all (the control square answered one).
+    private var windowTakesClicks = false
 
     private func mountHarness(engine: TimelineEngine) throws {
         window?.orderOut(nil)
@@ -156,6 +168,9 @@ final class MessageSelectionClickTests: XCTestCase {
         window.orderFrontRegardless()
         self.host = host
         settle(until: { [box] in box.frames["$a"] != nil && box.frames["$b"] != nil })
+        box.controlTaps = 0
+        try click(CGPoint(x: 12, y: 12), settleUntil: { [box] in box.controlTaps > 0 })
+        windowTakesClicks = box.controlTaps > 0
     }
 
     override func setUp() async throws {
@@ -181,9 +196,10 @@ final class MessageSelectionClickTests: XCTestCase {
 
     /// A click at a point in the host's coordinates (top-left origin), `count` being its place in a double click. A
     /// single click waits out the double-click interval first, as a person's separate clicks do: SwiftUI would take
-    /// two quick clicks on one spot for a double click. When `settleUntil` is given (as on the first click of a double
-    /// click), settling stops as soon as the condition holds so a loaded CI runner does not spend more than
-    /// `NSEvent.doubleClickInterval` in `settle()` before the second click arrives.
+    /// two quick clicks on one spot for a double click, and it goes by the clock, not by the events' timestamps, so
+    /// stamping the click later instead of waiting leaves the second of two clicks unanswered. When `settleUntil` is
+    /// given (as on the first click of a double click), settling stops as soon as the condition holds so a loaded CI
+    /// runner does not spend more than `NSEvent.doubleClickInterval` in `settle()` before the second click arrives.
     private func click(_ point: CGPoint, count: Int = 1, settleUntil: (() -> Bool)? = nil) throws {
         if count == 1 {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval + 0.1))
@@ -217,7 +233,8 @@ final class MessageSelectionClickTests: XCTestCase {
     func testAClickSelectsAndASecondClickDeselects() throws {
         let row = try point(in: "$a")
         try click(row)
-        try XCTSkipIf(box.selected == nil, "the window got no clicks (no window server for it here)")
+        try XCTSkipUnless(windowTakesClicks, "the window got no clicks (no window server for it here)")
+        XCTAssertNotNil(box.selected, "a click on a message selects it")
         XCTAssertEqual(box.selected, "$a", "a click selects the message")
         try click(row)
         XCTAssertNil(box.selected, "a click on the selected message deselects it")
@@ -226,21 +243,24 @@ final class MessageSelectionClickTests: XCTestCase {
     func testTheSecondClickOfADoubleClickLeavesItSelected() throws {
         let row = try point(in: "$b")
         try click(row, count: 1, settleUntil: { [box] in box.selected == "$b" })
-        try XCTSkipIf(box.selected == nil, "the window got no clicks (no window server for it here)")
+        try XCTSkipUnless(windowTakesClicks, "the window got no clicks (no window server for it here)")
+        XCTAssertNotNil(box.selected, "a click on a message selects it")
         try click(row, count: 2)
         XCTAssertEqual(box.selected, "$b")
     }
 
     func testAClickOnAnotherMessageMovesTheSelection() throws {
         try click(try point(in: "$a"))
-        try XCTSkipIf(box.selected == nil, "the window got no clicks (no window server for it here)")
+        try XCTSkipUnless(windowTakesClicks, "the window got no clicks (no window server for it here)")
+        XCTAssertNotNil(box.selected, "a click on a message selects it")
         try click(try point(in: "$b"))
         XCTAssertEqual(box.selected, "$b")
     }
 
     func testAClickOnEmptySpaceDeselects() throws {
         try click(try point(in: "$a"))
-        try XCTSkipIf(box.selected == nil, "the window got no clicks (no window server for it here)")
+        try XCTSkipUnless(windowTakesClicks, "the window got no clicks (no window server for it here)")
+        XCTAssertNotNil(box.selected, "a click on a message selects it")
         let above = try XCTUnwrap(box.frames["$a"]).minY - 40
         XCTAssertGreaterThan(above, 0, "there is empty space above the bottom-anchored messages")
         try click(CGPoint(x: 300, y: above))
@@ -250,7 +270,8 @@ final class MessageSelectionClickTests: XCTestCase {
     /// A click on a reaction chip of the selected message reacts; it must not deselect the message as well.
     func testAClickOnAReactionChipKeepsTheSelection() throws {
         try click(try point(in: "$a"))
-        try XCTSkipIf(box.selected == nil, "the window got no clicks (no window server for it here)")
+        try XCTSkipUnless(windowTakesClicks, "the window got no clicks (no window server for it here)")
+        XCTAssertNotNil(box.selected, "a click on a message selects it")
         try click(try point(ofButton: "chip/$a/👍"))
         XCTAssertEqual(box.selected, "$a", "the chip took the click, not the row")
     }
@@ -258,7 +279,8 @@ final class MessageSelectionClickTests: XCTestCase {
     /// The add-reaction chip after the chips shows once the message is selected; a click on it is the chip's.
     func testAClickOnTheAddReactionChipKeepsTheSelection() throws {
         try click(try point(in: "$a"))
-        try XCTSkipIf(box.selected == nil, "the window got no clicks (no window server for it here)")
+        try XCTSkipUnless(windowTakesClicks, "the window got no clicks (no window server for it here)")
+        XCTAssertNotNil(box.selected, "a click on a message selects it")
         try click(try point(ofButton: "add/$a"))
         XCTAssertEqual(box.selected, "$a")
     }
@@ -266,7 +288,8 @@ final class MessageSelectionClickTests: XCTestCase {
     /// The action bar's buttons are drawn outside the row's click, so they never toggle the selection.
     func testAClickOnTheActionBarKeepsTheSelection() throws {
         try click(try point(in: "$a"))
-        try XCTSkipIf(box.selected == nil, "the window got no clicks (no window server for it here)")
+        try XCTSkipUnless(windowTakesClicks, "the window got no clicks (no window server for it here)")
+        XCTAssertNotNil(box.selected, "a click on a message selects it")
         try click(try point(ofButton: "bar/Reply"))
         XCTAssertEqual(box.selected, "$a")
         try click(try point(ofButton: "bar/React with ❤️"))
@@ -276,7 +299,8 @@ final class MessageSelectionClickTests: XCTestCase {
     func testSwiftUIFallbackEngineSelectionClicksStillWork() throws {
         try mountHarness(engine: .swiftui)
         try click(try point(in: "$a"))
-        try XCTSkipIf(box.selected == nil, "the window got no clicks (no window server for it here)")
+        try XCTSkipUnless(windowTakesClicks, "the window got no clicks (no window server for it here)")
+        XCTAssertNotNil(box.selected, "a click on a message selects it")
         XCTAssertEqual(box.selected, "$a")
         try click(try point(in: "$b"))
         XCTAssertEqual(box.selected, "$b")

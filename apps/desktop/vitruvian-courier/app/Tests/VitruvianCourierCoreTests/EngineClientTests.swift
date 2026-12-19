@@ -127,7 +127,10 @@ final class EngineClientTests: XCTestCase {
             XCTAssertEqual(error, .timedOut)
         }
 
-        try await Task.sleep(nanoseconds: 300_000_000) // past the default limit
+        // Both timed-out calls above already took the scan past the default limit (0.2 + 0.1 s); top up only what
+        // is missing to be twice the limit since it was sent, so a late timer can't hide one that fired.
+        let missing = 2 * 0.2 - Date().timeIntervalSince(started)
+        if missing > 0 { try await Task.sleep(nanoseconds: UInt64(missing * 1_000_000_000)) }
         let wait = try XCTUnwrap(server.received.first {
             ($0["params"] as? [String: Any])?["login_id"] as? String == "x"
         }?["id"] as? Int)

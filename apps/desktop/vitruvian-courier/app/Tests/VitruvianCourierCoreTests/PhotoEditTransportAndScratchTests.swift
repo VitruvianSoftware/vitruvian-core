@@ -326,12 +326,19 @@ final class PhotoEditTransportAndScratchTests: XCTestCase {
         let root = try makeScratchRoot()
         let composer = h.conversation.composer
         composer.scratchRoot = root
-        composer.scratchReleaseGrace = .milliseconds(300)
+        // The wait before the file goes is held here until the test lets it end, instead of slept for real.
+        let sleep = HeldSleep()
+        defer { sleep.endAll() }
+        composer.scratchReleaseSleep = { await sleep.sleep(for: $0) }
         composer.entitlement = AlwaysEntitled() // undo send is a plan feature: without it nothing is held
         let mine = try scratchPhoto(in: root)
         composer.attach([mine])
         await composer.submit()?.value
+        try await waitUntil { !sleep.requested.isEmpty }
+        XCTAssertEqual(sleep.requested, [.milliseconds(750) + composer.scratchReleaseGrace],
+                       "it waits out the undo window and then the grace")
         XCTAssertTrue(FileManager.default.fileExists(atPath: mine.path), "Undo may still give it back")
+        sleep.endAll()
         try await waitUntil { !FileManager.default.fileExists(atPath: mine.path) }
     }
 
@@ -348,6 +355,32 @@ final class PhotoEditTransportAndScratchTests: XCTestCase {
         XCTAssertFalse(PhotoEditScratch.remove(outside, root: root))
         XCTAssertTrue(FileManager.default.fileExists(atPath: outside.path))
         XCTAssertTrue(PhotoEditScratch.remove(inside, root: root))
+    }
+}
+
+/// Stands in for a sleep: records how long each caller asked to wait and holds it until `endAll`.
+private final class HeldSleep: @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked: [Duration] = []
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    var requested: [Duration] { lock.withLock { asked } }
+
+    func sleep(for duration: Duration) async {
+        await withCheckedContinuation { continuation in
+            lock.withLock {
+                asked.append(duration)
+                waiting.append(continuation)
+            }
+        }
+    }
+
+    func endAll() {
+        let woken = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            defer { waiting = [] }
+            return waiting
+        }
+        for continuation in woken { continuation.resume() }
     }
 }
 

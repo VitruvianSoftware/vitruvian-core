@@ -1284,6 +1284,20 @@ struct TimelineTableView: NSViewRepresentable {
             lastPointerScroll = Date()
             stopPinningToBottom()
         }
+
+        /// Tests: as if the person's last scroll, gesture and pointer scroll were long ago, so every grace that follows
+        /// them (`TimelineTableMetrics.userScrollGraceSeconds`, the capsule's) has passed without waiting it out.
+        func expireUserScrollGraceForTesting() {
+            lastUserScroll = .distantPast
+            lastScrollGesture = .distantPast
+            lastPointerScroll = .distantPast
+        }
+
+        /// Tests: whether the chat is still being held at its newest message after opening.
+        var isPinningToBottomForTesting: Bool { pinToBottomUntil != nil }
+
+        /// Tests: how many of this table's scheduled pin-to-bottom scrolls have come due (whether or not they scrolled).
+        var pinCorrectionsRunForTesting = 0
         #endif
 
         init(_ parent: TimelineTableView) {
@@ -2697,10 +2711,14 @@ struct TimelineTableView: NSViewRepresentable {
         }
 
         private func scrollToMessage(_ request: ConversationModel.MessageScrollRequest) {
+            ConversationView.scrollCorrectionScheduled()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                defer { ConversationView.scrollCorrectionRan() }
                 guard let self, !self.isShutDown else { return }
                 self.scrollToRow(id: request.messageID, preferCenter: true)
+                ConversationView.scrollCorrectionScheduled()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                    defer { ConversationView.scrollCorrectionRan() }
                     guard let self, !self.isShutDown else { return }
                     self.scrolledToMessageSerial = request.serial
                     self.readNewerIfAtBottom()
@@ -2834,7 +2852,8 @@ struct TimelineTableView: NSViewRepresentable {
             let conversation = parent.conversation
             guard !conversation.isHeldAwayFromLatest, !conversation.isAwayFromLatest,
                   conversation.scrollToMessageRequest == nil else { return }
-            pinToBottomUntil = Date().addingTimeInterval(ConversationView.pinToBottomDuration)
+            let duration = ConversationView.pinToBottomDuration
+            pinToBottomUntil = Date().addingTimeInterval(duration)
             pinScrollMonitor = NSEvent.addLocalMonitorForEvents(
                 matching: [.scrollWheel, .keyDown, .leftMouseDown, .leftMouseDragged]
             ) { [weak self] event in
@@ -2867,8 +2886,13 @@ struct TimelineTableView: NSViewRepresentable {
                 return event
             }
             let room = conversation.roomID
-            for delay in [0.0, 0.05, 0.15, 0.3, 0.5, 0.75, 1.0, 1.25, ConversationView.pinToBottomDuration] {
+            for delay in ConversationView.pinToBottomSchedule(duration: duration) {
+                ConversationView.scrollCorrectionScheduled()
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    defer { ConversationView.scrollCorrectionRan() }
+                    #if DEBUG
+                    self?.pinCorrectionsRunForTesting += 1
+                    #endif
                     guard let self, self.pinToBottomUntil != nil,
                           self.parent.conversation.roomID == room,
                           !self.parent.conversation.isAwayFromLatest,
@@ -2879,7 +2903,7 @@ struct TimelineTableView: NSViewRepresentable {
                     self.scrollToBottom(animated: false)
                     self.isApplyingProgrammaticUpdate = false
                     self.lastObservedClipOriginY = self.containerView.scrollView.contentView.bounds.origin.y
-                    if delay >= ConversationView.pinToBottomDuration {
+                    if delay >= duration {
                         self.stopPinningToBottom()
                     }
                 }

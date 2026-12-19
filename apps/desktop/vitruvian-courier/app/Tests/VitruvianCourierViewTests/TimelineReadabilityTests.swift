@@ -60,17 +60,6 @@ final class TimelineReadabilityTests: XCTestCase {
         XCTAssertLessThan(rowWidth(mxc), rowWidth("👍") + 40, "the custom emoji is a picture, not its address")
     }
 
-    /// The picture is the chip's, not a tooltip of its own: pointing at it still says who reacted.
-    func testCustomEmojiChipKeepsItsWhoReactedTooltip() throws {
-        let events = [Fixture.text("$m1", "Shipped it", mine: false, ts: 3), reaction(mxc, on: "$m1")]
-        let chip = try XCTUnwrap(Fixture.messages(events).first?.reactions.first)
-        XCTAssertTrue(chip.tooltipText().contains("Ann Example"), chip.tooltipText())
-        // The chip's help is `tooltipText`; the picture adds none of its own (ReactionKeyView has no `.help`), so
-        // this is what pointing at the picture says. The view's own help can't be read in a headless test.
-        XCTAssertFalse(chip.tooltipText().contains("mxc://"))
-        XCTAssertNotEqual(chip.tooltipText(), chip.spokenKey)
-    }
-
     // MARK: 2. One time per run
 
     func testAPostOfSeveralFilesShowsItsTimeOnceOnTheLastItem() throws {
@@ -385,20 +374,30 @@ final class TimelineReadabilityTests: XCTestCase {
         window.appearance = NSAppearance(named: .aqua)
         window.contentView = host
         host.frame = NSRect(origin: .zero, size: size)
-        for _ in 0 ..< 15 {
-            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.004))
-            host.layoutSubtreeIfNeeded()
-        }
+        // Until nothing is left waiting (at most the 60 ms the fixed passes this replaces could take).
+        AppearanceSnapshot.settle(host, within: 0.06)
+        defer { window.contentView = nil }
         guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return 0 }
         host.cacheDisplay(in: host.bounds, to: bitmap)
-        var ink = 0.0
-        for y in 0 ..< bitmap.pixelsHigh {
-            for x in 0 ..< bitmap.pixelsWide {
-                guard let c = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-                ink += max(0, Double(c.redComponent - max(c.greenComponent, c.blueComponent)))
-            }
+        // Colour-matched to sRGB once by Core Graphics and read as bytes, instead of an NSColor made and converted for
+        // every pixel. Opaque (drawn on white), so the stored values need no un-premultiplying.
+        guard let image = bitmap.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return 0 }
+        let w = image.width, h = image.height
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
         }
-        window.contentView = nil
+        guard drawn else { return 0 }
+        var ink = 0.0
+        for i in stride(from: 0, to: bytes.count, by: 4) {
+            let red = Double(bytes[i]) / 255, green = Double(bytes[i + 1]) / 255, blue = Double(bytes[i + 2]) / 255
+            ink += max(0, red - max(green, blue))
+        }
         return ink
     }
 

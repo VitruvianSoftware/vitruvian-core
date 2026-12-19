@@ -53,6 +53,30 @@ final class PanelMotionViewTests: XCTestCase {
         pump(host, timeout: seconds + 1) { Date() >= end }
     }
 
+    /// Runs the run loop until `sample` reads the same for at least three passes and 50 ms, and at least `minimum`
+    /// seconds have gone by: a settle that ends once things are still, not after a fixed time.
+    private func settleUntilStill(_ host: NSView? = nil, minimum: TimeInterval = 0, timeout: TimeInterval = 3,
+                                  _ sample: () -> [CGFloat]) {
+        let start = Date()
+        var last: [CGFloat]?
+        var stillSince: Date?
+        var stillPasses = 0
+        pump(host, timeout: timeout) {
+            let now = sample()
+            if now == last {
+                stillPasses += 1
+                if stillSince == nil { stillSince = Date() }
+            } else {
+                stillPasses = 0
+                stillSince = nil
+            }
+            last = now
+            guard let stillSince else { return false }
+            return stillPasses >= 3 && Date().timeIntervalSince(stillSince) >= 0.05
+                && Date().timeIntervalSince(start) >= minimum
+        }
+    }
+
     /// A window ordered in far off screen (so the system treats it as on screen, and animations and the shimmer run)
     /// that nobody sees.
     private func showOffscreen(_ view: NSView, size: NSSize) -> NSWindow {
@@ -207,7 +231,8 @@ final class PanelMotionViewTests: XCTestCase {
             let (window, host) = hosted(Content(showsPane: true, withModifier: withModifier),
                                            size: NSSize(width: 600, height: 300))
             defer { close(window) }
-            settle(host, 0.5)
+            pump(host) { host.first(NSSplitView.self) != nil }
+            settleUntilStill(host) { host.first(NSSplitView.self)?.arrangedSubviews.map(\.frame.width) ?? [] }
             let split = try XCTUnwrap(host.first(NSSplitView.self))
             return try XCTUnwrap(split.arrangedSubviews.last).frame.width
         }
@@ -221,16 +246,20 @@ final class PanelMotionViewTests: XCTestCase {
         let toggle = Toggle()
         let (window, host) = hosted(Root(toggle: toggle), size: NSSize(width: 600, height: 300))
         defer { close(window) }
-        settle(host, 0.3)
+        pump(host) { host.first(NSScrollView.self) != nil }
+        settleUntilStill(host) {
+            let widths = host.first(NSSplitView.self)?.arrangedSubviews.map(\.frame.width) ?? []
+            return [host.first(NSScrollView.self)?.documentView?.frame.height ?? -1] + widths
+        }
         let scroll = try XCTUnwrap(host.first(NSScrollView.self))
         scroll.contentView.scroll(to: NSPoint(x: 0, y: 400))
         scroll.reflectScrolledClipView(scroll.contentView)
-        settle(host, 0.1)
+        settleUntilStill(host) { [scroll.contentView.bounds.origin.y] }
         let before = scroll.contentView.bounds.origin.y
 
         toggle.showsPane = true
         var samples: [CGFloat] = []
-        pump(host, timeout: 0.6) {
+        pump(host, timeout: SidePaneMotion.duration + 0.2) { // the whole entrance, and a little after
             samples.append(scroll.contentView.bounds.origin.y)
             return false
         }
@@ -239,7 +268,9 @@ final class PanelMotionViewTests: XCTestCase {
             XCTAssertEqual(sample, before, accuracy: 0.5, "opening the pane must not move the scroll position")
         }
         toggle.showsPane = false
-        settle(host, 0.5)
+        settleUntilStill(host, minimum: SidePaneMotion.duration + 0.05) {
+            [scroll.contentView.bounds.origin.y, CGFloat(host.first(NSSplitView.self)?.arrangedSubviews.count ?? 0)]
+        }
         XCTAssertEqual(scroll.contentView.bounds.origin.y, before, accuracy: 0.5, "nor must closing it")
     }
 
@@ -353,7 +384,10 @@ final class PanelMotionViewTests: XCTestCase {
         let table = try XCTUnwrap(chat.host.first(TimelineNSTableView.self))
         let scroll = try XCTUnwrap(table.enclosingScrollView)
         XCTAssertTrue(pump(chat.host) { table.numberOfRows > 10 && chat.conversation.isAtBottom }, "opens at the newest message")
-        settle(chat.host, 0.3)
+        settleUntilStill(chat.host) {
+            [scroll.contentView.bounds.origin.y, scroll.documentView?.frame.height ?? -1, scroll.contentInsets.bottom,
+             CGFloat(table.numberOfRows)]
+        }
         return LoadedChat(window: chat.window, host: chat.host, box: chat.box, conversation: chat.conversation,
                           table: table, scroll: scroll, room: chat.room, frames: chat.frames)
     }
@@ -378,7 +412,7 @@ final class PanelMotionViewTests: XCTestCase {
             pump(chat.host, timeout: 2) { abs(chat.scroll.contentInsets.bottom - (base + raise)) < 0.5 },
             "the inset eases up (was \(base), now \(chat.scroll.contentInsets.bottom))"
         )
-        settle(chat.host, 0.2)
+        settleUntilStill(chat.host) { [chat.scroll.contentView.bounds.origin.y, chat.scroll.contentInsets.bottom] }
         XCTAssertTrue(isAtBottom(chat.scroll), "the newest message stays pinned to the bottom")
         let newest = chat.table.rect(ofRow: lastRow)
         let visible = chat.scroll.contentView.bounds
@@ -395,7 +429,7 @@ final class PanelMotionViewTests: XCTestCase {
             pump(chat.host, timeout: 2) { abs(chat.scroll.contentInsets.bottom - base) < 0.5 },
             "the inset eases back when nobody is typing"
         )
-        settle(chat.host, 0.2)
+        settleUntilStill(chat.host) { [chat.scroll.contentView.bounds.origin.y, chat.scroll.contentInsets.bottom] }
         XCTAssertTrue(isAtBottom(chat.scroll), "and the newest message is still pinned")
     }
 
@@ -407,14 +441,15 @@ final class PanelMotionViewTests: XCTestCase {
         clip.scroll(to: NSPoint(x: 0, y: (doc.frame.height - clip.bounds.height) / 2))
         chat.scroll.reflectScrolledClipView(clip)
         XCTAssertTrue(pump(chat.host) { !chat.conversation.isAtBottom }, "the timeline knows it was scrolled up")
-        settle(chat.host, 0.3)
+        settleUntilStill(chat.host) { [clip.bounds.origin.y, doc.frame.height, chat.scroll.contentInsets.bottom] }
         let originY = clip.bounds.origin.y
         let inset = chat.scroll.contentInsets.bottom
         let docHeight = doc.frame.height
 
         chat.box.text = "Ana is typing…"
         var originSamples: [CGFloat] = []
-        pump(chat.host, timeout: 0.7) {
+        // Twice the pill's fade and a little: anything the pill would move has moved by then.
+        pump(chat.host, timeout: 2 * TypingLineMotion.fadeDuration + 0.05) {
             originSamples.append(clip.bounds.origin.y)
             return false
         }
@@ -425,7 +460,7 @@ final class PanelMotionViewTests: XCTestCase {
         }
 
         chat.box.text = nil
-        settle(chat.host, 0.7)
+        settle(chat.host, 2 * TypingLineMotion.fadeDuration + 0.05)
         XCTAssertEqual(clip.bounds.origin.y, originY, accuracy: 0.5)
         XCTAssertEqual(chat.scroll.contentInsets.bottom, inset, accuracy: 0.01)
     }
@@ -438,7 +473,7 @@ final class PanelMotionViewTests: XCTestCase {
         clip.scroll(to: NSPoint(x: 0, y: (doc.frame.height - clip.bounds.height) / 2))
         chat.scroll.reflectScrolledClipView(clip)
         XCTAssertTrue(pump(chat.host) { !chat.conversation.isAtBottom })
-        settle(chat.host, 0.3)
+        settleUntilStill(chat.host) { [clip.bounds.origin.y, doc.frame.height] }
 
         func anchor() -> (row: Int, offset: CGFloat) {
             let rows = chat.table.rows(in: clip.bounds)
@@ -454,7 +489,8 @@ final class PanelMotionViewTests: XCTestCase {
         )
         chat.conversation.setChatInfoForTesting(info)
         var samples: [(row: Int, offset: CGFloat)] = []
-        pump(chat.host, timeout: 0.9) {
+        // Twice the pane's entrance and a little: the whole open, and after it.
+        pump(chat.host, timeout: 2 * SidePaneMotion.duration + 0.1) {
             samples.append(anchor())
             return false
         }
@@ -466,7 +502,7 @@ final class PanelMotionViewTests: XCTestCase {
         XCTAssertEqual(clip.bounds.origin.y, originBefore, accuracy: 1.0)
 
         chat.conversation.setChatInfoForTesting(nil)
-        settle(chat.host, 0.9)
+        settle(chat.host, 2 * SidePaneMotion.duration + 0.1)
         let after = anchor()
         XCTAssertEqual(after.row, before.row)
         XCTAssertEqual(after.offset, before.offset, accuracy: 1.0, "closing the pane does not move it either")
@@ -504,7 +540,7 @@ final class PanelMotionViewTests: XCTestCase {
         model.open(initialQuery: "arch")
         XCTAssertTrue(pump(host, timeout: 1) { fieldHasFocus(window, host: host) }, "the text field takes focus")
         XCTAssertLessThan(Date().timeIntervalSince(opened), 0.25, "focus is immediate, not after the fade")
-        settle(host, 0.3)
+        settle(host, CommandBarMotion.fadeInDuration + 0.05) // the fade-in is over
 
         let field = try XCTUnwrap(searchField(in: host))
         XCTAssertEqual(field.stringValue, "arch")
@@ -537,13 +573,14 @@ final class PanelMotionViewTests: XCTestCase {
 
         model.open(initialQuery: "old words")
         XCTAssertTrue(pump(host) { fieldHasFocus(window, host: host) })
-        settle(host, 0.2)
+        settle(host, CommandBarMotion.fadeInDuration + 0.05) // the fade-in is over
         model.close()
         settle(host, 0.03)
 
         model.open(initialQuery: "new")
         XCTAssertTrue(pump(host, timeout: 1) { fieldHasFocus(window, host: host) }, "focus at once on the reopen")
-        settle(host, 0.4) // long past when the first close would have finished clearing and unmounting
+        // Past when the first close would have finished clearing and unmounting (its fade-out + 0.03 s, from the close).
+        settle(host, CommandBarMotion.fadeOutDuration + 0.15)
 
         let fields = host.descendants { $0 is NSTextField }.compactMap { $0 as? NSTextField }.filter(\.isEditable)
         XCTAssertEqual(fields.count, 1, "one overlay, never two")
@@ -587,7 +624,7 @@ final class PanelMotionViewTests: XCTestCase {
         hiddenWindow.contentView = hiddenHost
         hiddenHost.layoutSubtreeIfNeeded()
         defer { close(hiddenWindow) }
-        settle(hiddenHost, 0.4)
+        settle(hiddenHost, 0.15) // a visible window reports its shimmer within a pass or two (see below)
         XCTAssertFalse(hiddenEvents.values.contains(true), "a window that is not showing has no shimmer")
 
         // Shown, then hidden, then shown again (the system tells the views by notification; the probe stands in
@@ -622,7 +659,7 @@ final class PanelMotionViewTests: XCTestCase {
             size: NSSize(width: 280, height: 420)
         )
         defer { close(stillWindow) }
-        settle(stillHost, 0.4)
+        settle(stillHost, 0.15)
         XCTAssertFalse(stillEvents.values.contains(true), "Reduce Motion: a static shimmer")
 
         // Removed from the tree: it reports stopped.
@@ -650,15 +687,6 @@ final class PanelMotionViewTests: XCTestCase {
         XCTAssertTrue(pump(goneHost) { goneEvents.values.last == true })
         gate.shown = false
         XCTAssertTrue(pump(goneHost) { goneEvents.values.last == false }, "removed: stopped")
-    }
-
-    func testSkeletonRowsRenderInLightAndDark() throws {
-        XCTAssertEqual(try Snapshot.render("skeleton-rows-regular", width: 280, height: 420) {
-            SkeletonRows(compact: false)
-        }.count, 2)
-        XCTAssertEqual(try Snapshot.render("skeleton-rows-compact", width: 280, height: 420) {
-            SkeletonRows(compact: true)
-        }.count, 2)
     }
 
     // MARK: Item 15: scroll-edge fades
@@ -732,11 +760,12 @@ final class PanelMotionViewTests: XCTestCase {
     func testEdgeFadeFadesTheRightEdgeOfThePixels() throws {
         // A scroller of opaque rows. In the middle both the top and bottom 10 pt are see-through; at the end only the
         // top; at the start only the bottom (asymmetric, so a mask the wrong way up is caught).
+        var latest = ScrollEdgeFadeState.none
         let rows = ScrollView {
             VStack(spacing: 0) { ForEach(0 ..< 40, id: \.self) { _ in Color.red.frame(height: 20) } }
         }
         .frame(width: 200, height: 200)
-        .courierScrollEdgeFade(refreshToken: 40)
+        .courierScrollEdgeFade(refreshToken: 40) { latest = $0 }
         let (window, host) = hosted(rows, size: NSSize(width: 200, height: 200))
         defer { close(window) }
         XCTAssertTrue(pump(host) { host.first(NSScrollView.self) != nil })
@@ -744,21 +773,25 @@ final class PanelMotionViewTests: XCTestCase {
         let clip = scroll.contentView
         let doc = try XCTUnwrap(scroll.documentView)
 
-        func settleAt(_ y: CGFloat) {
+        /// Scrolls to `y`, waits for the fade to report `state`, then for the drawn edges to stop changing.
+        func settleAt(_ y: CGFloat, _ state: ScrollEdgeFadeState) {
             clip.scroll(to: NSPoint(x: 0, y: y))
             scroll.reflectScrolledClipView(clip)
-            settle(host, 0.2)
+            XCTAssertTrue(pump(host) { latest == state }, "the fade reports \(state) at \(y)")
+            settleUntilStill(host) {
+                [alpha(of: host, at: NSPoint(x: 100, y: 1)), alpha(of: host, at: NSPoint(x: 100, y: 198))]
+            }
         }
-        settleAt(300)
+        settleAt(300, ScrollEdgeFadeState(top: 1, bottom: 1))
         XCTAssertGreaterThan(alpha(of: host, at: NSPoint(x: 100, y: 100)), 0.95)
         XCTAssertLessThan(alpha(of: host, at: NSPoint(x: 100, y: 1)), 0.5, "middle: the top row fades out")
         XCTAssertLessThan(alpha(of: host, at: NSPoint(x: 100, y: 198)), 0.5, "middle: the bottom row fades out")
 
-        settleAt(doc.bounds.height - clip.bounds.height)
+        settleAt(doc.bounds.height - clip.bounds.height, ScrollEdgeFadeState(top: 1, bottom: 0))
         XCTAssertLessThan(alpha(of: host, at: NSPoint(x: 100, y: 1)), 0.5, "end of list: top fades")
         XCTAssertGreaterThan(alpha(of: host, at: NSPoint(x: 100, y: 198)), 0.95, "end of list: bottom does not")
 
-        settleAt(0)
+        settleAt(0, ScrollEdgeFadeState(top: 0, bottom: 1))
         XCTAssertGreaterThan(alpha(of: host, at: NSPoint(x: 100, y: 1)), 0.95, "start of list: top does not fade")
         XCTAssertLessThan(alpha(of: host, at: NSPoint(x: 100, y: 198)), 0.5, "start of list: bottom fades")
     }
@@ -818,82 +851,26 @@ final class PanelMotionViewTests: XCTestCase {
         )
     }
 
-    func testEdgeFadeCostOnALongListIsMeasured() throws {
-        // 600 rows, scrolled through in 120 steps: main-thread time to lay out and software-render each step, with
-        // no fade, with the fade as shipped, and with the always-on SwiftUI mask it replaced. The numbers go to the
-        // log (QA-TIMING); the assertion is only that the shipped fade costs no more than about the old one.
-        // Measured while choosing the approach (same harness, median step): none 1.5 ms; observer alone 1.6 ms;
-        // always-on SwiftUI mask 1.7 ms; a Core Animation mask on the scroll view 2.4 ms and on the clip view,
-        // moved at every scroll step, 2.4 ms. So the fade is a SwiftUI mask.
-        struct OldAlwaysOnMask: ViewModifier {
-            func body(content: Content) -> some View {
-                content.mask(
-                    GeometryReader { geo in
-                        VStack(spacing: 0) {
-                            LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom)
-                                .frame(height: 10)
-                            Color.black
-                            LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
-                                .frame(height: 10)
-                        }
-                        .frame(width: geo.size.width, height: geo.size.height)
-                    }
-                )
-            }
-        }
-        func list() -> some View {
-            List(0 ..< 600, id: \.self) { index in
-                HStack { Circle().frame(width: 28, height: 28); Text("Chat \(index) with a preview line") }
-                    .frame(height: 44)
-            }
-            .listStyle(.inset)
-            .frame(width: 300, height: 700)
-        }
-        func measure(_ view: some View) throws -> Double {
-            let (window, host) = hosted(view, size: NSSize(width: 300, height: 700))
-            defer { close(window) }
-            XCTAssertTrue(pump(host) { host.first(NSScrollView.self) != nil })
-            settle(host, 0.4)
-            let scroll = try XCTUnwrap(host.first(NSScrollView.self))
-            let clip = scroll.contentView
-            var times: [Double] = []
-            for step in 0 ..< 120 {
-                let started = CFAbsoluteTimeGetCurrent()
-                clip.scroll(to: NSPoint(x: 0, y: CGFloat(100 + step * 40)))
-                scroll.reflectScrolledClipView(clip)
-                host.layoutSubtreeIfNeeded()
-                let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
-                host.cacheDisplay(in: host.bounds, to: rep)
-                times.append((CFAbsoluteTimeGetCurrent() - started) * 1000)
-            }
-            return times.sorted()[times.count / 2] // the median step: robust to a stray slow one
-        }
-        // Interleaved rounds so that drift (thermal, other load) hits every variant alike.
-        var none: [Double] = [], shipped: [Double] = [], old: [Double] = []
-        for _ in 0 ..< 3 {
-            none.append(try measure(list()))
-            shipped.append(try measure(list().courierScrollEdgeFade(refreshToken: 600)))
-            old.append(try measure(list().modifier(OldAlwaysOnMask())))
-        }
-        func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
-        let (noneMs, shippedMs, oldMs) = (median(none), median(shipped), median(old))
-        print(String(
-            format: "QA-TIMING edge-fade (600 rows, per scroll step, median of 3 rounds of 120): none %.2f ms, shipped %.2f ms, always-on SwiftUI mask (replaced) %.2f ms",
-            noneMs, shippedMs, oldMs
-        ))
-        print("QA-TIMING edge-fade rounds: none \(none) shipped \(shipped) old \(old)")
-        // Logged only: a wall-clock ratio on a shared machine would flake, so nothing is asserted about the numbers.
-        XCTAssertGreaterThan(noneMs + shippedMs + oldMs, 0)
-    }
-
     // MARK: Round 2
 
     func testTypingPillOnTheSwiftUIEngineLeavesRoomUnderTheNewestMessage() throws {
+        // It pins to the bottom for a while after opening (`ConversationView.pinToBottomDuration`): that is cut short
+        // here (and put back afterwards), and the test waits until its last scheduled scroll has run. Corrections left
+        // over from an earlier view are let finish first, so that wait sees only this view's.
+        let pinDuration = ConversationView.pinToBottomDuration
+        ConversationView.pinToBottomDuration = 0.2
+        defer { ConversationView.pinToBottomDuration = pinDuration }
+        _ = pump(timeout: 5) { ConversationView.pendingScrollCorrectionsForTesting == 0 }
+
         let chat = try makeChatHost(engine: .swiftui)
         defer { close(chat.window) }
         let newestID = "item/$m79"
         XCTAssertTrue(pump(chat.host, timeout: 4) { chat.frames.values[newestID] != nil && chat.conversation.isAtBottom })
-        settle(chat.host, 1.0) // it pins to the bottom for a while after opening
+        XCTAssertTrue(
+            pump(chat.host, timeout: 3) { ConversationView.pendingScrollCorrectionsForTesting == 0 },
+            "the pinning after opening has finished"
+        )
+        settleUntilStill(chat.host) { [chat.frames.values[newestID]?.maxY ?? -1] }
         let before = try XCTUnwrap(chat.frames.values[newestID])
 
         chat.box.text = "Ana is typing…"
@@ -902,7 +879,9 @@ final class PanelMotionViewTests: XCTestCase {
             pump(chat.host, timeout: 3) { (chat.frames.values[newestID]?.maxY ?? before.maxY) < before.maxY - raise + 1 },
             "the newest message moves up to make room"
         )
-        settle(chat.host, 0.5)
+        settleUntilStill(chat.host) {
+            [chat.frames.values[newestID]?.maxY ?? -1, chat.frames.values["typingPill"]?.minY ?? -1]
+        }
         let pill = try XCTUnwrap(chat.frames.values["typingPill"])
         let newest = try XCTUnwrap(chat.frames.values[newestID])
         XCTAssertLessThanOrEqual(newest.maxY, pill.minY - TypingLineMotion.messageGap + 1,
@@ -922,7 +901,13 @@ final class PanelMotionViewTests: XCTestCase {
         chat.scroll.reflectScrolledClipView(clip)
         XCTAssertTrue(pump(chat.host) { !chat.conversation.isAtBottom }, "scrolled up: the jump button shows")
         chat.box.text = "Alexandra Bartholomew-Longname, Christopher Montgomery and 5 others are typing…"
-        settle(chat.host, 0.5)
+        pump(chat.host) { chat.frames.values["typingPill"] != nil && chat.frames.values["jumpButton"] != nil }
+        settleUntilStill(chat.host) {
+            [chat.frames.values["typingPill"], chat.frames.values["jumpButton"]].flatMap { rect -> [CGFloat] in
+                guard let rect else { return [-1] }
+                return [rect.minX, rect.minY, rect.width, rect.height]
+            }
+        }
 
         let pill = try XCTUnwrap(chat.frames.values["typingPill"])
         let jump = try XCTUnwrap(chat.frames.values["jumpButton"])
@@ -939,7 +924,7 @@ final class PanelMotionViewTests: XCTestCase {
         defer { close(window) }
         model.open(initialQuery: "arch")
         XCTAssertTrue(pump(host, timeout: 1) { searchField(in: host) != nil })
-        settle(host, 0.3)
+        settle(host, CommandBarMotion.fadeInDuration + 0.05) // the fade-in is over
 
         model.closeImmediately()
         // A fade would still show the panel 30 ms on (the ordinary close does: see the test above).
@@ -962,21 +947,22 @@ final class PanelMotionViewTests: XCTestCase {
         // The person opens Chat Info: the entrance plays, once.
         chat.conversation.setChatInfoForTesting(info)
         XCTAssertTrue(pump(chat.host, timeout: 2) { paneIsUp() })
-        settle(chat.host, 0.5)
+        XCTAssertTrue(pump(chat.host, timeout: 2) { entrances() >= 1 })
+        settle(chat.host, SidePaneMotion.duration + 0.05) // time for a second, wrong entrance to show
         XCTAssertEqual(entrances(), 1, "opening plays the entrance")
 
         // New Chat takes the detail pane (the conversation view goes), Cancel brings it back with Chat Info still
         // open: it is there at once, not entered again.
         chat.box.showsConversation = false
-        settle(chat.host, 0.4)
+        XCTAssertTrue(pump(chat.host, timeout: 2) { !paneIsUp() }, "the conversation view is gone")
         chat.box.showsConversation = true
         XCTAssertTrue(pump(chat.host, timeout: 2) { paneIsUp() }, "Chat Info is back")
-        settle(chat.host, 0.5)
+        settle(chat.host, SidePaneMotion.duration + 0.1) // an entrance that replayed would have reported by now
         XCTAssertEqual(entrances(), 1, "coming back does not replay the entrance")
 
         // Closing and opening again is a new open: it plays again.
         chat.conversation.setChatInfoForTesting(nil)
-        settle(chat.host, 0.4)
+        XCTAssertTrue(pump(chat.host, timeout: 2) { !paneIsUp() }, "Chat Info closed")
         chat.conversation.setChatInfoForTesting(info)
         XCTAssertTrue(pump(chat.host, timeout: 2) { entrances() == 2 }, "a fresh open plays it again")
     }
@@ -1023,11 +1009,11 @@ final class PanelMotionViewTests: XCTestCase {
             let open = Open()
             let (window, host) = hosted(Root(open: open, reduceMotion: reduceMotion), size: NSSize(width: 300, height: 400))
             defer { close(window) }
-            settle(host, 0.3)
+            settleUntilStill(host) { [CGFloat(drawnHeight(of: host, x: 4))] }
             var seen = [drawnHeight(of: host, x: 4)]
             click(window, at: NSPoint(x: 40, y: 22))
             XCTAssertTrue(pump(host, timeout: 1) { open.value }, "the click reached the section's button")
-            let end = Date().addingTimeInterval(0.6)
+            let end = Date().addingTimeInterval(ChatInfoSectionMotion.expandDuration + 0.2) // the ease, and after it
             pump(host, timeout: 1) {
                 seen.append(drawnHeight(of: host, x: 4))
                 return Date() >= end
@@ -1081,11 +1067,11 @@ final class PanelMotionViewTests: XCTestCase {
             let trigger = Trigger()
             let (window, host) = hosted(Root(trigger: trigger, reduceMotion: reduceMotion), size: NSSize(width: 300, height: 120))
             defer { close(window) }
-            settle(host, 0.4)
+            settleUntilStill(host) { [centre(host)] }
             let rest = centre(host)
             trigger.value += 1
             var largest: CGFloat = 0
-            let end = Date().addingTimeInterval(0.5)
+            let end = Date().addingTimeInterval(ScheduledStripMotion.bounceDuration + 0.15) // the bounce, and after it
             pump(host, timeout: 1) {
                 largest = max(largest, abs(centre(host) - rest))
                 return Date() >= end

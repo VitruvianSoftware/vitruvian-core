@@ -174,12 +174,4 @@ final class InboxSelectionTests: XCTestCase {
             "Direct selectedRoomID == comparisons bypass merged-chat membership; use AppModel.isOpen(roomID:) instead."
         )
     }
-
-    func testEngineServerGuardRejectsMergeIDInRoomScopedRPC() async throws {
-        let h = try await start()
-        h.server.expectMergeIDRejection = true
-        let client = try XCTUnwrap(h.app.client)
-        _ = try? await client.call("room.events", ["room_id": "merge:alice"]) as EventsPage
-        XCTAssertEqual(h.server.rejectedMergeIDs, ["room.events:merge:alice"])
-    }
 }

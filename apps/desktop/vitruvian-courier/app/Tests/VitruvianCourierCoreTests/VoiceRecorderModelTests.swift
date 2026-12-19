@@ -375,12 +375,10 @@ private final class FakeVoiceRecordingBackend: VoiceRecordingBackend, @unchecked
         }
     }
 
+    /// Leaves the file alone on purpose: deleting the temporary recording is `VoiceRecorderModel`'s job, and the
+    /// "file is deleted" checks only test that if the fake does not do it for the model.
     func cancelRecording() async {
-        let url = lock.withLock { () -> URL in
-            cancelCallCount += 1
-            return recordingURL
-        }
-        try? FileManager.default.removeItem(at: url)
+        lock.withLock { cancelCallCount += 1 }
     }
 }
 

@@ -50,6 +50,23 @@ final class TimelineTableRound2QATests: XCTestCase {
         }
     }
 
+    /// The timestamps of synthetic clicks: each one at least a double-click interval (and a little) after the last, so
+    /// no two read as a double click. It waits out only what is left of the interval, and in real time: SwiftUI goes
+    /// by the clock, not the events' timestamps, so a click stamped later but sent at once is not answered.
+    private struct ClickClock {
+        private var last = -Double.infinity
+
+        mutating func next() -> TimeInterval {
+            let wait = last + NSEvent.doubleClickInterval + 0.08 - ProcessInfo.processInfo.systemUptime
+            if wait > 0 { RunLoop.main.run(until: Date(timeIntervalSinceNow: wait)) }
+            last = ProcessInfo.processInfo.systemUptime
+            return last
+        }
+    }
+
+    /// How long a click may take to have its effect before the test gives up and asserts.
+    private static let clickTimeout: TimeInterval = 5
+
     // MARK: 1. Overhanging action bar click forwarding, single-fire, row-above clickability & deselection cleanup
 
     func testOverhangingActionBarForwardsOnceLeavesRowAboveClickableAndClearsOnDeselect() throws {
@@ -173,11 +190,13 @@ final class TimelineTableRound2QATests: XCTestCase {
         pump(host, for: 0.4) {
             state.frames["$m1"] != nil && state.frames["$m2"] != nil && state.frames["chip/$m1/👍"] != nil
         }
-        pump(host, for: 0.15)
+        AppearanceSnapshot.settle(host, within: 0.15)
 
-        func sendClick(at topOriginPoint: CGPoint) throws {
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval + 0.08))
-            let ts = ProcessInfo.processInfo.systemUptime
+        // Each click waits for the change it should make (or anything else that would fail the assertions after it),
+        // instead of a fixed time; the clock keeps clicks from pairing into double clicks.
+        var clock = ClickClock()
+        func sendClick(at topOriginPoint: CGPoint, until done: @escaping () -> Bool) throws {
+            let ts = clock.next()
             let winPoint = NSPoint(x: topOriginPoint.x, y: host.bounds.height - topOriginPoint.y)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let ev = try XCTUnwrap(NSEvent.mouseEvent(
@@ -186,12 +205,12 @@ final class TimelineTableRound2QATests: XCTestCase {
                 ))
                 NSApp.sendEvent(ev)
             }
-            pump(host, for: 0.15)
+            pump(host, for: Self.clickTimeout, until: done)
         }
 
         // 1. Select $m2 and verify overhanging Reply fires exactly once.
         let m2Frame = try XCTUnwrap(state.frames["$m2"])
-        try sendClick(at: CGPoint(x: m2Frame.midX, y: m2Frame.midY))
+        try sendClick(at: CGPoint(x: m2Frame.midX, y: m2Frame.midY)) { state.selected != nil }
         try XCTSkipIf(state.selected == nil, "the window got no clicks (no window server for it here)")
         XCTAssertEqual(state.selected, "$m2")
 
@@ -199,7 +218,7 @@ final class TimelineTableRound2QATests: XCTestCase {
         XCTAssertLessThan(replyBarFrame.midY, m2Frame.minY, "Reply button overhangs into $m1's row")
         let savedOverhangPoint = CGPoint(x: replyBarFrame.midX, y: replyBarFrame.midY)
 
-        try sendClick(at: savedOverhangPoint)
+        try sendClick(at: savedOverhangPoint) { !state.replies.isEmpty || state.selected != "$m2" }
         XCTAssertEqual(state.replies, ["$m2"], "overhanging Reply click must fire exactly once")
         XCTAssertEqual(state.selected, "$m2")
 
@@ -207,8 +226,9 @@ final class TimelineTableRound2QATests: XCTestCase {
         //    overhang band invokes react on $m1 without changing selection (MessageRowView carries a 2-click
         //    TapGesture, so child Buttons fire once doubleClickInterval elapses).
         let chipFrame = try XCTUnwrap(state.frames["chip/$m1/👍"])
-        try sendClick(at: CGPoint(x: chipFrame.midX, y: chipFrame.midY))
-        pump(host, for: NSEvent.doubleClickInterval + 0.12) { !state.reactions.isEmpty }
+        try sendClick(at: CGPoint(x: chipFrame.midX, y: chipFrame.midY)) {
+            !state.reactions.isEmpty || state.selected != "$m2"
+        }
         XCTAssertEqual(state.reactions.count, 1, "reaction chip on row above ($m1) must remain clickable while $m2 overhangs")
         XCTAssertEqual(state.reactions.first?.0, "$m1")
         XCTAssertEqual(state.reactions.first?.1, "👍")
@@ -216,24 +236,24 @@ final class TimelineTableRound2QATests: XCTestCase {
 
         // 3. While $m2's hostingView still extends upward, clicking $m1 inside the overhang band (away from $m2's
         //    overhanging bar) reaches $m1 and selects $m1.
-        try sendClick(at: CGPoint(x: 180, y: m2Frame.minY - 8))
+        try sendClick(at: CGPoint(x: 180, y: m2Frame.minY - 8)) { state.selected != "$m2" }
         XCTAssertEqual(state.selected, "$m1", "clicking $m1 inside the topExtension band away from the bar must select $m1")
 
         // 4. Re-select $m2, click overhanging Reply again, then verify empty-space click below $m2 deselects cleanly
         //    (forwardedMouseTarget is not stuck).
-        try sendClick(at: CGPoint(x: m2Frame.midX, y: m2Frame.midY))
+        try sendClick(at: CGPoint(x: m2Frame.midX, y: m2Frame.midY)) { state.selected != "$m1" }
         XCTAssertEqual(state.selected, "$m2")
-        try sendClick(at: savedOverhangPoint)
+        try sendClick(at: savedOverhangPoint) { state.replies.count >= 2 || state.selected != "$m2" }
         XCTAssertEqual(state.replies, ["$m2", "$m2"])
 
         let m1Frame = try XCTUnwrap(state.frames["$m1"])
         let emptyY = m1Frame.minY - 45
         XCTAssertGreaterThan(emptyY, 0)
-        try sendClick(at: CGPoint(x: 300, y: emptyY))
+        try sendClick(at: CGPoint(x: 300, y: emptyY)) { state.selected != "$m2" }
         XCTAssertNil(state.selected, "empty-space click after overhang forwarding must deselect")
 
         // 5. Once $m2 is deselected, clicking where $m2's overhanging bar used to be hits $m1, not a ghost bar.
-        try sendClick(at: savedOverhangPoint)
+        try sendClick(at: savedOverhangPoint) { state.selected != nil || state.replies.count > 2 }
         XCTAssertEqual(state.replies, ["$m2", "$m2"], "deselected row must not intercept clicks at its former overhanging bar rect")
         XCTAssertEqual(state.selected, "$m1", "clicking former overhang spot inside $m1's row selects $m1")
     }
@@ -350,9 +370,9 @@ final class TimelineTableRound2QATests: XCTestCase {
         let tableView = try XCTUnwrap(host.first(TimelineNSTableView.self))
         let coordinator = try XCTUnwrap(tableView.delegate as? TimelineTableView.Coordinator)
 
-        func sendClick(at topOriginPoint: CGPoint) throws {
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval + 0.08))
-            let ts = ProcessInfo.processInfo.systemUptime
+        var clock = ClickClock()
+        func sendClick(at topOriginPoint: CGPoint, until done: @escaping () -> Bool) throws {
+            let ts = clock.next()
             let winPoint = NSPoint(x: topOriginPoint.x, y: host.bounds.height - topOriginPoint.y)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let ev = try XCTUnwrap(NSEvent.mouseEvent(
@@ -361,12 +381,12 @@ final class TimelineTableRound2QATests: XCTestCase {
                 ))
                 NSApp.sendEvent(ev)
             }
-            pump(host, for: 0.15)
+            pump(host, for: Self.clickTimeout, until: done)
         }
 
         // Select $wide first so an overhanging bar exists below $code.
         let wideFrame = try XCTUnwrap(state.frames["$wide"])
-        try sendClick(at: CGPoint(x: wideFrame.midX, y: wideFrame.midY))
+        try sendClick(at: CGPoint(x: wideFrame.midX, y: wideFrame.midY)) { state.selected != nil }
         try XCTSkipIf(state.selected == nil, "the window got no clicks (no window server for it here)")
         XCTAssertEqual(state.selected, "$wide")
 
@@ -382,8 +402,7 @@ final class TimelineTableRound2QATests: XCTestCase {
         XCTAssertTrue(hitInCode.isDescendant(of: codeRowView), "hitTest on code block row must resolve inside $code's row view")
 
         // Perform a mouse drag across the code block text (leftMouseDown -> leftMouseDragged -> leftMouseUp).
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval + 0.08))
-        let ts = ProcessInfo.processInfo.systemUptime
+        let ts = clock.next()
         let startWin = NSPoint(x: 70, y: host.bounds.height - codeFrame.midY)
         let midWin = NSPoint(x: 150, y: host.bounds.height - codeFrame.midY)
         let endWin = NSPoint(x: 230, y: host.bounds.height - codeFrame.midY)
@@ -404,14 +423,18 @@ final class TimelineTableRound2QATests: XCTestCase {
             with: .leftMouseUp, location: endWin, modifierFlags: [], timestamp: ts + 0.06,
             windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
         )))
-        pump(host, for: 0.15)
+        // The drag should change nothing; let what it left waiting run before the next click.
+        AppearanceSnapshot.settle(host, within: 0.15)
+        // The last drag event is stamped 0.06 s after its mouse down: keep the next click a double-click interval
+        // after that too.
+        _ = clock.next()
 
         // Subsequent normal clicks on empty space and rows must continue to work cleanly.
         let emptyAfterDragY = codeFrame.minY - 45
         XCTAssertGreaterThan(emptyAfterDragY, 0)
-        try sendClick(at: CGPoint(x: 300, y: emptyAfterDragY))
+        try sendClick(at: CGPoint(x: 300, y: emptyAfterDragY)) { state.selected == nil }
         XCTAssertNil(state.selected, "empty-space click after drag must deselect")
-        try sendClick(at: CGPoint(x: wideFrame.midX, y: wideFrame.midY))
+        try sendClick(at: CGPoint(x: wideFrame.midX, y: wideFrame.midY)) { state.selected != nil }
         XCTAssertEqual(state.selected, "$wide", "row click after drag must still select $wide")
     }
 }

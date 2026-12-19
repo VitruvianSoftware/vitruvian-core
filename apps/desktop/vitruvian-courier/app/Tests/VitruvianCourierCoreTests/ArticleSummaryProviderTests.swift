@@ -181,14 +181,6 @@ final class ArticleSummaryProviderTests: XCTestCase {
 
     // MARK: Web search, per service
 
-    func testTheSearchPromptHoldsOnlyTheHeadlineAndTheSite() {
-        let prompt = AIPrompts.findSourcePrompt(headline: "Bridge opens early", site: "usatoday.com")
-        XCTAssertTrue(prompt.contains("Headline: Bridge opens early"))
-        XCTAssertTrue(prompt.contains("Do not use usatoday.com"))
-        XCTAssertTrue(prompt.contains("do not require a subscription"))
-        XCTAssertFalse(prompt.contains("SECRET"))
-    }
-
     func testAnthropicSearchesWithItsWebSearchToolAndReadsTheCitations() async throws {
         let transport = StubHTTPTransport()
         transport.enqueue(status: 200, json: """

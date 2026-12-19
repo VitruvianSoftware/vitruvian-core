@@ -13,6 +13,68 @@ import XCTest
 /// own row. Look at settings-labs-badge-*, settings-sidebar-tiles-* and settings-notifications-pane-*.
 @MainActor
 final class SettingsPolishSnapshotTests: XCTestCase {
+    private var previousEnhancedUserInterface: Any?
+    private static let enhancedUserInterface = "AXEnhancedUserInterface"
+
+    /// SwiftUI builds its accessibility tree (the real controls and texts) only when asked to.
+    override func setUp() async throws {
+        _ = NSApplication.shared
+        let getter = NSSelectorFromString("accessibilityAttributeValue:")
+        let setter = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        previousEnhancedUserInterface = NSApp.perform(getter, with: Self.enhancedUserInterface)?
+            .takeUnretainedValue() as? NSNumber ?? false
+        NSApp.perform(setter, with: true, with: Self.enhancedUserInterface)
+    }
+
+    override func tearDown() async throws {
+        let setter = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        NSApp.perform(setter, with: previousEnhancedUserInterface ?? false, with: Self.enhancedUserInterface)
+    }
+
+    /// `view` in a window of its own, laid out and settled. The caller lets go of the window (`contentView = nil`).
+    private func hosted<V: View>(_ view: V, size: NSSize) -> (NSWindow, NSView) {
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        host.frame = NSRect(origin: .zero, size: size)
+        window.makeKeyAndOrderFront(nil)
+        AppearanceSnapshot.settle(host)
+        return (window, host)
+    }
+
+    private func nodes(in root: NSView) -> [AnyObject] {
+        let attribute = NSSelectorFromString("accessibilityAttributeValue:")
+        func children(of element: AnyObject) -> [AnyObject] {
+            var list: [AnyObject] = (element.accessibilityChildren?() ?? []).map { $0 as AnyObject }
+            if element.responds(to: attribute),
+               let raw = element.perform(attribute, with: NSAccessibility.Attribute.children.rawValue as NSString)?
+               .takeUnretainedValue() as? [AnyObject] {
+                for item in raw where !list.contains(where: { $0 === item }) { list.append(item) }
+            }
+            return list
+        }
+        func walk(_ element: AnyObject) -> [AnyObject] { [element] + children(of: element).flatMap(walk) }
+        return walk(root)
+    }
+
+    /// Every word the drawn view offers to accessibility: each element's label, title and value.
+    private func texts(in root: NSView) -> [String] {
+        nodes(in: root).flatMap { node -> [String] in
+            let label: String? = node.accessibilityLabel?() ?? nil
+            let title: String? = node.accessibilityTitle?() ?? nil
+            var found = [label, title].compactMap { $0 }
+            if let object = node as? NSObject, object.responds(to: NSSelectorFromString("accessibilityValue")) {
+                switch object.value(forKey: "accessibilityValue") {
+                case let text as String: found.append(text)
+                case let text as NSAttributedString: found.append(text.string)
+                default: break
+                }
+            }
+            return found.filter { !$0.isEmpty }
+        }
+    }
+
     /// How far apart the strongest and weakest of red, green and blue are, over every opaque pixel of `name`-`suffix`.png:
     /// 0 for greys, large for a coloured pixel.
     private func greatestChroma(of name: String, suffix: String) throws -> Int {
@@ -42,9 +104,14 @@ final class SettingsPolishSnapshotTests: XCTestCase {
         }
     }
 
-    /// Each sidebar row has a solid coloured tile, 20 points across, with a white symbol.
-    func testSidebarTilesAreTwentyPointsAndEachRowHasItsColour() throws {
-        let sizes = try Snapshot.render("settings-sidebar-tiles", width: 240) {
+    /// Each sidebar row's tile shows a real symbol: a misspelt SF Symbol name draws an empty coloured square, which
+    /// nothing else would notice. (That every row has its own colour is SettingsSidebarTests' check.)
+    func testEverySidebarTileShowsARealSymbol() throws {
+        for item in SettingsSidebar.items {
+            XCTAssertNotNil(NSImage(systemSymbolName: item.symbolName, accessibilityDescription: nil),
+                            "\(item.pane)'s tile symbol \(item.symbolName) is not an SF Symbol: the tile would be empty")
+        }
+        try Snapshot.render("settings-sidebar-tiles", width: 240) {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(SettingsSidebar.items) { item in
                     HStack(spacing: 9) {
@@ -56,10 +123,6 @@ final class SettingsPolishSnapshotTests: XCTestCase {
             }
             .padding(12)
         }
-        XCTAssertEqual(sizes.count, 2)
-        let tile = NSHostingView(rootView: SettingsIconTile(symbolName: "gearshape", color: .gray))
-        XCTAssertEqual(tile.fittingSize.width, 20, accuracy: 0.5)
-        XCTAssertEqual(tile.fittingSize.height, 20, accuracy: 0.5)
     }
 
     /// Notifications: the sound pickers are rows of their own under their toggle, and the delay has its footnote.
@@ -74,10 +137,31 @@ final class SettingsPolishSnapshotTests: XCTestCase {
             biometricService: SnapshotBiometricService(),
             defaults: try XCTUnwrap(ScratchDefaults.suite(named: "\(suite).lifecycle"))
         )
-        let sizes = try Snapshot.render("settings-notifications-pane", width: 720, height: 900) {
+        try Snapshot.render("settings-notifications-pane", width: 720, height: 900) {
             NotificationsSettingsPane(preferences: preferences, accounts: [], lifecycle: lifecycle)
         }
-        XCTAssertEqual(sizes.count, 2)
+        let (window, host) = hosted(NotificationsSettingsPane(preferences: preferences, accounts: [], lifecycle: lifecycle),
+                                    size: NSSize(width: 720, height: 900))
+        defer { window.contentView = nil }
+        // The first two pop-up menus, top down, are the two sounds of Alert Types (the pane's first section): direct
+        // messages, whose alert is off, so its sound is greyed out; then groups, whose alert is on. Found as
+        // accessibility pop-up buttons, as VoiceOver finds them: SwiftUI's pickers are not always NSPopUpButtons.
+        let popUps = nodes(in: host)
+            .filter { ($0.accessibilityRole?() ?? nil) == .popUpButton }
+            .reduce(into: [AnyObject]()) { list, node in if !list.contains(where: { $0 === node }) { list.append(node) } }
+            .map { (node: $0, frame: $0.accessibilityFrame?() ?? .zero) }
+            .filter { !$0.frame.isEmpty }
+            .sorted { $0.frame.maxY > $1.frame.maxY }
+        XCTAssertGreaterThanOrEqual(popUps.count, 2, "the two sound pickers are drawn")
+        if popUps.count >= 2 {
+            XCTAssertFalse(popUps[0].node.isAccessibilityEnabled?() ?? true,
+                           "direct messages' alert is off: its sound picker is greyed out")
+            XCTAssertTrue(popUps[1].node.isAccessibilityEnabled?() ?? false,
+                          "group chats' alert is on: its sound picker can be used")
+        }
+        let shown = texts(in: host)
+        XCTAssertTrue(shown.contains { $0.contains(NotificationPreferences.delayFootnote) },
+                      "the delay has its footnote; drawn: \(shown)")
     }
 
     /// The switch keeps its colour in a window that is not in front (these windows are never shown, so none is key):
@@ -122,12 +206,20 @@ final class SettingsPolishSnapshotTests: XCTestCase {
         XCTAssertEqual(pressed, 0, "drawing the card doesn't press it")
     }
 
-    /// Pressing the card runs its action (the sidebar opens Accounts with it), once per press.
-    func testAccountCardRunsItsActionWhenPressed() {
+    /// Pressing the card runs its action (the sidebar opens Accounts with it), once per press. Pressed as VoiceOver or
+    /// a click would, through the drawn button, not by calling the closure it was given.
+    func testAccountCardRunsItsActionWhenPressed() throws {
         var pressed = 0
-        let view = SettingsAccountCardView(card: SettingsAccountCard.make(accounts: [])) { pressed += 1 }
-        view.action()
-        view.action()
+        let (window, host) = hosted(SettingsAccountCardView(card: SettingsAccountCard.make(accounts: [])) { pressed += 1 },
+                                    size: NSSize(width: 244, height: 80))
+        defer { window.contentView = nil }
+        XCTAssertEqual(pressed, 0, "drawing the card doesn't press it")
+        let button = try XCTUnwrap(nodes(in: host).first { node in
+            let role: NSAccessibility.Role? = node.accessibilityRole?() ?? nil
+            return role == .button && node.accessibilityPerformPress != nil
+        }, "the card is a button")
+        XCTAssertTrue(button.accessibilityPerformPress?() ?? false)
+        XCTAssertTrue(button.accessibilityPerformPress?() ?? false)
         XCTAssertEqual(pressed, 2)
     }
 }

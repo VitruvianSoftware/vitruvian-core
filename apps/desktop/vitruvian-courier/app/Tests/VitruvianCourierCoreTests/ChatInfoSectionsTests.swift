@@ -173,19 +173,6 @@ final class ChatInfoSectionsTests: XCTestCase {
         XCTAssertEqual(title(.harp, .sounds), "Harp")
     }
 
-    func testEachSettingSaysWhatItDoes() {
-        XCTAssertEqual(ChatInfoPresentation.soundExplanation(chosen: .default),
-                       "Uses your sound from Settings ▸ Notifications. Muted chats stay silent.")
-        XCTAssertEqual(ChatInfoPresentation.soundExplanation(chosen: .harp),
-                       "Plays this sound for this chat only. Muted chats stay silent.")
-        XCTAssertEqual(ChatInfoPresentation.disappearingExplanation, "New messages disappear after the set time")
-        XCTAssertEqual(ChatReadAloud.default.explanation,
-                       "Follows Vitruvian Speaker’s settings. Muted chats are never read aloud.")
-        XCTAssertEqual(ChatReadAloud.always.explanation,
-                       "Every new message is read aloud. Muted chats are never read aloud.")
-        XCTAssertEqual(ChatReadAloud.never.explanation, "This chat is never read aloud.")
-    }
-
     // MARK: - Link tiles (D2)
 
     private func richLink(
@@ -206,11 +193,6 @@ final class ChatInfoSectionsTests: XCTestCase {
         XCTAssertEqual(card.sender?.avatarPath, "/tmp/alice.png")
         XCTAssertEqual(card.sender?.initials, "A")
         XCTAssertFalse(card.isFallback)
-    }
-
-    func testALinkTileKeepsTheSiteOnOneLineAndTheTitleToTwo() {
-        XCTAssertEqual(ChatInfoLinkCard.domainLineLimit, 1, "the site is never broken across lines")
-        XCTAssertEqual(ChatInfoLinkCard.titleLineLimit, 2)
     }
 
     func testALinkWithNoPreviewFallsBackToAGlobeAndTheSite() {

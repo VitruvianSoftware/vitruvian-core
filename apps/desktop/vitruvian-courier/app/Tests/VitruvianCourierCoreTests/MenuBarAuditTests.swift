@@ -87,14 +87,6 @@ final class MenuBarAuditTests: XCTestCase {
         XCTAssertTrue(items.contains { $0.title == "Show Calendar" || $0.title == "calendarMenuTitle" })
     }
 
-    // That each item does what its title says is VitruvianCourierViewTests' MenuEffectTests, with the app's own wiring:
-    // an action alone proved nothing (View ▸ Hide Sidebar had one and changed nothing on screen).
-    func testEveryMenuItemHasAnAction() throws {
-        for item in try Self.items() {
-            XCTAssertTrue(item.hasAction, "\(item.file): \(item.title) has no action")
-        }
-    }
-
     /// Since macOS 14 SwiftUI ignores `showSettingsWindow:` (it logs "Please use SettingsLink for opening the
     /// Settings scene"), so every item that opened Settings that way did nothing. Settings opens through SwiftUI's
     /// openSettings (MainWindowOpener.showSettings).

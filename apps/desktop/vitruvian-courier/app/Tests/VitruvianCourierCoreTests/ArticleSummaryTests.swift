@@ -560,14 +560,6 @@ final class ArticleSummaryRound1Tests: XCTestCase {
         XCTAssertEqual(ArticleSummaryCopy.footer(for: old), "Summary by Google AI Studio")
     }
 
-    func testTheButtonsTooltipNamesTheService() {
-        XCTAssertEqual(AIProviderKind.anthropic.summarizerName, "Claude")
-        XCTAssertEqual(AIProviderKind.openAI.summarizerName, "OpenAI")
-        XCTAssertEqual(AIProviderKind.googleAIStudio.summarizerName, "Google AI Studio")
-        XCTAssertEqual(AIProviderKind.appleIntelligence.summarizerName, "Apple Intelligence")
-        XCTAssertEqual(AIProviderKind.ollama.summarizerName, "Ollama")
-    }
-
     // 5. OpenAI's blocked-domains filter
 
     func testOpenAISearchSendsNoDomainFilterAndFiltersLocally() async throws {
@@ -676,14 +668,9 @@ final class ArticleSummaryHelpersTests: XCTestCase {
         XCTAssertEqual(ArticleSummaryKey.domain(of: URL(string: "https://www.USAToday.com/x")!), "usatoday.com")
     }
 
-    func testTheWordsOfThePanel() {
-        XCTAssertEqual(ArticleSummaryCopy.paywalled("usatoday.com"), "usatoday.com has this behind a paywall.")
-        XCTAssertEqual(ArticleSummaryCopy.summaryFrom("apnews.com"), "Summary from apnews.com:")
-        XCTAssertEqual(ArticleSummaryCopy.unreadable, "Couldn’t read this article.")
-        XCTAssertEqual(ArticleSummaryCopy.notFoundOutsidePaywall, "Couldn’t find this story outside the paywall.")
-        XCTAssertEqual(ArticleSummaryCopy.footer(provider: "Google AI Studio"), "Summary by Google AI Studio")
+    func testEveryWorkingPhaseSaysSomething() {
         for phase in [ArticleSummaryPhase.reading, .summarizing, .searching, .checking] {
-            XCTAssertFalse(ArticleSummaryCopy.working(phase).isEmpty)
+            XCTAssertFalse(ArticleSummaryCopy.working(phase).isEmpty, "\(phase) shows no words while it works")
         }
     }
 

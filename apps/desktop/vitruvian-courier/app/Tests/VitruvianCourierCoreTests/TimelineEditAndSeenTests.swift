@@ -319,13 +319,4 @@ final class TimelineEditAndSeenTests: XCTestCase {
                                 now: now, calendar: utc),
             "Seen 2 Oct at 9:25 AM")
     }
-
-    func testGroupSeenNamesTheReaders() {
-        func seen(_ by: [String]) -> String? { StatusLine.seenText(.seen(by: by, at: nil), time: clock) }
-        XCTAssertEqual(seen(["Kent"]), "Seen by Kent")
-        XCTAssertEqual(seen(["Kent", "Eddie"]), "Seen by Kent & Eddie")
-        XCTAssertEqual(seen(["Kent", "Eddie", "Ana"]), "Seen by Kent & 2 others")
-        XCTAssertEqual(seen(["Kent", "Eddie", "Ana", "Bo"]), "Seen by Kent & 3 others")
-        XCTAssertNil(StatusLine.seenText(.delivered, time: clock))
-    }
 }

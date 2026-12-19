@@ -60,14 +60,22 @@ final class AvatarMotionViewTests: XCTestCase {
         let host = NSHostingView(rootView: AvatarView(path: path, initials: "A", identity: "@a:courier.local", size: 40))
         host.frame = NSRect(x: 0, y: 0, width: 100, height: 100)
         window.contentView = host
-        var moving = false
-        // Give the avatar's own image task time to load the file before judging.
-        for _ in 0 ..< 150 {
-            try await Task.sleep(nanoseconds: 4_000_000)
+        defer { window.contentView = nil }
+        // The avatar's own image task reads the file into the cache, then the view draws it: wait for that, so a
+        // picture that never loads fails instead of passing as "holds still".
+        let deadline = Date().addingTimeInterval(10)
+        while AvatarCache.shared.cachedImage(atPath: path) == nil, Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
             host.layoutSubtreeIfNeeded()
-            if animatingImageView(in: host) != nil { moving = true; break }
         }
-        return moving
+        XCTAssertNotNil(AvatarCache.shared.cachedImage(atPath: path), "the avatar's picture never loaded")
+        // Then a few turns for the view to take the loaded picture: a moving one shows within them.
+        for _ in 0 ..< 20 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+            host.layoutSubtreeIfNeeded()
+            if animatingImageView(in: host) != nil { return true }
+        }
+        return false
     }
 
     func testAnAnimatedAvatarMovesWhenTheSwitchIsOn() async throws {

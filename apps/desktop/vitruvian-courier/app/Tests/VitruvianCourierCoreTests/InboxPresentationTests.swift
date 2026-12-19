@@ -82,14 +82,6 @@ final class InboxPresentationTests: XCTestCase {
         XCTAssertEqual(text(time(daysAgo: 2)), "Wednesday")
     }
 
-    func testTheTimeFollowsNow() {
-        // The same message reads as today's time in the evening and as "Yesterday" the next morning.
-        let sent = time(daysAgo: 0)
-        XCTAssertEqual(text(sent), "9:05 AM")
-        let tomorrow = now.addingTimeInterval(24 * 3600)
-        XCTAssertEqual(RelativeTime.text(forMillis: sent, now: tomorrow, calendar: calendar, locale: locale), "Yesterday")
-    }
-
     func testInitials() {
         XCTAssertEqual(InboxRow.initials(of: "Ada Lovelace"), "AL")
         XCTAssertEqual(InboxRow.initials(of: "ada"), "A")

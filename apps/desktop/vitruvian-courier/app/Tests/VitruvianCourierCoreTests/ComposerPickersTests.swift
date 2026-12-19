@@ -238,12 +238,25 @@ final class ComposerPickersTests: XCTestCase {
         guard case .failed = composer.gifResultsState else { return XCTFail("expected a failure, got \(composer.gifResultsState)") }
     }
 
+    /// Yields until the gated "slow" search reaches the fake service, but fails after 10 s instead of hanging the
+    /// suite until Bazel's timeout when a regression means the search is never issued.
+    private func waitForGate(_ provider: FakeGIFProvider, file: StaticString = #filePath, line: UInt = #line) async {
+        let deadline = Date().addingTimeInterval(10)
+        while !provider.isWaiting {
+            if Date() >= deadline {
+                XCTFail("the search never reached the GIF service", file: file, line: line)
+                return
+            }
+            await Task.yield()
+        }
+    }
+
     func testASlowAnswerForAnOldQueryIsDropped() async {
         let made = make()
         let composer = made.composer
         composer.gifSearchQuery = "slow"
         let slow = Task { await composer.refreshGIFResults() }
-        while !made.provider.isWaiting { await Task.yield() }
+        await waitForGate(made.provider)
         composer.gifSearchQuery = "fast"
         await composer.refreshGIFResults()
         XCTAssertEqual(composer.gifResults.map(\.id), ["found-fast"])
@@ -260,7 +273,7 @@ final class ComposerPickersTests: XCTestCase {
         XCTAssertEqual(composer.gifResults.map(\.id), ["t1", "t2"])
         composer.gifSearchQuery = "slow"
         let slow = Task { await composer.refreshGIFResults() }
-        while !made.provider.isWaiting { await Task.yield() }
+        await waitForGate(made.provider)
         XCTAssertEqual(composer.gifResults, [], "trending must not sit under \"Results for slow\" while the search runs")
         XCTAssertEqual(composer.gifResultsState, .loading)
         made.provider.release()
@@ -287,7 +300,7 @@ final class ComposerPickersTests: XCTestCase {
         let composer = made.composer
         composer.gifSearchQuery = "slow"
         let slow = Task { await composer.refreshGIFResults() }
-        while !made.provider.isWaiting { await Task.yield() }
+        await waitForGate(made.provider)
         made.preferences.searchGIFsOnline = false
         await composer.refreshGIFResults()
         made.preferences.searchGIFsOnline = true
@@ -301,11 +314,11 @@ final class ComposerPickersTests: XCTestCase {
         let composer = made.composer
         composer.gifSearchQuery = "slow"
         let first = Task { await composer.refreshGIFResults() }
-        while !made.provider.isWaiting { await Task.yield() }
+        await waitForGate(made.provider)
         made.provider.release()
         await first.value
         let again = Task { await composer.refreshGIFResults() }
-        while !made.provider.isWaiting { await Task.yield() }
+        await waitForGate(made.provider)
         XCTAssertEqual(composer.gifResults.map(\.id), ["slow1"], "the same query's GIFs stay while it reloads")
         made.provider.release()
         await again.value

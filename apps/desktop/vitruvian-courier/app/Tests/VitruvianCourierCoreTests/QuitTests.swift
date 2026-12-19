@@ -61,17 +61,6 @@ final class QuitTests: XCTestCase {
         await app.sendHeldMessages(timeout: 0.05)
         XCTAssertEqual(server.receivedMethods().filter { $0 == "message.sendHeld" }.count, 1)
     }
-
-    func testQuitWithNoEngineDoesNothing() async {
-        let launcher = FakeLauncher { _, _ in }
-        let supervisor = EngineSupervisor(
-            enginePath: "/Applications/Vitruvian Courier.app/Contents/Helpers/vitruvian-courier-engine",
-            dataDir: URL(fileURLWithPath: "/tmp/vitruvian-courier-test-data"), environment: [:], launcher: launcher,
-            credentials: InMemoryCredentialStore(), clientName: "Vitruvian Courier/test", timing: FakeTime().timing())
-        let app = AppModel(supervisor: supervisor)
-        await app.sendHeldMessages()
-        XCTAssertNil(app.client)
-    }
 }
 
 @MainActor

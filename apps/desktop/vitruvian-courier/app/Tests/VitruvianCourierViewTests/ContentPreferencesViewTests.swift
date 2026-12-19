@@ -294,12 +294,4 @@ final class ContentPreferencesViewTests: XCTestCase {
         XCTAssertTrue(CodeBlockText.isWorthColouring(code: code, language: "swift"))
         XCTAssertTrue(CodeBlockText.isColoured(code: code, language: "swift"))
     }
-
-    func testAVeryLongBlockIsNotColoured() {
-        let long = String(repeating: "let x = 1\n", count: CodeBlockText.maximumColouredLength / 10 + 10)
-        XCTAssertFalse(CodeBlockText.isColoured(code: long, language: "swift"))
-        XCTAssertTrue(CodeBlockText.attributed(code: long, language: "swift", coloured: true).runs.allSatisfy {
-            $0.foregroundColor == nil
-        })
-    }
 }

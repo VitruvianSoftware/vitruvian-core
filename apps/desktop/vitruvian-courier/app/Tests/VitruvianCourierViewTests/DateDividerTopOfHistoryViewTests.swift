@@ -111,7 +111,8 @@ final class DateDividerTopOfHistoryViewTests: XCTestCase {
         let tableView = try XCTUnwrap(host.first(TimelineNSTableView.self))
         let coordinator = try XCTUnwrap(tableView.delegate as? TimelineTableView.Coordinator)
         pump(host, for: 1.0) { coordinator.entries.count >= items.count && tableView.numberOfRows == coordinator.entries.count }
-        pump(host, for: 0.5)
+        // Until nothing the first layout left is still waiting (at most the fixed half second this replaces).
+        AppearanceSnapshot.settle(host, within: 0.5)
 
         let firstContent = hasOlder ? 1 : (coordinator.entries.first?.kind == .topControl ? 1 : 0)
         XCTAssertTrue(coordinator.entries[firstContent].id.hasPrefix("day-"),
@@ -121,13 +122,16 @@ final class DateDividerTopOfHistoryViewTests: XCTestCase {
         let scrollView = try XCTUnwrap(tableView.enclosingScrollView)
         let clip = scrollView.contentView
         coordinator.noteUserScrollForTesting() // a person scrolling ends the pin to the bottom that follows opening
+        // Each pass lets what is waiting run first (an open's pin to the bottom, a re-measure), returning as soon as
+        // the run loop is quiet instead of after a fixed 0.3 s; it still waits out any timer due within that time.
         for _ in 0 ..< 4 {
-            pump(host, for: 0.3)
+            AppearanceSnapshot.settle(host, within: 0.3)
             clip.scroll(to: NSPoint(x: 0, y: -scrollView.contentInsets.top))
             scrollView.reflectScrolledClipView(clip)
             if tableView.visibleRect.minY < 5 { break }
         }
-        pump(host, for: 0.3)
+        // Something that pulls the view away from the top after the scroll gets the same chance to do it.
+        AppearanceSnapshot.settle(host, within: 0.3)
         XCTAssertLessThan(tableView.visibleRect.minY, 5, "the test reached the top of the loaded history")
         let dayRow = firstContent
         let dayRect = tableView.rect(ofRow: dayRow)
