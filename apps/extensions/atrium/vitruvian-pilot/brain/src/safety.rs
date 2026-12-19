@@ -536,6 +536,29 @@ pub fn check(
     v
 }
 
+/// The lines "ask before every action" holds for a yes (Pilot's own, from
+/// OpenSky's Settings > Ask before): each click, keystroke, scroll, drag,
+/// focus or open. Moving the pointer, waiting, looking and talking do not.
+pub const ASKED_EVERY_TIME: &[&str] = &[
+    "click", "double", "drag", "scroll", "type", "press", "hold", "focus", "open", "el_press",
+    "el_type", "el_focus",
+];
+
+/// With "ask before every action" on, an acting line the gate allowed asks
+/// first instead; a deny or a confirm is left as it is.
+pub fn ask_every_action(v: Assessment, cmd: &Command, on: bool) -> Assessment {
+    if on && v.outcome == "allow" && ASKED_EVERY_TIME.contains(&cmd.verb.as_str()) {
+        Assessment {
+            outcome: "confirm",
+            reason: format!("you asked to approve every action ({})", v.reason),
+            fast: false,
+            ..v
+        }
+    } else {
+        v
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -585,6 +608,49 @@ mod tests {
                 reason: String::new(),
                 fast: false,
             }
+        );
+    }
+
+    #[test]
+    fn every_action_asks_first_only_when_asked_to() {
+        let allow = || Assessment {
+            outcome: "allow",
+            risk: None,
+            reason: "low risk".into(),
+            fast: true,
+        };
+        let cmd = |verb: &str| Command::new(verb, serde_json::Map::new(), verb, 0);
+        for verb in [
+            "click", "type", "press", "scroll", "drag", "el_press", "open",
+        ] {
+            let v = ask_every_action(allow(), &cmd(verb), true);
+            assert_eq!(v.outcome, "confirm", "{verb}");
+            assert!(
+                v.reason.starts_with("you asked to approve every action"),
+                "{verb}"
+            );
+            assert!(!v.fast);
+            assert_eq!(
+                ask_every_action(allow(), &cmd(verb), false).outcome,
+                "allow",
+                "{verb}: off"
+            );
+        }
+        for verb in ["move", "wait", "say", "done", "inspect", "note", "point"] {
+            assert_eq!(
+                ask_every_action(allow(), &cmd(verb), true).outcome,
+                "allow",
+                "{verb}"
+            );
+        }
+        let block = Assessment {
+            outcome: "block",
+            ..allow()
+        };
+        assert_eq!(
+            ask_every_action(block, &cmd("click"), true).outcome,
+            "block",
+            "a deny stays a deny"
         );
     }
 

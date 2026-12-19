@@ -254,6 +254,7 @@ async fn run(owner: Option<String>) {
         // What session.created reports as speech-to-text: this brain
         // transcribes nothing (Pilot turns speech into text on the Mac).
         stt: value_of(&args, "--stt").unwrap_or_else(|| "none".into()),
+        ask_every_action: std::env::var("FREEFALL_ASK_EVERY_ACTION").as_deref() == Ok("1"),
     };
     if let Err(e) =
         pilot_brain::server::serve_configured(listener, planner, decider, &decider_spec, options)

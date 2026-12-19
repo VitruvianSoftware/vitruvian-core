@@ -251,6 +251,8 @@ struct Inner {
     /// the brain's own setting, which session.create may turn on, and off
     /// only for the app that started the brain.
     confirmations: bool,
+    /// Ask before every acting line (`Options::ask_every_action`).
+    ask_every_action: bool,
     /// This client proved the owner token of the app that started the
     /// brain (`Session.owner`): only it may loosen the brain's settings.
     owner: bool,
@@ -1003,6 +1005,7 @@ impl Session {
                 capture_mode: "screen".into(),
                 routines: Catalog::new(),
                 confirmations: true,
+                ask_every_action: false,
                 owner: false,
                 owner_proof: None,
                 modes: vec!["dry-run".into()],
@@ -1048,6 +1051,11 @@ impl Session {
     /// cannot be undone), before session.create.
     pub fn set_confirmations(&self, on: bool) {
         self.inner.lock().unwrap().confirmations = on;
+    }
+
+    /// Ask before every acting line, before session.create.
+    pub fn set_ask_every_action(&self, on: bool) {
+        self.inner.lock().unwrap().ask_every_action = on;
     }
 
     /// This client proved the owner token (`Hub.owner_proof`), before
@@ -3068,9 +3076,13 @@ impl Session {
                     fast: false,
                 }
             } else {
-                let (mut typed, confirmations) = {
+                let (mut typed, confirmations, ask_every) = {
                     let mut s = self.inner.lock().unwrap();
-                    (std::mem::take(&mut s.typed), s.confirmations)
+                    (
+                        std::mem::take(&mut s.typed),
+                        s.confirmations,
+                        s.ask_every_action,
+                    )
                 };
                 let risk = RiskCheck {
                     decider: Some(self.decider.clone()),
@@ -3106,7 +3118,7 @@ impl Session {
                     ),
                 };
                 self.inner.lock().unwrap().typed = typed;
-                v
+                crate::safety::ask_every_action(v, cmd, ask_every)
             };
             self.emit(
                 "computer.safety.finished",

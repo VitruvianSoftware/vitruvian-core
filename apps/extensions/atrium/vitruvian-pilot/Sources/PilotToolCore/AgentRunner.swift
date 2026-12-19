@@ -31,6 +31,8 @@ import FreefallCore
 /// `changed` is called there after each update.
 public final class AgentRunner {
     public private(set) var state = AgentState()
+    /// Atrium's Settings for Pilot; a change applies from the next task.
+    public private(set) var preferences = PilotPreferences()
     /// Called on the main thread whenever `state` changed.
     public var changed: () -> Void = {}
 
@@ -151,13 +153,16 @@ public final class AgentRunner {
     /// owner token, and exit-with-app.
     public static func brainEnvironment(model: String, base: [String: String], token: String,
                                         key: (String) -> String?,
-                                        omlxHome: URL = AgentModels.defaultOMLXHome) -> [String: String] {
+                                        omlxHome: URL = AgentModels.defaultOMLXHome,
+                                        preferences: PilotPreferences = PilotPreferences()) -> [String: String] {
         var env = base
         env.removeValue(forKey: BrainLaunch.ownerTokenEnv)
         if let name = AgentModels.keyName(for: model), let value = key(name) {
             env[name] = value
         }
         env.merge(AgentModels.brainEnv(for: model, omlxHome: omlxHome)) { _, new in new }
+        env.removeValue(forKey: "FREEFALL_ASK_EVERY_ACTION")
+        env.merge(preferences.brainEnv) { _, new in new }
         env[BrainLaunch.ownerTokenEnv] = token
         env["FREEFALL_EXIT_WITH_APP"] = "1"
         return env
@@ -259,6 +264,15 @@ public final class AgentRunner {
         changed()
     }
 
+    /// New settings: the brain and session start again with them at the
+    /// next task (what the brain is started with may change).
+    public func setPreferences(_ p: PilotPreferences) {
+        guard p != preferences else { return }
+        preferences = p
+        shutdown()
+        changed()
+    }
+
     /// Ends the session and the brain.
     public func shutdown() {
         session?.close()
@@ -276,7 +290,7 @@ public final class AgentRunner {
         state.phase = .starting
         let token = BrainLaunch.newOwnerToken()
         let env = Self.brainEnvironment(model: state.model, base: ProcessInfo.processInfo.environment, token: token,
-                                        key: { KeychainStore.read(account: $0) })
+                                        key: { KeychainStore.read(account: $0) }, preferences: preferences)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: brainPath)
         // No provider: the brain plans with the scripted Demo model.
@@ -336,8 +350,10 @@ public final class AgentRunner {
 
     /// The session Freefall's client runs for a task in `mode`.
     public static func sessionConfig(_ url: URL, token: String, mode: AgentMode, selfTest: Bool,
-                                     targetApp: String? = nil) -> SessionConfig {
+                                     targetApp: String? = nil,
+                                     preferences: PilotPreferences = PilotPreferences()) -> SessionConfig {
         var config = SessionConfig()
+        if !selfTest { preferences.apply(to: &config) }
         config.brainURL = url
         // With an app picked, only its windows are captured (also behind
         // other windows, so Background sees what it typed) and clicks stay
@@ -364,7 +380,9 @@ public final class AgentRunner {
     }
 
     private func connect(_ url: URL, token: String, mode: AgentMode, targetApp: String?) {
-        let config = Self.sessionConfig(url, token: token, mode: mode, selfTest: selfTest, targetApp: targetApp)
+        let config = Self.sessionConfig(url, token: token, mode: mode, selfTest: selfTest, targetApp: targetApp,
+                                        preferences: preferences)
+        preferences.applyProcessEnv()
         try? sessionLog?.close()
         FileManager.default.createFile(atPath: sessionLogURL.path, contents: nil,
                                        attributes: [.posixPermissions: 0o600])

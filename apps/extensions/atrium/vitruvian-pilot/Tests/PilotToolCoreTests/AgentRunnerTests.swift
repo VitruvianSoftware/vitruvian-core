@@ -510,6 +510,67 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertTrue(ChatGPTLogin.waiting(link: nil).running)
     }
 
+    func testSettingsReachTheSessionAndTheBrain() throws {
+        let off = PilotPreferences()
+        XCTAssertTrue(off.confirmations && off.drawingsVisible && off.flyToTargets)
+        XCTAssertFalse(off.askEveryAction || off.speakReplies)
+        XCTAssertEqual(off.pointer, .standard)
+
+        let saved: [String: Bool] = ["confirmations": false, "askEveryAction": true, "speakReplies": true,
+                                     "drawingsVisible": false, "flyToTargets": false]
+        let p = PilotPreferences.load(bool: { saved[$0] }, string: { $0 == "pointer" ? "keep-going" : nil })
+        XCTAssertEqual(PilotPreferences.load(bool: { _ in nil }, string: { _ in "nonsense" }), off, "unknown values keep defaults")
+
+        var config = SessionConfig()
+        p.apply(to: &config)
+        XCTAssertFalse(config.confirmations)
+        XCTAssertEqual(config.speech, SpeechSettings(enabled: true))
+        XCTAssertFalse(config.drawingsVisible)
+        XCTAssertFalse(config.flyToTargets)
+        XCTAssertEqual(config.pointerTolerance, .standard, "keep-going changes motion only through patch 004")
+        var assist = PilotPreferences()
+        assist.pointer = .assistive
+        assist.apply(to: &config)
+        XCTAssertEqual(config.pointerTolerance, .assistive)
+
+        let url = URL(string: "ws://127.0.0.1:1/v1/session")!
+        let live = AgentRunner.sessionConfig(url, token: "t", mode: .drive, selfTest: false, preferences: p)
+        XCTAssertFalse(live.confirmations)
+        let selfTest = AgentRunner.sessionConfig(url, token: "t", mode: .drive, selfTest: true, preferences: p)
+        XCTAssertTrue(selfTest.confirmations, "the self-test keeps Freefall's defaults")
+
+        let env = AgentRunner.brainEnvironment(model: "ollama:m", base: ["FREEFALL_ASK_EVERY_ACTION": "1"], token: "t",
+                                               key: { _ in nil })
+        XCTAssertNil(env["FREEFALL_ASK_EVERY_ACTION"], "only the setting turns it on")
+        let asked = AgentRunner.brainEnvironment(model: "ollama:m", base: [:], token: "t", key: { _ in nil }, preferences: p)
+        XCTAssertEqual(asked["FREEFALL_ASK_EVERY_ACTION"], "1")
+
+        p.applyProcessEnv()
+        XCTAssertEqual(ProcessInfo.processInfo.environment["FREEFALL_MOTION_NEVER_STOPS"], "1")
+        XCTAssertFalse(InputArbiter().motionStops)
+        var arbiter = InputArbiter()
+        let move = { (t: Double) in ObservedInput(kind: .mouseMove, time: t, x: t * 100, y: 0) }
+        XCTAssertEqual([0.0, 0.05, 0.1, 0.15].map { arbiter.observe(move($0), agentBusy: true) }, [.ignore, .ignore, .ignore, .ignore])
+        XCTAssertEqual(arbiter.observe(ObservedInput(kind: .mouseDown, time: 0.2), agentBusy: true), .interrupt,
+                       "a click still stops it")
+        off.applyProcessEnv()
+        XCTAssertNil(ProcessInfo.processInfo.environment["FREEFALL_MOTION_NEVER_STOPS"])
+        var standard = InputArbiter()
+        XCTAssertEqual([0.0, 0.05, 0.1].map { standard.observe(move($0), agentBusy: true) }.last, .interrupt,
+                       "unset: motion stops a task, as upstream")
+
+        // Atrium draws each one in its Settings.
+        let manifestFile = try XCTUnwrap(PilotToolCoreTests.manifestURL())
+        let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: manifestFile)) as? [String: Any]
+        let prefs = (manifest?["preferences"] as? [[String: Any]]) ?? []
+        for key in PilotPreferences.keys {
+            let pref = prefs.first { $0["id"] as? String == key }
+            XCTAssertNotNil(pref?["title"], key)
+        }
+        let pointer = prefs.first { $0["id"] as? String == "pointer" }?["options"] as? [[String: Any]]
+        XCTAssertEqual(Set(pointer?.compactMap { $0["value"] as? String } ?? []), Set(PilotPointer.allCases.map(\.rawValue)))
+    }
+
     func testModelListsAreReadAsEachServerWritesThem() {
         let tags = Data(#"{"models": [{"name": "gemma4:26b"}, {"name": "llama3:8b"}, {"name": "qwen3-vl:8b"}, {"name": "old:1b"}]}"#.utf8)
         XCTAssertEqual(PilotModels.ollamaModels(tags: tags, capabilities: [

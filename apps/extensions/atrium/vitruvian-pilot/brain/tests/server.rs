@@ -339,6 +339,35 @@ async fn only_the_app_turns_confirmations_off() {
     assert_eq!(first_verdict(brain_off(), on).await, asks);
 }
 
+#[tokio::test]
+async fn ask_before_every_action_holds_a_plain_click_for_a_yes() {
+    let verdict = |options: Options| async move {
+        let url = brain_with(options, &["click 20 20\ndone \"clicked\""]).await;
+        let (mut ws, _) = connect_async(&url).await.unwrap();
+        ws.send(Message::Text(create_with(json!({}))))
+            .await
+            .unwrap();
+        let created = next_text(&mut ws).await.unwrap();
+        let session = created["data"]["session"].as_str().unwrap().to_string();
+        ws.send(frame_message(17)).await.unwrap();
+        let task = json!({"type": "input.text.append", "id": "evt_c1", "session": session, "ts": 0.2,
+                          "data": {"text": "open the first result"}});
+        ws.send(Message::Text(task.to_string())).await.unwrap();
+        loop {
+            let ev = next_text(&mut ws).await.expect("the session ended");
+            if ev["type"] == "computer.safety.finished" {
+                return ev["data"]["outcome"].as_str().unwrap().to_string();
+            }
+        }
+    };
+    assert_eq!(verdict(Options::default()).await, "allow");
+    let asks = Options {
+        ask_every_action: true,
+        ..Options::default()
+    };
+    assert_eq!(verdict(asks).await, "confirm");
+}
+
 /// A model that writes one line, then waits for the test before it writes
 /// the rest of its reply.
 struct Halting {
