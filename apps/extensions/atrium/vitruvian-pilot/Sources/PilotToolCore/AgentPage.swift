@@ -29,6 +29,8 @@ public enum AgentBlocks {
     public static let talk = "talk"
     public static let stop = "stop"
     public static let model = "model"
+    public static let provider = "modelProvider"
+    public static let modelPick = "modelPick"
     public static let key = "apiKey"
     /// `allow.<id>` / `deny.<id>`: answers that name the confirmation they
     /// answer, so a late click (a notification, an old page) never answers
@@ -112,10 +114,31 @@ public extension AgentState {
             })
         }
         divider()
-        field(AgentBlocks.model, title: "Model", value: model, placeholder: .plain(AgentModels.defaultSpec),
-              submitTitle: composer ? "Use" : nil)
-        text("vendor:model. No key needed: Ollama (ollama:) and oMLX (omlx:) on this Mac, and agy: on your Antigravity sign-in (agy:gemini-4-neon-high), run in a sandbox. anthropic:, openai:, gemini: and openrouter: models need one.",
-             style: .secondary)
+        choice(AgentBlocks.provider, title: "Provider", value: provider.rawValue,
+               options: ModelProvider.allCases.map { p in
+                   let problem = p.isLive ? modelLists[p.rawValue]?.problem : nil
+                   return UIChoiceOption(value: p.rawValue, title: .plain(problem.map { "\(p.title): \($0)" } ?? p.title))
+               },
+               enabled: !busy)
+        if provider == .other {
+            field(AgentBlocks.model, title: "Model", value: model, placeholder: .plain(AgentModels.defaultSpec),
+                  submitTitle: composer ? "Use" : nil)
+            text("vendor:model, for any model Pilot's brain knows (deepseek:, vllm:, openai-compatible: …).",
+                 style: .secondary)
+        } else {
+            let current = ModelProvider.of(model) == provider ? ModelProvider.model(model) : nil
+            let options = PilotModels.options(provider, lists: modelLists, current: current)
+            if options.isEmpty {
+                let why = modelLists[provider.rawValue]?.problem ?? "reading its models…"
+                text(.plain("\(provider.title): \(why)."), style: .secondary)
+            } else {
+                choice(AgentBlocks.modelPick, title: "Model", value: current ?? "",
+                       options: options.map { UIChoiceOption(value: $0, title: .plain($0)) }, enabled: !busy)
+            }
+            if let hint = AgentState.providerHint(provider) {
+                text(.plain(hint), style: .secondary)
+            }
+        }
         if AgentModels.keyName(for: model) != nil {
             field(AgentBlocks.key, title: .plain(hasKey ? "API key (saved)" : "API key"), kind: .secret,
                   submitTitle: composer ? "Save" : nil, clearOnSubmit: composer ? true : nil)

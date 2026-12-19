@@ -238,8 +238,18 @@ final class AgentRunnerTests: XCTestCase {
         guide.mode = .guide
         guide.opening = "Notes"
         guide.said = "1. Click **File**\n2. Click **New Note**"
+        var agy = AgentState()
+        agy.model = "agy:gemini-helium-medium"
+        agy.modelLists = ["agy": ProviderModels(models: ["gemini-4-neon-high", "gemini-helium-medium"]),
+                          "omlx": ProviderModels(models: [], problem: "not running")]
+        var other = agy
+        other.providerPick = .other
+        var waiting = AgentState()
+        waiting.providerPick = .omlx
+        var cloud = AgentState()
+        cloud.model = "anthropic:claude-opus-5-5"
         for (state, composer) in [(AgentState(), true), (s, true), (s, false), (listening, true), (transcribing, true), (heard, true),
-                                  (guide, true)] {
+                                  (guide, true), (agy, true), (other, false), (waiting, true), (cloud, true)] {
             let tree = PilotTool(runner: DryRunChecks()).islandPage(agent: state, composer: composer)
             let data = try JSONEncoder().encode(tree)
             XCTAssertNoThrow(try JSONDecoder().decode(UITree.self, from: data), String(decoding: data, as: UTF8.self))
@@ -395,6 +405,57 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertFalse(Executor(mode: .drive).activateBeforeClick, "unset, as upstream")
         PilotClicks.apply()
         XCTAssertTrue(Executor(mode: .drive).activateBeforeClick)
+    }
+
+    func testASpecNamesItsProviderAndModel() {
+        XCTAssertEqual(ModelProvider.of("ollama:gemma4:26b"), .ollama)
+        XCTAssertEqual(ModelProvider.model("ollama:gemma4:26b"), "gemma4:26b")
+        XCTAssertEqual(ModelProvider.of("agy:gemini-helium-medium"), .agy)
+        XCTAssertEqual(ModelProvider.of(" OMLX :m"), .omlx)
+        XCTAssertEqual(ModelProvider.of("claude:claude-opus-5-5"), .anthropic)
+        XCTAssertEqual(ModelProvider.of("google:gemini-3.1-flash-lite"), .gemini)
+        XCTAssertEqual(ModelProvider.of("deepseek:deepseek-flash"), .other)
+        XCTAssertEqual(ModelProvider.of("other:x"), .other)
+        XCTAssertEqual(ModelProvider.of("nonsense"), .other)
+        var s = AgentState()
+        s.model = "agy:gemini-helium-medium"
+        XCTAssertEqual(s.provider, .agy)
+        s.providerPick = .other
+        XCTAssertEqual(s.provider, .other, "Other shows the typed field without changing the model")
+    }
+
+    func testModelListsAreReadAsEachServerWritesThem() {
+        let tags = Data(#"{"models": [{"name": "gemma4:26b"}, {"name": "llama3:8b"}, {"name": "qwen3-vl:8b"}, {"name": "old:1b"}]}"#.utf8)
+        XCTAssertEqual(PilotModels.ollamaModels(tags: tags, capabilities: [
+            "gemma4:26b": ["completion", "vision", "tools"], "llama3:8b": ["completion", "tools"], "qwen3-vl:8b": ["vision"],
+        ]), ["gemma4:26b", "old:1b", "qwen3-vl:8b"], "text-only models are left out; one Ollama says nothing about is kept")
+        XCTAssertEqual(PilotModels.ollamaModels(tags: Data("nope".utf8), capabilities: [:]), [])
+
+        let omlx = Data(#"{"data": [{"id": "Qwen4-35B-A3B-oQ6e-mtp"}, {"id": "mlx-community--Qwen3-TTS-12Hz-1.7B-Base-4bit"}, {"id": "mlx-community--parakeet-tdt-0.6b-v3"}, {"id": "nomic-embed-text"}]}"#.utf8)
+        XCTAssertEqual(PilotModels.omlxModels(omlx), ["Qwen4-35B-A3B-oQ6e-mtp"])
+
+        let agy = "Fetching available models...\ngemini-4-neon-high\tGemini Neon (High)\ngemini-helium-medium\tGemini Helium (Medium)\n"
+            + "gemini-pro-orchestrator-neon\tOrchestrator (Neon)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\n"
+        XCTAssertEqual(PilotModels.agyModels(agy), ["gemini-4-neon-high", "gemini-helium-medium", "claude-opus-5-5-low"])
+    }
+
+    func testEachProviderStartsOnAModelThatWorks() {
+        let lists = ["ollama": ProviderModels(models: ["gemma4:e4b", "gemma4:26b"]),
+                     "agy": ProviderModels(models: ["gemini-4-neon-high", "gemini-helium-low", "gemini-helium-medium"]),
+                     "omlx": ProviderModels(models: ["Qwen4-35B-A3B-oQ6e-mtp"])]
+        XCTAssertEqual(PilotModels.defaultModel(.ollama, lists: lists), "gemma4:26b")
+        XCTAssertEqual(PilotModels.defaultModel(.agy, lists: lists), "gemini-helium-medium", "the lowest tier that aimed right")
+        XCTAssertEqual(PilotModels.defaultModel(.omlx, lists: lists), "Qwen4-35B-A3B-oQ6e-mtp")
+        XCTAssertEqual(PilotModels.defaultModel(.anthropic, lists: [:]), "claude-haiku-5-5", "Freefall's own default")
+        XCTAssertNil(PilotModels.defaultModel(.ollama, lists: [:]), "not read yet")
+        XCTAssertNil(PilotModels.defaultModel(.other, lists: lists))
+        XCTAssertEqual(PilotModels.fixed(.anthropic).first, "claude-haiku-5-5")
+        XCTAssertEqual(Set(PilotModels.fixed(.anthropic)).count, PilotModels.fixed(.anthropic).count, "no model twice")
+        XCTAssertEqual(PilotModels.options(.agy, lists: lists, current: "gemini-helium-xhigh").first, "gemini-helium-xhigh",
+                       "the model in use stays listed")
+        let many = ["ollama": ProviderModels(models: (0..<100).map { "m\($0)" })]
+        XCTAssertEqual(PilotModels.options(.ollama, lists: many, current: nil).count, PilotModels.maxModels)
+        XCTAssertLessThan(PilotModels.maxModels, 64)
     }
 
     func testOMLXModelsGoToTheBrainAsAnOpenAICompatibleServer() throws {

@@ -1,0 +1,246 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import Foundation
+import FreefallCore
+
+/// Where Pilot's model comes from: the panel's Provider picker.
+public enum ModelProvider: String, CaseIterable, Sendable {
+    case ollama, omlx, agy, anthropic, openai, gemini, openrouter
+    /// Anything else, typed as vendor:model.
+    case other
+
+    public var title: String {
+        switch self {
+        case .ollama: return "On this Mac: Ollama"
+        case .omlx: return "On this Mac: oMLX"
+        case .agy: return "Antigravity (agy)"
+        case .anthropic: return "Anthropic"
+        case .openai: return "OpenAI"
+        case .gemini: return "Gemini"
+        case .openrouter: return "OpenRouter"
+        case .other: return "Other (type vendor:model)"
+        }
+    }
+
+    /// The spec's vendor (`vendor:model`); none for Other.
+    public var vendor: String? { self == .other ? nil : rawValue }
+
+    /// Read from this Mac while Pilot runs (Ollama, oMLX, agy), not a fixed list.
+    public var isLive: Bool { self == .ollama || self == .omlx || self == .agy }
+
+    /// The provider a spec belongs to.
+    public static func of(_ spec: String) -> ModelProvider {
+        let vendor = spec.split(separator: ":", maxSplits: 1).first.map {
+            $0.trimmingCharacters(in: .whitespaces).lowercased()
+        } ?? ""
+        switch vendor {
+        case "claude": return .anthropic
+        case "google": return .gemini
+        default: return ModelProvider(rawValue: vendor).flatMap { $0 == .other ? nil : $0 } ?? .other
+        }
+    }
+
+    /// The model part of a spec.
+    public static func model(_ spec: String) -> String {
+        spec.split(separator: ":", maxSplits: 1).dropFirst().first.map {
+            $0.trimmingCharacters(in: .whitespaces)
+        } ?? ""
+    }
+}
+
+/// One provider's models, or why there are none.
+public struct ProviderModels: Equatable, Sendable {
+    public var models: [String]
+    /// Why the list is empty or stale: "not running", "not installed".
+    public var problem: String?
+    public init(models: [String], problem: String? = nil) {
+        self.models = models
+        self.problem = problem
+    }
+}
+
+/// The models each provider offers, read from this Mac for Ollama, oMLX and
+/// agy, fixed for the cloud vendors.
+public enum PilotModels {
+    /// Atrium shows at most 64 options in a picker.
+    public static let maxModels = 60
+
+    /// Helium Medium: the lowest agy tier that aimed right on a 7680-wide
+    /// screen (Low missed; measured 2026-12-18).
+    public static let agyDefault = "gemini-helium-medium"
+
+    /// The cloud vendors' models: Freefall's own default for each
+    /// (`BrainLaunch.providers`), and for Anthropic the current Claude family.
+    public static func fixed(_ provider: ModelProvider) -> [String] {
+        var out: [String] = []
+        if let vendor = provider.vendor,
+           let def = BrainLaunch.providers.first(where: { $0.vendor == vendor })?.defaultModel {
+            out.append(def)
+        }
+        if provider == .anthropic {
+            out += ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"]
+        }
+        return out.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    }
+
+    /// The models the picker offers for `provider` (`current` kept when it
+    /// is not listed), at most `maxModels`.
+    public static func options(_ provider: ModelProvider, lists: [String: ProviderModels], current: String?) -> [String] {
+        var models = provider.isLive ? (lists[provider.rawValue]?.models ?? []) : fixed(provider)
+        if let current, !current.isEmpty, !models.contains(current) { models.insert(current, at: 0) }
+        return Array(models.prefix(maxModels))
+    }
+
+    /// The model a provider starts on when it is picked.
+    public static func defaultModel(_ provider: ModelProvider, lists: [String: ProviderModels]) -> String? {
+        switch provider {
+        case .ollama:
+            let models = lists[provider.rawValue]?.models ?? []
+            return models.contains(AgentModels.defaultModelName) ? AgentModels.defaultModelName : models.first
+        case .agy:
+            let models = lists[provider.rawValue]?.models ?? []
+            return models.contains(agyDefault) ? agyDefault : models.first
+        case .omlx:
+            return lists[provider.rawValue]?.models.first
+        case .other:
+            return nil
+        default:
+            return fixed(provider).first
+        }
+    }
+
+    // MARK: - Reading the lists (pure)
+
+    /// Ollama's `/api/tags`, keeping models whose `/api/show` capabilities
+    /// include vision (`capabilities`: name -> list); a model with no answer
+    /// is kept (an older Ollama does not say).
+    public static func ollamaModels(tags: Data, capabilities: [String: [String]]) -> [String] {
+        guard let json = try? JSONSerialization.jsonObject(with: tags) as? [String: Any],
+              let models = json["models"] as? [[String: Any]] else { return [] }
+        return models.compactMap { $0["name"] as? String }
+            .filter { name in capabilities[name].map { $0.contains("vision") } ?? true }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    /// oMLX's `/v1/models`, without its speech, voice and embedding models.
+    public static func omlxModels(_ data: Data) -> [String] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let models = json["data"] as? [[String: Any]] else { return [] }
+        let notChat = ["tts", "asr", "whisper", "parakeet", "embed", "speech", "voice"]
+        return models.compactMap { $0["id"] as? String }
+            .filter { id in !notChat.contains { id.lowercased().contains($0) } }
+    }
+
+    /// `agy models`: one `id<TAB>name` line per model, without the
+    /// orchestrators (agents that hand work to other agents, not models).
+    public static func agyModels(_ output: String) -> [String] {
+        output.split(whereSeparator: \.isNewline).compactMap { line in
+            let id = line.split(separator: "\t", maxSplits: 1).first.map(String.init)?
+                .trimmingCharacters(in: .whitespaces) ?? ""
+            guard !id.isEmpty, !id.contains(" "), !id.contains("orchestrator"),
+                  id.hasPrefix("gemini") || id.hasPrefix("claude") || id.hasPrefix("gpt") else { return nil }
+            return id
+        }
+    }
+
+    // MARK: - Reading the lists (this Mac)
+
+    /// Reads every live provider's list (seconds; off the main thread) and
+    /// hands them to `done`, keyed by provider.
+    public static func readAll(includeAgy: Bool = true, done: @escaping @Sendable ([String: ProviderModels]) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            var out: [String: ProviderModels] = [:]
+            out[ModelProvider.ollama.rawValue] = readOllama()
+            out[ModelProvider.omlx.rawValue] = readOMLX()
+            if includeAgy { out[ModelProvider.agy.rawValue] = readAgy() }
+            done(out)
+        }
+    }
+
+    static func get(_ url: URL, headers: [String: String] = [:], body: Data? = nil, timeout: TimeInterval = 3) -> Data? {
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        headers.forEach { req.setValue($1, forHTTPHeaderField: $0) }
+        if let body {
+            req.httpMethod = "POST"
+            req.httpBody = body
+        }
+        let box = DataBox()
+        let done = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: req) { data, response, _ in
+            if (response as? HTTPURLResponse)?.statusCode == 200 { box.data = data }
+            done.signal()
+        }.resume()
+        _ = done.wait(timeout: .now() + timeout + 1)
+        return box.data
+    }
+
+    final class DataBox: @unchecked Sendable { var data: Data? }
+
+    static func readOllama() -> ProviderModels {
+        let base = URL(string: "http://127.0.0.1:11434/api/")!
+        guard let tags = get(base.appendingPathComponent("tags")) else {
+            return ProviderModels(models: [], problem: "not running")
+        }
+        let names = ollamaModels(tags: tags, capabilities: [:])
+        var caps: [String: [String]] = [:]
+        for name in names {
+            let body = try? JSONSerialization.data(withJSONObject: ["model": name])
+            if let d = get(base.appendingPathComponent("show"), headers: ["Content-Type": "application/json"], body: body),
+               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               let c = j["capabilities"] as? [String] {
+                caps[name] = c
+            }
+        }
+        let models = ollamaModels(tags: tags, capabilities: caps)
+        return ProviderModels(models: models, problem: models.isEmpty ? "no model that reads screenshots" : nil)
+    }
+
+    static func readOMLX() -> ProviderModels {
+        let env = AgentModels.brainEnv(for: "omlx:any")
+        guard let base = env["FREEFALL_OPENAI_COMPATIBLE_BASE_URL"], let url = URL(string: base + "/models") else {
+            return ProviderModels(models: [], problem: "not installed")
+        }
+        let headers = env["OPENAI_COMPATIBLE_API_KEY"].map { ["Authorization": "Bearer \($0)"] } ?? [:]
+        guard let data = get(url, headers: headers) else { return ProviderModels(models: [], problem: "not running") }
+        let models = omlxModels(data)
+        return ProviderModels(models: models, problem: models.isEmpty ? "no chat model" : nil)
+    }
+
+    static func readAgy() -> ProviderModels {
+        let agy = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".local/bin/agy")
+        guard FileManager.default.isExecutableFile(atPath: agy.path) else {
+            return ProviderModels(models: [], problem: "not installed")
+        }
+        let p = Process()
+        p.executableURL = agy
+        p.arguments = ["models"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return ProviderModels(models: [], problem: "not installed") }
+        let deadline = Date().addingTimeInterval(20)
+        while p.isRunning, Date() < deadline { usleep(50_000) }
+        if p.isRunning { p.terminate() }
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        let models = agyModels(text)
+        return ProviderModels(models: models, problem: models.isEmpty ? "not signed in (run agy once)" : nil)
+    }
+}

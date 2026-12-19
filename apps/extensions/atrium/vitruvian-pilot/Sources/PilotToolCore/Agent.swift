@@ -106,6 +106,15 @@ public struct AgentState: Equatable, Sendable {
     public var model: String = AgentModels.defaultSpec
     /// An API key is saved in the Keychain for the model's vendor.
     public var hasKey = false
+    /// The live providers' models (Ollama, oMLX, agy), by provider; empty
+    /// until first read.
+    public var modelLists: [String: ProviderModels] = [:]
+    /// The provider picked when it is not the model's own: Other, to type
+    /// a spec. Nil: the model's provider.
+    public var providerPick: ModelProvider?
+
+    /// The provider the panel shows.
+    public var provider: ModelProvider { providerPick ?? ModelProvider.of(model) }
 
     public init() {}
 
@@ -137,6 +146,16 @@ public struct AgentState: Equatable, Sendable {
         }
         steps.append(String(step.prefix(200)))
         if steps.count > Self.maxSteps { steps.removeFirst(steps.count - Self.maxSteps) }
+    }
+
+    /// What the panel says under a provider's models.
+    public static func providerHint(_ p: ModelProvider) -> String? {
+        switch p {
+        case .ollama, .omlx: return "Runs on this Mac: no key, no cost."
+        case .agy: return "Your Antigravity plan, no key. Runs in a sandbox. Helium Medium or higher aims best on a wide screen."
+        case .anthropic, .openai, .gemini, .openrouter: return "Needs an API key; billed by the vendor per use."
+        case .other: return nil
+        }
     }
 
     /// What the panel says under App while it is Whole screen.
@@ -365,6 +384,8 @@ public enum PilotClicks {
 public enum AgentModels {
     /// A model on this Mac through Ollama: no key and no cost.
     public static let defaultSpec = "ollama:gemma4:26b"
+    /// The default spec's model, as Ollama names it.
+    public static let defaultModelName = "gemma4:26b"
 
     /// The environment variable the brain reads the vendor's key from; none
     /// for models on this Mac.
