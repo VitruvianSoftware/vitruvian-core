@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.19](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.18...vitruvian-relay-connector-v0.1.19) (2026-12-19)
+
+
+### Bug Fixes
+
+* **vitruvian-relay-connector:** stop the desktop wrapper's ticker with SIGKILL so it never waits forever ([#7017](https://github.com/VitruvianSoftware/vitruvian-core/issues/7017)) ([9f82a6e](https://github.com/VitruvianSoftware/vitruvian-core/commit/9f82a6eb64fbe9fa019113993e2e1383ff1e9070))
+
 ## [0.1.18](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.17...vitruvian-relay-connector-v0.1.18) (2026-12-18)
 
 
