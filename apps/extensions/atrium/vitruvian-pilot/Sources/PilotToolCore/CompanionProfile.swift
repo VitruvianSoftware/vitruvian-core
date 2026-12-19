@@ -582,6 +582,34 @@ public enum CompanionImageEngine: String, Codable, CaseIterable, Equatable, Send
     }
 }
 
+/// User-selectable on-screen size for custom companions (defaults to `.medium`, 64 pt).
+public enum CompanionSize: String, CaseIterable, Codable, Equatable, Sendable {
+    case small = "small"
+    case medium = "medium"
+    case large = "large"
+    case extraLarge = "extra-large"
+
+    /// Square overlay canvas size in points.
+    public var points: CGFloat {
+        switch self {
+        case .small: return 42
+        case .medium: return 64
+        case .large: return 96
+        case .extraLarge: return 128
+        }
+    }
+
+    /// Human-readable picker label in Companion Studio and Atrium Settings.
+    public var title: String {
+        switch self {
+        case .small: return "Small (42 pt)"
+        case .medium: return "Medium (64 pt)"
+        case .large: return "Large (96 pt)"
+        case .extraLarge: return "Extra Large (128 pt)"
+        }
+    }
+}
+
 /// Persistent companion definition saved at `<ToolData>/companion/profile.json`.
 public struct CompanionProfile: Codable, Equatable, Sendable {
     public static let currentVersion = 1

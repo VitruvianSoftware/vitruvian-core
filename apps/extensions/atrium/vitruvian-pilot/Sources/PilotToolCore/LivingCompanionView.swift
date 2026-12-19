@@ -275,6 +275,7 @@ public struct ImageCompanionView: View {
 
     public var body: some View {
         let u = size / 42.0
+        let shadowScale = CompanionScale.shadow(u)
         let activeBreath = reduceMotion ? 0 : breath
         let center = CGPoint(x: (showPointerPip ? 22.8 : 21.0) * u, y: (showPointerPip ? 23.0 : 21.0) * u)
         let spriteSpan = (showPointerPip ? 29.0 : 34.0) * u
@@ -297,8 +298,8 @@ public struct ImageCompanionView: View {
                 .frame(width: spriteSpan, height: spriteSpan)
                 .shadow(
                     color: CompanionStateEffects.glowColor(for: state, palette: palette).opacity(increaseContrast ? 0.85 : 0.45),
-                    radius: (increaseContrast ? 2.5 : 3.5) * u,
-                    y: 1.5 * u
+                    radius: (increaseContrast ? 2.5 : 3.5) * shadowScale,
+                    y: 1.5 * shadowScale
                 )
                 .scaleEffect(1 + 0.032 * activeBreath)
                 .offset(y: -1.1 * activeBreath * u)
@@ -454,9 +455,13 @@ public enum CompanionTrailRenderer {
 
 /// Connects a `CompanionProfile` to `FreefallClient`'s `Brand` and `CompanionRendererRegistry`.
 public enum CompanionOverlayBinder {
-    /// Applies `profile` (and optional decoded `avatarImage` for `.image` mode) to Freefall's live overlay and brand name.
-    /// Passing `.default` restores upstream Freefall's unmodified orange droplet and default brand name.
-    public static func apply(_ profile: CompanionProfile, avatarImage: CGImage? = nil) {
+    /// Applies `profile` (and optional decoded `avatarImage` for `.image` mode) at `size` to Freefall's live overlay and brand name.
+    /// Passing `.default` restores upstream Freefall's unmodified 28 pt orange droplet and default brand name.
+    public static func apply(
+        _ profile: CompanionProfile,
+        avatarImage: CGImage? = nil,
+        size: CompanionSize = .medium
+    ) {
         let clean = profile.sanitized()
         guard clean.mode != .default else {
             Brand.setOverride(nil)
@@ -467,12 +472,13 @@ public enum CompanionOverlayBinder {
         Brand.setOverride(clean.effectiveBrandName)
         let palette = clean.palette
         let trailStyle = clean.trailStyle
+        let bodyPoints = size.points
 
         let bodyRenderer: CompanionRendererRegistry.BodyRenderer = { ctx in
             if clean.mode == .image, let avatarImage {
-                return AnyView(ImageCompanionView(image: avatarImage, palette: palette, context: ctx))
+                return AnyView(ImageCompanionView(image: avatarImage, palette: palette, context: ctx, size: bodyPoints))
             }
-            return AnyView(LivingCompanionView(profile: clean, context: ctx))
+            return AnyView(LivingCompanionView(profile: clean, context: ctx, size: bodyPoints))
         }
 
         let themeProvider: CompanionRendererRegistry.ThemeProvider = { state in
@@ -499,7 +505,7 @@ public enum CompanionOverlayBinder {
                         palette: palette
                     )
                 },
-                bodySize: LivingCompanionView.defaultCanvasSize
+                bodySize: bodyPoints
             )
         }
 
@@ -988,9 +994,12 @@ private struct LivingCharacterPainter {
     // MARK: - 3D Studio Body Shading & Anatomy Details
 
     private func drawBodyShading(in ctx: inout GraphicsContext, path: Path, center c: CGPoint) {
+        let shadowScale = CompanionScale.shadow(u)
+        let rimScale = CompanionScale.stroke(u)
+
         // Subtle grounded drop shadow beneath silhouette.
         ctx.drawLayer { shadowLayer in
-            shadowLayer.addFilter(.shadow(color: shadowColor.opacity(0.38), radius: 2.6 * u, x: 0, y: 1.8 * u))
+            shadowLayer.addFilter(.shadow(color: shadowColor.opacity(0.38), radius: 2.6 * shadowScale, x: 0, y: 1.8 * shadowScale))
             shadowLayer.fill(path, with: .color(primaryColor))
         }
 
@@ -1048,16 +1057,16 @@ private struct LivingCharacterPainter {
             )
 
             // Subtle inner dark vignette edge for tactile plushness.
-            inner.stroke(path, with: .color(shadowColor.opacity(0.32)), lineWidth: 2.2 * u)
+            inner.stroke(path, with: .color(shadowColor.opacity(0.32)), lineWidth: 2.2 * rimScale)
         }
 
         // Crisp high-legibility sticker rim outline (honors Increase Contrast).
         if increaseContrast {
-            ctx.stroke(path, with: .color(Theme.Palette.ink.opacity(0.85)), style: StrokeStyle(lineWidth: 2.6 * u, lineJoin: .round))
+            ctx.stroke(path, with: .color(Theme.Palette.ink.opacity(0.85)), style: StrokeStyle(lineWidth: 2.6 * rimScale, lineJoin: .round))
         } else {
-            ctx.stroke(path, with: .color(shadowColor.opacity(0.42)), style: StrokeStyle(lineWidth: 1.9 * u, lineJoin: .round))
+            ctx.stroke(path, with: .color(shadowColor.opacity(0.42)), style: StrokeStyle(lineWidth: 1.9 * rimScale, lineJoin: .round))
         }
-        ctx.stroke(path, with: .color(Color.white.opacity(0.92)), style: StrokeStyle(lineWidth: 1.2 * u, lineJoin: .round))
+        ctx.stroke(path, with: .color(Color.white.opacity(0.92)), style: StrokeStyle(lineWidth: 1.2 * rimScale, lineJoin: .round))
     }
 
     private func drawSilhouetteInteriorDetails(in ctx: inout GraphicsContext, center c: CGPoint) {
@@ -1837,6 +1846,39 @@ private struct LivingCharacterPainter {
     }
 }
 
+// MARK: - Responsive Size Scaling Helpers
+
+private enum CompanionScale {
+    /// Gently capped pointer pip scale so the `(3, 3)` click tip stays sleek and proportionate
+    /// even when the companion body is Large (96 pt) or Extra Large (128 pt).
+    static func pointerPip(_ u: CGFloat) -> CGFloat {
+        min(u, 1.45)
+    }
+
+    /// Sublinear stroke scale for sticker rims, listening rings, and safety halos so outlines
+    /// remain crisp across 42-128 pt without becoming overly thick.
+    static func stroke(_ u: CGFloat) -> CGFloat {
+        u <= 1.0 ? u : CGFloat(pow(Double(u), 0.65))
+    }
+
+    /// Sublinear scale for corner state badges (pause, alert, checkmark) so badges stay
+    /// proportionate and crisp across 42-128 pt.
+    static func badge(_ u: CGFloat) -> CGFloat {
+        u <= 1.0 ? u : min(1.95, CGFloat(pow(Double(u), 0.62)))
+    }
+
+    /// Sublinear scale for orbiting thinking sparkles and done confetti stars.
+    static func sparkle(_ u: CGFloat) -> CGFloat {
+        u <= 1.0 ? u : CGFloat(pow(Double(u), 0.72))
+    }
+
+    /// Sublinear scale for soft drop shadows and outer glow radii so shadows don't clip
+    /// at canvas edges on large sizes.
+    static func shadow(_ u: CGFloat) -> CGFloat {
+        u <= 1.0 ? u : min(1.9, CGFloat(pow(Double(u), 0.62)))
+    }
+}
+
 // MARK: - Shared State Effects, Safety Halos & Pointer Pip
 
 private enum CompanionStateEffects {
@@ -1861,6 +1903,9 @@ private enum CompanionStateEffects {
         burst: Double?,
         reduceMotion: Bool
     ) {
+        let ringScale = CompanionScale.stroke(u)
+        let sparkScale = CompanionScale.sparkle(u)
+
         // Soft ambient glow behind companion.
         let auraColor = glowColor(for: state, palette: palette)
         let auraAlpha: Double = (state == .working || state == .waiting || state == .paused || state == .error) ? 0.38 : 0.24
@@ -1876,11 +1921,11 @@ private enum CompanionStateEffects {
             let lv = min(1, max(0, micLevel))
             let r1 = radius * CGFloat(reduceMotion ? 1.15 : (1.02 + lv * 0.42))
             let ring1 = Path(ellipseIn: CGRect(x: center.x - r1, y: center.y - r1, width: r1 * 2, height: r1 * 2))
-            ctx.stroke(ring1, with: .color(palette.primaryColor.opacity(0.75)), lineWidth: 1.6 * u)
+            ctx.stroke(ring1, with: .color(palette.primaryColor.opacity(0.75)), lineWidth: 1.6 * ringScale)
             if !reduceMotion {
                 let r2 = radius * CGFloat(1.18 + lv * 0.56)
                 let ring2 = Path(ellipseIn: CGRect(x: center.x - r2, y: center.y - r2, width: r2 * 2, height: r2 * 2))
-                ctx.stroke(ring2, with: .color(palette.accentColor.opacity(0.40)), lineWidth: 1.1 * u)
+                ctx.stroke(ring2, with: .color(palette.accentColor.opacity(0.40)), lineWidth: 1.1 * ringScale)
             }
         }
 
@@ -1889,16 +1934,16 @@ private enum CompanionStateEffects {
             let pulse = reduceMotion ? 1.0 : (1.0 + 0.05 * sin(time * 4.5))
             let r = radius * 1.24 * CGFloat(pulse)
             let halo = Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
-            ctx.stroke(halo, with: .color(Theme.Palette.hold.opacity(0.32)), lineWidth: 4.0 * u)
-            ctx.stroke(halo, with: .color(Theme.Palette.hold), lineWidth: 2.0 * u)
+            ctx.stroke(halo, with: .color(Theme.Palette.hold.opacity(0.32)), lineWidth: 4.0 * ringScale)
+            ctx.stroke(halo, with: .color(Theme.Palette.hold), lineWidth: 2.0 * ringScale)
         }
 
         // Error: unmistakable crimson alert halo!
         if state == .error {
             let r = radius * 1.24
             let halo = Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
-            ctx.stroke(halo, with: .color(Theme.Palette.cutaway.opacity(0.32)), lineWidth: 4.0 * u)
-            ctx.stroke(halo, with: .color(Theme.Palette.cutaway), lineWidth: 2.0 * u)
+            ctx.stroke(halo, with: .color(Theme.Palette.cutaway.opacity(0.32)), lineWidth: 4.0 * ringScale)
+            ctx.stroke(halo, with: .color(Theme.Palette.cutaway), lineWidth: 2.0 * ringScale)
         }
 
         // Done: expanding emerald celebration ring + sparkling confetti dots!
@@ -1907,14 +1952,19 @@ private enum CompanionStateEffects {
             let ringR = radius * CGFloat(0.95 + 0.55 * progress)
             let alpha = max(0.25, 0.85 * (1.0 - progress * 0.65))
             let ring = Path(ellipseIn: CGRect(x: center.x - ringR, y: center.y - ringR, width: ringR * 2, height: ringR * 2))
-            ctx.stroke(ring, with: .color(Theme.Palette.landed.opacity(alpha)), lineWidth: 2.0 * u)
+            ctx.stroke(ring, with: .color(Theme.Palette.landed.opacity(alpha)), lineWidth: 2.0 * ringScale)
 
             let sparkR = radius * CGFloat(1.12 + 0.35 * progress)
             for i in 0..<6 {
                 let angle = Double(i) * (.pi / 3.0) + 0.25
                 let sx = center.x + CGFloat(cos(angle)) * sparkR
                 let sy = center.y + CGFloat(sin(angle)) * sparkR
-                let star = CompanionGeometry.fourPointStar(center: CGPoint(x: sx, y: sy), outerRadius: 2.1 * u, innerRadius: 0.65 * u, rotation: angle)
+                let star = CompanionGeometry.fourPointStar(
+                    center: CGPoint(x: sx, y: sy),
+                    outerRadius: 2.1 * sparkScale,
+                    innerRadius: 0.65 * sparkScale,
+                    rotation: angle
+                )
                 let col = i.isMultiple(of: 2) ? Theme.Palette.landed : palette.accentColor
                 ctx.fill(star, with: .color(col.opacity(alpha)))
             }
@@ -1933,6 +1983,13 @@ private enum CompanionStateEffects {
         reduceMotion: Bool,
         increaseContrast: Bool
     ) {
+        let sparkScale = CompanionScale.sparkle(u)
+        let badgeScale = CompanionScale.badge(u)
+        let badgeCenter = CGPoint(
+            x: center.x + 8.3 * u + 2.9 * badgeScale,
+            y: center.y + 7.8 * u + 2.8 * badgeScale
+        )
+
         // Thinking: 3 orbiting sparkles circling smoothly around the companion.
         if state == .thinking {
             let baseAngle = reduceMotion ? 0.4 : time * 2.8
@@ -1940,59 +1997,60 @@ private enum CompanionStateEffects {
                 let a = baseAngle + Double(i) * (2.0 * .pi / 3.0)
                 let ox = center.x + CGFloat(cos(a)) * radius * 1.24
                 let oy = center.y + CGFloat(sin(a)) * radius * 1.18
-                let starR = (i == 0 ? 2.4 : 1.8) * u
+                let starR = (i == 0 ? 2.4 : 1.8) * sparkScale
                 let star = CompanionGeometry.fourPointStar(center: CGPoint(x: ox, y: oy), outerRadius: starR, innerRadius: starR * 0.32, rotation: a)
                 ctx.fill(star, with: .color(palette.accentColor))
-                let core = Path(ellipseIn: CGRect(x: ox - 0.7 * u, y: oy - 0.7 * u, width: 1.4 * u, height: 1.4 * u))
+                let core = Path(ellipseIn: CGRect(x: ox - 0.7 * sparkScale, y: oy - 0.7 * sparkScale, width: 1.4 * sparkScale, height: 1.4 * sparkScale))
                 ctx.fill(core, with: .color(.white))
             }
         }
 
         // Waiting / Paused: crisp amber pause glyph badge in bottom-right corner.
         if state == .waiting || state == .paused {
-            let bc = CGPoint(x: center.x + 11.2 * u, y: center.y + 10.6 * u)
-            let r = 5.4 * u
+            let bc = badgeCenter
+            let r = 5.4 * badgeScale
             let badge = Path(ellipseIn: CGRect(x: bc.x - r, y: bc.y - r, width: r * 2, height: r * 2))
             ctx.fill(badge, with: .color(Theme.Palette.hold))
-            ctx.stroke(badge, with: .color(.white), lineWidth: (increaseContrast ? 1.8 : 1.3) * u)
-            let barW = 1.55 * u
-            let barH = 4.8 * u
-            let leftBar = Path(roundedRect: CGRect(x: bc.x - 2.3 * u, y: bc.y - barH / 2, width: barW, height: barH), cornerRadius: 0.6 * u)
-            let rightBar = Path(roundedRect: CGRect(x: bc.x + 0.75 * u, y: bc.y - barH / 2, width: barW, height: barH), cornerRadius: 0.6 * u)
+            ctx.stroke(badge, with: .color(.white), lineWidth: (increaseContrast ? 1.8 : 1.3) * badgeScale)
+            let barW = 1.55 * badgeScale
+            let barH = 4.8 * badgeScale
+            let leftBar = Path(roundedRect: CGRect(x: bc.x - 2.3 * badgeScale, y: bc.y - barH / 2, width: barW, height: barH), cornerRadius: 0.6 * badgeScale)
+            let rightBar = Path(roundedRect: CGRect(x: bc.x + 0.75 * badgeScale, y: bc.y - barH / 2, width: barW, height: barH), cornerRadius: 0.6 * badgeScale)
             ctx.fill(leftBar, with: .color(.white))
             ctx.fill(rightBar, with: .color(.white))
         }
 
         // Error: crisp crimson '!' alert badge in bottom-right corner.
         if state == .error {
-            let bc = CGPoint(x: center.x + 11.2 * u, y: center.y + 10.6 * u)
-            let r = 5.4 * u
+            let bc = badgeCenter
+            let r = 5.4 * badgeScale
             let badge = Path(ellipseIn: CGRect(x: bc.x - r, y: bc.y - r, width: r * 2, height: r * 2))
             ctx.fill(badge, with: .color(Theme.Palette.cutaway))
-            ctx.stroke(badge, with: .color(.white), lineWidth: (increaseContrast ? 1.8 : 1.3) * u)
-            let stem = Path(roundedRect: CGRect(x: bc.x - 0.85 * u, y: bc.y - 2.8 * u, width: 1.7 * u, height: 3.5 * u), cornerRadius: 0.7 * u)
-            let dot = Path(ellipseIn: CGRect(x: bc.x - 0.9 * u, y: bc.y + 1.3 * u, width: 1.8 * u, height: 1.8 * u))
+            ctx.stroke(badge, with: .color(.white), lineWidth: (increaseContrast ? 1.8 : 1.3) * badgeScale)
+            let stem = Path(roundedRect: CGRect(x: bc.x - 0.85 * badgeScale, y: bc.y - 2.8 * badgeScale, width: 1.7 * badgeScale, height: 3.5 * badgeScale), cornerRadius: 0.7 * badgeScale)
+            let dot = Path(ellipseIn: CGRect(x: bc.x - 0.9 * badgeScale, y: bc.y + 1.3 * badgeScale, width: 1.8 * badgeScale, height: 1.8 * badgeScale))
             ctx.fill(stem, with: .color(.white))
             ctx.fill(dot, with: .color(.white))
         }
 
         // Done: small emerald checkmark badge when burst is active or resting in done state.
         if state == .done, (burst ?? 0) < 1.5 {
-            let bc = CGPoint(x: center.x + 11.2 * u, y: center.y + 10.6 * u)
-            let r = 5.0 * u
+            let bc = badgeCenter
+            let r = 5.0 * badgeScale
             let badge = Path(ellipseIn: CGRect(x: bc.x - r, y: bc.y - r, width: r * 2, height: r * 2))
             ctx.fill(badge, with: .color(Theme.Palette.landed))
-            ctx.stroke(badge, with: .color(.white), lineWidth: 1.2 * u)
+            ctx.stroke(badge, with: .color(.white), lineWidth: 1.2 * badgeScale)
             var check = Path()
-            check.move(to: CGPoint(x: bc.x - 2.2 * u, y: bc.y + 0.1 * u))
-            check.addLine(to: CGPoint(x: bc.x - 0.5 * u, y: bc.y + 1.8 * u))
-            check.addLine(to: CGPoint(x: bc.x + 2.4 * u, y: bc.y - 1.7 * u))
-            ctx.stroke(check, with: .color(.white), style: StrokeStyle(lineWidth: 1.6 * u, lineCap: .round, lineJoin: .round))
+            check.move(to: CGPoint(x: bc.x - 2.2 * badgeScale, y: bc.y + 0.1 * badgeScale))
+            check.addLine(to: CGPoint(x: bc.x - 0.5 * badgeScale, y: bc.y + 1.8 * badgeScale))
+            check.addLine(to: CGPoint(x: bc.x + 2.4 * badgeScale, y: bc.y - 1.7 * badgeScale))
+            ctx.stroke(check, with: .color(.white), style: StrokeStyle(lineWidth: 1.6 * badgeScale, lineCap: .round, lineJoin: .round))
         }
     }
 
-    /// Crisp directional pointer pip with its exact sharp tip anchored at `(3, 3)`,
-    /// high-contrast on both dark and light wallpapers.
+    /// Crisp directional pointer pip with its exact sharp tip anchored at `(3, 3)`
+    /// (matching `Theme.Buddy.tip` across all companion sizes) and a gently capped scale
+    /// so Large and Extra Large companions keep a sleek, proportionate click tip.
     static func drawPointerPip(
         in ctx: inout GraphicsContext,
         u: CGFloat,
@@ -2014,22 +2072,38 @@ private enum CompanionStateEffects {
             pipBottom = palette.primaryColor
         }
 
+        let pipScale = CompanionScale.pointerPip(u)
+        let tip = CGPoint(x: min(3.0, 3.0 * u), y: min(3.0, 3.0 * u))
+
         var pip = Path()
-        pip.move(to: CGPoint(x: 3.0 * u, y: 3.0 * u))
-        pip.addLine(to: CGPoint(x: 9.8 * u, y: 5.5 * u))
-        pip.addQuadCurve(to: CGPoint(x: 7.1 * u, y: 7.1 * u), control: CGPoint(x: 7.9 * u, y: 6.2 * u))
-        pip.addQuadCurve(to: CGPoint(x: 5.5 * u, y: 9.8 * u), control: CGPoint(x: 6.2 * u, y: 7.9 * u))
+        pip.move(to: tip)
+        pip.addLine(to: CGPoint(x: tip.x + 6.8 * pipScale, y: tip.y + 2.5 * pipScale))
+        pip.addQuadCurve(
+            to: CGPoint(x: tip.x + 4.1 * pipScale, y: tip.y + 4.1 * pipScale),
+            control: CGPoint(x: tip.x + 4.9 * pipScale, y: tip.y + 3.2 * pipScale)
+        )
+        pip.addQuadCurve(
+            to: CGPoint(x: tip.x + 2.5 * pipScale, y: tip.y + 6.8 * pipScale),
+            control: CGPoint(x: tip.x + 3.2 * pipScale, y: tip.y + 4.9 * pipScale)
+        )
         pip.closeSubpath()
 
         // Dark outer contrast hairline so the pointer tip reads crisply on bright white windows too.
         ctx.stroke(
             pip,
             with: .color(Color.black.opacity(increaseContrast ? 0.85 : 0.45)),
-            style: StrokeStyle(lineWidth: (increaseContrast ? 2.4 : 1.8) * u, lineJoin: .round)
+            style: StrokeStyle(lineWidth: (increaseContrast ? 2.4 : 1.8) * pipScale, lineJoin: .round)
         )
-        ctx.stroke(pip, with: .color(.white.opacity(0.95)), style: StrokeStyle(lineWidth: 1.1 * u, lineJoin: .round))
+        ctx.stroke(pip, with: .color(.white.opacity(0.95)), style: StrokeStyle(lineWidth: 1.1 * pipScale, lineJoin: .round))
         let grad = Gradient(colors: [pipTop, pipBottom])
-        ctx.fill(pip, with: .linearGradient(grad, startPoint: CGPoint(x: 3 * u, y: 3 * u), endPoint: CGPoint(x: 9 * u, y: 9 * u)))
+        ctx.fill(
+            pip,
+            with: .linearGradient(
+                grad,
+                startPoint: tip,
+                endPoint: CGPoint(x: tip.x + 6.0 * pipScale, y: tip.y + 6.0 * pipScale)
+            )
+        )
     }
 }
 

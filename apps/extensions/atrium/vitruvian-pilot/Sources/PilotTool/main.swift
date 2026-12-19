@@ -164,15 +164,15 @@ func refreshCompanionImageModels(for engine: CompanionImageEngine, baseURL: Stri
     }
 }
 
-/// Binds `profile` + optional `avatarImage` into Freefall's live overlay and `Brand.name`,
+/// Binds `profile`, optional `avatarImage`, and `size` into Freefall's live overlay and `Brand.name`,
 /// FIFO-ordered on the main queue alongside `refreshActiveCompanionPreview`.
-func bindCompanionToOverlay(_ profile: CompanionProfile, avatarImage: CGImage?) {
+func bindCompanionToOverlay(_ profile: CompanionProfile, avatarImage: CGImage?, size: CompanionSize) {
     if dryRun {
-        CompanionOverlayBinder.apply(profile, avatarImage: avatarImage)
+        CompanionOverlayBinder.apply(profile, avatarImage: avatarImage, size: size)
     } else {
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                CompanionOverlayBinder.apply(profile, avatarImage: avatarImage)
+                CompanionOverlayBinder.apply(profile, avatarImage: avatarImage, size: size)
             }
         }
     }
@@ -482,7 +482,7 @@ func applyCompanionDraft(_ app: App) {
     do {
         let saved = try companionStore.save(ready.profile, avatarPNG: ready.avatarPNG)
         let avatarImage = companionStore.loadAvatarImage(for: saved)
-        bindCompanionToOverlay(saved, avatarImage: avatarImage)
+        bindCompanionToOverlay(saved, avatarImage: avatarImage, size: companionState.settings.size)
         agentState.companionName = saved.effectiveBrandName
         withAgent { $0.setCompanion(saved, celebrateIfVisible: true) }
         companionState.applyDraft(activePreviewDataURI: ready.previewDataURI)
@@ -506,7 +506,7 @@ func resetCompanion(_ app: App) {
     } catch {
         app.log("companion reset error: \(error)")
     }
-    bindCompanionToOverlay(.default, avatarImage: nil)
+    bindCompanionToOverlay(.default, avatarImage: nil, size: companionState.settings.size)
     agentState.companionName = nil
     withAgent { $0.setCompanion(.default, celebrateIfVisible: false) }
     companionState.applyReset(defaultPreviewDataURI: nil)
@@ -552,6 +552,14 @@ func handleCompanionEvent(_ app: App, _ event: PanelEvent) -> CompanionEventOutc
             return .render
         }
         return .keep
+    case CompanionBlocks.size:
+        guard let raw = event.text, let size = CompanionSize(rawValue: raw) else { return .keep }
+        companionState.selectSize(size)
+        _ = try? companionSettingsStore.save(companionState.settings)
+        let profile = companionState.activeProfile
+        let avatar = companionStore.loadAvatarImage(for: profile)
+        bindCompanionToOverlay(profile, avatarImage: avatar, size: companionState.settings.size)
+        return .render
     case CompanionBlocks.engine:
         guard let raw = event.text, let engine = CompanionImageEngine(rawValue: raw) else { return .keep }
         companionState.selectEngine(engine, hasKey: hasCompanionEngineKey(engine))
@@ -1080,7 +1088,7 @@ tool.onStart = { app in
     let loadedAvatar = companionStore.loadAvatarImage(for: loadedProfile)
     let loadedImageSettings = companionSettingsStore.load()
 
-    bindCompanionToOverlay(loadedProfile, avatarImage: loadedAvatar)
+    bindCompanionToOverlay(loadedProfile, avatarImage: loadedAvatar, size: loadedImageSettings.size)
     companionState.activeProfile = loadedProfile
     companionState.settings = loadedImageSettings
     companionState.hasEngineKey = hasCompanionEngineKey(loadedImageSettings.engine)

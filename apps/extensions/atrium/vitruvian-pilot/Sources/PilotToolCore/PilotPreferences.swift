@@ -207,6 +207,7 @@ public struct CompanionImageSettings: Codable, Equatable, Sendable {
     public static let engineKey = "companionImageEngine"
     public static let modelKey = "companionImageModel"
     public static let baseURLKey = "companionImageBaseURL"
+    public static let sizeKey = "companionSize"
     public static let maxModelLength = 128
     public static let maxBaseURLLength = 512
 
@@ -215,11 +216,19 @@ public struct CompanionImageSettings: Codable, Equatable, Sendable {
     public var model: String = ""
     /// Custom OpenAI-compatible base URL (HTTPS or loopback HTTP only).
     public var baseURL: String = ""
+    /// On-screen size for custom companions (default: Medium, 64 pt).
+    public var size: CompanionSize = .medium
 
-    public init(engine: CompanionImageEngine = .living, model: String = "", baseURL: String = "") {
+    public init(
+        engine: CompanionImageEngine = .living,
+        model: String = "",
+        baseURL: String = "",
+        size: CompanionSize = .medium
+    ) {
         self.engine = engine
         self.model = model
         self.baseURL = baseURL
+        self.size = size
     }
 
     public init(from decoder: Decoder) throws {
@@ -227,7 +236,8 @@ public struct CompanionImageSettings: Codable, Equatable, Sendable {
         let rawEngine = try container.decodeIfPresent(String.self, forKey: .engine)
         let rawModel = try container.decodeIfPresent(String.self, forKey: .model)
         let rawBaseURL = try container.decodeIfPresent(String.self, forKey: .baseURL)
-        self = Self.load { key in
+        let decodedSize = (try? container.decodeIfPresent(CompanionSize.self, forKey: .size)) ?? .medium
+        var loaded = Self.load { key in
             switch key {
             case Self.engineKey: return rawEngine
             case Self.modelKey: return rawModel
@@ -235,6 +245,8 @@ public struct CompanionImageSettings: Codable, Equatable, Sendable {
             default: return nil
             }
         }
+        loaded.size = decodedSize
+        self = loaded
     }
 
     /// Reads settings from a key-value source, applying safe defaults for missing or invalid values.
@@ -251,6 +263,10 @@ public struct CompanionImageSettings: Codable, Equatable, Sendable {
            !raw.isEmpty,
            isValidBaseURL(raw) {
             s.baseURL = String(raw.prefix(maxBaseURLLength))
+        }
+        if let raw = string(sizeKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let parsed = CompanionSize(rawValue: raw) {
+            s.size = parsed
         }
         return s
     }
