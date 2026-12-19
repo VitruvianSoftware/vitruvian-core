@@ -192,6 +192,43 @@
       },
       "type": "boolean",
       "default": true
+    },
+    {
+      "id": "azureResource",
+      "title": {
+        "en": "Azure OpenAI resource (https://<name>.openai.azure.com)"
+      },
+      "type": "string",
+      "default": ""
+    },
+    {
+      "id": "numbers",
+      "title": {
+        "en": "Choose a control by number (show numbers, click 2)"
+      },
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "id": "keepRoutines",
+      "title": {
+        "en": "Offer to keep a finished task as a routine"
+      },
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "id": "memory",
+      "title": {
+        "en": "Memory: what Pilot should know about you"
+      },
+      "type": "string",
+      "default": ""
+    },
+    {
+      "id": "routines",
+      "type": "string",
+      "default": "[]"
     }
   ]
 }

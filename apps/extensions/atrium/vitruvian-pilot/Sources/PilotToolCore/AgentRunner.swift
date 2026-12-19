@@ -162,6 +162,7 @@ public final class AgentRunner {
         }
         env.merge(AgentModels.brainEnv(for: model, omlxHome: omlxHome)) { _, new in new }
         env.removeValue(forKey: "FREEFALL_ASK_EVERY_ACTION")
+        env.removeValue(forKey: "FREEFALL_NUMBERS")
         env.merge(preferences.brainEnv) { _, new in new }
         env[BrainLaunch.ownerTokenEnv] = token
         env["FREEFALL_EXIT_WITH_APP"] = "1"
@@ -271,6 +272,44 @@ public final class AgentRunner {
         preferences = p
         shutdown()
         changed()
+    }
+
+    /// Called with the routines whenever they change (to keep them).
+    public var routinesChanged: ([NamedRoutine]) -> Void = { _ in }
+
+    /// The routines kept from before (at start).
+    public func setRoutines(_ list: [NamedRoutine]) {
+        state.routines = Array(list.prefix(PilotRoutines.max))
+        session?.setRoutines(state.routines)
+        changed()
+    }
+
+    /// Keeps the offered routine as `typed` (its title when empty).
+    public func saveRoutine(named typed: String) {
+        guard let offer = state.routineOffer,
+              let name = PilotRoutines.name(typed.isEmpty ? offer.title : typed) else { return }
+        state.routineOffer = nil
+        setRoutines(PilotRoutines.saving(NamedRoutine(name: name, plan: offer.plan), in: state.routines))
+        routinesChanged(state.routines)
+    }
+
+    public func dismissRoutineOffer() {
+        state.routineOffer = nil
+        changed()
+    }
+
+    public func deleteRoutine(at index: Int) {
+        guard state.routines.indices.contains(index) else { return }
+        var list = state.routines
+        list.remove(at: index)
+        setRoutines(list)
+        routinesChanged(state.routines)
+    }
+
+    /// Runs a kept routine, as "run <name>" (the brain replays it).
+    public func runRoutine(at index: Int) {
+        guard state.routines.indices.contains(index) else { return }
+        run("run \(state.routines[index].name)")
     }
 
     /// Ends the session and the brain.
@@ -407,6 +446,8 @@ public final class AgentRunner {
         s.events.connected = { [weak self] _ in
             guard let self else { return }
             self.state.phase = .ready
+            self.session?.setRoutines(self.state.routines)
+            if !self.preferences.memory.isEmpty { self.session?.setMemory(self.preferences.memory) }
             if let task = self.state.pending {
                 self.state.pending = nil
                 self.session?.sendText(task)
@@ -426,6 +467,9 @@ public final class AgentRunner {
         s.events.task = { [weak self] t in
             self?.note("task \(t.task_id) \(t.state): \(t.title)\(t.notes?.last.map { " | \($0)" } ?? "")")
             self?.state.update(AgentTask(id: t.task_id, title: t.title, state: t.state, note: t.notes?.last))
+            if let plan = t.routine, t.state == "done" {
+                self?.state.routineOffer = RoutineOffer(title: t.title, plan: plan)
+            }
             self?.changed()
         }
         s.events.commandDone = { [weak self] cmd, out in

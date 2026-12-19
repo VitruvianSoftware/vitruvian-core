@@ -91,6 +91,11 @@ pub struct Intent {
 }
 
 impl Intent {
+    /// An intent of `kind` with nothing else set (Pilot's own kinds).
+    pub fn named(kind: &'static str) -> Intent {
+        Intent::new(kind)
+    }
+
     fn new(kind: &'static str) -> Intent {
         Intent {
             kind,

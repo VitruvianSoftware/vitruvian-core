@@ -83,6 +83,13 @@ does upstream.
   key, scroll or drag still stops a task and Esc twice still stops
   everything. Pilot sets it only when the person picks "Moving the mouse
   never stops a task" in its settings. Unset, as upstream.
+- **005, `patches/005-routines-env.patch`:** Freefall's brain can offer a
+  finished task as a routine and replay it without the model, but its Mac
+  app keeps none, so it never says it can. With `FREEFALL_ROUTINES=1`,
+  `ClientSession` (`app/Sources/FreefallClient/ClientSession.swift`) adds
+  the `routines` capability, and `setRoutines` sends the routines Pilot
+  keeps (`routines.set`). Pilot sets it unless routines are off in its
+  settings. Unset, as upstream.
 
 ### Branding
 

@@ -189,6 +189,9 @@ fn provider_specs_are_read_as_python_reads_them() {
             // the first call; Pilot looks for it as the model is made, so
             // with no HOME it says what is missing, never that the vendor
             // is unknown or not ported.
+            None if spec.starts_with("vercel:") => {
+                assert!(got.is_none(), "{spec}: {got:?}");
+            }
             None if spec.starts_with("codex:") || spec.starts_with("chatgpt:") => {
                 if let Some(e) = got {
                     assert!(
@@ -255,4 +258,90 @@ fn errors_are_scrubbed_as_in_python() {
             assert_eq!(error_line(text, &secrets, 300), "", "error_text({text:?})");
         }
     }
+}
+
+/// Pilot's own vendors (Freefall's Vercel adapter; OpenSky's TrustedRouter
+/// and Azure OpenAI): Chat Completions at each one's address, with its key.
+#[test]
+fn the_gateways_pilot_adds_are_reached_with_their_own_keys() {
+    let jpeg = base64::engine::general_purpose::STANDARD
+        .decode(fixture()["image_jpeg_base64"].as_str().unwrap())
+        .unwrap();
+    let (port, vendor) = serve();
+    let reply = "data: {\"choices\":[{\"delta\":{\"content\":\"press esc\"}}]}\n\ndata: [DONE]\n\n";
+    for (spec, base_env, base, key_env, path, auth) in [
+        (
+            "vercel:google/gemini-3.1-flash-lite",
+            "FREEFALL_VERCEL_BASE_URL",
+            "/v1",
+            "AI_GATEWAY_API_KEY",
+            "/v1/chat/completions",
+            "Bearer k",
+        ),
+        (
+            "trustedrouter:qwen/qwen3-vl",
+            "FREEFALL_TRUSTEDROUTER_BASE_URL",
+            "/v1",
+            "TRUSTEDROUTER_API_KEY",
+            "/v1/chat/completions",
+            "Bearer k",
+        ),
+        (
+            "azure:gpt-6-luna",
+            "FREEFALL_AZURE_BASE_URL",
+            "",
+            "AZURE_OPENAI_API_KEY",
+            "/openai/v1/chat/completions",
+            "Bearer k",
+        ),
+    ] {
+        let mut env = BTreeMap::new();
+        env.insert(
+            base_env.to_string(),
+            format!("http://127.0.0.1:{port}{base}"),
+        );
+        env.insert(key_env.to_string(), "k".to_string());
+        {
+            let mut vd = vendor.lock().unwrap();
+            vd.seen.clear();
+            vd.replies = [(200, "text/event-stream".to_string(), reply.to_string())].into();
+        }
+        let model =
+            Model::from_spec(spec, &Env(env.clone())).unwrap_or_else(|e| panic!("{spec}: {e}"));
+        assert_eq!(
+            model.plan(&call(&jpeg)).as_deref(),
+            Ok("press esc"),
+            "{spec}"
+        );
+        let vd = vendor.lock().unwrap();
+        let seen = &vd.seen[0];
+        assert_eq!(seen.path, path, "{spec}");
+        assert_eq!(
+            seen.headers.get("authorization").map(String::as_str),
+            Some(auth),
+            "{spec}"
+        );
+        assert_eq!(
+            seen.body["model"],
+            spec.split_once(':').unwrap().1,
+            "{spec}"
+        );
+        assert_eq!(
+            seen.headers.get("api-key").map(String::as_str),
+            spec.starts_with("azure:").then_some("k"),
+            "{spec}: Azure's own key header"
+        );
+        drop(vd);
+        // No key: refused before anything is sent, naming the variable.
+        env.remove(key_env);
+        let err = Model::from_spec(spec, &Env(env))
+            .unwrap()
+            .plan(&call(&jpeg))
+            .unwrap_err();
+        assert!(err.contains(key_env), "{spec}: {err}");
+    }
+    let azure = Model::from_spec("azure:gpt-6-luna", &Env(BTreeMap::new()))
+        .err()
+        .unwrap();
+    assert!(azure.contains("FREEFALL_AZURE_BASE_URL"), "{azure}");
 }

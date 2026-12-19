@@ -510,6 +510,90 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertTrue(ChatGPTLogin.waiting(link: nil).running)
     }
 
+    func testRoutinesAreKeptNamedAndShown() throws {
+        let plan = try JSONDecoder().decode(RoutinePlan.self, from: Data(
+            #"{"request": "search for {1}", "target": "Notes", "steps": [{"action": "press", "role": "AXButton", "label": "Search"}]}"#.utf8))
+        let a = NamedRoutine(name: "Search", plan: plan)
+        XCTAssertEqual(PilotRoutines.decode(PilotRoutines.encode([a])), [a])
+        XCTAssertEqual(PilotRoutines.decode("not json"), [])
+        XCTAssertEqual(PilotRoutines.decode(nil), [])
+        XCTAssertEqual(PilotRoutines.name("  my\nroutine  "), "my routine")
+        XCTAssertNil(PilotRoutines.name("   "))
+        XCTAssertEqual(PilotRoutines.name(String(repeating: "a", count: 100))?.count, 64)
+        var other = plan
+        other.request = "x"
+        let b = NamedRoutine(name: "search", plan: other)
+        XCTAssertEqual(PilotRoutines.saving(b, in: [a]), [b], "the same name, any case, replaces it")
+        let many = (0..<40).map { NamedRoutine(name: "r\($0)", plan: plan) }
+        XCTAssertEqual(PilotRoutines.saving(a, in: many).count, PilotRoutines.max)
+        XCTAssertEqual(PilotRoutines.saving(a, in: many).last, a, "the newest is kept")
+
+        XCTAssertEqual(AgentBlocks.routineButton(AgentBlocks.routineRun(3))?.0, true)
+        XCTAssertEqual(AgentBlocks.routineButton(AgentBlocks.routineDelete(2))?.1, 2)
+        XCTAssertNil(AgentBlocks.routineButton("routine.run.x"))
+        XCTAssertNil(AgentBlocks.routineButton("allow.1"))
+
+        var s = AgentState()
+        s.routineOffer = RoutineOffer(title: "search for cats", plan: plan)
+        s.routines = [a]
+        let tree = PilotTool(runner: DryRunChecks()).islandPage(agent: s, composer: true)
+        let page = String(decoding: try JSONEncoder().encode(tree), as: UTF8.self)
+        XCTAssertTrue(page.contains(AgentBlocks.routineName) && page.contains(AgentBlocks.routineDismiss))
+        XCTAssertTrue(page.contains(AgentBlocks.routineRun(0)) && page.contains(AgentBlocks.routineDelete(0)))
+        XCTAssertNoThrow(try JSONDecoder().decode(UITree.self, from: JSONEncoder().encode(tree)))
+
+        var on = PilotPreferences()
+        on.applyProcessEnv()
+        XCTAssertEqual(ProcessInfo.processInfo.environment["FREEFALL_ROUTINES"], "1")
+        XCTAssertTrue(ClientSession(config: SessionConfig(), overlay: nil).keepsRoutines)
+        on.keepRoutines = false
+        on.applyProcessEnv()
+        XCTAssertFalse(ClientSession(config: SessionConfig(), overlay: nil).keepsRoutines, "unset: as upstream")
+        PilotPreferences().applyProcessEnv()
+
+        let memory = PilotPreferences.load(bool: { _ in nil }, string: { $0 == "memory" ? "  I sign 'Best, Sam'\n" : nil })
+        XCTAssertEqual(memory.memory, "I sign 'Best, Sam'")
+        let long = PilotPreferences.load(bool: { _ in nil }, string: { $0 == "memory" ? String(repeating: "m", count: 3000) : nil })
+        XCTAssertEqual(long.memory.count, PilotPreferences.maxMemory)
+    }
+
+    func testTheGatewaysArePickedWithTheirOwnKeys() {
+        XCTAssertEqual(ModelProvider.of("vercel:google/gemini-3.1-flash-lite"), .vercel)
+        XCTAssertEqual(ModelProvider.of("trustedrouter:trustedrouter/auto"), .trustedrouter)
+        XCTAssertEqual(ModelProvider.of("azure:my-deployment"), .azure)
+        XCTAssertEqual(AgentModels.keyName(for: "vercel:x"), "AI_GATEWAY_API_KEY")
+        XCTAssertEqual(AgentModels.keyName(for: "trustedrouter:x"), "TRUSTEDROUTER_API_KEY")
+        XCTAssertEqual(AgentModels.keyName(for: "azure:x"), "AZURE_OPENAI_API_KEY")
+        XCTAssertTrue(ModelProvider.azure.typesModel && ModelProvider.other.typesModel)
+        XCTAssertFalse(ModelProvider.vercel.typesModel)
+        XCTAssertNil(PilotModels.defaultModel(.azure, lists: [:]), "a deployment is typed")
+
+        let vercel = Data(#"{"data": [{"id": "alibaba/happywan", "type": "video", "tags": ["vision"]}, {"id": "xai/grok-5", "type": "language", "tags": ["vision", "tool-use"]}, {"id": "openai/gpt-6", "type": "language", "tags": ["vision"]}, {"id": "openai/text-only", "type": "language", "tags": ["tool-use"]}, {"id": "google/gemini-3.1-flash-lite", "type": "language", "tags": ["vision"]}]}"#.utf8)
+        XCTAssertEqual(PilotModels.gatewayModels(vercel, first: PilotModels.vercelDefault),
+                       ["google/gemini-3.1-flash-lite", "openai/gpt-6", "xai/grok-5"],
+                       "the default first, then the big labs; no video or text-only model")
+        let router = Data(#"{"data": [{"id": "meta/llama-text", "architecture": {"input_modalities": ["text"]}}, {"id": "qwen/qwen3-vl", "architecture": {"input_modalities": ["text", "image"]}}, {"id": "trustedrouter/auto", "architecture": {"input_modalities": ["text", "image"]}}]}"#.utf8)
+        let routed = PilotModels.gatewayModels(router, first: PilotModels.trustedRouterDefault)
+        XCTAssertEqual(routed, ["trustedrouter/auto", "qwen/qwen3-vl"])
+        XCTAssertEqual(PilotModels.defaultModel(.trustedrouter, lists: ["trustedrouter": ProviderModels(models: routed)]),
+                       "trustedrouter/auto")
+        XCTAssertEqual(PilotModels.gatewayModels(Data("nope".utf8), first: "x"), [])
+
+        var prefs = PilotPreferences()
+        XCTAssertNil(prefs.brainEnv["FREEFALL_AZURE_BASE_URL"])
+        prefs = PilotPreferences.load(bool: { _ in nil }, string: { $0 == "azureResource" ? " https://acme.openai.azure.com " : nil })
+        XCTAssertEqual(prefs.brainEnv["FREEFALL_AZURE_BASE_URL"], "https://acme.openai.azure.com")
+        for bad in ["acme.openai.azure.com", "https://evil.example", "https://a.b.openai.azure.com", "https://.openai.azure.com",
+                    "https://acme-longer-name.example.org"] {
+            XCTAssertFalse(PilotPreferences.isAzureResource(bad), bad)
+        }
+        XCTAssertTrue(PilotPreferences.isAzureResource("https://acme-eu.openai.azure.com/openai/v1"))
+        XCTAssertEqual(ModelProvider.of("gemini-computer-use:gemini-4-neon"), .geminiComputerUse)
+        XCTAssertEqual(AgentModels.keyName(for: "gemini-computer-use:gemini-4-neon"), "GEMINI_API_KEY", "Gemini's own key")
+        XCTAssertEqual(PilotModels.defaultModel(.geminiComputerUse, lists: [:]), "gemini-4-neon")
+        XCTAssertLessThanOrEqual(ModelProvider.allCases.count, 64)
+    }
+
     func testSettingsReachTheSessionAndTheBrain() throws {
         let off = PilotPreferences()
         XCTAssertTrue(off.confirmations && off.drawingsVisible && off.flyToTargets)
@@ -519,7 +603,8 @@ final class AgentRunnerTests: XCTestCase {
         let saved: [String: Bool] = ["confirmations": false, "askEveryAction": true, "speakReplies": true,
                                      "drawingsVisible": false, "flyToTargets": false]
         let p = PilotPreferences.load(bool: { saved[$0] }, string: { $0 == "pointer" ? "keep-going" : nil })
-        XCTAssertEqual(PilotPreferences.load(bool: { _ in nil }, string: { _ in "nonsense" }), off, "unknown values keep defaults")
+        XCTAssertEqual(PilotPreferences.load(bool: { _ in nil }, string: { $0 == "memory" ? nil : "nonsense" }), off,
+                       "unknown values keep defaults (Memory is free text)")
 
         var config = SessionConfig()
         p.apply(to: &config)
@@ -544,6 +629,11 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertNil(env["FREEFALL_ASK_EVERY_ACTION"], "only the setting turns it on")
         let asked = AgentRunner.brainEnvironment(model: "ollama:m", base: [:], token: "t", key: { _ in nil }, preferences: p)
         XCTAssertEqual(asked["FREEFALL_ASK_EVERY_ACTION"], "1")
+        XCTAssertEqual(PilotPreferences().brainEnv["FREEFALL_NUMBERS"], "1", "numbers are on unless turned off")
+        var noNumbers = PilotPreferences()
+        noNumbers.numbers = false
+        XCTAssertNil(AgentRunner.brainEnvironment(model: "ollama:m", base: ["FREEFALL_NUMBERS": "1"], token: "t",
+                                                  key: { _ in nil }, preferences: noNumbers)["FREEFALL_NUMBERS"])
 
         p.applyProcessEnv()
         XCTAssertEqual(ProcessInfo.processInfo.environment["FREEFALL_MOTION_NEVER_STOPS"], "1")

@@ -49,8 +49,14 @@ public struct PilotPreferences: Equatable, Sendable {
     public static let speakRepliesKey = "speakReplies"
     public static let drawingsVisibleKey = "drawingsVisible"
     public static let flyToTargetsKey = "flyToTargets"
+    public static let azureResourceKey = "azureResource"
+    public static let numbersKey = "numbers"
+    public static let routinesKey = "keepRoutines"
+    public static let memoryKey = "memory"
     public static let keys = [confirmationsKey, askEveryActionKey, pointerKey, speakRepliesKey,
-                              drawingsVisibleKey, flyToTargetsKey]
+                              drawingsVisibleKey, flyToTargetsKey, azureResourceKey, numbersKey, routinesKey, memoryKey]
+    /// Freefall's `MAX_MEMORY_CHARS`: the brain refuses longer.
+    public static let maxMemory = 2000
 
     /// Ask before sending, deleting, paying or entering a password (Freefall's
     /// Settings > Safety; quitting an app and closing a window always ask).
@@ -64,6 +70,16 @@ public struct PilotPreferences: Equatable, Sendable {
     public var drawingsVisible = true
     /// The companion flies to each step (Freefall's default).
     public var flyToTargets = true
+    /// Azure OpenAI's resource address (`https://<name>.openai.azure.com`).
+    public var azureResource = ""
+    /// "show numbers" and "click 2" (OpenSky's choose by number; on).
+    public var numbers = true
+    /// Offer a finished task as a routine and keep it (patch 005; on).
+    public var keepRoutines = true
+    /// Freefall's Memory: what Pilot should know about you. Only the planner
+    /// prompt sees it, as untrusted context; empty turns Memory off (and
+    /// with it Pilot's memory of earlier tasks).
+    public var memory = ""
 
     public init() {}
 
@@ -76,7 +92,24 @@ public struct PilotPreferences: Equatable, Sendable {
         if let v = bool(speakRepliesKey) { p.speakReplies = v }
         if let v = bool(drawingsVisibleKey) { p.drawingsVisible = v }
         if let v = bool(flyToTargetsKey) { p.flyToTargets = v }
+        if let v = bool(numbersKey) { p.numbers = v }
+        if let v = bool(routinesKey) { p.keepRoutines = v }
+        if let v = string(memoryKey) {
+            p.memory = String(v.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxMemory))
+        }
+        if let v = string(azureResourceKey).map({ $0.trimmingCharacters(in: .whitespaces) }),
+           isAzureResource(v) { p.azureResource = v }
         return p
+    }
+
+    /// `https://<name>.openai.azure.com` (with or without `/openai/v1`), as
+    /// the brain takes it.
+    public static func isAzureResource(_ s: String) -> Bool {
+        var root = s.hasSuffix("/") ? String(s.dropLast()) : s
+        if root.hasSuffix("/openai/v1") { root = String(root.dropLast("/openai/v1".count)) }
+        guard root.hasPrefix("https://"), root.hasSuffix(".openai.azure.com") else { return false }
+        let name = root.dropFirst("https://".count).dropLast(".openai.azure.com".count)
+        return !name.isEmpty && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
     }
 
     /// Freefall's client session with these options.
@@ -90,11 +123,20 @@ public struct PilotPreferences: Equatable, Sendable {
 
     /// What the brain is started with for these options.
     public var brainEnv: [String: String] {
-        askEveryAction ? ["FREEFALL_ASK_EVERY_ACTION": "1"] : [:]
+        var env: [String: String] = [:]
+        if askEveryAction { env["FREEFALL_ASK_EVERY_ACTION"] = "1" }
+        if !azureResource.isEmpty { env["FREEFALL_AZURE_BASE_URL"] = azureResource }
+        if numbers { env["FREEFALL_NUMBERS"] = "1" }
+        return env
     }
 
-    /// Patch 004's switch, read when a session's input watch starts.
+    /// Patch 004's and 005's switches, read when a session starts.
     public func applyProcessEnv() {
+        if keepRoutines {
+            setenv("FREEFALL_ROUTINES", "1", 1)
+        } else {
+            unsetenv("FREEFALL_ROUTINES")
+        }
         if pointer == .keepGoing {
             setenv("FREEFALL_MOTION_NEVER_STOPS", "1", 1)
         } else {

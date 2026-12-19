@@ -54,7 +54,8 @@ panel and Pilot plans it with a model and acts:
   read live (`/api/tags`, only those whose `/api/show` capabilities include
   vision), oMLX's too (`/v1/models` with its key, without its speech, voice
   and embedding models), agy's from `agy models` (without its
-  orchestrators), and the ChatGPT plan's from Codex (`default` first) once
+  orchestrators), Vercel's and TrustedRouter's from their public model lists
+  (only models that read images), and the ChatGPT plan's from Codex (`default` first) once
   it is signed in with ChatGPT; a provider not running, not installed or
   not signed in says so. A cloud
   vendor offers Freefall's own default model (`BrainLaunch.providers`), and
@@ -64,7 +65,10 @@ panel and Pilot plans it with a model and acts:
   At most 60 models a list (Atrium shows 64 options).
 - **Model.** `vendor:model`, by default `ollama:gemma4:26b` on this Mac (no
   key, no cost). A cloud model (`anthropic:`, `openai:`, `gemini:`,
-  `openrouter:`, `deepseek:`) takes an API key, saved in your Keychain under
+  `openrouter:`, `deepseek:`, Freefall's `vercel:` gateway and
+  `gemini-computer-use:`, OpenSky's `trustedrouter:` and `azure:`) takes an
+  API key (Azure also its resource address, `https://<name>.openai.azure.com`,
+  in Pilot's settings, and the deployment as the model), saved in your Keychain under
   Pilot's own service and given only to its brain. `omlx:<model>` plans
   with a model oMLX serves on this Mac (for example
   `omlx:Qwen4-35B-A3B-oQ6e-mtp`): the brain reaches it as an
@@ -136,7 +140,21 @@ panel and Pilot plans it with a model and acts:
   OpenSky's *moving never stops it* (patch 004; a click, key, scroll or
   drag still does, and Esc twice still stops everything). *Speak replies
   aloud with this Mac's voice* (off). *Pilot sees its own drawings* and *the
-  companion flies to each step* (both on).
+  companion flies to each step* (both on). *Choose a control by number*
+  (OpenSky's; on): "show numbers" puts a numbered badge on each control in
+  the app's accessibility table, "click 2" presses control 2, "hide
+  numbers" clears them; no model is called and the lines go through the
+  safety gate (`brain/src/numbers.rs`, `FREEFALL_NUMBERS=1`). *Offer to keep
+  a finished task as a routine* (on): a task that finished in one app comes
+  back with the routine it can be kept as; the panel offers **Keep** (name
+  it) and lists kept routines with **Run** and **Delete**. They are kept in
+  Atrium's storage, sent to the brain at each session (patch 005,
+  `routines.set`), and replay without the model ("run <name>"), as
+  Freefall's brain does. *Memory* (Freefall's): what Pilot should know about
+  you; while it is set, the session's last six tasks are context for
+  follow-ups too ("make it shorter"). Both reach only the planner prompt,
+  fenced and labelled untrusted (`brain/src/memory.rs`); clearing Memory
+  forgets the earlier tasks.
 - **Session log.** `~/Library/Logs/Vitruvian Pilot/session.log` has each
   run line by line (labels, tasks, steps and how each ran, confirmations,
   errors); `brain.log` has what the brain printed.
@@ -601,9 +619,9 @@ answers.
   mid-drag (Freefall moves back first); the client still releases held input
   when a task stops.
 - Some of Freefall's models: realtime and live voice (`openai-realtime`,
-  `gemini-live`), Gemini computer use and the Vercel gateway; asked for,
-  they are refused by name. (The ChatGPT plan, `chatgpt:`/`codex:`, is
-  ported: see the agent harnesses above.) No proxy is used.
+  `gemini-live`); asked for, they are refused by name. (The ChatGPT plan,
+  `chatgpt:`/`codex:`, the Vercel gateway and Gemini computer use are
+  ported: see above.) No proxy is used.
   The TypeSafe Jev and Nemotron deciders (refused by name).
 - Not yet: voice, Live mode, and the owner-only control channel MCP
   clients reach the app's brain through.
