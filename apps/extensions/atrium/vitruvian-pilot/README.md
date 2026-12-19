@@ -62,7 +62,9 @@ panel and Pilot plans it with a model and acts:
   Anthropic the current Claude family. Picking a provider starts on a model
   that works: Gemma 4 26B for Ollama, Helium Medium for agy (the lowest tier
   that aimed right on a 7680-wide screen), the vendor's default for a cloud.
-  At most 60 models a list (Atrium shows 64 options).
+  At most 60 models a list (Atrium shows 64 options). Both stay usable while a task
+  runs: a model picked then is used from the next task, once this one (and
+  the check that it worked) ends, and the panel says so.
 - **Model.** `vendor:model`, by default `ollama:gemma4:26b` on this Mac (no
   key, no cost). A cloud model (`anthropic:`, `openai:`, `gemini:`,
   `openrouter:`, `deepseek:`, Freefall's `vercel:` gateway and
@@ -141,7 +143,7 @@ panel and Pilot plans it with a model and acts:
   drag still does, and Esc twice still stops everything). *Speak replies
   aloud with this Mac's voice* (off). *Pilot sees its own drawings* and *the
   companion flies to each step* (both on). *Choose a control by number*
-  (OpenSky's; always on, as there): "show numbers" puts a numbered badge on each control in
+  (OpenSky's; on): "show numbers" puts a numbered badge on each control in
   the app's accessibility table, "click 2" presses control 2, "hide
   numbers" clears them; no model is called and the lines go through the
   safety gate (`brain/src/numbers.rs`, `FREEFALL_NUMBERS=1`). *Offer to keep

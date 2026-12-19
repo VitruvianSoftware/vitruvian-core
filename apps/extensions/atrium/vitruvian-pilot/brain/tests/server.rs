@@ -881,6 +881,11 @@ impl pilot_brain::planner::Planner for Planning {
     }
 }
 
+/// One acting Drive session at a time: the brain lets one run act on a Mac
+/// (`acting`'s lock in $HOME), so two tests acting at once would wait on
+/// each other.
+static ONE_DRIVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// A Drive session of a brain that allows Drive, planning with `planner`.
 async fn drive_session(
     planner: Arc<dyn pilot_brain::planner::Planner>,
@@ -936,6 +941,112 @@ where
     }
 }
 
+/// A model (not a scripted one: it may act in Drive) that writes `lines`
+/// once, then `done`.
+struct Writes(&'static str);
+
+impl pilot_brain::planner::Planner for Writes {
+    fn provider(&self) -> &str {
+        "test:writes"
+    }
+
+    fn stream(
+        &self,
+        _call: &pilot_brain::planner::ModelCall,
+        sink: &mut dyn FnMut(pilot_brain::planner::Chunk) -> bool,
+    ) -> Result<(), String> {
+        sink(pilot_brain::planner::Chunk::Plain(self.0.into()));
+        Ok(())
+    }
+}
+
+/// Runs `lines` in a Drive session, answering every command as run and
+/// every confirmation with `approve`: (line, gate outcome, gate reason) for
+/// each line the gate decided, and each confirmation's summary.
+async fn drive_lines(
+    lines: &'static str,
+    approve: bool,
+) -> (Vec<(String, String, String)>, Vec<String>) {
+    let _one = ONE_DRIVE.lock().await;
+    let (mut tx, mut rx, session) = drive_session(Arc::new(Writes(lines))).await;
+    tx.send(event(
+        &session,
+        "input.text.append",
+        json!({"text": "do it"}),
+    ))
+    .await
+    .unwrap();
+    let (mut lines_seen, mut asked) = (std::collections::BTreeMap::new(), vec![]);
+    let mut verdicts = vec![];
+    loop {
+        let ev = tokio::time::timeout(Duration::from_secs(10), next_text(&mut rx))
+            .await
+            .expect("the brain went quiet")
+            .expect("the session ended");
+        match ev["type"].as_str().unwrap_or("") {
+            "computer.safety.started" => {}
+            "computer.commands" => {
+                for c in ev["data"]["cmds"].as_array().unwrap() {
+                    lines_seen.insert(
+                        c["cmd_id"].as_str().unwrap().to_string(),
+                        c["line"].as_str().unwrap().to_string(),
+                    );
+                    let r = json!({"results": [{"cmd_id": c["cmd_id"], "ok": true, "at": 0.3}]});
+                    tx.send(event(&session, "computer.command.results", r))
+                        .await
+                        .unwrap();
+                }
+            }
+            "confirm.request" => {
+                asked.push(ev["data"]["summary"].as_str().unwrap_or("").to_string());
+                let r = json!({"confirm_id": ev["data"]["confirm_id"], "approved": approve});
+                tx.send(event(&session, "confirm.reply", r)).await.unwrap();
+            }
+            "computer.safety.finished" => {
+                let d = &ev["data"];
+                verdicts.push((
+                    d["cmd_id"].as_str().unwrap().to_string(),
+                    d["outcome"].as_str().unwrap().to_string(),
+                    d["reason"].as_str().unwrap().to_string(),
+                ));
+            }
+            "task.updated"
+                if ["done", "stopped"].contains(&ev["data"]["state"].as_str().unwrap_or("")) =>
+            {
+                break;
+            }
+            _ => {}
+        }
+    }
+    let named = verdicts
+        .into_iter()
+        .map(|(id, o, r)| (lines_seen.get(&id).cloned().unwrap_or(id), o, r))
+        .collect();
+    (named, asked)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_declined_hold_leaves_the_keys_as_they_were() {
+    let (verdicts, asked) =
+        drive_lines("hold shift\nhold return\npress a\ndone \"x\"\n", false).await;
+    // The confirmation names the keys held before the line (gate.py counts a
+    // hold only once it may run): shift, not shift and Return.
+    assert_eq!(
+        asked,
+        ["hold return (the focused element is unknown) (held: shift)"]
+    );
+    // Declined, the line is refused and the task stops: nothing after it runs.
+    let ran: Vec<&str> = verdicts.iter().map(|(line, _, _)| line.as_str()).collect();
+    assert_eq!(ran.first(), Some(&"hold shift"), "{verdicts:?}");
+    assert_eq!(
+        verdicts.len(),
+        2,
+        "only the hold and the declined line: {verdicts:?}"
+    );
+    assert_eq!(verdicts[1].1, "confirm", "{verdicts:?}");
+    assert!(!ran.contains(&"press a"), "{verdicts:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn withdrawn_drive_consent_leaves_drive() {
     // The scripted model may not act in Drive; once consent is withdrawn
@@ -977,6 +1088,7 @@ async fn a_refusal_in_drive_stops_the_task() {
         reply: "open \"Notez\"\n",
         calls: calls.clone(),
     });
+    let _one = ONE_DRIVE.lock().await;
     let (mut tx, mut rx, session) = drive_session(planner).await;
     tx.send(event(
         &session,
