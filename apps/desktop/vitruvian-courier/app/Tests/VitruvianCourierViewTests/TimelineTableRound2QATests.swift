@@ -50,13 +50,16 @@ final class TimelineTableRound2QATests: XCTestCase {
         }
     }
 
-    /// The timestamps of synthetic clicks: each one a double-click interval (and a little) after the last, so no two
-    /// read as a double click, without waiting that long in real time. Never behind the real clock.
+    /// The timestamps of synthetic clicks: each one at least a double-click interval (and a little) after the last, so
+    /// no two read as a double click. It waits out only what is left of the interval, and in real time: SwiftUI goes
+    /// by the clock, not the events' timestamps, so a click stamped later but sent at once is not answered.
     private struct ClickClock {
         private var last = -Double.infinity
 
         mutating func next() -> TimeInterval {
-            last = max(ProcessInfo.processInfo.systemUptime, last + NSEvent.doubleClickInterval + 0.08)
+            let wait = last + NSEvent.doubleClickInterval + 0.08 - ProcessInfo.processInfo.systemUptime
+            if wait > 0 { RunLoop.main.run(until: Date(timeIntervalSinceNow: wait)) }
+            last = ProcessInfo.processInfo.systemUptime
             return last
         }
     }

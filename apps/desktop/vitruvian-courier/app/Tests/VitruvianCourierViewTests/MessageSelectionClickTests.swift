@@ -195,15 +195,17 @@ final class MessageSelectionClickTests: XCTestCase {
     }
 
     /// A click at a point in the host's coordinates (top-left origin), `count` being its place in a double click. A
-    /// single click is stamped a double-click interval after the last one, as a person's separate clicks are, rather
-    /// than waiting that long: SwiftUI would take two quick clicks on one spot for a double click. The second click of
-    /// a double click is stamped just after the first, whatever time the settling took. When `settleUntil` is given
-    /// (as on the first click of a double click), settling stops as soon as the condition holds.
+    /// single click waits out the double-click interval first, as a person's separate clicks do: SwiftUI would take
+    /// two quick clicks on one spot for a double click, and it goes by the clock, not by the events' timestamps, so
+    /// stamping the click later instead of waiting leaves the second of two clicks unanswered. When `settleUntil` is
+    /// given (as on the first click of a double click), settling stops as soon as the condition holds so a loaded CI
+    /// runner does not spend more than `NSEvent.doubleClickInterval` in `settle()` before the second click arrives.
     private func click(_ point: CGPoint, count: Int = 1, settleUntil: (() -> Bool)? = nil) throws {
+        if count == 1 {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval + 0.1))
+        }
         let now = ProcessInfo.processInfo.systemUptime
-        let timestamp = count > 1
-            ? lastClickTimestamp + 0.05
-            : max(now, lastClickTimestamp + NSEvent.doubleClickInterval + 0.1)
+        let timestamp = count > 1 ? min(now, lastClickTimestamp + 0.05) : now
         lastClickTimestamp = timestamp
         let location = NSPoint(x: point.x, y: host.bounds.height - point.y)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {

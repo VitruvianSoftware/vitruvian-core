@@ -179,12 +179,12 @@ final class MessageActionBarSnapshotTests: XCTestCase {
         XCTAssertNotNil(frames.byName["add/$c1"], "the add-reaction chip comes after the chips")
     }
 
-    /// A short message, its bar beside it: the card above the chip would cover the bar's first reactions, so it goes
-    /// below the chip (ReactionCardPlacement).
+    /// A very short message, its bar right beside it: the card above the chip would cover the bar's first reactions,
+    /// so it goes below the chip (ReactionCardPlacement). ("Ok": a longer one pushes the bar out past the card.)
     func testReactionCardGoesBelowTheChipToKeepOffTheBar() throws {
         var events = [
             Fixture.text("$w0", "Do you still have the spare poles?", mine: true, ts: 30),
-            Fixture.text("$w1", "Weather looks fine.", mine: false, ts: 20),
+            Fixture.text("$w1", "Ok", mine: false, ts: 20),
         ]
         for (index, name) in ["Bo", "Cy", "Di"].enumerated() {
             events.append(reaction("$wr\(index)", to: "$w1", key: "👍", ts: 19 - index,
@@ -207,6 +207,9 @@ final class MessageActionBarSnapshotTests: XCTestCase {
         let card = try XCTUnwrap(frames.byName[cardName], "the card is drawn")
         XCTAssertGreaterThan(card.width, 0, "the card has a size")
         XCTAssertGreaterThan(card.height, 0, "the card has a size")
+        let above = CGRect(x: card.minX, y: chip.minY - ReactionCardPlacement.gap - card.height,
+                           width: card.width, height: card.height)
+        XCTAssertTrue(above.intersects(bar), "the case this test is for: the card above its chip would cover the bar")
         XCTAssertEqual(card.minY, chip.maxY + ReactionCardPlacement.gap, accuracy: 1, "the card hangs just below its chip")
         XCTAssertFalse(card.intersects(bar), "the card keeps off the bar")
         XCTAssertTrue(card.minX <= chip.midX && chip.midX <= card.maxX, "the card is over its chip, not elsewhere")
@@ -347,7 +350,8 @@ final class MessageActionBarSnapshotTests: XCTestCase {
         )
     }
 
-    /// A message nearly as wide as the timeline: no room beside it, so the bar sits over its top corner, inside the row.
+    /// A message nearly as wide as the timeline: no room beside it, so the bar sits over its top corner, straddling
+    /// the row's top edge (the table timeline makes room for a bar that overhangs its row), inside it side to side.
     func testTheirLongMessageSelected() throws {
         let long = "The trail closes at sunset, so we should leave the car park by half past two at the latest. "
             + "Bring water, a warm layer, and something to eat at the top; the café there shuts early on Saturdays."
@@ -360,7 +364,8 @@ final class MessageActionBarSnapshotTests: XCTestCase {
         }
         let bar = try assertBarDrawn(frames)
         let selected = try row("$l2", in: frames)
-        XCTAssertGreaterThanOrEqual(bar.minY, selected.minY - 0.5, "the bar is inside the row, not over the one above")
+        XCTAssertLessThan(bar.minY, selected.minY, "no room beside the bubble: the bar rises over the row's top edge")
+        XCTAssertGreaterThan(bar.maxY, selected.minY, "the bar sits on the row's top corner, not wholly above it")
         XCTAssertLessThanOrEqual(bar.maxY, selected.maxY + 0.5, "the bar is inside the row")
         XCTAssertGreaterThanOrEqual(bar.minX, selected.minX - 0.5, "the bar is inside the row")
         XCTAssertLessThanOrEqual(bar.maxX, selected.maxX + 0.5, "the bar is inside the row")

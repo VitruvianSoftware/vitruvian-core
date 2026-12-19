@@ -164,11 +164,14 @@ final class TimelineTableDefectsQATests: XCTestCase {
 
         pump(host, for: 0.4) { state.frames["$m1"] != nil && state.frames["$m2"] != nil }
 
-        // Each click is stamped a double-click interval (and a little) after the last, so the two don't read as a
-        // double click, and then waits for its effect instead of a fixed time.
+        // Each click goes at least a double-click interval (and a little) after the last, so the two don't read as a
+        // double click: it waits out what is left of it, in real time (SwiftUI goes by the clock, not the events'
+        // timestamps), and then waits for its effect instead of a fixed time.
         var lastClick = -Double.infinity
         func sendClick(at topOriginPoint: CGPoint, until done: @escaping () -> Bool) throws {
-            lastClick = max(ProcessInfo.processInfo.systemUptime, lastClick + NSEvent.doubleClickInterval + 0.08)
+            let wait = lastClick + NSEvent.doubleClickInterval + 0.08 - ProcessInfo.processInfo.systemUptime
+            if wait > 0 { RunLoop.main.run(until: Date(timeIntervalSinceNow: wait)) }
+            lastClick = ProcessInfo.processInfo.systemUptime
             let ts = lastClick
             let winPoint = NSPoint(x: topOriginPoint.x, y: host.bounds.height - topOriginPoint.y)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {

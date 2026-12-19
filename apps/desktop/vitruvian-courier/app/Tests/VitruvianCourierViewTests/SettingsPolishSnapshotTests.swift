@@ -144,14 +144,20 @@ final class SettingsPolishSnapshotTests: XCTestCase {
                                     size: NSSize(width: 720, height: 900))
         defer { window.contentView = nil }
         // The first two pop-up menus, top down, are the two sounds of Alert Types (the pane's first section): direct
-        // messages, whose alert is off, so its sound is greyed out; then groups, whose alert is on.
-        let popUps = host.descendants { $0 is NSPopUpButton }
-            .compactMap { $0 as? NSPopUpButton }
-            .sorted { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }
+        // messages, whose alert is off, so its sound is greyed out; then groups, whose alert is on. Found as
+        // accessibility pop-up buttons, as VoiceOver finds them: SwiftUI's pickers are not always NSPopUpButtons.
+        let popUps = nodes(in: host)
+            .filter { ($0.accessibilityRole?() ?? nil) == .popUpButton }
+            .reduce(into: [AnyObject]()) { list, node in if !list.contains(where: { $0 === node }) { list.append(node) } }
+            .map { (node: $0, frame: $0.accessibilityFrame?() ?? .zero) }
+            .filter { !$0.frame.isEmpty }
+            .sorted { $0.frame.maxY > $1.frame.maxY }
         XCTAssertGreaterThanOrEqual(popUps.count, 2, "the two sound pickers are drawn")
         if popUps.count >= 2 {
-            XCTAssertFalse(popUps[0].isEnabled, "direct messages' alert is off: its sound picker is greyed out")
-            XCTAssertTrue(popUps[1].isEnabled, "group chats' alert is on: its sound picker can be used")
+            XCTAssertFalse(popUps[0].node.isAccessibilityEnabled?() ?? true,
+                           "direct messages' alert is off: its sound picker is greyed out")
+            XCTAssertTrue(popUps[1].node.isAccessibilityEnabled?() ?? false,
+                          "group chats' alert is on: its sound picker can be used")
         }
         let shown = texts(in: host)
         XCTAssertTrue(shown.contains { $0.contains(NotificationPreferences.delayFootnote) },

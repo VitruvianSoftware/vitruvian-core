@@ -73,11 +73,11 @@ final class ViewSnapshotTests: XCTestCase {
         var strings: [String] = []
         func visit(_ element: AnyObject) {
             guard seen.insert(ObjectIdentifier(element)).inserted else { return }
-            let label: String? = element.accessibilityLabel?() ?? nil
-            let title: String? = element.accessibilityTitle?() ?? nil
-            let help: String? = element.accessibilityHelp?() ?? nil
-            let value: Any? = element.accessibilityValue?() ?? nil
-            strings += [label, title, help, value as? String].compactMap { $0 }.filter { !$0.isEmpty }
+            // Read through `perform`, not `element.accessibilityLabel?()`: that bridges whatever comes back as a String,
+            // and SwiftUI's elements can answer with an attributed string, which crashes the bridge.
+            strings += ["accessibilityLabel", "accessibilityTitle", "accessibilityHelp", "accessibilityValue"]
+                .compactMap { Self.axText(of: element, NSSelectorFromString($0)) }
+                .filter { !$0.isEmpty }
             var children: [AnyObject] = (element.accessibilityChildren?() ?? []).map { $0 as AnyObject }
             if element.responds(to: attribute),
                let raw = element.perform(attribute, with: NSAccessibility.Attribute.children.rawValue as NSString)?
@@ -94,6 +94,13 @@ final class ViewSnapshotTests: XCTestCase {
             if let button = view as? NSButton { strings.append(button.title) }
         }
         return strings.joined(separator: "\n")
+    }
+
+    /// The text an accessibility getter returns, plain or attributed; nil when it has none.
+    private static func axText(of element: AnyObject, _ getter: Selector) -> String? {
+        guard element.responds(to: getter), let raw = element.perform(getter)?.takeUnretainedValue() else { return nil }
+        if let attributed = raw as? NSAttributedString { return attributed.string }
+        return raw as? String
     }
 
     /// What `view` shows, read as `readableText(in:)` does, from a window of its own.
@@ -345,7 +352,7 @@ final class ViewSnapshotTests: XCTestCase {
         XCTAssertNil(CallNote.caller(of: mine, direct: false), "my own call is not named")
         let oneToOne = readableText(width: 560) { timeline(Fixture.items(events), sent: "$1") }
         let inGroup = readableText(width: 560) { timeline(Fixture.items(events), actions: group, sent: "$1") }
-        assertShows(oneToOne, ["Call missed", "Call ended", "Video call missed"], "the call notes")
+        assertShows(oneToOne, ["Voice call not answered", "Call ended", "Missed video call"], "the call notes")
         XCTAssertFalse(oneToOne.contains(caller), "a one-to-one call note named the caller:\n\(oneToOne)")
         assertShows(inGroup, [caller], "the group's call notes")
     }
@@ -383,10 +390,13 @@ final class ViewSnapshotTests: XCTestCase {
     private func composer(
         text: String,
         entities: [TextEntity] = [],
-        voiceRecorder: VoiceRecorderModel? = nil
+        voiceRecorder: VoiceRecorderModel? = nil,
+        stickers: StickersListResult = StickersListResult()
     ) -> ComposerModel {
+        let sender = SnapshotMessageSender()
+        sender.stickers = stickers
         let composer = ComposerModel(
-            sender: SnapshotMessageSender(),
+            sender: sender,
             draftDelay: 0,
             sleep: { _ in },
             now: { Fixture.now },
@@ -731,25 +741,33 @@ final class ViewSnapshotTests: XCTestCase {
         XCTAssertEqual(narrowWidth, wide, accuracy: 0.5, "the mark was squeezed in a narrow window")
     }
 
-    /// The accessibility element whose label is `label`.
+    /// The smallest accessibility element that reads `label` (as its label, title or value, or the start of one: a
+    /// combined element such as a `Label` reads its words with its picture's).
     private func accessibilityNode(labelled label: String, in root: NSView) -> AnyObject? {
         let attribute = NSSelectorFromString("accessibilityAttributeValue:")
-        func walk(_ element: AnyObject, depth: Int) -> AnyObject? {
-            let own: String? = element.accessibilityLabel?() ?? nil
-            if own == label { return element }
-            guard depth < 64 else { return nil }
+        let getters = ["accessibilityLabel", "accessibilityTitle", "accessibilityValue"].map(NSSelectorFromString)
+        var seen: Set<ObjectIdentifier> = []
+        var matches: [AnyObject] = []
+        func walk(_ element: AnyObject, depth: Int) {
+            guard seen.insert(ObjectIdentifier(element)).inserted else { return }
+            if getters.contains(where: { Self.axText(of: element, $0)?.hasPrefix(label) == true }) {
+                matches.append(element)
+            }
+            guard depth < 64 else { return }
             var children: [AnyObject] = (element.accessibilityChildren?() ?? []).map { $0 as AnyObject }
             if element.responds(to: attribute),
                let raw = element.perform(attribute, with: NSAccessibility.Attribute.children.rawValue as NSString)?
                .takeUnretainedValue() as? [AnyObject] {
                 children += raw
             }
-            for child in children {
-                if let found = walk(child, depth: depth + 1) { return found }
-            }
-            return nil
+            for child in children { walk(child, depth: depth + 1) }
         }
-        return walk(root, depth: 0)
+        walk(root, depth: 0)
+        func area(_ node: AnyObject) -> CGFloat {
+            let frame = node.accessibilityFrame?() ?? .zero
+            return frame.width * frame.height
+        }
+        return matches.filter { area($0) > 0 }.min { area($0) < area($1) }
     }
 
     /// Rows whose newest message is mine say how far it got (one tick sent, two delivered, two in colour seen); a
@@ -3115,34 +3133,33 @@ final class ViewSnapshotTests: XCTestCase {
             GIFPickerStrip(composer: emptyModel)
         })
 
-        let populatedModel = composer(text: "")
-        populatedModel.setStickerCatalogForTesting(
-            packs: [],
-            recentGIFs: [
-                StickerItemWire(
-                    id: "gif:1",
-                    packID: "recent_gifs",
-                    name: "Party Parrot",
-                    emoji: "🦜",
-                    mediaURL: "courier://media/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
-                    mimeType: "image/gif",
-                    width: 320,
-                    height: 240,
-                    usage: ["gif"]
-                ),
-                StickerItemWire(
-                    id: "gif:2",
-                    packID: "recent_gifs",
-                    name: "Mind Blown",
-                    emoji: "🤯",
-                    mediaURL: "courier://media/1122334455667788112233445566778811223344556677881122334455667788",
-                    mimeType: "video/mp4",
-                    width: 480,
-                    height: 270,
-                    usage: ["gif"]
-                ),
-            ]
-        )
+        let recentGIFs = [
+            StickerItemWire(
+                id: "gif:1",
+                packID: "recent_gifs",
+                name: "Party Parrot",
+                emoji: "🦜",
+                mediaURL: "courier://media/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+                mimeType: "image/gif",
+                width: 320,
+                height: 240,
+                usage: ["gif"]
+            ),
+            StickerItemWire(
+                id: "gif:2",
+                packID: "recent_gifs",
+                name: "Mind Blown",
+                emoji: "🤯",
+                mediaURL: "courier://media/1122334455667788112233445566778811223344556677881122334455667788",
+                mimeType: "video/mp4",
+                width: 480,
+                height: 270,
+                usage: ["gif"]
+            ),
+        ]
+        // The strip loads the catalog when it is shown: the engine answers with these too.
+        let populatedModel = composer(text: "", stickers: StickersListResult(packs: [], recentGIFs: recentGIFs))
+        populatedModel.setStickerCatalogForTesting(packs: [], recentGIFs: recentGIFs)
         check(try Snapshot.render("gif-picker-populated", width: 620) {
             GIFPickerStrip(composer: populatedModel)
         })
@@ -6582,11 +6599,18 @@ final class ViewSnapshotTests: XCTestCase {
         }
     }
 
-    /// A synthetic single click at `location` (window coordinates). Each click gets a timestamp a double-click interval
-    /// after the last one, so no two are read as a double click and nothing has to wait the interval out.
+    /// When the last `sendChatInfoClick` went (system uptime).
+    private var lastChatInfoClick = -Double.infinity
+
+    /// A synthetic single click at `location` (window coordinates). It goes at least a double-click interval after the
+    /// last one, waiting out what is left of it in real time, so no two are read as a double click: SwiftUI goes by
+    /// the clock, not the events' timestamps.
     private func sendChatInfoClick(at location: NSPoint, window: NSWindow, clickIndex: inout Int) throws {
         clickIndex += 1
-        let timestamp = ProcessInfo.processInfo.systemUptime + Double(clickIndex) * (NSEvent.doubleClickInterval + 0.1)
+        let wait = lastChatInfoClick + NSEvent.doubleClickInterval + 0.1 - ProcessInfo.processInfo.systemUptime
+        if wait > 0 { RunLoop.main.run(until: Date(timeIntervalSinceNow: wait)) }
+        let timestamp = ProcessInfo.processInfo.systemUptime
+        lastChatInfoClick = timestamp
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try XCTUnwrap(NSEvent.mouseEvent(
                 with: type,
@@ -7221,6 +7245,9 @@ private struct SnapshotCredentials: CredentialStore {
 
 /// A sender that sends nothing, for the composers the snapshots draw.
 final class SnapshotMessageSender: MessageSending, @unchecked Sendable {
+    /// What the engine answers for the sticker and GIF catalog: a picker shown in a window loads it.
+    var stickers = StickersListResult()
+    func listStickers(refreshBridgePacks _: Bool) async throws -> StickersListResult { stickers }
     func sendText(roomID _: String, text _: String, replyTo _: String?) async throws {}
     func sendFile(roomID _: String, url _: URL, size _: Int64, replyTo _: String?) async throws {}
     func send(roomID _: String, rich _: RichText, replyTo _: String?, threadRoot _: String?, holdMillis _: Int) async throws -> String { "$snap" }
