@@ -1,6 +1,6 @@
 # Written by tools/sync-site-tools from catalog/tools.json. Do not edit:
 #   bazel run //tools/sync-site-tools:sync
-generated: "2026-12-19T07:47:40Z"
+generated: "2026-12-19T09:11:06Z"
 public_key: "ysvqcMifelrOyxEx01sOS4B5VN585nBLKkdaaT0xyWY="
 tools:
   - id: "dev.vitruvian.reference"
@@ -107,11 +107,11 @@ tools:
     name: "Vitruvian Scribe"
     publisher: "VitruvianSoftware"
     summary: "Offline macOS speech-to-text: dictation with live preview and auto-paste, and meeting transcription (your microphone and the call, speakers told apart, notes, Markdown, MCP) powered by transcribe.cpp."
-    version: "0.1.8"
+    version: "0.1.9"
     source: "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-scribe"
-    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-scribe-v0.1.8/VitruvianScribe-0.1.8-tool.zip"
+    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-scribe-v0.1.9/VitruvianScribe-0.1.9-tool.zip"
     size: "2.9 MB"
-    sha256: "a8f735dbdc5151bc111b28c99fcaecc3576c487b1d10e9fc24f8a6f331b5464f"
+    sha256: "41bea0f140bb56674c395873bb789e2fb5b6b133a18ccb76d0e2de33f4a8f571"
     uses:
       - "Write to the clipboard"
       - "Paste and press menu commands in other apps"
