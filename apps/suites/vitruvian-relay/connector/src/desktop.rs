@@ -205,6 +205,15 @@ impl Launchctl for SystemLaunchctl {
 /// - Normal end, starting command still there: the exit code is written to
 ///   the file (whole, then renamed, so a reader never sees half of it), and
 ///   the wrapper exits with it.
+/// The ticker is stopped with SIGKILL, not SIGTERM. A background subshell
+/// starts with the wrapper's own TERM trap and drops it only a moment later;
+/// a SIGTERM that lands in that moment runs the trap instead of ending the
+/// ticker, and the ticker then polls a starting command that is still there,
+/// so the wrapper waited for it forever. dash, Linux's `/bin/sh`, did that in
+/// 9 of 6,000 runs of a command that ends at once, and 0 of 8,000 with SIGKILL
+/// (#6976); the Mac's `/bin/sh` did not in 3,000, but nothing promises it
+/// never will. SIGKILL cannot be trapped.
+///
 /// - The starting command is gone (killed, a dropped connection), whether
 ///   noticed by the ticker or only after the command ended: the command is
 ///   stopped first and waited for, then the run's folder is removed (nothing
@@ -225,7 +234,7 @@ status=$?
 wait "$child" 2>/dev/null
 again=$?
 [ "$again" -ne 127 ] && status=$again
-{ kill "$ticker"; wait "$ticker"; } 2>/dev/null
+{ kill -KILL "$ticker"; wait "$ticker"; } 2>/dev/null
 if [ -n "$orphaned" ] || ! kill -0 "$outer" 2>/dev/null; then
   /bin/rm -rf "$dir"
   exec "$launchctl" bootout "$target"
