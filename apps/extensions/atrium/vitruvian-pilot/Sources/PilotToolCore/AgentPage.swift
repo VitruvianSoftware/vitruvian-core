@@ -174,8 +174,10 @@ public extension AgentState {
                options: ModelProvider.allCases.map { p in
                    let problem = p.isLive ? modelLists[p.rawValue]?.problem : nil
                    return UIChoiceOption(value: p.rawValue, title: .plain(problem.map { "\(p.title): \($0)" } ?? p.title))
-               },
-               enabled: !busy)
+               })
+        if modelAfterTask {
+            text(.plain("Pilot switches to \(model) when this task ends."), style: .secondary)
+        }
         if provider == .other {
             field(AgentBlocks.model, title: "Model", value: model, placeholder: .plain(AgentModels.defaultSpec),
                   submitTitle: composer ? "Use" : nil)
@@ -193,7 +195,7 @@ public extension AgentState {
                 text(.plain("\(provider.title): \(why)."), style: .secondary)
             } else {
                 choice(AgentBlocks.modelPick, title: "Model", value: current ?? "",
-                       options: options.map { UIChoiceOption(value: $0, title: .plain($0)) }, enabled: !busy)
+                       options: options.map { UIChoiceOption(value: $0, title: .plain($0)) })
             }
             if let hint = AgentState.providerHint(provider) {
                 text(.plain(hint), style: .secondary)

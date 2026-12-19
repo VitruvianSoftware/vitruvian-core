@@ -280,11 +280,31 @@ public final class AgentRunner {
             changed()
             return false
         }
-        shutdown()
+        if state.busy {
+            // A task is still running (the model, or the check that it
+            // worked): it finishes on the brain it started with, and the
+            // brain restarts with this model once it ends.
+            state.modelAfterTask = true
+        } else {
+            shutdown()
+        }
         state.model = spec
         state.hasKey = AgentModels.keyName(for: spec).map { KeychainStore.has(account: $0) } ?? false
         changed()
         return true
+    }
+
+    /// A task changed (`task.updated`): kept, a routine it may be kept as
+    /// offered, and a model picked while it ran used once it ends.
+    public func taskUpdated(_ task: AgentTask, routine: RoutinePlan? = nil) {
+        state.update(task)
+        if let routine, task.state == "done" {
+            state.routineOffer = RoutineOffer(title: task.title, plan: routine)
+        }
+        if state.modelAfterTask && !state.busy {
+            shutdown()
+        }
+        changed()
     }
 
     /// Saves the model vendor's API key in the Keychain (never shown again).
@@ -500,6 +520,7 @@ public final class AgentRunner {
 
     /// Ends the session and the brain.
     public func shutdown() {
+        state.modelAfterTask = false
         cancelCelebratingOverlay()
         mic?.stop()
         mic = nil
@@ -661,11 +682,8 @@ public final class AgentRunner {
         }
         s.events.task = { [weak self] t in
             self?.note("task \(t.task_id) \(t.state): \(t.title)\(t.notes?.last.map { " | \($0)" } ?? "")")
-            self?.state.update(AgentTask(id: t.task_id, title: t.title, state: t.state, note: t.notes?.last))
-            if let plan = t.routine, t.state == "done" {
-                self?.state.routineOffer = RoutineOffer(title: t.title, plan: plan)
-            }
-            self?.changed()
+            self?.taskUpdated(AgentTask(id: t.task_id, title: t.title, state: t.state, note: t.notes?.last),
+                              routine: t.routine)
         }
         s.events.clock = { [weak self] report in
             guard let self else { return }

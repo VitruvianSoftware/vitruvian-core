@@ -50,13 +50,14 @@ public struct PilotPreferences: Equatable, Sendable {
     public static let drawingsVisibleKey = "drawingsVisible"
     public static let flyToTargetsKey = "flyToTargets"
     public static let azureResourceKey = "azureResource"
+    public static let numbersKey = "numbers"
     public static let routinesKey = "keepRoutines"
     public static let memoryKey = "memory"
     public static let languageKey = "speechLanguage"
     public static let hideAppsKey = "hideApps"
     public static let liveKey = "live"
     public static let keys = [confirmationsKey, askEveryActionKey, pointerKey, speakRepliesKey,
-                              drawingsVisibleKey, flyToTargetsKey, azureResourceKey, routinesKey, memoryKey,
+                              drawingsVisibleKey, flyToTargetsKey, azureResourceKey, numbersKey, routinesKey, memoryKey,
                               languageKey, hideAppsKey, liveKey]
     /// Freefall's Live models (`live_provider`): off unless one is picked.
     public static let liveModels = ["off", "gemini-live:gemini-live-1", "openai-realtime:gpt-realtime-2.1"]
@@ -79,8 +80,7 @@ public struct PilotPreferences: Equatable, Sendable {
     public var flyToTargets = true
     /// Azure OpenAI's resource address (`https://<name>.openai.azure.com`).
     public var azureResource = ""
-    /// "show numbers" and "click 2" (OpenSky's choose by number): always
-    /// on, as in OpenSky (Atrium shows at most 16 settings).
+    /// "show numbers" and "click 2" (OpenSky's choose by number; on).
     public var numbers = true
     /// Offer a finished task as a routine and keep it (patch 005; on).
     public var keepRoutines = true
@@ -128,6 +128,7 @@ public struct PilotPreferences: Equatable, Sendable {
         if let v = bool(speakRepliesKey) { p.speakReplies = v }
         if let v = bool(drawingsVisibleKey) { p.drawingsVisible = v }
         if let v = bool(flyToTargetsKey) { p.flyToTargets = v }
+        if let v = bool(numbersKey) { p.numbers = v }
         if let v = bool(routinesKey) { p.keepRoutines = v }
         if let v = string(languageKey), languages.contains(v) { p.speechLanguage = v }
         if let v = string(liveKey), liveModels.contains(v) { p.live = v }

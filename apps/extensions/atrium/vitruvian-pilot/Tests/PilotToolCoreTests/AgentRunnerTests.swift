@@ -89,6 +89,37 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertNil(runner.state.opening)
     }
 
+    func testAModelPickedWhileATaskRunsIsUsedWhenItEnds() throws {
+        let runner = AgentRunner(brainPath: "/nonexistent/pilot-brain")
+        XCTAssertTrue(runner.setModel("ollama:gemma4:26b"))
+        XCTAssertFalse(runner.state.modelAfterTask, "nothing running: it applies at once")
+
+        // A task runs (the model, or the check that it worked): the pick
+        // waits for it instead of cutting it off.
+        runner.taskUpdated(AgentTask(id: "1", title: "open notes", state: "active"))
+        XCTAssertTrue(runner.state.busy)
+        XCTAssertTrue(runner.setModel("agy:gemini-helium-medium"))
+        XCTAssertEqual(runner.state.model, "agy:gemini-helium-medium", "shown at once")
+        XCTAssertTrue(runner.state.modelAfterTask)
+
+        func page() throws -> String {
+            let tree = PilotTool(runner: DryRunChecks()).islandPage(agent: runner.state, composer: true)
+            return String(decoding: try JSONEncoder().encode(tree), as: UTF8.self)
+        }
+        let busy = try page()
+        XCTAssertTrue(busy.contains("switches to agy:gemini-helium-medium when this task ends"))
+        let tree = PilotTool(runner: DryRunChecks()).islandPage(agent: runner.state, composer: true)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(tree)) as? [String: Any])
+        let blocks = (json["blocks"] as? [[String: Any]]) ?? []
+        let picker = try XCTUnwrap(blocks.first { $0["id"] as? String == AgentBlocks.provider }, "\(blocks.map { $0["id"] ?? "" })")
+        XCTAssertNotEqual(picker["enabled"] as? Bool, false, "the Provider picker stays usable while the task runs")
+
+        runner.taskUpdated(AgentTask(id: "1", title: "open notes", state: "done"))
+        XCTAssertFalse(runner.state.busy)
+        XCTAssertFalse(runner.state.modelAfterTask, "the task ended: the brain restarts with the new model")
+        XCTAssertFalse(try page().contains("when this task ends"))
+    }
+
     func testAPickedAppThatIsNeitherRunningNorInstalledIsNamed() {
         let runner = AgentRunner(brainPath: "/nonexistent/pilot-brain")
         let app = "An App That Is Not Installed 7f3a"
@@ -744,8 +775,8 @@ final class AgentRunnerTests: XCTestCase {
         let asked = AgentRunner.brainEnvironment(model: "ollama:m", base: [:], token: "t", key: { _ in nil }, preferences: p)
         XCTAssertEqual(asked["FREEFALL_ASK_EVERY_ACTION"], "1")
         XCTAssertEqual(PilotPreferences().brainEnv["FREEFALL_NUMBERS"], "1", "numbers are on unless turned off")
-        var noNumbers = PilotPreferences()
-        noNumbers.numbers = false
+        let noNumbers = PilotPreferences.load(bool: { $0 == "numbers" ? false : nil }, string: { _ in nil })
+        XCTAssertFalse(noNumbers.numbers, "the switch in Atrium's Settings turns them off")
         XCTAssertNil(AgentRunner.brainEnvironment(model: "ollama:m", base: ["FREEFALL_NUMBERS": "1"], token: "t",
                                                   key: { _ in nil }, preferences: noNumbers)["FREEFALL_NUMBERS"])
 

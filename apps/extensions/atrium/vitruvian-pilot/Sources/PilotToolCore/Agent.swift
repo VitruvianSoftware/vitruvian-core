@@ -116,6 +116,9 @@ public struct AgentState: Equatable, Sendable {
 
     /// The provider the panel shows.
     public var provider: ModelProvider { providerPick ?? ModelProvider.of(model) }
+    /// A model was picked while a task ran: the brain restarts with it when
+    /// the task ends.
+    public var modelAfterTask = false
     /// Sign in with ChatGPT (`codex login` through the brain).
     public var chatgptLogin: ChatGPTLogin = .idle
     /// The routines Pilot keeps (Atrium's storage), and a finished task the
