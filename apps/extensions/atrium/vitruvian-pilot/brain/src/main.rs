@@ -118,6 +118,28 @@ async fn run(owner: Option<String>) {
         eprint!("{}", out.stderr);
         std::process::exit(out.code);
     }
+    // `pilot-brain chatgpt status|login`: the panel's ChatGPT plan checks.
+    // status prints one JSON line; login runs Codex's own sign-in.
+    if args.get(1).map(String::as_str) == Some("chatgpt") {
+        let env = Env::from_process();
+        match args.get(2).map(String::as_str) {
+            Some("status") => {
+                println!("{}", pilot_brain::providers::harness::chatgpt_status(&env));
+                std::process::exit(0);
+            }
+            Some("login") => match pilot_brain::providers::harness::chatgpt_login(&env) {
+                Ok(()) => std::process::exit(0),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            },
+            _ => {
+                eprintln!("usage: pilot-brain chatgpt status|login");
+                std::process::exit(2);
+            }
+        }
+    }
     // `pilot-brain ask <provider spec> <text>`: one model call, its reply
     // printed. Checks a model or harness by hand (and its sandbox).
     if args.get(1).map(String::as_str) == Some("ask") {

@@ -115,6 +115,8 @@ public struct AgentState: Equatable, Sendable {
 
     /// The provider the panel shows.
     public var provider: ModelProvider { providerPick ?? ModelProvider.of(model) }
+    /// Sign in with ChatGPT (`codex login` through the brain).
+    public var chatgptLogin: ChatGPTLogin = .idle
 
     public init() {}
 
@@ -155,6 +157,7 @@ public struct AgentState: Equatable, Sendable {
         case .agy: return "Your Antigravity plan, no key. Runs in a sandbox. Helium Medium or higher aims best on a wide screen."
         case .claudeCode: return "Your Claude plan through Claude Code, no key. Runs in a sandbox with no tools."
         case .copilot: return "Your GitHub Copilot plan, no key. Runs in a sandbox; its tools are always refused."
+        case .chatgpt: return "Your ChatGPT plan through the Codex CLI, no key. Runs in a sandbox with one tool: handing Pilot its commands. An API-key sign-in is never used."
         case .anthropic, .openai, .gemini, .openrouter: return "Needs an API key; billed by the vendor per use."
         case .other: return nil
         }
@@ -463,6 +466,19 @@ public enum AgentModels {
         let parts = spec.split(separator: ":", maxSplits: 1)
         return parts.count == 2 && !parts[0].isEmpty && !parts[1].isEmpty && spec.count <= 200
             && !spec.contains(where: { $0.isWhitespace || $0.isNewline })
+    }
+}
+
+/// Where Sign in with ChatGPT is.
+public enum ChatGPTLogin: Equatable, Sendable {
+    case idle
+    /// `codex login` runs; `link` is its sign-in page once it printed one.
+    case waiting(link: URL?)
+    case failed(String)
+
+    public var running: Bool {
+        if case .waiting = self { return true }
+        return false
     }
 }
 

@@ -40,6 +40,7 @@
 //! use, the Vercel gateway, and ChatGPT sign-in (`codex`). A reply is read
 //! whole before its lines run; Python runs each line as it arrives.
 
+pub mod codex;
 pub mod harness;
 pub(crate) mod http;
 pub mod redact;
@@ -343,17 +344,28 @@ impl Model {
             // Pilot's own: Freefall has no harness providers (agy, Copilot,
             // Claude Code), so they are not in Python's vendor list (its
             // errors stay Python's).
+            // `chatgpt:` alone is Codex's default model, as in Freefall.
+            let model = if kind == harness::Kind::Codex && model.is_empty() {
+                "default".to_string()
+            } else {
+                model
+            };
             if model.is_empty() {
                 return Err(format!(
                     "provider spec {} needs a model, e.g. {vendor}:<model>",
                     freefall_pycompat::text::repr(&vendor)
                 ));
             }
+            let vendor = kind.vendor().to_string();
             return Ok(Model {
                 api: Api::Harness(harness::Harness::new(kind, &model, env)?),
-                space: model_space(&model),
+                space: if kind == harness::Kind::Codex {
+                    "pixels"
+                } else {
+                    model_space(&model)
+                },
+                name: format!("{vendor}:{model}"),
                 model,
-                name: format!("{vendor}:{}", split_spec(spec).1),
                 vendor,
                 key: None,
                 base_url: String::new(),

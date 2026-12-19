@@ -450,6 +450,66 @@ final class AgentRunnerTests: XCTestCase {
         }
     }
 
+    func testTheChatGPTPlanIsPickedLikeAHarnessAndSignsInFromThePanel() throws {
+        XCTAssertEqual(ModelProvider.of("chatgpt:default"), .chatgpt)
+        XCTAssertTrue(ModelProvider.chatgpt.isHarness && ModelProvider.chatgpt.isLive)
+        XCTAssertNil(AgentModels.keyName(for: "chatgpt:default"), "its own sign-in: no key field")
+        XCTAssertTrue(AgentState.providerHint(.chatgpt)?.contains("sandbox") == true)
+
+        let signedIn = PilotModels.chatgptModels(Data(#"{"signIn":"chatgpt","home":"pilot","models":["gpt-6-luna","default"]}"#.utf8))
+        XCTAssertEqual(signedIn, ProviderModels(models: ["default", "gpt-6-luna"]), "default first, once")
+        XCTAssertEqual(PilotModels.defaultModel(.chatgpt, lists: ["chatgpt": signedIn]), "default")
+        for (json, problem) in [(#"{"signIn":"api-key"}"#, "Codex uses an API key; sign in with ChatGPT"),
+                                (#"{"signIn":"signed-out"}"#, "not signed in"),
+                                (#"{"signIn":"missing"}"#, "not installed"),
+                                (#"{"signIn":"unknown"}"#, "could not tell if Codex is signed in"),
+                                ("not json", "could not ask Codex")] {
+            XCTAssertEqual(PilotModels.chatgptModels(Data(json.utf8)), ProviderModels(models: [], problem: problem), json)
+        }
+        XCTAssertNil(PilotModels.defaultModel(.chatgpt, lists: ["chatgpt": ProviderModels(models: [], problem: "not signed in")]))
+
+        // The button: only for an installed Codex that is not on ChatGPT.
+        XCTAssertTrue(PilotModels.needsChatGPTSignIn(["chatgpt": ProviderModels(models: [], problem: "not signed in")]))
+        XCTAssertFalse(PilotModels.needsChatGPTSignIn(["chatgpt": ProviderModels(models: [], problem: "not installed")]))
+        XCTAssertFalse(PilotModels.needsChatGPTSignIn(["chatgpt": signedIn]))
+        XCTAssertFalse(PilotModels.needsChatGPTSignIn([:]), "not read yet")
+
+        // Only OpenAI's own sign-in page is ever offered.
+        let line = "navigate to this URL to authenticate: https://auth.openai.com/oauth/authorize?client_id=x&state=y."
+        XCTAssertEqual(PilotModels.signInLink(in: line)?.host, "auth.openai.com")
+        XCTAssertNil(PilotModels.signInLink(in: "https://auth.openai.com.evil.example/oauth"))
+        XCTAssertNil(PilotModels.signInLink(in: "http://auth.openai.com/oauth"))
+        XCTAssertNil(PilotModels.signInLink(in: "https://user@auth.openai.com/oauth"))
+        XCTAssertNil(PilotModels.signInLink(in: "https://auth.openai.com:8443/oauth"))
+        XCTAssertNil(PilotModels.signInLink(in: "Starting local login server on http://localhost:1455."))
+
+        func page(_ s: AgentState) throws -> String {
+            let tree = PilotTool(runner: DryRunChecks()).islandPage(agent: s, composer: true)
+            let data = try JSONEncoder().encode(tree)
+            XCTAssertNoThrow(try JSONDecoder().decode(UITree.self, from: data))
+            return String(decoding: data, as: UTF8.self)
+        }
+        var s = AgentState()
+        s.providerPick = .chatgpt
+        s.modelLists = ["chatgpt": ProviderModels(models: [], problem: "Codex uses an API key; sign in with ChatGPT")]
+        XCTAssertTrue(try page(s).contains(AgentBlocks.chatgptSignIn))
+        s.chatgptLogin = .waiting(link: URL(string: "https://auth.openai.com/oauth/authorize?x=1"))
+        let waiting = try page(s)
+        XCTAssertFalse(waiting.contains(AgentBlocks.chatgptSignIn), "no second sign-in while one runs")
+        XCTAssertTrue(waiting.contains("auth.openai.com"), "the page's link is offered")
+        s.chatgptLogin = .failed("Codex signed in with an API key; pick Sign in with ChatGPT on the page.")
+        XCTAssertTrue(try page(s).contains(AgentBlocks.chatgptSignIn), "it can be tried again")
+        s.chatgptLogin = .idle
+        s.providerPick = nil
+        s.model = "chatgpt:default"
+        s.modelLists = ["chatgpt": signedIn]
+        let ready = try page(s)
+        XCTAssertFalse(ready.contains(AgentBlocks.chatgptSignIn))
+        XCTAssertTrue(ready.contains("gpt-6-luna"))
+        XCTAssertFalse(ChatGPTLogin.idle.running)
+        XCTAssertTrue(ChatGPTLogin.waiting(link: nil).running)
+    }
+
     func testModelListsAreReadAsEachServerWritesThem() {
         let tags = Data(#"{"models": [{"name": "gemma4:26b"}, {"name": "llama3:8b"}, {"name": "qwen3-vl:8b"}, {"name": "old:1b"}]}"#.utf8)
         XCTAssertEqual(PilotModels.ollamaModels(tags: tags, capabilities: [
