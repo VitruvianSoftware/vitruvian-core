@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.18](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.17...vitruvian-pilot-v0.1.18) (2026-12-19)
+
+
+### Features
+
+* **vitruvian-pilot:** ChatGPT plan through the Codex CLI, sandboxed ([#7013](https://github.com/VitruvianSoftware/vitruvian-core/issues/7013)) ([c939f63](https://github.com/VitruvianSoftware/vitruvian-core/commit/c939f63230f3489d444142b36dbbcd7d1589867f))
+
 ## [0.1.17](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.16...vitruvian-pilot-v0.1.17) (2026-12-19)
 
 
