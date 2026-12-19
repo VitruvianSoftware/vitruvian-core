@@ -2,17 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.93",
-  "versionCode": 193,
+  "version": "0.1.94",
+  "versionCode": 194,
   "minSdk": 26,
   "published": "2026-12-18",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.93/VitruvianRemote-0.1.93.apk",
-    "size": 17213313,
-    "sha256": "c644bfac63c2cd4c87961e0aed5b1883cb0b187a6f4b64aa5897b333ef87ed35"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.94/VitruvianRemote-0.1.94.apk",
+    "size": 17217409,
+    "sha256": "507de848594dd49519bf6fc5f4709bef44951f76208f70630ee49d7d7b8286b8"
   },
-  "notes": [
-    "default phone mirror to live screen and add pin-on-top toggle",
-    "keep the pairing when Connect is tapped on the same Mac"
-  ]
+  "notes": ["show the Mac's real memory pressure, load, battery and throttling"]
 }
