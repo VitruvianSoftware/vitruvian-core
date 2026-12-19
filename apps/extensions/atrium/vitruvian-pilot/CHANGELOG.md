@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.15](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.14...vitruvian-pilot-v0.1.15) (2026-12-19)
+
+
+### Features
+
+* **vitruvian-pilot:** sharp screenshots on wide screens and Drive clicks that land (patches 002, 003) ([#6997](https://github.com/VitruvianSoftware/vitruvian-core/issues/6997)) ([1efcb82](https://github.com/VitruvianSoftware/vitruvian-core/commit/1efcb824166a0b055f05ecaca16b9fb1bc412143))
+
 ## [0.1.14](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.13...vitruvian-pilot-v0.1.14) (2026-12-19)
 
 
