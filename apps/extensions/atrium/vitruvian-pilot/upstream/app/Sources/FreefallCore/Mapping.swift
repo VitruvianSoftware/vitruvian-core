@@ -44,11 +44,27 @@ public struct Mapping: Equatable, Sendable {
     }
 
     /// Size of a frame whose long edge is capped at `maxEdge` pixels.
-    public static func frameSize(widthPt: Double, heightPt: Double, scale: Double, maxEdge: Int = 1280) -> (Int, Int) {
+    /// Patch 002: with `minShortEdge` (> 0), a wide frame's cap grows so its
+    /// short edge keeps that many pixels, up to `maxLongEdge` (0: no limit);
+    /// a 32:9 screen is then not shrunk twice as much as a 16:9 one.
+    public static func frameSize(widthPt: Double, heightPt: Double, scale: Double, maxEdge: Int = 1280,
+                                 minShortEdge: Int = 0, maxLongEdge: Int = 0) -> (Int, Int) {
         let pw = widthPt * scale, ph = heightPt * scale
-        let long = max(pw, ph)
-        let k = long > Double(maxEdge) ? Double(maxEdge) / long : 1.0
+        let long = max(pw, ph), short = min(pw, ph)
+        var cap = Double(maxEdge)
+        if minShortEdge > 0, short > 0 {
+            var wide = (Double(minShortEdge) * long / short).rounded(.up)
+            if maxLongEdge > 0 { wide = min(wide, Double(maxLongEdge)) }
+            cap = max(cap, wide)
+        }
+        let k = long > cap ? cap / long : 1.0
         return (max(1, Int((pw * k).rounded())), max(1, Int((ph * k).rounded())))
+    }
+
+    /// Patch 002: a positive pixel count from the environment, else 0.
+    public static func envEdge(_ name: String) -> Int {
+        guard let v = ProcessInfo.processInfo.environment[name], let n = Int(v), n > 0 else { return 0 }
+        return n
     }
 
     public func toGlobal(_ x: Double, _ y: Double) -> (x: Double, y: Double) {

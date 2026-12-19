@@ -36,6 +36,12 @@ public struct CapturedFrame: Sendable {
 public struct CaptureOptions: Sendable {
     public var maxFPS: Double = 4
     public var maxEdge: Int = 1280
+    /// Patch 002: a wide frame keeps at least this many pixels on its short
+    /// side, its long side growing up to `maxLongEdge`
+    /// (`FREEFALL_FRAME_MIN_SHORT_EDGE`, `FREEFALL_FRAME_MAX_LONG_EDGE`).
+    /// Unset (0), the long edge is capped at `maxEdge` as upstream.
+    public var minShortEdge: Int = Mapping.envEdge("FREEFALL_FRAME_MIN_SHORT_EDGE")
+    public var maxLongEdge: Int = Mapping.envEdge("FREEFALL_FRAME_MAX_LONG_EDGE")
     public var jpegQuality: Double = 0.7
     /// Send at least one frame this often even when nothing changed (s).
     public var heartbeat: Double = 1.0
@@ -203,7 +209,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     func configuration(for area: DisplayGeometry, full: DisplayGeometry? = nil) -> SCStreamConfiguration {
         let full = full ?? fullDisplay
         let cfg = SCStreamConfiguration()
-        let (w, h) = Mapping.frameSize(widthPt: area.widthPt, heightPt: area.heightPt, scale: area.scale, maxEdge: options.maxEdge)
+        let (w, h) = Mapping.frameSize(widthPt: area.widthPt, heightPt: area.heightPt, scale: area.scale, maxEdge: options.maxEdge,
+                                       minShortEdge: options.minShortEdge, maxLongEdge: options.maxLongEdge)
         cfg.width = w
         cfg.height = h
         if area != full {
@@ -409,7 +416,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     func geometry(of pb: CVPixelBuffer, displayTime: UInt64?) -> DisplayGeometry? {
         if regionPending || movingTo != nil { return nil }
         if let t = displayTime, t < regionSince { return nil }
-        let (w, h) = Mapping.frameSize(widthPt: display.widthPt, heightPt: display.heightPt, scale: display.scale, maxEdge: options.maxEdge)
+        let (w, h) = Mapping.frameSize(widthPt: display.widthPt, heightPt: display.heightPt, scale: display.scale, maxEdge: options.maxEdge,
+                                       minShortEdge: options.minShortEdge, maxLongEdge: options.maxLongEdge)
         guard CVPixelBufferGetWidth(pb) == w, CVPixelBufferGetHeight(pb) == h else { return nil }
         return display
     }
