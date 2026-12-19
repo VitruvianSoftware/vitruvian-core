@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-19T10:12:41Z",
+  "generated": "2026-12-19T19:07:42Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -658,14 +658,14 @@
       "summary": {
         "en": "Preview of a screen agent for your Mac, built on the open-source Freefall project: type what to do and Pilot plans it with a model and acts through Vitruvian Atrium, in Dry run, Background or Drive."
       },
-      "version": "0.1.24",
+      "version": "0.1.25",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-pilot",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.24/VitruvianPilot-0.1.24-tool.zip",
-        "sha256": "a3d3c01ea16b1cba296c92f420d77d894c99dbb53beef9053f65a82e605edb05",
-        "size": 14585371
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.25/VitruvianPilot-0.1.25-tool.zip",
+        "sha256": "97ca41fc8e34724676eba75a8d77d924ee7401956b97a9c3bef145c99a8717ac",
+        "size": 14585858
       },
       "uses": ["notify", "open", "storage"],
       "commands": [
