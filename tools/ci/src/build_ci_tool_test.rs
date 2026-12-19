@@ -238,6 +238,19 @@ fn run_step_deps(
     runner_temp: &Path,
     shim: &Path,
 ) -> Step {
+    run_step_env(script, tool, deps, ws, runner_temp, shim, &[])
+}
+
+/// `run_step_deps` with extra environment (SOURCE_ROOT, OPTIMIZE).
+fn run_step_env(
+    script: &str,
+    tool: &str,
+    deps: &str,
+    ws: &Path,
+    runner_temp: &Path,
+    shim: &Path,
+    extra: &[(&str, &str)],
+) -> Step {
     let gho = tmp().join("github_output");
     fs::write(&gho, "").unwrap();
     let path = format!(
@@ -247,8 +260,8 @@ fn run_step_deps(
     );
     // GitHub runs a `shell: bash` step as `bash -e {0}` (the script sets
     // -uo pipefail itself).
-    let out = Command::new("bash")
-        .arg("-e")
+    let mut cmd = Command::new("bash");
+    cmd.arg("-e")
         .arg("-c")
         .arg(script)
         .env("TOOL", tool)
@@ -257,9 +270,11 @@ fn run_step_deps(
         .env("RUNNER_TEMP", runner_temp)
         .env("GITHUB_OUTPUT", &gho)
         .env("PATH", path)
-        .current_dir(ws)
-        .output()
-        .expect("run bash");
+        .current_dir(ws);
+    for (k, v) in extra {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().expect("run bash");
     Step {
         out,
         github_output: read(&gho),
@@ -374,13 +389,14 @@ fn every_tool_a_workflow_builds_compiles_with_the_actions_own_rustc_lines() {
         "the shared-RUNNER_TEMP check needs two tools a workflow builds"
     );
     let shared = tmp();
+    let mut builts = Vec::new();
     for (t, d) in &distinct {
-        if let Err(e) = check_built(&script, t, d, &ws, &shared, &shim, false) {
-            panic!("shared RUNNER_TEMP: {e}");
+        match check_built(&script, t, d, &ws, &shared, &shim, false) {
+            Ok(b) => builts.push((t.clone(), b)),
+            Err(e) => panic!("shared RUNNER_TEMP: {e}"),
         }
     }
-    for (t, _) in &distinct {
-        let built = shared.join("ci-tools").join(t);
+    for (t, built) in &builts {
         let mode = fs::metadata(&built)
             .unwrap_or_else(|e| panic!("shared RUNNER_TEMP: {}: {e}", built.display()))
             .permissions()
@@ -407,7 +423,8 @@ fn every_tool_a_workflow_builds_compiles_with_the_actions_own_rustc_lines() {
 /// it left there: a logged `rustc --version`, the binary's path as the only
 /// output, an executable binary and, when `parity` is set, the same answer as
 /// the Bazel-built binary from the same empty start. Returns the failure as
-/// text so parallel callers can report every one, in a stable order.
+/// text so parallel callers can report every one, in a stable order. On
+/// success, returns the binary's path.
 fn check_built(
     script: &str,
     t: &str,
@@ -416,7 +433,7 @@ fn check_built(
     runner_temp: &Path,
     shim: &Path,
     parity: bool,
-) -> Result<(), String> {
+) -> Result<PathBuf, String> {
     let s = run_step_deps(script, t, d, ws, runner_temp, shim);
     let stdout = text(&s.out.stdout);
     if !s.out.status.success() {
@@ -431,13 +448,10 @@ fn check_built(
             "{t}: the step must log `rustc --version`:\n{stdout}"
         ));
     }
-    let built = runner_temp.join("ci-tools").join(t);
-    let want = format!("path={}\n", built.display());
-    if s.github_output != want {
-        return Err(format!(
-            "{t}: the step's only output is the binary's path\n  want: {want:?}\n   got: {:?}",
-            s.github_output
-        ));
+    let built = built_path(&s.github_output, runner_temp, "dev")
+        .map_err(|e| format!("{t}: the step's only output is the binary's path: {e}"))?;
+    if built.file_name().and_then(|n| n.to_str()) != Some(t) {
+        return Err(format!("{t}: the binary is {}, not named for the tool", built.display()));
     }
     let mode = fs::metadata(&built)
         .map_err(|e| format!("{t}: {}: {e}", built.display()))?
@@ -460,7 +474,29 @@ fn check_built(
             ));
         }
     }
-    Ok(())
+    Ok(built)
+}
+
+/// The path in a step's GITHUB_OUTPUT, which must be its only line and lie
+/// in a `<key>-<tag>` directory directly under RUNNER_TEMP/ci-tools.
+fn built_path(github_output: &str, runner_temp: &Path, tag: &str) -> Result<PathBuf, String> {
+    let line = github_output
+        .strip_suffix('\n')
+        .filter(|l| !l.contains('\n'))
+        .and_then(|l| l.strip_prefix("path="))
+        .ok_or_else(|| format!("want one `path=` line, got {github_output:?}"))?;
+    let p = PathBuf::from(line);
+    let dir = p.parent().ok_or_else(|| format!("{line} has no directory"))?;
+    let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if dir.parent() != Some(runner_temp.join("ci-tools").as_path())
+        || !name.ends_with(&format!("-{tag}"))
+    {
+        return Err(format!(
+            "{line} is not in {}/ci-tools/<key>-{tag}/",
+            runner_temp.display()
+        ));
+    }
+    Ok(p)
 }
 
 #[test]
@@ -1041,7 +1077,9 @@ fn a_built_file_that_is_not_executable_fails_the_step() {
     let runner_temp = tmp();
     let s = run_step(&script, "release_hold", &ws, &runner_temp, &shim);
     assert!(
-        runner_temp.join("ci-tools/release_hold").is_file(),
+        built_files(&runner_temp, "release_hold")
+            .iter()
+            .any(|p| p.is_file()),
         "the shim wrote the file"
     );
     assert_eq!(s.out.status.code(), Some(1), "{:?}", s.out);
@@ -1713,5 +1751,324 @@ mod callers_and_wiring {
             after.contains("exit 0"),
             "{TRIPWIRE} names self-hosted runners but does not stop there"
         );
+    }
+}
+
+/// Every `<RUNNER_TEMP>/ci-tools/<dir>/<name>` that exists.
+fn built_files(runner_temp: &Path, name: &str) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = fs::read_dir(runner_temp.join("ci-tools"))
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path().join(name))
+                .filter(|p| p.exists())
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// Reuse within a job: shell_compat and the deps compile once per
+/// (source-root, optimize) and are reused by later calls; the tool itself is
+/// rebuilt every call; -O only when asked for.
+mod reuse {
+    use super::{
+        build_script, built_files, built_path, check_built, read, run_step_env, text, tmp,
+        workspace, ACTION,
+    };
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+
+    /// A rustc that logs each call's arguments (one call a line) and then
+    /// runs Bazel's.
+    fn logging_shim() -> (PathBuf, PathBuf) {
+        let real =
+            fs::canonicalize(std::env::var("REAL_RUSTC").expect("REAL_RUSTC is set by BUILD"))
+                .expect("REAL_RUSTC exists");
+        let dir = tmp();
+        let log = dir.join("rustc.log");
+        fs::write(&log, "").unwrap();
+        let shim = dir.join("rustc");
+        fs::write(
+            &shim,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+                log.display(),
+                real.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, log)
+    }
+
+    /// The compile calls in the log (not `--version`).
+    fn compiles(log: &Path) -> Vec<String> {
+        read(log)
+            .lines()
+            .filter(|l| *l != "--version")
+            .map(String::from)
+            .collect()
+    }
+
+    /// How many logged compiles built crate `name` as a lib.
+    fn lib_builds(log: &Path, name: &str) -> usize {
+        let want = format!("--crate-name {name} ");
+        compiles(log).iter().filter(|l| l.contains(&want)).count()
+    }
+
+    fn mtime(p: &Path) -> std::time::SystemTime {
+        fs::metadata(p)
+            .unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+            .modified()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_second_call_in_one_job_reuses_shell_compat_and_the_deps() {
+        let script = build_script(&read(ACTION));
+        let tools: BTreeSet<String> = ["go_test_lanes", "release_hold", "gitops_validate"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let ws = workspace(&tools);
+        let (shim, log) = logging_shim();
+        let rt = tmp();
+
+        // First call: everything compiles.
+        let first = check_built(
+            &script,
+            "go_test_lanes",
+            "transient_lib go_test_with_retry",
+            &ws,
+            &rt,
+            &shim,
+            true,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let out = first.parent().unwrap().to_path_buf();
+        for c in ["shell_compat", "transient_lib", "go_test_with_retry", "go_test_lanes"] {
+            assert_eq!(lib_builds(&log, c), 1, "first call builds {c} once");
+        }
+        let sc = out.join("libshell_compat.rlib");
+        let tl = out.join("libtransient_lib.rlib");
+        let gt = out.join("libgo_test_with_retry.rlib");
+        let (sc_t, tl_t, gt_t) = (mtime(&sc), mtime(&tl), mtime(&gt));
+
+        // Same tool again, then a different tool: the same directory, no new
+        // shell_compat or dep compiles, the tool's own lib rebuilt each time,
+        // and each binary still matches the Bazel build.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let again = check_built(
+            &script,
+            "go_test_lanes",
+            "transient_lib go_test_with_retry",
+            &ws,
+            &rt,
+            &shim,
+            true,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let other = check_built(&script, "release_hold", "", &ws, &rt, &shim, true)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(again.parent(), Some(out.as_path()));
+        assert_eq!(other.parent(), Some(out.as_path()));
+        assert_eq!(lib_builds(&log, "shell_compat"), 1, "shell_compat is reused");
+        assert_eq!(lib_builds(&log, "transient_lib"), 1, "transient_lib is reused");
+        assert_eq!(
+            lib_builds(&log, "go_test_with_retry"),
+            1,
+            "go_test_with_retry is reused"
+        );
+        assert_eq!(lib_builds(&log, "go_test_lanes"), 2, "the tool rebuilds every call");
+        assert_eq!(lib_builds(&log, "release_hold"), 1);
+        assert_eq!(mtime(&sc), sc_t, "libshell_compat.rlib was rewritten");
+        assert_eq!(mtime(&tl), tl_t, "libtransient_lib.rlib was rewritten");
+        assert_eq!(mtime(&gt), gt_t, "libgo_test_with_retry.rlib was rewritten");
+        assert!(
+            mtime(&out.join("libgo_test_lanes.rlib")) > sc_t,
+            "the tool's own rlib is rebuilt"
+        );
+
+        // A dep that goes through rustc-build.sh (appset_render uses
+        // vitruvian_pycompat): built once, pycompat with it, and the reused
+        // rlib still links on the second call.
+        for _ in 0..2 {
+            check_built(&script, "gitops_validate", "appset_render", &ws, &rt, &shim, true)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        assert_eq!(lib_builds(&log, "appset_render"), 1, "appset_render is reused");
+        assert_eq!(
+            lib_builds(&log, "vitruvian_pycompat"),
+            1,
+            "pycompat is built once"
+        );
+        assert_eq!(lib_builds(&log, "gitops_validate"), 2);
+        assert!(out.join("libvitruvian_pycompat.rlib").is_file());
+        assert!(
+            out.join("rlib-cache/libvitruvian_pycompat.rlib").is_file(),
+            "rustc-build.sh is given RUSTC_BUILD_CACHE_DIR inside the keyed directory"
+        );
+    }
+
+    #[test]
+    fn different_source_roots_never_share_a_directory() {
+        let script = build_script(&read(ACTION));
+        let tools: BTreeSet<String> = ["release_hold".to_string()].into_iter().collect();
+        let ws = workspace(&tools);
+        let base = workspace(&tools);
+        // The base copy's shell_compat is broken. Were its build to reuse the
+        // workspace's rlib, it would pass; it must fail on its own sources.
+        let (shim, log) = logging_shim();
+        let rt = tmp();
+        let a = check_built(&script, "release_hold", "", &ws, &rt, &shim, false)
+            .unwrap_or_else(|e| panic!("{e}"));
+        fs::write(base.join("tools/shell-compat/src/lib.rs"), "not rust\n").unwrap();
+        let broken = run_step_env(
+            &script,
+            "release_hold",
+            "",
+            &ws,
+            &rt,
+            &shim,
+            &[("SOURCE_ROOT", base.to_str().unwrap())],
+        );
+        assert!(
+            !broken.out.status.success(),
+            "the base checkout reused the workspace's shell_compat:\n{}",
+            text(&broken.out.stdout)
+        );
+        assert_eq!(broken.github_output, "");
+
+        // Fixed, it builds into its own directory with its own shell_compat.
+        fs::copy(
+            "tools/shell-compat/src/lib.rs",
+            base.join("tools/shell-compat/src/lib.rs"),
+        )
+        .unwrap();
+        let s = run_step_env(
+            &script,
+            "release_hold",
+            "",
+            &ws,
+            &rt,
+            &shim,
+            &[("SOURCE_ROOT", base.to_str().unwrap())],
+        );
+        assert!(s.out.status.success(), "{}", text(&s.out.stderr));
+        let b = built_path(&s.github_output, &rt, "dev").unwrap();
+        assert_ne!(a.parent(), b.parent(), "two checkouts, one directory");
+        assert!(a.parent().unwrap().join("libshell_compat.rlib").is_file());
+        assert!(b.parent().unwrap().join("libshell_compat.rlib").is_file());
+        assert_eq!(
+            lib_builds(&log, "shell_compat"),
+            3,
+            "workspace, broken base, fixed base"
+        );
+        assert_eq!(built_files(&rt, "release_hold").len(), 2);
+
+        // Another spelling of the same checkout (relative, through a symlink)
+        // is the same checkout: same directory, nothing rebuilt.
+        std::os::unix::fs::symlink(&base, ws.join("base-link")).unwrap();
+        let s = run_step_env(
+            &script,
+            "release_hold",
+            "",
+            &ws,
+            &rt,
+            &shim,
+            &[("SOURCE_ROOT", "base-link")],
+        );
+        assert!(s.out.status.success(), "{}", text(&s.out.stderr));
+        let c = built_path(&s.github_output, &rt, "dev").unwrap();
+        assert_eq!(c.parent(), b.parent(), "one checkout, two directories");
+        assert_eq!(lib_builds(&log, "shell_compat"), 3, "shell_compat is reused");
+    }
+
+    #[test]
+    fn optimize_true_passes_dash_o_into_its_own_directory() {
+        let script = build_script(&read(ACTION));
+        let tools: BTreeSet<String> = ["release_hold".to_string()].into_iter().collect();
+        let ws = workspace(&tools);
+        let rt = tmp();
+
+        // Default (unset) and "false": no -O anywhere.
+        let (shim, log) = logging_shim();
+        let dev = check_built(&script, "release_hold", "", &ws, &rt, &shim, true)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let s = run_step_env(
+            &script,
+            "release_hold",
+            "",
+            &ws,
+            &rt,
+            &shim,
+            &[("OPTIMIZE", "false")],
+        );
+        assert!(s.out.status.success(), "{}", text(&s.out.stderr));
+        assert_eq!(built_path(&s.github_output, &rt, "dev").unwrap(), dev);
+        let calls = compiles(&log);
+        assert_eq!(calls.len(), 5, "shell_compat, then lib + main twice: {calls:?}");
+        for c in &calls {
+            assert!(!c.split(' ').any(|a| a == "-O"), "-O without optimize: {c}");
+        }
+
+        // "true": -O on every compile, in a separate -opt directory, with
+        // its own shell_compat (an -O build never links a non-O rlib).
+        let (shim, log) = logging_shim();
+        let s = run_step_env(
+            &script,
+            "release_hold",
+            "",
+            &ws,
+            &rt,
+            &shim,
+            &[("OPTIMIZE", "true")],
+        );
+        assert!(s.out.status.success(), "{}", text(&s.out.stderr));
+        let opt = built_path(&s.github_output, &rt, "opt").unwrap();
+        assert_ne!(opt.parent(), dev.parent());
+        let calls = compiles(&log);
+        assert_eq!(calls.len(), 3, "shell_compat, lib, main: {calls:?}");
+        for c in &calls {
+            assert!(c.split(' ').any(|a| a == "-O"), "no -O with optimize: {c}");
+        }
+        assert!(opt.parent().unwrap().join("libshell_compat.rlib").is_file());
+        assert_eq!(built_files(&rt, "release_hold").len(), 2);
+    }
+
+    #[test]
+    fn an_optimize_value_other_than_true_or_false_is_refused_before_rustc() {
+        let script = build_script(&read(ACTION));
+        let ws = tmp();
+        let shim = tmp();
+        let called = shim.join("called");
+        fs::write(
+            shim.join("rustc"),
+            format!("#!/bin/sh\ntouch '{}'\nexit 0\n", called.display()),
+        )
+        .unwrap();
+        fs::set_permissions(shim.join("rustc"), fs::Permissions::from_mode(0o755)).unwrap();
+        for bad in ["yes", "True", "1", "-O"] {
+            let s = run_step_env(
+                &script,
+                "release_hold",
+                "",
+                &ws,
+                &tmp(),
+                &shim,
+                &[("OPTIMIZE", bad)],
+            );
+            assert_eq!(s.out.status.code(), Some(1), "optimize {bad:?} must be refused");
+            assert!(
+                text(&s.out.stdout).contains("::error::build-ci-tool: optimize must be"),
+                "optimize {bad:?}:\n{}",
+                text(&s.out.stdout)
+            );
+            assert!(!called.exists(), "optimize {bad:?} reached rustc");
+            assert_eq!(s.github_output, "");
+        }
     }
 }

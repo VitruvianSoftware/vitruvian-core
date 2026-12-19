@@ -26,7 +26,22 @@
 # LLVM toolchain they restore), the merge-queue lookup, the fast lane and the
 # queue-runner watcher. Each of those tools is
 # a lib.rs + main.rs pair that depends only on //tools/shell-compat and std,
-# so three rustc calls build it from the checkout in about a second.
+# so a few rustc calls build it from the checkout.
+#
+# Builds are not optimised by default (no -O): these tools spend their time
+# waiting on git, gh, helm and the network, not on the CPU, and rustc without
+# -O is about five times faster (shell_compat + release_hold: 1.33s with -O,
+# 0.27s without). Input `optimize: "true"` turns -O back on for a tool that
+# does real work in-process.
+#
+# Within one job, shell_compat and the deps are compiled once and reused by
+# every later build-ci-tool call: they are kept in
+# $RUNNER_TEMP/ci-tools/<source-root key>-<dev|opt>/, keyed on the canonical
+# source-root path and on `optimize`, so the fast lane's base-commit checkout
+# never shares an rlib with the workspace, and -O never mixes with no -O. The
+# runner empties RUNNER_TEMP at the start and end of every job, so nothing
+# outlives the job. The tool itself (its lib and binary) is rebuilt on every
+# call.
 #
 # The same three calls, byte for byte, are what //tools/ci:build_ci_tool_test
 # runs (it reads this file and executes the step below with Bazel's rustc),
@@ -38,8 +53,8 @@
 # even then (the beta gate turning auto-merge off, the notifier reaching ntfy)
 # has its own `if: failure()` step after this one.
 #
-# Interface (kept stable for other callers): input `tool`, optional input
-# `source-root`, output `path`.
+# Interface (kept stable for other callers): input `tool`, optional inputs
+# `source-root` and `optimize`, output `path`.
 # Optional input `deps`: extra std-only crates the tool's lib needs, built
 # first and passed with --extern. Only the names in the step's `case` are
 # accepted, each at its one known path. They build in the order given, and
@@ -83,6 +98,13 @@ inputs:
       Relative paths are relative to the workspace.
     required: false
     default: ""
+  optimize:
+    description: >-
+      "true" to compile with -O, for a tool whose own work (not the commands
+      it runs) is CPU-bound. "false" (the default) builds without -O, which
+      compiles several times faster.
+    required: false
+    default: "false"
 
 outputs:
   path:
@@ -99,11 +121,20 @@ runs:
         TOOL: ${{ inputs.tool }}
         DEPS: ${{ inputs.deps }}
         SOURCE_ROOT: ${{ inputs.source-root }}
+        OPTIMIZE: ${{ inputs.optimize }}
       run: |
         set -euo pipefail
         case "$TOOL" in
           "" | *[!a-z0-9_]*)
             echo "::error::build-ci-tool: tool must be a directory name under tools/ci/src, got '$TOOL'"
+            exit 1
+            ;;
+        esac
+        case "${OPTIMIZE:-false}" in
+          true) opt_flags=(-O) opt_tag=opt ;;
+          false) opt_flags=() opt_tag=dev ;;
+          *)
+            echo "::error::build-ci-tool: optimize must be \"true\" or \"false\", got '$OPTIMIZE'"
             exit 1
             ;;
         esac
@@ -139,25 +170,42 @@ runs:
           echo "::error::build-ci-tool: no rustc on this runner (RUNNER_ENVIRONMENT=${RUNNER_ENVIRONMENT:-unset}), so tools/ci/src/$TOOL cannot be built; the runner image must ship one"
           exit 1
         fi
-        out="$RUNNER_TEMP/ci-tools"
+        # The canonical source-root names this build's directory, so two
+        # spellings of one checkout share it and two checkouts never do.
+        if ! root_abs=$(cd "$root" 2>/dev/null && pwd -P); then
+          echo "::error::build-ci-tool: source-root '$root' is not a directory"
+          exit 1
+        fi
+        root_key=$(printf '%s' "$root_abs" | cksum | awk '{print $1"-"$2}')
+        out="$RUNNER_TEMP/ci-tools/${root_key}-${opt_tag}"
         mkdir -p "$out"
         # A hosted runner's rustc is newer than the Bazel toolchain that
         # //tools/ci:build_ci_tool_test proves this build with (the queue
         # runner's is the same); log it so a failure on a newer compiler is
         # told apart from a code break.
         rustc --version
-        rustc --edition 2021 -O --crate-type lib --crate-name shell_compat "$src/shell-compat/src/lib.rs" -o "$out/libshell_compat.rlib"
+        # shell_compat and each dep: compiled by the first call in this job
+        # that needs them, reused after. rustc writes an rlib only when the
+        # compile succeeds, so one that is there is a whole one.
+        if [ ! -f "$out/libshell_compat.rlib" ]; then
+          rustc --edition 2021 ${opt_flags[@]+"${opt_flags[@]}"} --crate-type lib --crate-name shell_compat "$src/shell-compat/src/lib.rs" -o "$out/libshell_compat.rlib"
+        fi
         externs=()
         for i in "${!dep_names[@]}"; do
-          if [ -n "$(find -L "$(dirname "${dep_srcs[$i]}")" -name '*.rs' -exec grep -l vitruvian_pycompat {} + 2>/dev/null || true)" ]; then
-            bash "$root/packages/pycompat/vitruvian-pycompat/rustc-build.sh" --lib "$out" "${dep_names[$i]}" "${dep_srcs[$i]}" -O -L "$out" --extern shell_compat="$out/libshell_compat.rlib" ${externs[@]+"${externs[@]}"}
-          else
-            rustc --edition 2021 -O --crate-type lib --crate-name "${dep_names[$i]}" "${dep_srcs[$i]}" -L "$out" --extern shell_compat="$out/libshell_compat.rlib" ${externs[@]+"${externs[@]}"} -o "$out/lib${dep_names[$i]}.rlib"
+          if [ ! -f "$out/lib${dep_names[$i]}.rlib" ]; then
+            # A dep whose sources use vitruvian_pycompat goes through
+            # rustc-build.sh, which also leaves libvitruvian_pycompat.rlib in
+            # $out (found there by -L on reuse, too).
+            if [ -n "$(find -L "$(dirname "${dep_srcs[$i]}")" -name '*.rs' -exec grep -l vitruvian_pycompat {} + 2>/dev/null || true)" ]; then
+              RUSTC_BUILD_CACHE_DIR="$out/rlib-cache" bash "$root/packages/pycompat/vitruvian-pycompat/rustc-build.sh" --lib "$out" "${dep_names[$i]}" "${dep_srcs[$i]}" ${opt_flags[@]+"${opt_flags[@]}"} -L "$out" --extern shell_compat="$out/libshell_compat.rlib" ${externs[@]+"${externs[@]}"}
+            else
+              rustc --edition 2021 ${opt_flags[@]+"${opt_flags[@]}"} --crate-type lib --crate-name "${dep_names[$i]}" "${dep_srcs[$i]}" -L "$out" --extern shell_compat="$out/libshell_compat.rlib" ${externs[@]+"${externs[@]}"} -o "$out/lib${dep_names[$i]}.rlib"
+            fi
           fi
           externs+=(--extern "${dep_names[$i]}=$out/lib${dep_names[$i]}.rlib")
         done
-        rustc --edition 2021 -O --crate-type lib --crate-name "$TOOL" "$src/ci/src/$TOOL/lib.rs" -L "$out" --extern shell_compat="$out/libshell_compat.rlib" ${externs[@]+"${externs[@]}"} -o "$out/lib$TOOL.rlib"
-        rustc --edition 2021 -O "$src/ci/src/$TOOL/main.rs" -L "$out" --extern shell_compat="$out/libshell_compat.rlib" --extern "$TOOL=$out/lib$TOOL.rlib" -o "$out/$TOOL"
+        rustc --edition 2021 ${opt_flags[@]+"${opt_flags[@]}"} --crate-type lib --crate-name "$TOOL" "$src/ci/src/$TOOL/lib.rs" -L "$out" --extern shell_compat="$out/libshell_compat.rlib" ${externs[@]+"${externs[@]}"} -o "$out/lib$TOOL.rlib"
+        rustc --edition 2021 ${opt_flags[@]+"${opt_flags[@]}"} "$src/ci/src/$TOOL/main.rs" -L "$out" --extern shell_compat="$out/libshell_compat.rlib" --extern "$TOOL=$out/lib$TOOL.rlib" -o "$out/$TOOL"
         # Only a binary that is really there may be handed on: a caller that
         # runs a missing path fails with 127 AFTER this step reported success,
         # which is the failure the callers' `if: failure()` fallbacks miss.
