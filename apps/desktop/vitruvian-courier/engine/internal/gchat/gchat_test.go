@@ -46,6 +46,36 @@ import (
 // busy CI machine can take several seconds to get there.
 const setupWait = 30 * time.Second
 
+// warnLog keeps a test's engine warnings (a stream error, a failed world sync) and prints them only if the test fails,
+// so a failure the engine only logs says why. Kept in memory rather than written with t.Log: the engine's goroutines
+// can still log after the test has finished, where t.Log panics.
+type warnLog struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (l *warnLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+// newWarnLogger is a logger for host.Start that keeps warnings and errors, printed if t fails. Its cleanup is
+// registered before the host's, so it runs after the host has stopped and has everything the host logged.
+func newWarnLogger(t *testing.T) zerolog.Logger {
+	t.Helper()
+	l := &warnLog{}
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		t.Logf("engine warnings:\n%s", l.buf.String())
+	})
+	return zerolog.New(l).Level(zerolog.WarnLevel).With().Timestamp().Logger()
+}
+
 func buildSyntheticSelfUserStatusResponse(gaiaID string) []byte {
 	return pb.MustMarshal(&pb.GetSelfUserStatusResponse{
 		UserStatus: &pb.UserStatus{
@@ -269,7 +299,7 @@ func setupLoggedInGChatTestEnv(t *testing.T, apiHandler http.HandlerFunc) (*host
 	t.Cleanup(func() { _ = st.Close() })
 
 	conn := &Connector{baseURL: srv.URL}
-	h, err := host.Start(ctx, dir, NetworkID, st, &media.Store{Dir: filepath.Join(dir, "media")}, conn, zerolog.Nop())
+	h, err := host.Start(ctx, dir, NetworkID, st, &media.Store{Dir: filepath.Join(dir, "media")}, conn, newWarnLogger(t))
 	require.NoError(t, err)
 	t.Cleanup(h.Stop)
 
@@ -4163,6 +4193,20 @@ func startGChatRPCTestServer(t *testing.T, sockPath string, inviteeEmailFile str
 	require.NoError(t, conn.LoadUserLogin(ctx, ul))
 	client := ul.Client.(*Client)
 	client.sendBridgeState(status.BridgeState{StateEvent: status.StateConnected})
+	// The bridge saves login states on its own queue, and accounts.list lists the logins it has saved: wait until this
+	// CONNECTED is saved, or the first call can find the account with no login yet.
+	require.Eventually(t, func() bool {
+		states, err := st.LoginStates(ctx, NetworkID)
+		if err != nil {
+			return false
+		}
+		for _, l := range states {
+			if l.LoginID == string(ul.ID) && strings.Contains(string(l.State), `"CONNECTED"`) {
+				return true
+			}
+		}
+		return false
+	}, setupWait, 10*time.Millisecond, "the login's CONNECTED state must be saved")
 
 	st.SetNetworkNames(map[string]string{NetworkID: DisplayName})
 	act := actions.New(eng, st, m)
@@ -5065,9 +5109,14 @@ func TestAttachmentEventFollowedByReactionPreservesOrderWithoutBlockingDrainer(t
 	t.Cleanup(client.Disconnect)
 	t.Cleanup(releaseDownload)
 
-	require.Eventually(t, func() bool {
-		return len(client.recordedChatResyncs()) >= 4
-	}, setupWait, 20*time.Millisecond, "initial world sync must complete")
+	// Failed once on CI after 30s (Dec 13) and not since in 260 local runs under load. If it fails again, the engine
+	// warnings printed with the failure and the state below say whether the stream never connected or the sync failed.
+	for deadline := time.Now().Add(setupWait); len(client.recordedChatResyncs()) < 4; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("initial world sync must complete: %d chats synced, last bridge state %+v",
+				len(client.recordedChatResyncs()), client.lastBridgeStateFull())
+		}
+	}
 
 	spaceGID := pb.SpaceGroupID("space_threaded")
 	dmGID := pb.DMGroupID("dm_alpha")
