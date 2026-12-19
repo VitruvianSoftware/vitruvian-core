@@ -144,8 +144,8 @@ enum ExternalToolManifestTests {
     }
 
     static func refusals(_ suite: TestSuite) {
-        let manyCommands = list(33) { #"{"id": "c\#($0)", "title": {"en": "Command"}}"# }
-        let manyPreferences = list(17) { #"{"id": "p\#($0)", "type": "boolean", "default": false}"# }
+        let manyCommands = list(ManifestLimits.maxCommands + 1) { #"{"id": "c\#($0)", "title": {"en": "Command"}}"# }
+        let manyPreferences = list(ManifestLimits.maxPreferences + 1) { #"{"id": "p\#($0)", "type": "boolean", "default": false}"# }
         let cases: [(String, ManifestRefusal, String)] = [
             ("an id with no dot, which is a built-in feature's", .invalid(.idWithoutDot("pastePlain")),
              #"{"id": "pastePlain"}"#),
@@ -216,9 +216,9 @@ enum ExternalToolManifestTests {
              {"preferences": [{"id": "project", "type": "choice", "default": "acme",
                                "options": [{"value": "acme", "title": {"en": "Acme"}}]}]}
              """#),
-            ("more commands than a tool may have", .invalid(.tooManyCommands(33)),
+            ("more commands than a tool may have", .invalid(.tooManyCommands(ManifestLimits.maxCommands + 1)),
              #"{"contributes": {"commands": \#(manyCommands)}}"#),
-            ("more preferences than a tool may have", .invalid(.tooManyPreferences(17)),
+            ("more preferences than a tool may have", .invalid(.tooManyPreferences(ManifestLimits.maxPreferences + 1)),
              #"{"preferences": \#(manyPreferences)}"#),
         ]
         for (what, wanted, change) in cases {
