@@ -64,6 +64,9 @@ pub struct Options {
     pub drive_allowed: bool,
     /// The speech-to-text spec sessions report (`--stt`, "none" by default).
     pub stt: String,
+    /// Ask before every acting line (`FREEFALL_ASK_EVERY_ACTION=1`, Pilot's
+    /// own, from OpenSky): off unless set.
+    pub ask_every_action: bool,
 }
 
 /// The brain's `drive_allowed` setting from `FREEFALL_DRIVE_ALLOWED`, read
@@ -89,6 +92,7 @@ impl Default for Options {
             confirmations: true,
             drive_allowed: false,
             stt: "none".into(),
+            ask_every_action: false,
         }
     }
 }
@@ -243,6 +247,7 @@ async fn connection(
     session.set_app_notes(options.notes);
     session.set_pointer(options.pointer);
     session.set_confirmations(options.confirmations);
+    session.set_ask_every_action(options.ask_every_action);
     session.set_owner(proof);
     session.set_drive_allowed(options.drive_allowed);
     session.set_stt(&options.stt);

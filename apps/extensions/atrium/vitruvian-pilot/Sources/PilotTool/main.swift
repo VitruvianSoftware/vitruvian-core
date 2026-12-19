@@ -150,6 +150,19 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
     return .page(pilot.islandPage(agent: agentState, composer: app.supports(.composer)))
 })
 
+/// Pilot's options in Atrium's Settings, as saved.
+func loadPreferences(_ app: App) -> PilotPreferences {
+    PilotPreferences.load(bool: { (try? app.value($0))?.boolValue },
+                          string: { (try? app.value($0))?.stringValue })
+}
+
+// A change in Atrium's Settings applies from the next task.
+tool.onPreferencesChanged = { app, changed in
+    guard changed.keys.contains(where: PilotPreferences.keys.contains) else { return }
+    let prefs = loadPreferences(app)
+    withAgent { $0.setPreferences(prefs) }
+}
+
 /// Plans with `spec` from the next task on, and remembers it.
 func useModel(_ app: App, _ spec: String) {
     agentState.providerPick = nil
@@ -322,7 +335,9 @@ tool.onStart = { app in
     agentState.mode = saved.mode
     agentState.targetApp = saved.targetApp
     agentState.model = saved.model
+    let prefs = loadPreferences(app)
     withAgent { runner in
+        runner.setPreferences(prefs)
         runner.setMode(saved.mode)
         runner.setTargetApp(saved.targetApp)
         runner.setModel(saved.model)

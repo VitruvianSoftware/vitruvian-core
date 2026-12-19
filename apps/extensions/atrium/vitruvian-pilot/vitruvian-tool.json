@@ -118,6 +118,80 @@
       "id": "model",
       "type": "string",
       "default": "ollama:gemma4:26b"
+    },
+    {
+      "id": "confirmations",
+      "title": {
+        "en": "Ask before sending, deleting, paying or entering a password"
+      },
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "id": "askEveryAction",
+      "title": {
+        "en": "Ask before every click and keystroke"
+      },
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "id": "pointer",
+      "title": {
+        "en": "When I move the mouse while Pilot works"
+      },
+      "type": "string",
+      "default": "standard",
+      "options": [
+        {
+          "value": "standard",
+          "title": {
+            "en": "A short move stops the task"
+          }
+        },
+        {
+          "value": "sensitive",
+          "title": {
+            "en": "The smallest move stops the task"
+          }
+        },
+        {
+          "value": "assistive",
+          "title": {
+            "en": "Assistive pointer: only a deliberate move stops it"
+          }
+        },
+        {
+          "value": "keep-going",
+          "title": {
+            "en": "Moving never stops it (a click or key does)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "speakReplies",
+      "title": {
+        "en": "Speak replies aloud with this Mac's voice"
+      },
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "id": "drawingsVisible",
+      "title": {
+        "en": "Pilot sees its own drawings on screen"
+      },
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "id": "flyToTargets",
+      "title": {
+        "en": "The companion flies to each step"
+      },
+      "type": "boolean",
+      "default": true
     }
   ]
 }

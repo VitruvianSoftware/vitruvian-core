@@ -76,6 +76,13 @@ does upstream.
   window takes the click forward first, waiting up to `frontmostWait`; a
   panel, menu or Freefall's own window on top is left alone. Pilot's
   `bin/tool` sets it. Unset, as upstream.
+- **004, `patches/004-motion-never-stops-env.patch`:** OpenSky lets the
+  person move the mouse while it works; Freefall reads a short move as
+  taking over. With `FREEFALL_MOTION_NEVER_STOPS=1`, `InputArbiter`
+  (`app/Sources/FreefallCore/Safety.swift`) ignores pointer motion; a click,
+  key, scroll or drag still stops a task and Esc twice still stops
+  everything. Pilot sets it only when the person picks "Moving the mouse
+  never stops a task" in its settings. Unset, as upstream.
 
 ### Branding
 

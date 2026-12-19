@@ -102,6 +102,10 @@ public struct InputArbiter: Sendable {
     /// window to the newest one before motion counts; 0 = any distance.
     /// Without locations on the events the count alone decides.
     public var minTravel = 0.0
+    /// Patch 004 (`FREEFALL_MOTION_NEVER_STOPS=1`): moving the pointer never
+    /// counts as taking over, as in OpenSky; a click, key, scroll or drag
+    /// still does, and Esc twice still stops everything. Unset, as upstream.
+    public var motionStops: Bool = ProcessInfo.processInfo.environment["FREEFALL_MOTION_NEVER_STOPS"] != "1"
     private var moves: [(time: Double, x: Double?, y: Double?)] = []
     public private(set) var lastUserInput: Double?
     /// Modifier state from the last untagged `flagsChanged` event that
@@ -141,6 +145,7 @@ public struct InputArbiter: Sendable {
         case .keyDown, .mouseDown, .scroll, .mouseDrag, .flagsChanged:
             return .interrupt
         case .mouseMove:
+            guard motionStops else { return .ignore }
             moves = moves.filter { e.time - $0.time <= moveWindow } + [(e.time, e.x, e.y)]
             guard moves.count >= moveThreshold else { return .ignore }
             guard minTravel > 0, let a = moves.first, let ax = a.x, let ay = a.y, let bx = e.x, let by = e.y else {

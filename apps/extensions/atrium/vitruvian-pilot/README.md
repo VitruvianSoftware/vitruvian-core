@@ -124,6 +124,19 @@ panel and Pilot plans it with a model and acts:
   nothing more is downloaded except the transcribe.cpp runtime, once.
 - **Settings stay.** The mode, the app and the model are kept in Atrium's
   storage for the tool and come back when Pilot starts.
+- **Settings (Atrium's Settings, Pilot).** Freefall's and OpenSky's options,
+  each off unless both turn it on by default; a change applies from the next
+  task. *Ask before sending, deleting, paying or entering a password* (on;
+  off, quitting an app and closing a window or tab still ask). *Ask before
+  every click and keystroke* (OpenSky's; off): the brain holds each click,
+  keystroke, scroll, drag, focus or open for a yes
+  (`FREEFALL_ASK_EVERY_ACTION=1`). *When I move the mouse while Pilot
+  works*: a short move stops the task (Freefall's Standard), the smallest
+  move, an assistive pointer (drift ignored, a deliberate move stops it), or
+  OpenSky's *moving never stops it* (patch 004; a click, key, scroll or
+  drag still does, and Esc twice still stops everything). *Speak replies
+  aloud with this Mac's voice* (off). *Pilot sees its own drawings* and *the
+  companion flies to each step* (both on).
 - **Session log.** `~/Library/Logs/Vitruvian Pilot/session.log` has each
   run line by line (labels, tasks, steps and how each ran, confirmations,
   errors); `brain.log` has what the brain printed.
@@ -588,8 +601,9 @@ answers.
   mid-drag (Freefall moves back first); the client still releases held input
   when a task stops.
 - Some of Freefall's models: realtime and live voice (`openai-realtime`,
-  `gemini-live`), Gemini computer use, the Vercel gateway and ChatGPT
-  sign-in (`codex`); asked for, they are refused by name. No proxy is used.
+  `gemini-live`), Gemini computer use and the Vercel gateway; asked for,
+  they are refused by name. (The ChatGPT plan, `chatgpt:`/`codex:`, is
+  ported: see the agent harnesses above.) No proxy is used.
   The TypeSafe Jev and Nemotron deciders (refused by name).
 - Not yet: voice, Live mode, and the owner-only control channel MCP
   clients reach the app's brain through.
