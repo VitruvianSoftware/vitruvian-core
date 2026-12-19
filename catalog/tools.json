@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-18T22:40:28Z",
+  "generated": "2026-12-18T23:42:33Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -656,19 +656,25 @@
       },
       "publisher": "VitruvianSoftware",
       "summary": {
-        "en": "Preview of a voice and screen agent for your Mac, built on the open-source Freefall project: checks that it can see your screen and draw over it through Vitruvian Atrium."
+        "en": "Preview of a screen agent for your Mac, built on the open-source Freefall project: type what to do and Pilot plans it with a model and acts through Vitruvian Atrium, in Dry run, Background or Drive."
       },
-      "version": "0.1.2",
+      "version": "0.1.12",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-pilot",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.2/VitruvianPilot-0.1.2-tool.zip",
-        "sha256": "bfbd06ee497440b4075c528f1e84ee9f5dd5414f1cc275d6c9182bb108b57ddc",
-        "size": 2427089
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.12/VitruvianPilot-0.1.12-tool.zip",
+        "sha256": "74075fd926ef7f6d56c8da85a62fb2c0ca0d13b33df608647181627699a8c7b9",
+        "size": 12620822
       },
-      "uses": ["notify", "open"],
+      "uses": ["notify", "open", "storage"],
       "commands": [
+        {
+          "id": "talk",
+          "title": {
+            "en": "Pilot: Talk"
+          }
+        },
         {
           "id": "checkScreen",
           "title": {
@@ -676,9 +682,27 @@
           }
         },
         {
+          "id": "selfTest",
+          "title": {
+            "en": "Pilot: Self-Test"
+          }
+        },
+        {
           "id": "showOverlay",
           "title": {
             "en": "Pilot: Show the Overlay"
+          }
+        },
+        {
+          "id": "stop",
+          "title": {
+            "en": "Pilot: Stop"
+          }
+        },
+        {
+          "id": "reconnect",
+          "title": {
+            "en": "Pilot: Reconnect Brain"
           }
         }
       ],

@@ -189,13 +189,18 @@ fn dequeue(id: &[u8]) -> Result<(), Vec<u8>> {
 
 /// Re-reads the PR until GitHub reports it out of the queue, so the push that
 /// follows is not refused. SITE_PR_AUTOMERGE_POLL_MS shortens the wait in tests.
-fn wait_out_of_queue(repo: &[u8], number: &[u8]) -> Option<PrState> {
-    let pause = env("SITE_PR_AUTOMERGE_POLL_MS")
+fn poll_pause() -> std::time::Duration {
+    let ms = env("SITE_PR_AUTOMERGE_POLL_MS")
         .and_then(|v| std::str::from_utf8(&v).ok()?.parse::<u64>().ok())
         .unwrap_or(1000);
+    std::time::Duration::from_millis(ms)
+}
+
+fn wait_out_of_queue(repo: &[u8], number: &[u8]) -> Option<PrState> {
+    let pause = poll_pause();
     for attempt in 0..10 {
         if attempt > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(pause));
+            std::thread::sleep(pause);
         }
         match pr_state(repo, number) {
             Some(s) if !s.queued => return Some(s),
@@ -204,6 +209,53 @@ fn wait_out_of_queue(repo: &[u8], number: &[u8]) -> Option<PrState> {
     }
     None
 }
+
+/// What `arm` reads about the open PR after the push.
+struct ArmState {
+    armed: bool,
+    draft: bool,
+    head: Vec<u8>,
+    /// Hold labels, comma-separated; empty when none.
+    held: Vec<u8>,
+}
+
+/// Reads "<armed> <draft> <head> <hold labels>"; None when gh fails or prints
+/// something else.
+fn arm_state(repo: &[u8], number: &[u8]) -> Option<ArmState> {
+    let r = capture(
+        109,
+        Command::new("gh")
+            .arg("pr")
+            .arg("view")
+            .arg(shell_compat::os(number))
+            .arg("--repo")
+            .arg(shell_compat::os(repo))
+            .arg("--json")
+            .arg("autoMergeRequest,isDraft,headRefOid,labels")
+            .arg("--jq")
+            .arg("[(.autoMergeRequest != null), .isDraft, .headRefOid, ([.labels[].name | select(. == \"do-not-automerge\" or . == \"needs-human\")] | join(\",\"))] | map(tostring) | join(\" \")"),
+    );
+    if !r.ok() {
+        return None;
+    }
+    let line = subst(r.stdout);
+    let f: Vec<&[u8]> = line.splitn(4, |&c| c == b' ').collect();
+    if f.len() < 3 {
+        return None;
+    }
+    Some(ArmState {
+        armed: f[0] == b"true",
+        draft: f[1] == b"true",
+        head: f[2].to_vec(),
+        held: f.get(3).map(|h| h.to_vec()).unwrap_or_default(),
+    })
+}
+
+/// Re-reads after the first, while the head is not the pushed commit. GitHub
+/// reports a force-pushed PR's old head for a second or two, and reading it
+/// straight after the push refused every catalog-publish run for a day
+/// (run 50260178386, #6791). Thirty, one second apart.
+const HEAD_RETRIES: u32 = 30;
 
 const USAGE: &[u8] =
     b"usage: site-pr-automerge disarm --branch <branch> | arm --branch <branch> --sha <sha>\n";
@@ -358,39 +410,29 @@ pub fn run(args: &[Vec<u8>]) -> i32 {
         );
     }
 
-    // Read PR state: "<armed> <draft> <head> <hold labels>"
-    let r = capture(
-        109,
-        Command::new("gh")
-            .arg("pr")
-            .arg("view")
-            .arg(shell_compat::os(&number))
-            .arg("--repo")
-            .arg(shell_compat::os(&repo))
-            .arg("--json")
-            .arg("autoMergeRequest,isDraft,headRefOid,labels")
-            .arg("--jq")
-            .arg("[(.autoMergeRequest != null), .isDraft, .headRefOid, ([.labels[].name | select(. == \"do-not-automerge\" or . == \"needs-human\")] | join(\",\"))] | map(tostring) | join(\" \")"),
-    );
-    if !r.ok() {
-        return fail(&summary, &cat(&[b"could not read #", &number, b"."]));
-    }
-    let state = subst(r.stdout);
-    let fields: Vec<&[u8]> = state.splitn(4, |&c| c == b' ').collect();
-    if fields.len() < 3 {
-        return fail(&summary, &cat(&[b"could not read #", &number, b"."]));
-    }
-    let armed = fields[0];
-    let draft = fields[1];
-    let head = fields[2];
-    let held = if fields.len() > 3 { fields[3] } else { b"" };
+    // Read until the head is the commit this run pushed, or a hold says not
+    // to arm at all. Nothing is acted on until then: a stale read can still
+    // show the arming `disarm` removed before the push.
+    let pause = poll_pause();
+    let mut attempt = 0;
+    let st = loop {
+        let st = match arm_state(&repo, &number) {
+            Some(s) => s,
+            None => return fail(&summary, &cat(&[b"could not read #", &number, b"."])),
+        };
+        if !st.held.is_empty() || st.draft || st.head == sha || attempt == HEAD_RETRIES {
+            break st;
+        }
+        attempt += 1;
+        std::thread::sleep(pause);
+    };
 
-    if !held.is_empty() || draft == b"true" {
+    if !st.held.is_empty() || st.draft {
         let mut why = b"it is held".to_vec();
-        if !held.is_empty() {
+        if !st.held.is_empty() {
             why.extend_from_slice(b" (");
             // Replace commas with ", "
-            for (i, part) in held.split(|&c| c == b',').enumerate() {
+            for (i, part) in st.held.split(|&c| c == b',').enumerate() {
                 if i > 0 {
                     why.extend_from_slice(b", ");
                 }
@@ -398,10 +440,10 @@ pub fn run(args: &[Vec<u8>]) -> i32 {
             }
             why.extend_from_slice(b")");
         }
-        if draft == b"true" {
+        if st.draft {
             why.extend_from_slice(b" (a draft)");
         }
-        if armed == b"true" {
+        if st.armed {
             let rc = disarm_pr(&repo, &summary, &number, &why);
             if rc != 0 {
                 return 1;
@@ -422,8 +464,12 @@ pub fn run(args: &[Vec<u8>]) -> i32 {
         return 0;
     }
 
-    if head != sha.as_slice() {
-        if armed == b"true" {
+    // Still another commit after the wait: someone pushed after this run, or
+    // GitHub is further behind than usual. Either way the PR is left unarmed,
+    // so the step fails: a green run with a warning hid #6791 for a day.
+    if st.head != sha {
+        let head = st.head.as_slice();
+        if st.armed {
             let why = cat(&[
                 b"its head moved to ",
                 head,
@@ -435,31 +481,21 @@ pub fn run(args: &[Vec<u8>]) -> i32 {
                 return 1;
             }
         }
-        out(&cat(&[
-            b"::warning title=auto-merge not armed::#",
-            &number,
-            b"'s head is ",
-            head,
-            b", not ",
-            &sha,
-            b": someone pushed after this run. Not arming a commit this run did not write.\n",
-        ]));
-        say(
+        return fail(
             &summary,
             &cat(&[
                 b"#",
                 &number,
-                b" is not armed: its head is `",
+                b"'s head is still `",
                 head,
                 b"`, not `",
                 &sha,
-                b"`, which this run pushed.",
+                b"`, which this run pushed, after waiting for GitHub to catch up. Someone pushed after this run, or GitHub is slow. Not arming a commit this run did not write: re-run this workflow, or arm it by hand once the head is right.",
             ]),
         );
-        return 0;
     }
 
-    if armed == b"true" {
+    if st.armed {
         say(
             &summary,
             &cat(&[b"Auto-merge is already on for #", &number, b"."]),

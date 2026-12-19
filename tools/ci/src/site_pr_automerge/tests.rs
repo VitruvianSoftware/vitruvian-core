@@ -24,7 +24,9 @@
 //!
 //! A fake `gh` answers from env fixtures and logs every call; no network, no
 //! credentials, no jq. It never evaluates --jq, so it answers with what the
-//! real filter prints: "<armed> <draft> <head> <hold labels>".
+//! real filter prints: "<armed> <draft> <head> <hold labels>". FAKE_STATES
+//! gives one answer per read, separated by "|", the last one repeating: GitHub
+//! reports a force-pushed PR's old head for a second or two.
 
 use ci_testkit::{bin, read, write_exe, Output, Run, TempDir};
 
@@ -38,7 +40,18 @@ case "$1 $2" in
   "pr view")
     [ "${FAKE_VIEW_RC:-0}" = "0" ] || { echo "gh: HTTP 500" >&2; exit 1; }
     case "$*" in
-      *headRefOid*) printf '%s\n' "${FAKE_STATE:-false false sha1 }" ;;
+      *headRefOid*)
+        if [ -n "${FAKE_STATES:-}" ]; then
+          n="$(cat "$FAKE_GH_LOG.reads" 2>/dev/null || echo 0)"
+          echo "$((n + 1))" >"$FAKE_GH_LOG.reads"
+          IFS='|' read -r -a states <<<"$FAKE_STATES"
+          last=$((${#states[@]} - 1))
+          [ "$n" -le "$last" ] || n="$last"
+          printf '%s\n' "${states[$n]}"
+        else
+          printf '%s\n' "${FAKE_STATE:-false false sha1 }"
+        fi
+        ;;
       *) printf '%s\n' "${FAKE_ARMED:-false}" ;;
     esac
     ;;
@@ -108,6 +121,13 @@ impl Case {
                 l.starts_with("api graphql -f owner=o -f name=r -F number=42 ")
                     && l.contains("isInMergeQueue")
             })
+            .count()
+    }
+    /// Reads of the PR's head, draft flag and hold labels in `arm`.
+    fn head_reads(&self) -> usize {
+        self.log
+            .lines()
+            .filter(|l| l.starts_with("pr view 42 ") && l.contains("headRefOid"))
             .count()
     }
     fn merged_any(&self) -> bool {
@@ -216,18 +236,116 @@ fn a_draft_is_not_armed() {
     assert!(c.summary.contains("a draft"), "{}", c.summary);
 }
 
+// Run 50260178386 (2026-12-18): read straight after the force push, #6791's
+// head was still the previous commit, so every run refused to arm and the PR
+// sat for a day. GitHub catches up within seconds; the read is retried.
 #[test]
-fn head_moved_past_this_runs_commit_turns_off_and_warns() {
-    let c = run(ARM, &[("FAKE_STATE", "true false sha2 ")]);
-    assert_eq!(c.out.code, 0);
+fn a_stale_head_right_after_the_push_is_waited_out_and_armed() {
+    let c = run(
+        ARM,
+        &[
+            (
+                "FAKE_STATES",
+                "false false sha0 |false false sha0 |false false sha1 ",
+            ),
+            ("SITE_PR_AUTOMERGE_POLL_MS", "1"),
+        ],
+    );
+    assert_eq!(c.out.code, 0, "{:?}", c.out);
+    assert!(c.armed_at("sha1"), "log: {}", c.log);
+    assert_eq!(
+        c.head_reads(),
+        3,
+        "stops reading once it matches: {}",
+        c.log
+    );
+    assert!(!c.disabled(), "log: {}", c.log);
+    assert!(
+        !c.out.stdout.contains("auto-merge not armed"),
+        "{}",
+        c.out.stdout
+    );
+}
+
+// A stale read can still show the arming disarm just removed; acting on it
+// would turn auto-merge off for a reason that is not true.
+#[test]
+fn a_stale_armed_read_is_not_acted_on() {
+    let c = run(
+        ARM,
+        &[
+            ("FAKE_STATES", "true false sha0 |false false sha1 "),
+            ("SITE_PR_AUTOMERGE_POLL_MS", "1"),
+        ],
+    );
+    assert_eq!(c.out.code, 0, "{:?}", c.out);
+    assert!(!c.disabled(), "log: {}", c.log);
+    assert!(c.armed_at("sha1"), "log: {}", c.log);
+}
+
+#[test]
+fn a_hold_seen_while_waiting_stops_the_wait() {
+    let c = run(
+        ARM,
+        &[
+            (
+                "FAKE_STATES",
+                "false false sha0 do-not-automerge|false false sha1 ",
+            ),
+            ("SITE_PR_AUTOMERGE_POLL_MS", "1"),
+        ],
+    );
+    assert_eq!(c.out.code, 0, "{:?}", c.out);
+    assert_eq!(c.head_reads(), 1, "log: {}", c.log);
+    assert!(!c.any_arm(), "log: {}", c.log);
+    assert!(c.summary.contains("it is held"), "{}", c.summary);
+}
+
+// Still another commit after the wait: someone pushed, or GitHub is far
+// behind. Either way the PR is left unarmed, so the run goes red rather than
+// green with a warning nobody reads.
+#[test]
+fn head_still_past_this_runs_commit_after_the_wait_turns_off_and_fails() {
+    let c = run(
+        ARM,
+        &[
+            ("FAKE_STATE", "true false sha2 "),
+            ("SITE_PR_AUTOMERGE_POLL_MS", "1"),
+        ],
+    );
+    assert_eq!(c.out.code, 1, "{:?}", c.out);
+    assert_eq!(
+        c.head_reads(),
+        31,
+        "one read, then thirty retries: {}",
+        c.log
+    );
     assert!(c.disabled() && !c.any_arm(), "log: {}", c.log);
     assert!(
         c.out
             .stdout
-            .contains("::warning title=auto-merge not armed::"),
+            .contains("::error title=auto-merge not armed::"),
         "{}",
         c.out.stdout
     );
+    assert!(
+        c.summary.contains("Auto-merge is not armed") && c.summary.contains("`sha2`"),
+        "{}",
+        c.summary
+    );
+}
+
+#[test]
+fn head_still_past_and_already_off_fails_without_a_disable() {
+    let c = run(
+        ARM,
+        &[
+            ("FAKE_STATE", "false false sha2 "),
+            ("SITE_PR_AUTOMERGE_POLL_MS", "1"),
+        ],
+    );
+    assert_eq!(c.out.code, 1, "{:?}", c.out);
+    assert!(!c.disabled() && !c.any_arm(), "log: {}", c.log);
 }
 
 // --- arm: failures are loud ---
