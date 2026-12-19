@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.24](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.23...vitruvian-pilot-v0.1.24) (2026-12-19)
+
+
+### Features
+
+* **vitruvian-pilot:** selectable companion size (Small to Extra Large) ([#7044](https://github.com/VitruvianSoftware/vitruvian-core/issues/7044)) ([5ee6920](https://github.com/VitruvianSoftware/vitruvian-core/commit/5ee69205d232bbcaa54a8fc3afe7421f3467299f))
+
 ## [0.1.23](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.22...vitruvian-pilot-v0.1.23) (2026-12-19)
 
 
