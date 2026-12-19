@@ -73,7 +73,10 @@ final class ArticleSummarySuggestionsRound2Tests: XCTestCase {
                                       configuration: SearchSuggestionsPolicy.makeConfiguration())
         view.navigationDelegate = coordinator
         coordinator.load(html: "<a href=\"https://www.google.com/search?q=x\">x</a>", in: view)
-        try await Task.sleep(for: .milliseconds(600))
+        // Wait for the caller to be told (the compile is async), not a fixed time. Whatever `load` would do instead of
+        // or besides telling it happens in the same main-actor turn, so it shows by then.
+        let deadline = Date().addingTimeInterval(10)
+        while failures == 0, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(failures, 1, "the caller is told, so it shows the fallback")
         XCTAssertNil(view.url, "nothing was loaded")
         XCTAssertFalse(view.isLoading)

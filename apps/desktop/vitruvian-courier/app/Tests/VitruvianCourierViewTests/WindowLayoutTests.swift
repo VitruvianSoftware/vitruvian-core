@@ -83,9 +83,14 @@ final class WindowLayoutTests: XCTestCase {
         XCTAssertNil(WallpaperImageCache.shared.image(atPath: "/nonexistent/wallpaper.png"))
     }
 
-    /// The chat pane at three window sizes, a wide picture as its wallpaper. Look at chat-pane-wallpaper-*: the
-    /// picture fills the pane, the messages stay inside it, and the composer stays at the bottom.
-    func testChatPaneWithPictureWallpaperSnapshots() throws {
+    /// The whole chat pane (header, wallpaper, messages, composer) with a wide picture as its wallpaper, at three
+    /// window sizes: it never asks for more room than the window offers, so the picture can't widen the pane and cut
+    /// the messages off. Drawn for a person to look at too (chat-pane-wallpaper-*), with the plain surfaces Settings ▸
+    /// Appearance ▸ Use Liquid Glass off leaves (liquid-glass-off-*). The "on" look isn't rendered here: Liquid Glass
+    /// is composited by the window server, so an offscreen render shows nothing useful, and on CI's headless Mac it
+    /// never returned (the view tests timed out, PR #4238). Whether glass is used is tested in
+    /// AppearancePreferencesTests (`liquidGlassIsActive`).
+    func testChatPaneWithAPictureWallpaperNeverAsksForMoreThanTheWindow() throws {
         let path = try picture(width: 3000, height: 700)
         let ui = MessageUI()
         let actions = MessageActions()
@@ -96,88 +101,87 @@ final class WindowLayoutTests: XCTestCase {
             Fixture.text("$w3", "Great, see you at the trailhead at eight.", mine: false, ts: 7,
                          sender: "@alice:courier.local", name: "Alice Example"),
         ]
-        for (name, width, height) in [("narrow", 420.0, 760.0), ("wide", 1100.0, 460.0), ("large", 1400.0, 900.0)] {
-            let sizes = try Snapshot.render("chat-pane-wallpaper-\(name)", width: width, height: height) {
-                VStack(spacing: 0) {
-                    Text("Weekend Trail Crew")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                    Divider()
-                    ZStack {
-                        ChatWallpaperCanvasView(preset: .none, customImagePath: path, opacity: 0.7, blur: false)
-                        VStack(alignment: .leading, spacing: 8) {
-                            Spacer(minLength: 0)
-                            ForEach(Fixture.items(messages, isDirect: false)) { item in
-                                TimelineItemView(item: item, isSelected: false, showsSent: true, actions: actions,
-                                                 ui: ui)
-                            }
+        func pane() -> some View {
+            VStack(spacing: 0) {
+                Text("Weekend Trail Crew")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                Divider()
+                ZStack {
+                    ChatWallpaperCanvasView(preset: .none, customImagePath: path, opacity: 0.7, blur: false)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Spacer(minLength: 0)
+                        ForEach(Fixture.items(messages, isDirect: false)) { item in
+                            TimelineItemView(item: item, isSelected: false, showsSent: true, actions: actions,
+                                             ui: ui)
                         }
-                        .padding(14)
                     }
-                    Divider()
-                    Text("Message")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
+                    .padding(14)
                 }
+                Divider()
+                Text("Message")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
             }
-            XCTAssertEqual(sizes.count, 2)
         }
+        for (name, width, height) in [("narrow", 420.0, 760.0), ("wide", 1100.0, 460.0), ("large", 1400.0, 900.0)] {
+            let offered = CGSize(width: width, height: height)
+            let asked = NSHostingController(rootView: pane()).sizeThatFits(in: offered)
+            XCTAssertLessThanOrEqual(asked.width, width + 0.5, "\(name): the pane asked for \(asked) in \(offered)")
+            XCTAssertLessThanOrEqual(asked.height, height + 0.5, "\(name): the pane asked for \(asked) in \(offered)")
+            try Snapshot.render("chat-pane-wallpaper-\(name)", width: width, height: height) { pane() }
+        }
+
+        try Snapshot.render("liquid-glass-off", width: 760, height: 420) { liquidGlassSurfaces(glass: false) }
     }
 
-    /// Settings ▸ Appearance ▸ Use Liquid Glass off: the surfaces the option changes, over a colourful window, in the
-    /// plain look they keep when it is off. The "on" look isn't rendered here: Liquid Glass is composited by the window
-    /// server, so an offscreen render shows nothing useful, and on CI's headless Mac it never returned (the view tests
-    /// timed out, PR #4238). Whether glass is used is tested in AppearancePreferencesTests (`liquidGlassIsActive`).
-    func testLiquidGlassOffSurfacesSnapshots() throws {
-        func surfaces(glass: Bool) -> some View {
-            ZStack {
-                LinearGradient(colors: [.teal, .indigo, .pink], startPoint: .topLeading, endPoint: .bottomTrailing)
-                HStack(alignment: .top, spacing: 16) {
-                    VStack(spacing: 10) {
-                        ForEach(0 ..< 5) { index in
-                            RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(0.2 + 0.15 * Double(index)))
-                                .frame(width: 40, height: 40)
-                        }
-                        Spacer()
+    /// The surfaces Use Liquid Glass changes, over a colourful window.
+    private func liquidGlassSurfaces(glass: Bool) -> some View {
+        ZStack {
+            LinearGradient(colors: [.teal, .indigo, .pink], startPoint: .topLeading, endPoint: .bottomTrailing)
+            HStack(alignment: .top, spacing: 16) {
+                VStack(spacing: 10) {
+                    ForEach(0 ..< 5) { index in
+                        RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(0.2 + 0.15 * Double(index)))
+                            .frame(width: 40, height: 40)
                     }
-                    .padding(.vertical, 10)
-                    .frame(width: SpaceBar.width)
-                    .frame(maxHeight: .infinity)
-                    .courierSurface(.sidebarStrip)
-                    VStack(spacing: 16) {
-                        Text("Search chats and messages")
-                            .padding(14)
-                            .frame(width: 300, alignment: .leading)
-                            .courierSurface(.floatingPanel(cornerRadius: 12, opaque: false))
-                        Text("Command Bar")
-                            .padding(14)
-                            .frame(width: 300, alignment: .leading)
-                            .courierSurface(.floatingPanel(cornerRadius: 12, opaque: true))
-                        Spacer()
-                        Text("Message")
-                            .foregroundStyle(.secondary)
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .courierSurface(.composerBar)
-                    }
-                    .padding(.vertical, 16)
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Chat Info").font(.headline)
-                        Text("Members, media and links").foregroundStyle(.secondary)
-                        Spacer()
-                    }
-                    .padding(12)
-                    .frame(width: 200)
-                    .frame(maxHeight: .infinity)
-                    .courierSurface(.sidePane)
+                    Spacer()
                 }
+                .padding(.vertical, 10)
+                .frame(width: SpaceBar.width)
+                .frame(maxHeight: .infinity)
+                .courierSurface(.sidebarStrip)
+                VStack(spacing: 16) {
+                    Text("Search chats and messages")
+                        .padding(14)
+                        .frame(width: 300, alignment: .leading)
+                        .courierSurface(.floatingPanel(cornerRadius: 12, opaque: false))
+                    Text("Command Bar")
+                        .padding(14)
+                        .frame(width: 300, alignment: .leading)
+                        .courierSurface(.floatingPanel(cornerRadius: 12, opaque: true))
+                    Spacer()
+                    Text("Message")
+                        .foregroundStyle(.secondary)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .courierSurface(.composerBar)
+                }
+                .padding(.vertical, 16)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Chat Info").font(.headline)
+                    Text("Members, media and links").foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(12)
+                .frame(width: 200)
+                .frame(maxHeight: .infinity)
+                .courierSurface(.sidePane)
             }
-            .environment(\.liquidGlass, glass)
         }
-        let sizes = try Snapshot.render("liquid-glass-off", width: 760, height: 420) { surfaces(glass: false) }
-        XCTAssertEqual(sizes.count, 2)
+        .environment(\.liquidGlass, glass)
     }
 
     func testThemeAccentColorUsesGlobalForInboxAndRoomEffectiveThemeInsideChat() {

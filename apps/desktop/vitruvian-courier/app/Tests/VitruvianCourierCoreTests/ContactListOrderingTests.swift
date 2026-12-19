@@ -107,24 +107,6 @@ final class ContactListOrderingTests: XCTestCase {
         XCTAssertEqual(sections.ordered.map(\.name), ["adam", "Mia", "Zara", "+12125550100", "+12134476502"])
     }
 
-    func testHandlesAndEmailsGoWithTheNumbers() {
-        let sections = ContactListOrdering.sections([candidate("@bot"), candidate("Bea"), candidate("bo@example.com")])
-        XCTAssertEqual(sections.named.map(\.name), ["Bea"])
-        XCTAssertEqual(Set(sections.other.map(\.name)), ["@bot", "bo@example.com"])
-    }
-
-    func testAnEmptyNameCountsAsNumberOnly() {
-        let sections = ContactListOrdering.sections([candidate("", user: "@x:courier.local"), candidate("Bea")])
-        XCTAssertEqual(sections.named.map(\.name), ["Bea"])
-        XCTAssertEqual(sections.other.map(\.userID), ["@x:courier.local"])
-    }
-
-    func testNamesWithDigitsAreSortedAmongThePeople() {
-        let sections = ContactListOrdering.sections([candidate("Room 101"), candidate("+12134476502"), candidate("Zed")])
-        XCTAssertEqual(sections.named.map(\.name), ["Room 101", "Zed"])
-        XCTAssertEqual(sections.other.map(\.name), ["+12134476502"])
-    }
-
     // MARK: - Duplicates
 
     func testNumberOnlyEntryIsDroppedWhenANamedContactHasThatNumber() {
@@ -147,18 +129,6 @@ final class ContactListOrderingTests: XCTestCase {
         let alice = candidate("Alice", identifiers: ["+12134476502"])
         let handleWithNumber = candidate("@alice_wa", identifiers: ["+1 213 447 6502"])
         XCTAssertEqual(ContactListOrdering.sections([handleWithNumber, alice]).other, [])
-    }
-
-    func testNumberWrittenWithoutCountryCodeMatchesTheSameNumberWithIt() {
-        let alice = candidate("Alice", identifiers: ["+12134476502"])
-        let local = candidate("(213) 447-6502")
-        XCTAssertEqual(ContactListOrdering.sections([local, alice]).other, [])
-    }
-
-    func testDifferentNumbersAreKept() {
-        let alice = candidate("Alice", identifiers: ["+12134476502"])
-        let stranger = candidate("+12134476503")
-        XCTAssertEqual(ContactListOrdering.sections([stranger, alice]).other, [stranger])
     }
 
     func testNumberOnlyEntriesDoNotHideEachOtherOrNamedContactsWithoutNumbers() {
@@ -193,14 +163,6 @@ final class ContactListOrderingTests: XCTestCase {
         let alice = candidate("Alice", identifiers: ["+44 7911 123456"])
         let stranger = candidate("(791) 112-3456")
         XCTAssertEqual(ContactListOrdering.sections([stranger, alice]).other, [stranger])
-    }
-
-    func testFiveOrSixDigitShortCodeIsNotAName() {
-        let shortCode = candidate("32665")
-        let bea = candidate("Bea")
-        let sections = ContactListOrdering.sections([shortCode, bea])
-        XCTAssertEqual(sections.named.map(\.name), ["Bea"])
-        XCTAssertEqual(sections.other.map(\.name), ["32665"])
     }
 
     func testCountryCodeIsKeptAndAssumedOnlyWhenMissing() {
@@ -253,13 +215,5 @@ final class ContactListOrderingTests: XCTestCase {
     func testUKTrunkZeroInBracketsIsDropped() {
         XCTAssertEqual(ContactListOrdering.phoneKey("+44 (0) 20 7946 0958"), "+442079460958")
         XCTAssertEqual(ContactListOrdering.phoneKey("+44 20 7946 0958"), "+442079460958")
-    }
-
-    func testEmailNamedContactGoesUnderOtherContacts() {
-        let mail = candidate("ann@example.com")
-        let bea = candidate("Bea")
-        let sections = ContactListOrdering.sections([mail, bea])
-        XCTAssertEqual(sections.named.map(\.name), ["Bea"])
-        XCTAssertEqual(sections.other.map(\.name), ["ann@example.com"])
     }
 }

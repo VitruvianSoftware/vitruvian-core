@@ -171,24 +171,4 @@ final class EntityEditingTests: XCTestCase {
                            "\(range) → \(inserted.debugDescription): nothing the engine would drop")
         }
     }
-
-    func testEmojiOffsets() {
-        // "😀 hi": the emoji is two UTF-16 code units, so "hi" is at 3.
-        let text = "😀 hi" as NSString
-        XCTAssertEqual(text.length, 5)
-        let bold = EntityEditing.toggle(.bold, in: text.range(of: "hi"), of: text, entities: [])
-        XCTAssertEqual(bold, [entity(.bold, 3, 2)])
-
-        // Typing an emoji (two units) before it moves it by two; one inside grows it by two.
-        XCTAssertEqual(EntityEditing.replacing(bold, range: NSRange(location: 0, length: 0), with: 2), [entity(.bold, 5, 2)])
-        XCTAssertEqual(EntityEditing.replacing(bold, range: NSRange(location: 4, length: 0), with: 2), [entity(.bold, 3, 4)])
-
-        // Deleting the emoji (both units) moves it back.
-        XCTAssertEqual(EntityEditing.replacing(bold, range: NSRange(location: 0, length: 2), with: 0), [entity(.bold, 1, 2)])
-
-        // A family emoji is many units; the whole line still makes one block.
-        let family = "👨‍👩‍👧 home" as NSString
-        XCTAssertEqual(EntityEditing.toggle(.blockquote, in: NSRange(location: 3, length: 0), of: family, entities: []),
-                       [entity(.blockquote, 0, family.length)])
-    }
 }

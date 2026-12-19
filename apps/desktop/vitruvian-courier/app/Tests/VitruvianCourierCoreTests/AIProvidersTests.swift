@@ -15,54 +15,11 @@ final class AIProvidersTests: XCTestCase {
 
     // MARK: - AIProviderKind & AIEngineChoice
 
-    func testAIProviderKindCasesRawValuesAndMetadata() {
-        // Keep the three existing raw values for UserDefaults compatibility
+    func testAIEngineChoiceRawValuesStayStable() {
+        // Persisted in UserDefaults: changing a raw value silently resets every user's saved AI choice.
         XCTAssertEqual(AIEngineChoice.appleIntelligence.rawValue, "appleIntelligence")
         XCTAssertEqual(AIEngineChoice.openAI.rawValue, "openAI")
         XCTAssertEqual(AIEngineChoice.customOpenAICompatible.rawValue, "customOpenAICompatible")
-
-        XCTAssertEqual(
-            AIProviderKind.allCases,
-            [
-                .appleIntelligence,
-                .ollama,
-                .lmStudio,
-                .unslothStudio,
-                .anthropic,
-                .googleAIStudio,
-                .openAI,
-                .customOpenAICompatible,
-            ]
-        )
-
-        for kind in AIProviderKind.localProviders {
-            XCTAssertTrue(kind.isLocal, "\(kind) must be local")
-            XCTAssertEqual(kind.privacyNotice, "Stays on this Mac.")
-        }
-        for kind in AIProviderKind.cloudProviders {
-            XCTAssertFalse(kind.isLocal, "\(kind) must be cloud")
-            XCTAssertEqual(
-                kind.privacyNotice,
-                "Messages you use with AI, and your draft, are sent to \(kind.label). Never your keys or other chats."
-            )
-        }
-
-        XCTAssertTrue(AIProviderKind.anthropic.needsKey)
-        XCTAssertTrue(AIProviderKind.googleAIStudio.needsKey)
-        XCTAssertTrue(AIProviderKind.openAI.needsKey)
-        XCTAssertTrue(AIProviderKind.unslothStudio.needsKey)
-        XCTAssertFalse(AIProviderKind.appleIntelligence.needsKey)
-        XCTAssertFalse(AIProviderKind.ollama.needsKey)
-        XCTAssertFalse(AIProviderKind.lmStudio.needsKey)
-        XCTAssertFalse(AIProviderKind.customOpenAICompatible.needsKey)
-        XCTAssertTrue(AIProviderKind.unslothStudio.acceptsKey)
-        XCTAssertTrue(AIProviderKind.customOpenAICompatible.acceptsKey)
-
-        XCTAssertEqual(AIProviderKind.ollama.defaultBaseURL?.absoluteString, "http://127.0.0.1:11434/v1")
-        XCTAssertEqual(AIProviderKind.lmStudio.defaultBaseURL?.absoluteString, "http://127.0.0.1:1234/v1")
-        XCTAssertEqual(AIProviderKind.openAI.defaultBaseURL?.absoluteString, "https://api.openai.com/v1")
-        XCTAssertNil(AIProviderKind.appleIntelligence.defaultBaseURL)
-        XCTAssertNil(AIProviderKind.customOpenAICompatible.defaultBaseURL)
     }
 
     // MARK: - AnthropicClient

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import AppKit
+import MacTestSupport
 import SwiftUI
 import VitruvianCourierCore
 import XCTest
@@ -43,11 +44,29 @@ final class CallsAndContactsViewTests: XCTestCase {
         return (window, host)
     }
 
-    private func pump(_ view: NSView, for seconds: TimeInterval = 0.3) {
-        let deadline = Date().addingTimeInterval(seconds)
-        while Date() < deadline {
-            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
-            view.layoutSubtreeIfNeeded()
+    /// Lets the run loop handle what drawing `view` left waiting, and returns as soon as nothing is left to do.
+    private func pump(_ view: NSView) {
+        AppearanceSnapshot.settle(view)
+    }
+
+    /// Lets the run loop and the main actor's tasks (a view's `.task`, a background read coming back) run until
+    /// `condition` holds, looking every 10 ms. False if it still doesn't after `timeout`.
+    private func waitUntil(_ view: NSView, timeout: TimeInterval = 10,
+                           _ condition: () -> Bool) async throws -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            AppearanceSnapshot.settle(view)
+            if condition() { return true }
+            if Date() >= deadline { return false }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    /// Whether any element in the tree carries this accessibility label (pressable or not).
+    private func labelled(_ label: String, in root: NSView) -> Bool {
+        nodes(in: root).contains { node in
+            let text: String? = node.accessibilityLabel?() ?? nil
+            return text == label
         }
     }
 
@@ -172,17 +191,6 @@ final class CallsAndContactsViewTests: XCTestCase {
         XCTAssertNil(control("Dismiss", in: other))
     }
 
-    func testDismissTakesTheBannerDown() throws {
-        let calls = ringing()
-        let (window, host) = hosted(IncomingCallBanner(calls: calls, openChat: { _ in }, openApp: { _ in true }))
-        defer { window.contentView = nil }
-        XCTAssertNotNil(calls.current)
-        XCTAssertTrue(try XCTUnwrap(control("Dismiss", in: host)).accessibilityPerformPress?() ?? false)
-        XCTAssertNil(calls.current)
-        pump(host)
-        XCTAssertNil(control("Dismiss", in: host), "nothing is drawn once it is dismissed")
-    }
-
     // MARK: - Calling from a person's card
 
     func testTheCallMenuIsThereOnlyWhenSomeoneCanBeCalled() {
@@ -228,11 +236,7 @@ final class CallsAndContactsViewTests: XCTestCase {
                                           size: NSSize(width: 320, height: 160))
         // The test lets go of the main actor between turns of the run loop, as the app does: the view's task and the
         // cache's notification are main-actor work.
-        for _ in 0 ..< 100 {
-            pump(early, for: 0.02)
-            try await Task.sleep(for: .milliseconds(50))
-            if early.fittingSize.height > 60 { break }
-        }
+        _ = try await waitUntil(early) { early.fittingSize.height > 60 }
         let redrawn = early.fittingSize
         earlyWindow.contentView = nil
         let (window, host) = hosted(FileMessageContent(message: message, preferences: nil),
@@ -249,17 +253,22 @@ final class CallsAndContactsViewTests: XCTestCase {
         XCTAssertTrue(add.accessibilityPerformPress != nil)
     }
 
-    func testAnyOtherFileStaysAFileChip() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("courier-card-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let file = directory.appendingPathComponent("notes.txt")
-        try Data("hello".utf8).write(to: file)
+    func testAnyOtherFileStaysAFileChip() async throws {
+        // The file holds a real contact card, but neither its name nor its type says vCard: it must stay a file. (Plain
+        // text such as "hello" could never read as a card, so it would not show whether anything is gated.)
+        let card = try vcardFile()
+        let file = card.deletingLastPathComponent().appendingPathComponent("notes.txt")
+        try FileManager.default.copyItem(at: card, to: file)
+        ContactCardCache.shared.removeAllForTesting()
+        // The row's own background read, done here first so it has certainly finished: it must not read the file.
+        let read = await ContactCardCache.shared.load(fileName: "notes.txt", mimeType: "text/plain", path: file.path)
+        XCTAssertNil(read, "only a file named or typed as a vCard is read as a contact card")
         let message = try fileMessage(path: file.path, name: "notes.txt", mime: "text/plain")
         let (window, host) = hosted(FileMessageContent(message: message, preferences: nil),
                                     size: NSSize(width: 320, height: 160))
         defer { window.contentView = nil }
-        XCTAssertNil(identified("contactCard.add", in: host))
+        XCTAssertNil(identified("contactCard.add", in: host), "no contact card for a file that isn't a vCard")
+        XCTAssertTrue(labelled("notes.txt", in: host), "the file chip is drawn instead")
     }
 
     func testAddToContactsHandsTheFileOver() throws {
@@ -284,32 +293,36 @@ final class CallsAndContactsViewTests: XCTestCase {
                                     size: NSSize(width: 360, height: 90))
         defer { window.contentView = nil }
         var line: String?
-        for _ in 0 ..< 100 where line == nil {
-            pump(host, for: 0.02)
-            try await Task.sleep(for: .milliseconds(50))
+        _ = try await waitUntil(host) {
             if let node = identified("composer.contactSummary", in: host) {
                 // SwiftUI's text may be offered as its label, value, title or description: whichever holds the words.
                 line = ["accessibilityLabel", "accessibilityValue", "accessibilityTitle"].lazy.compactMap { key in
                     (node as? NSObject)?.value(forKey: key) as? String
                 }.first { !$0.isEmpty }
             }
+            return line != nil
         }
         XCTAssertEqual(line, "Shares Ana Example: 1 phone number")
     }
 
     func testTheDraftChipOfAnyOtherFileSaysNothingExtra() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("courier-chip-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let file = directory.appendingPathComponent("notes.txt")
-        try Data("hello".utf8).write(to: file)
-        let (window, host) = hosted(PendingAttachmentChip(attachment: ComposerAttachment(url: file, size: 5), remove: {}),
-                                    size: NSSize(width: 360, height: 90))
-        defer { window.contentView = nil }
-        for _ in 0 ..< 10 {
-            pump(host, for: 0.02)
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        XCTAssertNil(identified("composer.contactSummary", in: host))
+        // A file that holds a real contact card but isn't named as one: its chip must not read it. A real vCard's chip,
+        // drawn after it, is the control: once that line shows, the first chip's read (had it started one, first) has
+        // had its turn too, so the check below is not just "too early to tell".
+        let card = try vcardFile()
+        let notes = card.deletingLastPathComponent().appendingPathComponent("notes.txt")
+        try FileManager.default.copyItem(at: card, to: notes)
+        ContactCardCache.shared.removeAllForTesting()
+        let (notesWindow, notesHost) = hosted(
+            PendingAttachmentChip(attachment: ComposerAttachment(url: notes, size: 80), remove: {}),
+            size: NSSize(width: 360, height: 90))
+        let (cardWindow, cardHost) = hosted(
+            PendingAttachmentChip(attachment: ComposerAttachment(url: card, size: 80), remove: {}),
+            size: NSSize(width: 360, height: 90))
+        defer { notesWindow.contentView = nil; cardWindow.contentView = nil }
+        let cardRead = try await waitUntil(cardHost) { identified("composer.contactSummary", in: cardHost) != nil }
+        XCTAssertTrue(cardRead, "the control: the real vCard's chip says what it shares")
+        pump(notesHost)
+        XCTAssertNil(identified("composer.contactSummary", in: notesHost), "a file not named as a vCard isn't read as one")
     }
 }

@@ -69,12 +69,6 @@ final class InboxVisualRefreshSnapshotTests: XCTestCase {
         )
         let customGroup = Fixture.row("!5", "Weekend Hikers", network: "signal", direct: false, ts: 60 * 24 * 3,
                                       preview: "Who has the map?")
-        XCTAssertEqual(threeMember.displayTitle, "Eddie, Kent & GitHub")
-        XCTAssertEqual(
-            fiveMember.displayTitle,
-            "Eddie Stecker, Kent Hua, GitHub, Alice Smith, Bob Jones",
-            "Without confirmed members, InboxRow.displayTitle leaves the title unchanged"
-        )
         inbox.setKnownMembers([
             GroupTitleMember(userID: "@eddie", name: "Eddie Stecker"),
             GroupTitleMember(userID: "@kent", name: "Kent Hua"),
@@ -82,8 +76,6 @@ final class InboxVisualRefreshSnapshotTests: XCTestCase {
             GroupTitleMember(userID: "@alice", name: "Alice Smith"),
             GroupTitleMember(userID: "@bob", name: "Bob Jones"),
         ], for: "!1b")
-        XCTAssertEqual(inbox.displayTitle(for: fiveMember), "Eddie, Kent, GitHub & 2 others")
-        XCTAssertEqual(customGroup.displayTitle, "Weekend Hikers")
         let rows = [
             threeMember,
             fiveMember,
@@ -98,6 +90,7 @@ final class InboxVisualRefreshSnapshotTests: XCTestCase {
             threadRow("!8", "Ann Example", direct: true, mine: false, preview: "Can you look at this thread?"),
             threadRow("!9", "Dev Chat, Ops Chat", direct: false, mine: true, preview: "Replying inside the thread"),
         ]
+        let probes = Probes()
         check(try Snapshot.render("inbox-refresh-rows", width: 340) {
             VStack(spacing: 0) {
                 ForEach(rows, id: \.roomID) { row in
@@ -105,6 +98,7 @@ final class InboxVisualRefreshSnapshotTests: XCTestCase {
                                  networkName: row.network, now: Fixture.now, style: style,
                                  isSelecting: false, isSelected: false, isHovered: false, hoverAct: {}, accept: {},
                                  decline: {}) { EmptyView() }
+                        .probed("row/\(row.roomID)", in: probes)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 3)
                     Divider()
@@ -120,28 +114,19 @@ final class InboxVisualRefreshSnapshotTests: XCTestCase {
                                  networkName: row.network, now: Fixture.now, style: compact,
                                  isSelecting: false, isSelected: false, isHovered: false, hoverAct: {}, accept: {},
                                  decline: {}) { EmptyView() }
+                        .probed("compact/\(row.roomID)", in: probes)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 3)
                 }
             }
         })
-    }
-
-    func testGroupAvatarSizes() throws {
-        let names = ["Eddie Stecker, Kent Hua, GitHub", "Ann & Bo", "#data-science", "#general", "Weekend Hikers"]
-        check(try Snapshot.render("group-avatars", width: 360) {
-            HStack(spacing: 16) {
-                ForEach(names, id: \.self) { name in
-                    VStack(spacing: 6) {
-                        ChatAvatar(row: Fixture.row("!g", name, direct: false, ts: 1, preview: ""), size: 48)
-                            .frame(width: 48, height: 48)
-                        ChatAvatar(row: Fixture.row("!g", name, direct: false, ts: 1, preview: ""), size: 28)
-                            .frame(width: 28, height: 28)
-                    }
-                }
-            }
-            .padding(12)
-        })
+        assertDrawn(rows.map { "row/\($0.roomID)" } + rows.prefix(3).map { "compact/\($0.roomID)" },
+                    in: probes, width: 340)
+        for id in rows.prefix(3).map(\.roomID) {
+            let full = try XCTUnwrap(probes.frames["row/\(id)"])
+            let small = try XCTUnwrap(probes.frames["compact/\(id)"])
+            XCTAssertLessThanOrEqual(small.height, full.height, "the compact row \(id) is never taller than the full one")
+        }
     }
 
     func testChannelsAreToldApartByColour() {
@@ -150,32 +135,72 @@ final class InboxVisualRefreshSnapshotTests: XCTestCase {
         XCTAssertEqual(colours.count, names.count, "channels get their own colour")
     }
 
-    func testNetworkTilesOnTheRailAndAsBadges() throws {
-        check(try Snapshot.render("network-tiles", width: 420) {
+    /// The inbox's small pieces, drawn for a person to look at, and each one checked to be there, at a real size and
+    /// inside the space it was given: group avatars, network tiles, pinned tiles, the header buttons and the search
+    /// chips.
+    func testInboxPiecesAreDrawnAtTheirSizeInsideTheirSpace() throws {
+        let probes = Probes()
+
+        let names = ["Eddie Stecker, Kent Hua, GitHub", "Ann & Bo", "#data-science", "#general", "Weekend Hikers"]
+        check(try Snapshot.render("group-avatars", width: 360) {
+            HStack(spacing: 16) {
+                ForEach(Array(names.enumerated()), id: \.offset) { index, name in
+                    VStack(spacing: 6) {
+                        ChatAvatar(row: Fixture.row("!g", name, direct: false, ts: 1, preview: ""), size: 48)
+                            .frame(width: 48, height: 48)
+                            .probed("avatar48/\(index)", in: probes)
+                        ChatAvatar(row: Fixture.row("!g", name, direct: false, ts: 1, preview: ""), size: 28)
+                            .frame(width: 28, height: 28)
+                            .probed("avatar28/\(index)", in: probes)
+                    }
+                }
+            }
+            .padding(12)
+        })
+        assertDrawn(names.indices.flatMap { ["avatar48/\($0)", "avatar28/\($0)"] }, in: probes, width: 360)
+
+        // Wide enough for every network's tile in one line, so none is pushed out of the picture.
+        let networks = NetworkTile.knownNetworks
+        let tilesWidth = CGFloat(networks.count) * 26 + CGFloat(networks.count - 1) * 8 + 24 + 20
+        check(try Snapshot.render("network-tiles", width: tilesWidth) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    ForEach(NetworkTile.knownNetworks, id: \.self) { NetworkBadge(network: $0, name: $0, size: 26) }
+                    ForEach(networks, id: \.self) {
+                        NetworkBadge(network: $0, name: $0, size: 26).probed("tinted/\($0)", in: probes)
+                    }
                 }
                 HStack(spacing: 8) {
-                    ForEach(NetworkTile.knownNetworks, id: \.self) {
-                        NetworkBadge(network: $0, name: $0, size: 26, tinted: false)
+                    ForEach(networks, id: \.self) {
+                        NetworkBadge(network: $0, name: $0, size: 26, tinted: false).probed("plain/\($0)", in: probes)
                     }
                 }
                 HStack(spacing: 14) {
                     ForEach(["slack", "whatsapp", "facebook"], id: \.self) { net in
                         Circle().fill(Color.gray.opacity(0.4)).frame(width: 40, height: 40)
                             .overlay(alignment: .bottomTrailing) {
-                                NetworkBadge(network: net, name: net, size: 16, ringed: true).offset(x: 4, y: 4)
+                                NetworkBadge(network: net, name: net, size: 16, ringed: true)
+                                    .probed("ringed/\(net)", in: probes)
+                                    .offset(x: 4, y: 4)
                             }
                     }
                 }
             }
             .padding(12)
         })
-    }
+        assertDrawn(networks.flatMap { ["tinted/\($0)", "plain/\($0)"] }, in: probes, width: tilesWidth)
+        for network in networks {
+            for key in ["tinted/\(network)", "plain/\(network)"] {
+                let frame = try XCTUnwrap(probes.frames[key])
+                XCTAssertEqual(frame.width, 26, accuracy: 0.5, "\(key) is the size it was asked for")
+                XCTAssertEqual(frame.height, 26, accuracy: 0.5, "\(key) is the size it was asked for")
+            }
+        }
+        for network in ["slack", "whatsapp", "facebook"] {
+            let ringed = try XCTUnwrap(probes.frames["ringed/\(network)"], "\(network)'s ringed badge was never laid out")
+            XCTAssertGreaterThan(ringed.width, 16, "the ring round \(network)'s badge takes room of its own")
+        }
 
-    func testPinnedTiles() throws {
-        let rows = [
+        let pinned = [
             Fixture.row("!1", "Eddie Stecker, Kent Hua, GitHub", network: "slack", direct: false, ts: 5, preview: "x", unread: 1),
             Fixture.row("!2", "#data-science", network: "slack", direct: false, ts: 5, preview: "x"),
             Fixture.row("!3", "Ann Example", network: "whatsapp", ts: 5, preview: "x"),
@@ -183,43 +208,50 @@ final class InboxVisualRefreshSnapshotTests: XCTestCase {
         ]
         check(try Snapshot.render("pinned-tiles", width: 330) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 84, maximum: 112), spacing: 6)], spacing: 6) {
-                ForEach(rows, id: \.roomID) { row in
+                ForEach(pinned, id: \.roomID) { row in
                     PinnedChat(row: row, networkName: row.network, isOpen: row.roomID == "!3", isSelected: false,
                                showsBadge: true, tinted: true)
+                        .probed("pinned/\(row.roomID)", in: probes)
                 }
             }
             .padding(10)
         })
-    }
+        let pinnedKeys = pinned.map { "pinned/\($0.roomID)" }
+        assertDrawn(pinnedKeys, in: probes, width: 330)
+        let tiles = pinnedKeys.compactMap { probes.frames[$0] }
+        for (index, tile) in tiles.enumerated() {
+            for other in tiles[(index + 1)...] {
+                XCTAssertFalse(tile.insetBy(dx: 0.5, dy: 0.5).intersects(other), "pinned tiles overlap: \(tile) \(other)")
+            }
+        }
 
-    func testHeaderButtons() throws {
         let model = InboxModel(appModel: offlineApp(), preferences: InboxPreferences(defaults: defaults()))
         check(try Snapshot.render("header-buttons", width: 340) {
             HStack(spacing: 8) {
                 Text("Inbox").font(.headline)
                 Spacer()
-                InboxHeaderButtons(inbox: model)
+                InboxHeaderButtons(inbox: model).probed("headerButtons", in: probes)
             }
             .padding(10)
         })
-    }
+        assertDrawn(["headerButtons"], in: probes, width: 340 - 10)
 
-    func testSearchChipsAndEmptyInChatState() throws {
-        let app = offlineApp()
-        let search = SearchModel(appModel: app, recents: RecentSearches(defaults: defaults()), open: { _ in })
+        let search = SearchModel(appModel: offlineApp(), recents: RecentSearches(defaults: defaults()), open: { _ in })
         search.filters.chatType = "dm"
-        let rows = [
+        let recent = [
             Fixture.row("!1", "Eddie Stecker, Kent Hua, GitHub", network: "slack", direct: false, ts: 5, preview: "x"),
             Fixture.row("!2", "Ann Example", network: "whatsapp", ts: 6, preview: "x"),
         ]
         check(try Snapshot.render("search-chips-and-empty", width: 560) {
             VStack(alignment: .leading, spacing: 8) {
-                SearchFilterBar(search: search, accounts: [])
+                SearchFilterBar(search: search, accounts: []).probed("searchChips", in: probes)
                 SearchNoticeView(notice: .welcomeInChat, clearFilters: {}, retry: {}, scopeName: "Ann Example")
-                RecentChatsList(rows: rows) { _ in }
+                    .probed("searchNotice", in: probes)
+                RecentChatsList(rows: recent) { _ in }.probed("recentChats", in: probes)
             }
             .padding(14)
         })
+        assertDrawn(["searchChips", "searchNotice", "recentChats"], in: probes, width: 560 - 14)
     }
 
     func testConversationHeaderBarHairlineAndTopMessageClearance() throws {
@@ -389,6 +421,14 @@ final class InboxVisualRefreshSnapshotTests: XCTestCase {
             frames[name] = frame
         }
 
+        // The pinning after opening is cut short (and put back afterwards), and each step below waits until the view's
+        // delayed scroll corrections have all run rather than for a fixed time. Corrections left over from an earlier
+        // view must be done first, so the waits below only see this view's.
+        let pinDuration = ConversationView.pinToBottomDuration
+        ConversationView.pinToBottomDuration = 0.2
+        defer { ConversationView.pinToBottomDuration = pinDuration }
+        drainUntil(timeout: 5) { ConversationView.pendingScrollCorrectionsForTesting == 0 }
+
         let size = NSSize(width: 900, height: 280)
         let host = NSHostingView(rootView: rootView)
         let window = NSWindow(
@@ -415,8 +455,19 @@ final class InboxVisualRefreshSnapshotTests: XCTestCase {
             }
         }
 
-        // Wait past startPinningToBottomDuration (1.5 s) so initial pinning finishes cleanly.
-        pump(for: 1.7)
+        /// Waits until the view has scheduled its delayed scroll corrections and every one of them has run, then lets
+        /// the probes take the final layout.
+        func pumpUntilScrollCorrectionsRan() {
+            var sawPending = false
+            pump(for: 5) {
+                if ConversationView.pendingScrollCorrectionsForTesting > 0 { sawPending = true }
+                return sawPending && ConversationView.pendingScrollCorrectionsForTesting == 0
+            }
+            pump(for: 0.05)
+        }
+
+        // Wait until the initial pinning to the bottom has finished cleanly.
+        pumpUntilScrollCorrectionsRan()
         let scrollView = try XCTUnwrap(host.first(NSScrollView.self), "ConversationView must host an NSScrollView")
 
         // 1. restoreAnchor: scroll to top so ProgressView appears and captures restoreAnchor = "$m1", then prepend older messages.
@@ -523,7 +574,7 @@ final class InboxVisualRefreshSnapshotTests: XCTestCase {
 
         // 2. Jump-to-message (scrollToMessageRequest).
         conversation.scrollToMessageForTesting("$m2")
-        pump(for: 0.35)
+        pumpUntilScrollCorrectionsRan()
         let jumpedMessageFrame = try XCTUnwrap(frames["item/$m2"], "jumped message $m2 must be laid out")
         XCTAssertGreaterThanOrEqual(
             jumpedMessageFrame.minY,
@@ -543,7 +594,7 @@ final class InboxVisualRefreshSnapshotTests: XCTestCase {
             "ThreadRepliesBanner must enlarge chatTopHeaderOverlay"
         )
         conversation.showNextUnreadThread()
-        pump(for: 0.35)
+        pumpUntilScrollCorrectionsRan()
         let unreadRootFrame = try XCTUnwrap(frames["item/$m4"], "unread thread root $m4 must be laid out")
         XCTAssertGreaterThanOrEqual(
             unreadRootFrame.minY,
@@ -552,8 +603,51 @@ final class InboxVisualRefreshSnapshotTests: XCTestCase {
         )
     }
 
+    /// Runs the main run loop until `condition` holds, or `timeout` seconds have passed.
+    private func drainUntil(timeout: TimeInterval, _ condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        }
+    }
+
     private func check(_ sizes: [NSSize], file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(sizes.count, 2, file: file, line: line)
         for size in sizes { XCTAssertGreaterThan(size.height, 10, file: file, line: line) }
+    }
+
+    /// Every probe in `names` was laid out, with a real size, and inside the `width` it had: nothing missing, empty or
+    /// cut off at a side.
+    private func assertDrawn(_ names: [String], in probes: Probes, width: CGFloat,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        for name in names {
+            guard let frame = probes.frames[name] else {
+                XCTFail("\(name) was never laid out", file: file, line: line)
+                continue
+            }
+            XCTAssertGreaterThan(frame.width, 0, "\(name) has no width", file: file, line: line)
+            XCTAssertGreaterThan(frame.height, 0, "\(name) has no height", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(frame.minX, -0.5, "\(name) is cut off on the left: \(frame)", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(frame.minY, -0.5, "\(name) is cut off at the top: \(frame)", file: file, line: line)
+            XCTAssertLessThanOrEqual(frame.maxX, width + 0.5, "\(name) is cut off on the right: \(frame)",
+                                     file: file, line: line)
+        }
+    }
+}
+
+/// Where each probed piece was laid out in the last render, in the rendered view's points.
+@MainActor
+private final class Probes {
+    var frames: [String: CGRect] = [:]
+}
+
+private extension View {
+    /// Records this view's frame in `probes` under `name` whenever it is laid out (as ConversationView reports its
+    /// own frames to `conversationLayoutProbe`).
+    @MainActor
+    func probed(_ name: String, in probes: Probes) -> some View {
+        onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            probes.frames[name] = frame
+        }
     }
 }

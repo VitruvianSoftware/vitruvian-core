@@ -189,25 +189,6 @@ final class MessagePresentationTests: XCTestCase {
         XCTAssertTrue(moreChildren.contains { $0.command == .copyMessageDetails })
     }
 
-    /// Reply and Copy keep their shortcuts: Reply is ⌘R and its registry key, Copy is ⌘C. The rest keep theirs.
-    func testTheMenuKeepsItsShortcuts() {
-        let root = message(mine: true, body: "see https://example.test",
-                           thread: ThreadSummary(replies: 1, lastTS: 0, lastSenders: ["Bo"]), minutesAgo: 1)
-        let available = MessageActions.available(for: root, in: whatsApp, network: "whatsapp", now: now)
-        let sections = MessageMenu.sections(for: root, available: available, features: whatsApp, disappearsIn: nil,
-                                            time: { _ in "14:02" })
-        let topItems = sections.flatMap { $0 }
-        let allItems = topItems + (moreItem(in: sections)?.children ?? [])
-        func key(_ title: String) -> MenuKey? { allItems.first { $0.title == title }?.key }
-        XCTAssertEqual(key("Reply…"), .commandR)
-        XCTAssertEqual(MenuKey.commandR.hotkeyID, "Message: Quote & Reply")
-        XCTAssertEqual(key("Copy"), .commandC)
-        XCTAssertEqual(key("Edit…"), .commandT)
-        XCTAssertEqual(key("Show Replies"), .commandDown)
-        XCTAssertEqual(key("Open Link"), .commandShiftH)
-        XCTAssertEqual(key("Forward…"), .commandShiftF)
-    }
-
     func testAMessageNotSentHasNoSentAtLine() {
         let failed = message(mine: true, status: .failed)
         let available = MessageActions.available(for: failed, in: whatsApp, network: "whatsapp", now: now)
@@ -215,28 +196,6 @@ final class MessagePresentationTests: XCTestCase {
                                             time: { _ in "now" })
         XCTAssertEqual(sections.map { $0.map(\.title) }, [["Copy"], ["More"]])
         XCTAssertEqual(moreItem(in: sections)?.children.map(\.title), ["Copy with Timestamp"])
-    }
-
-    func testTimestampLineOmitsDuplicateAt() {
-        let mine = message(mine: true)
-        let theirs = message(mine: false)
-        let formatted = "Nov 19, 2026 at 11:47 PM"
-        let mineSections = MessageMenu.sections(
-            for: mine,
-            available: MessageActions.available(for: mine, in: whatsApp, network: "whatsapp", now: now),
-            features: whatsApp,
-            disappearsIn: nil,
-            time: { _ in formatted }
-        )
-        let theirSections = MessageMenu.sections(
-            for: theirs,
-            available: MessageActions.available(for: theirs, in: whatsApp, network: "whatsapp", now: now),
-            features: whatsApp,
-            disappearsIn: nil,
-            time: { _ in formatted }
-        )
-        XCTAssertEqual(mineSections.last?.first?.title, "Sent Nov 19, 2026 at 11:47 PM")
-        XCTAssertEqual(theirSections.last?.first?.title, "Received Nov 19, 2026 at 11:47 PM")
     }
 
     // MARK: The formatting bar

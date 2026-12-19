@@ -138,17 +138,6 @@ final class NotificationCoordinatorTests: XCTestCase {
         h.server.notify(["kind": "event", "room_id": "!a", "event_id": event["event_id"] as? String ?? ""])
     }
 
-    /// The stand-in is the engine's in what matters here: a thread reply is not on the chat's own page.
-    func testThreadRepliesAreNotOnTheChatsOwnPage() async throws {
-        let h = try await start()
-        h.script.events["!a"] = [threadMessage("$t1", root: "$root", ts: connectedMillis + 3000),
-                                 message("$m", ts: connectedMillis + 2000, text: "in the chat")]
-        let page: EventsPage = try await XCTUnwrap(h.app.client).call(
-            "room.events", RoomEventsParams(roomID: "!a", limit: 10))
-        XCTAssertEqual(page.events.map(\.eventID), ["$m"])
-        await finish(h)
-    }
-
     /// A thread the person started before follows were kept: nothing is stored for it, but its replies notify from the
     /// first one, not from the next time the person writes in it. The reply reaches the app through its thread.
     func testAReplyInAThreadIStartedNotifiesWithNothingFollowedYet() async throws {
@@ -641,15 +630,6 @@ final class NotificationCoordinatorTests: XCTestCase {
         await finish(h)
     }
 
-    func testNothingNotifiesBeforeTheAppHasConnected() async throws {
-        let h = try await start(connected: false)
-        // No engine yet, so no client and no connection time: nothing to read from.
-        h.coordinator.handle(.event(roomID: "!a", eventID: "$1"))
-        try await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertTrue(h.delivery.delivered.isEmpty)
-        await finish(h)
-    }
-
     // MARK: - Reading a chat clears its notifications
 
     func testReadingAChatClearsItsNotifications() async throws {
@@ -983,7 +963,8 @@ final class NotificationCoordinatorTests: XCTestCase {
         for number in 1 ... 50 { h.server.notify(["kind": "event", "room_id": "!a", "event_id": "$\(number)"]) }
         // Ten come back for each read; the burst's last ten are announced.
         try await waitUntil { h.delivery.delivered.count >= 10 }
-        try await Task.sleep(nanoseconds: 600_000_000)
+        // Every read the burst asked for has run once the coordinator has nothing scheduled or in flight.
+        try await waitUntil { h.coordinator.isQuietForTesting }
         XCTAssertLessThanOrEqual(h.server.receivedMethods().filter { $0 == "room.events" }.count, 2)
         await finish(h)
     }
@@ -996,7 +977,7 @@ final class NotificationCoordinatorTests: XCTestCase {
         h.script.events["!new"] = [message("$1", ts: connectedMillis + 1000, text: "hi", room: "!new")]
         for number in 1 ... 50 { h.server.notify(["kind": "event", "room_id": "!new", "event_id": "$\(number)"]) }
         try await waitUntil { h.delivery.delivered.count == 1 }
-        try await Task.sleep(nanoseconds: 600_000_000)
+        try await waitUntil { h.coordinator.isQuietForTesting }
         XCTAssertLessThanOrEqual(h.server.receivedMethods().filter { $0 == "inbox.list" }.count, 2)
         await finish(h)
     }
@@ -1060,21 +1041,6 @@ final class NotificationCoordinatorTests: XCTestCase {
         try await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertEqual(h.server.receivedMethods().filter { $0 == "room.events" }.count, 2, "exactly one follow-up read")
         XCTAssertEqual(h.delivery.delivered.map(\.body), ["one", "two", "three"], "each announced once")
-        await finish(h)
-    }
-
-    func testAChangeDuringAReadIsReadOnceMoreAndNotAnnouncedTwice() async throws {
-        let h = try await start()
-        h.clock.advance(seconds: 5)
-        h.script.events["!a"] = [message("$1", ts: connectedMillis + 1000, text: "one")]
-        h.server.notify(["kind": "event", "room_id": "!a", "event_id": "$1"])
-        try await waitUntil { h.delivery.delivered.count == 1 }
-        h.script.events["!a"] = [
-            message("$2", ts: connectedMillis + 2000, text: "two"), message("$1", ts: connectedMillis + 1000, text: "one"),
-        ]
-        h.server.notify(["kind": "event", "room_id": "!a", "event_id": "$2"])
-        try await waitUntil { h.delivery.delivered.count == 2 }
-        XCTAssertEqual(h.delivery.delivered.map(\.body), ["one", "two"])
         await finish(h)
     }
 

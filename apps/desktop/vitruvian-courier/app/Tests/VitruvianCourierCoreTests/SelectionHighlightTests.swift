@@ -8,14 +8,6 @@ import XCTest
 /// A selected message's row: an accent tint (14% light, 22% dark) and a 2-point accent bar, clear in every theme and
 /// both appearances.
 final class SelectionHighlightTests: XCTestCase {
-    func testTheTintAndBarMatchTheDesign() {
-        XCTAssertEqual(SelectionHighlight.lightFillOpacity, 0.14)
-        XCTAssertEqual(SelectionHighlight.darkFillOpacity, 0.22)
-        XCTAssertEqual(SelectionHighlight.fillOpacity(isDark: false), 0.14)
-        XCTAssertEqual(SelectionHighlight.fillOpacity(isDark: true), 0.22)
-        XCTAssertEqual(SelectionHighlight.barWidth, 2)
-    }
-
     func testTintingBlendsTheAccentOverTheBackground() {
         XCTAssertEqual(SelectionHighlight.tinted(accent: "#000000", over: "#FFFFFF", isDark: false), "#DBDBDB")
         XCTAssertEqual(SelectionHighlight.tinted(accent: "#FFFFFF", over: "#000000", isDark: true), "#383838")

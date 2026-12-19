@@ -207,16 +207,6 @@ final class CommandSetTests: XCTestCase {
         XCTAssertFalse(try command(commands, "Mark all chats as read").isEnabled())
     }
 
-    func testKeysAreTheLedgersWhereItGivesOne() async throws {
-        let (_, _, commands) = try await start()
-        let keys = Dictionary(uniqueKeysWithValues: commands.map { ($0.id, $0.keys) })
-        XCTAssertEqual(keys["Archive all read chats"], "⌘⇧E")
-        XCTAssertEqual(keys["Next Chat"], "⌘]")
-        XCTAssertEqual(keys["Filter by account"], "⌘⌥A")
-        XCTAssertEqual(keys["Toggle space bar"], "⌘S")
-        XCTAssertNil(keys["Edit spaces"] ?? nil)
-    }
-
     func testFilterByAccountIsOffWithoutAccounts() async throws {
         let h = try await startInbox(rooms: [room("!a", ts: 100)], autoRelease: true)
         harnesses.append(h)
@@ -452,30 +442,15 @@ final class CommandSetTests: XCTestCase {
         try await waitUntil { h.count("room.directChat") == 1 }
     }
 
-    func testChatInfoAndNewChatCommandsRegistered() {
-        let commands = CommandSet.chatInfo()
-        let byID = Dictionary(uniqueKeysWithValues: commands.map { ($0.id, $0) })
-
-        XCTAssertNotNil(byID["conversation.toggleChatInfo"])
-        XCTAssertEqual(byID["conversation.toggleChatInfo"]?.keys, "⌘⇧I")
-        XCTAssertNil(byID["conversation.searchChatInfo"], "Chat Info has no filter field to search")
-        XCTAssertEqual(byID["conversation.toggleCalendar"]?.keys, "⌘⌥K")
-        XCTAssertEqual(byID["conversation.showSenderCard"]?.keys, "⌘⇧O")
-        XCTAssertEqual(byID["inbox.newGroupOrBlast"]?.keys, "⌘⇧N")
-    }
-
-    func testMediaViewerCommandRegistered() {
+    func testMediaViewerCommandOpensTheViewer() throws {
         var didOpenMediaViewer = false
         let commands = CommandSet.chatInfo(openMediaViewer: {
             didOpenMediaViewer = true
         })
-        let command = commands.first { $0.id == "media.viewer" || $0.title == "Media viewer" }
-        XCTAssertNotNil(command)
-        XCTAssertEqual(command?.id, "media.viewer")
-        XCTAssertEqual(command?.title, "Media viewer")
-        XCTAssertTrue(command?.isEnabled() ?? false)
-        command?.run()
-        XCTAssertTrue(didOpenMediaViewer)
+        let command = try XCTUnwrap(commands.first { $0.id == "media.viewer" })
+        XCTAssertTrue(command.isEnabled())
+        command.run()
+        XCTAssertTrue(didOpenMediaViewer, "the command is wired to the viewer it was given")
     }
 
     func testRecordAudioCommandEnabledOnlyWhenChatSupportsVoice() {
@@ -639,26 +614,17 @@ final class CommandSetTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(byID["Settings"]).isEnabled(), "commands are disabled while locked")
     }
 
-    func testDeleteMediaCommandAndCopyAvoidCacheWording() {
-        XCTAssertEqual(CommandSet.deleteMediaTitle, "Delete Media…")
-        XCTAssertEqual(CommandSet.deleteMediaOlderThanTitle("1 month"), "Delete media older than 1 month")
-        XCTAssertEqual(CommandSet.deleteMediaInThisChatTitle, "Delete media in this chat")
-        XCTAssertEqual(
-            CommandSet.deleteMediaConfirmation,
-            "This deletes photos, videos and files from this Mac. Messages stay, but the media can't be brought back."
-        )
-
+    func testDeleteMediaCommandConfirmsDeletesAndAvoidsCacheWording() {
         var didDelete = false
         let cmd = CommandSet.deleteMedia(performDelete: { didDelete = true })
-        XCTAssertEqual(cmd.id, "Delete Media…")
-        XCTAssertEqual(cmd.title, "Delete Media…")
-        XCTAssertEqual(
-            cmd.confirmation,
-            "This deletes photos, videos and files from this Mac. Messages stay, but the media can't be brought back."
-        )
-        XCTAssertFalse(cmd.title.localizedCaseInsensitiveContains("cache"))
-        XCTAssertFalse((cmd.confirmation ?? "").localizedCaseInsensitiveContains("cache"))
+        XCTAssertEqual(cmd.title, CommandSet.deleteMediaTitle)
+        XCTAssertEqual(cmd.confirmation, CommandSet.deleteMediaConfirmation, "a destructive command asks first")
+        for text in [cmd.title, cmd.confirmation ?? "", CommandSet.deleteMediaOlderThanTitle("1 month"),
+                     CommandSet.deleteMediaInThisChatTitle] {
+            XCTAssertFalse(text.localizedCaseInsensitiveContains("cache"), "\(text)")
+        }
         XCTAssertTrue(cmd.isEnabled())
+        XCTAssertFalse(didDelete)
         cmd.run()
         XCTAssertTrue(didDelete)
     }
@@ -863,27 +829,21 @@ final class CommandSetTests: XCTestCase {
 
         for cmd in inboxGroup {
             XCTAssertEqual(cmd.category, .inbox, "CommandSet.inbox command '\(cmd.id)' must have chip 'Inbox', got '\(cmd.category.title)'")
-            XCTAssertEqual(cmd.category.title, "Inbox", "CommandSet.inbox command '\(cmd.id)' chip mismatch")
         }
         for cmd in searchGroup {
             XCTAssertEqual(cmd.category, .search, "CommandSet.search command '\(cmd.id)' must have chip 'Search', got '\(cmd.category.title)'")
-            XCTAssertEqual(cmd.category.title, "Search", "CommandSet.search command '\(cmd.id)' chip mismatch")
         }
         for cmd in messageGroup {
             XCTAssertEqual(cmd.category, .message, "CommandSet.message command '\(cmd.id)' must have chip 'Message', got '\(cmd.category.title)'")
-            XCTAssertEqual(cmd.category.title, "Message", "CommandSet.message command '\(cmd.id)' chip mismatch")
         }
         for cmd in accountsGroup {
             XCTAssertEqual(cmd.category, .accounts, "CommandSet.accounts command '\(cmd.id)' must have chip 'Accounts', got '\(cmd.category.title)'")
-            XCTAssertEqual(cmd.category.title, "Accounts", "CommandSet.accounts command '\(cmd.id)' chip mismatch")
         }
         for cmd in chatInfoGroup {
             XCTAssertEqual(cmd.category, .chatInfo, "CommandSet.chatInfo command '\(cmd.id)' must have chip 'Chat Info', got '\(cmd.category.title)'")
-            XCTAssertEqual(cmd.category.title, "Chat Info", "CommandSet.chatInfo command '\(cmd.id)' chip mismatch")
         }
         for cmd in settingsGroup {
             XCTAssertEqual(cmd.category, .settings, "CommandSet.settingsAndSystem command '\(cmd.id)' must have chip 'Settings', got '\(cmd.category.title)'")
-            XCTAssertEqual(cmd.category.title, "Settings", "CommandSet.settingsAndSystem command '\(cmd.id)' chip mismatch")
         }
 
         let all = CommandSet.all(

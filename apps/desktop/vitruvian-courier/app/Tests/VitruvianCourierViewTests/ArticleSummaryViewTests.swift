@@ -15,8 +15,22 @@ import XCTest
 final class ArticleSummaryViewTests: XCTestCase {
     private var suites: [String] = []
     private var tempDirs: [URL] = []
+    private var previousEnhancedUI: NSNumber = false
+
+    override func setUp() async throws {
+        _ = NSApplication.shared
+        // SwiftUI builds its accessibility tree only for an assistive client: the panel is read back through it.
+        let attribute = "AXEnhancedUserInterface"
+        let getter = NSSelectorFromString("accessibilityAttributeValue:")
+        let setter = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        previousEnhancedUI = NSApp.perform(getter, with: attribute)?.takeUnretainedValue() as? NSNumber ?? false
+        NSApp.perform(setter, with: true, with: attribute)
+    }
 
     override func tearDown() async throws {
+        let attribute = "AXEnhancedUserInterface"
+        let setter = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        NSApp.perform(setter, with: previousEnhancedUI, with: attribute)
         for name in suites { ScratchDefaults.suite(named: name)?.removePersistentDomain(forName: name) }
         suites = []
         for dir in tempDirs { try? FileManager.default.removeItem(at: dir) }
@@ -86,6 +100,57 @@ final class ArticleSummaryViewTests: XCTestCase {
 
     // MARK: The panel, in each state
 
+    /// Every label, title, value and help string `view` shows, read through the accessibility tree once it has laid
+    /// out in a window of its own.
+    private func shownStrings<V: View>(_ view: V, size: NSSize) -> [String] {
+        let hosting = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.contentView = hosting
+        hosting.frame = NSRect(origin: .zero, size: size)
+        defer { window.contentView = nil }
+        for _ in 0 ..< 20 {
+            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.004))
+            hosting.layoutSubtreeIfNeeded()
+        }
+        window.displayIfNeeded()
+        let attrSelector = NSSelectorFromString("accessibilityAttributeValue:")
+        func children(of element: AnyObject) -> [AnyObject] {
+            var list: [AnyObject] = (element.accessibilityChildren?() ?? []).map { $0 as AnyObject }
+            if element.responds(to: attrSelector),
+               let unmanaged = element.perform(attrSelector, with: NSAccessibility.Attribute.children.rawValue as NSString),
+               let raw = unmanaged.takeUnretainedValue() as? [AnyObject] {
+                for item in raw where !list.contains(where: { $0 === item }) { list.append(item) }
+            }
+            return list
+        }
+        func walk(_ element: AnyObject) -> [AnyObject] { [element] + children(of: element).flatMap(walk) }
+        func text(_ object: AnyObject?) -> String? {
+            if let attributed = object as? NSAttributedString { return attributed.string.isEmpty ? nil : attributed.string }
+            if let string = object as? String { return string.isEmpty ? nil : string }
+            return nil
+        }
+        var found: [String] = []
+        for node in walk(hosting) + hosting.descendants(where: { _ in true }) {
+            for name in ["accessibilityLabel", "accessibilityTitle", "accessibilityValue", "accessibilityHelp"] {
+                let selector = NSSelectorFromString(name)
+                if node.responds(to: selector), let value = text(node.perform(selector)?.takeUnretainedValue()) {
+                    found.append(value)
+                }
+            }
+            for attribute: NSAccessibility.Attribute in [.value, .title, .description, .help]
+            where node.responds(to: attrSelector) {
+                if let value = text(node.perform(attrSelector, with: attribute.rawValue as NSString)?.takeUnretainedValue()) {
+                    found.append(value)
+                }
+            }
+        }
+        return found
+    }
+
+    /// Each state draws (light and dark, plain and on a bubble, for a person to look at) and says what that state
+    /// should: the working line, the bullets with their header, footer, Open article and Copy, or the failure with
+    /// Try Again only where a retry can help.
     func testThePanelDrawsInEveryState() throws {
         let states: [(String, ArticleSummaryState)] = [
             ("working", .working(.reading)),
@@ -106,22 +171,35 @@ final class ArticleSummaryViewTests: XCTestCase {
                         .background(onBubble ? Color.accentColor : Color.clear)
                 })
             }
-        }
-    }
 
-    func testAFinishedSummaryOffersOpenArticleAndCopyAndNamesItsProvider() {
-        let state = ArticleSummaryState.summary(summary())
-        XCTAssertEqual(ArticleSummaryCopy.footer(provider: "Anthropic"), "Summary by Anthropic")
-        var copied: [String] = []
-        var opened: [URL] = []
-        var panelControls = controls(state: state)
-        panelControls.copy = { copied.append($0) }
-        panelControls.open = { opened.append($0) }
-        // The buttons' actions are the controls' own: Copy puts the bullets on the pasteboard, Open article opens the source.
-        panelControls.copy(summary().copyText)
-        panelControls.open(summary(origin: .elsewhere(.paywalled)).sourceURL)
-        XCTAssertEqual(copied, ["• The bridge opens to traffic in March, two months ahead of schedule.\n• It cost 48 million dollars, paid for with a federal grant and a state bond.\n• “We never expected to finish early,” said Dana Ortiz, the lead engineer."])
-        XCTAssertEqual(opened, [apURL])
+            var shows: [String] = []
+            var hides: [String] = []
+            switch state {
+            case let .working(phase):
+                shows = [ArticleSummaryCopy.working(phase)]
+                hides = ["Copy", "Try Again"]
+            case let .summary(result):
+                shows = result.bullets + [ArticleSummaryCopy.footer(for: result), "Open article", "Copy"]
+                hides = ["Try Again"]
+            case let .failed(failure):
+                if case let .notFoundElsewhere(_, _, detail?) = failure { shows.append(detail) }
+                var retries = false
+                if case .aiError = failure { retries = true }
+                if case .notFoundElsewhere(_, _, _?) = failure { retries = true }
+                if retries { shows.append("Try Again") } else { hides.append("Try Again") }
+                hides.append("Open article")
+            }
+            if let header = ArticleSummaryCopy.header(for: state) { shows.append(header) }
+            let found = shownStrings(
+                ArticleSummaryPanel(url: url, state: state, onBubble: false, controls: controls(state: state)).padding(14),
+                size: NSSize(width: 360, height: 420))
+            for words in shows {
+                XCTAssertTrue(found.contains { $0.contains(words) }, "\(name) should show “\(words)”: \(found)")
+            }
+            for words in hides {
+                XCTAssertFalse(found.contains { $0 == words }, "\(name) should not offer “\(words)”")
+            }
+        }
     }
 
     // MARK: The button

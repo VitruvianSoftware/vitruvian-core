@@ -22,6 +22,101 @@ final class ViewSnapshotTests: XCTestCase {
         AppLockGate.shared.resetForTesting()
         for suite in suites { UserDefaults.standard.removePersistentDomain(forName: suite) }
         suites = []
+        restoreEnhancedAccessibility()
+    }
+
+    /// What `AXEnhancedUserInterface` was before a test turned it on (so SwiftUI builds its accessibility tree), put
+    /// back in `tearDown` so no later test runs with it on.
+    private var previousEnhancedAccessibility: NSNumber?
+
+    private func enableEnhancedAccessibility() {
+        _ = NSApplication.shared
+        let attribute = "AXEnhancedUserInterface"
+        if previousEnhancedAccessibility == nil {
+            let getter = NSSelectorFromString("accessibilityAttributeValue:")
+            previousEnhancedAccessibility = NSApp.perform(getter, with: attribute)?.takeUnretainedValue() as? NSNumber
+                ?? false
+        }
+        NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true, with: attribute)
+    }
+
+    private func restoreEnhancedAccessibility() {
+        guard let previous = previousEnhancedAccessibility else { return }
+        NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: previous,
+                      with: "AXEnhancedUserInterface")
+        previousEnhancedAccessibility = nil
+    }
+
+    /// Hosts `view` in a window at `width` (as tall as it needs, unless `height` is given), with the accessibility
+    /// tree on, and lets it settle: for reading what it shows.
+    private func hostToRead<V: View>(width: CGFloat, height: CGFloat? = nil,
+                                     @ViewBuilder _ view: () -> V) -> (window: NSWindow, host: NSView) {
+        enableEnhancedAccessibility()
+        let host = NSHostingView(rootView: view()
+            .frame(width: width, height: height)
+            .fixedSize(horizontal: false, vertical: height == nil))
+        let size = NSSize(width: width, height: height ?? max(host.fittingSize.height, 1))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.contentView = host
+        host.frame = NSRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        AppearanceSnapshot.settle(host)
+        return (window, host)
+    }
+
+    /// Every string `root` shows a person or VoiceOver: accessibility labels, titles, values and tooltips, and the
+    /// text of AppKit text views, fields and buttons, one per line.
+    private func readableText(in root: NSView) -> String {
+        let attribute = NSSelectorFromString("accessibilityAttributeValue:")
+        var seen: Set<ObjectIdentifier> = []
+        var strings: [String] = []
+        func visit(_ element: AnyObject) {
+            guard seen.insert(ObjectIdentifier(element)).inserted else { return }
+            // Read through `perform`, not `element.accessibilityLabel?()`: that bridges whatever comes back as a String,
+            // and SwiftUI's elements can answer with an attributed string, which crashes the bridge.
+            strings += ["accessibilityLabel", "accessibilityTitle", "accessibilityHelp", "accessibilityValue"]
+                .compactMap { Self.axText(of: element, NSSelectorFromString($0)) }
+                .filter { !$0.isEmpty }
+            var children: [AnyObject] = (element.accessibilityChildren?() ?? []).map { $0 as AnyObject }
+            if element.responds(to: attribute),
+               let raw = element.perform(attribute, with: NSAccessibility.Attribute.children.rawValue as NSString)?
+               .takeUnretainedValue() as? [AnyObject] {
+                children += raw
+            }
+            for child in children { visit(child) }
+        }
+        visit(root)
+        for view in root.descendants(where: { _ in true }) {
+            visit(view)
+            if let text = view as? NSTextView { strings.append(text.string) }
+            if let field = view as? NSTextField { strings.append(field.stringValue) }
+            if let button = view as? NSButton { strings.append(button.title) }
+        }
+        return strings.joined(separator: "\n")
+    }
+
+    /// The text an accessibility getter returns, plain or attributed; nil when it has none.
+    private static func axText(of element: AnyObject, _ getter: Selector) -> String? {
+        guard element.responds(to: getter), let raw = element.perform(getter)?.takeUnretainedValue() else { return nil }
+        if let attributed = raw as? NSAttributedString { return attributed.string }
+        return raw as? String
+    }
+
+    /// What `view` shows, read as `readableText(in:)` does, from a window of its own.
+    private func readableText<V: View>(width: CGFloat, height: CGFloat? = nil, @ViewBuilder _ view: () -> V) -> String {
+        let (window, host) = hostToRead(width: width, height: height, view)
+        defer { window.contentView = nil }
+        return readableText(in: host)
+    }
+
+    /// Fails for each of `expected` that `text` (from `readableText`) does not contain.
+    private func assertShows(_ text: String, _ expected: [String], _ what: String,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        for wanted in expected {
+            XCTAssertTrue(text.contains(wanted), "\(what) does not show “\(wanted)”. It reads:\n\(text)",
+                          file: file, line: line)
+        }
     }
 
     private func defaults() -> UserDefaults {
@@ -133,6 +228,15 @@ final class ViewSnapshotTests: XCTestCase {
         let ui = MessageUI()
         ui.revealed = ["$2"] // the second's spoiler was clicked
         check(try Snapshot.render("bubble-formatting", width: 620) { timeline(Fixture.items(events), ui: ui, sent: "$2") })
+
+        // The bubbles draw the formatted body, not the plain fallback, and never its markup.
+        let shown = readableText(width: 620) { timeline(Fixture.items(events), ui: ui, sent: "$2") }
+        assertShows(shown, ["bold", "italic", "struck", "code()", "A quoted line", "First item", "Second item",
+                            "Last line."], "the formatted bubbles")
+        XCTAssertFalse(shown.contains("fallback"), "a message with HTML showed its plain body instead:\n\(shown)")
+        for tag in ["<strong>", "<em>", "<li>", "<blockquote>", "data-mx-spoiler"] {
+            XCTAssertFalse(shown.contains(tag), "the bubble shows raw markup \(tag):\n\(shown)")
+        }
     }
 
     func testPolls() throws {
@@ -147,6 +251,16 @@ final class ViewSnapshotTests: XCTestCase {
         let events = [Fixture.poll("$p1", mine: false, ts: 40, tally: one),
                       Fixture.poll("$p2", mine: true, ts: 30, tally: many)]
         check(try Snapshot.render("poll", width: 560) { timeline(Fixture.items(events)) })
+
+        // Each poll shows its question, its options, how many voted and what it asks for (or that it ended).
+        XCTAssertEqual(MessageLines.pollHint(one), "Select one option")
+        XCTAssertEqual(MessageLines.pollHint(many), "Poll ended")
+        XCTAssertEqual(MessageLines.share(of: one.options[0], in: one), 0.75, accuracy: 0.001)
+        XCTAssertEqual(MessageLines.share(of: one.options[2], in: one), 0)
+        let shown = readableText(width: 560) { timeline(Fixture.items(events)) }
+        assertShows(shown, [one.question, many.question] + (one.options + many.options).map(\.text)
+            + [MessageLines.votes(one.voters), MessageLines.votes(many.voters),
+               MessageLines.pollHint(one), MessageLines.pollHint(many)], "the polls")
     }
 
     func testThreadRootAndQueuedAndEditedBubbles() throws {
@@ -170,6 +284,16 @@ final class ViewSnapshotTests: XCTestCase {
         check(try Snapshot.render("thread-queued-edited", width: 560) {
             timeline(Fixture.items(events), ui: ui, actions: actions)
         })
+
+        // The engine's statuses become the lines under each: queued, never sent (with Retry), and the failed edit.
+        let messages = Fixture.messages(events)
+        XCTAssertEqual(messages.first { $0.id == "$held" }?.statusLine, .queued)
+        XCTAssertEqual(messages.first { $0.id == "$late" }?.statusLine, .notSent(.appClosed))
+        XCTAssertNotNil(messages.first { $0.id == "$edited" }?.failedEditID, "the failed edit is kept on its message")
+        let summary = try XCTUnwrap(messages.first { $0.id == "$root" }?.thread)
+        let shown = readableText(width: 560) { timeline(Fixture.items(events), ui: ui, actions: actions) }
+        assertShows(shown, [MessageLines.replies(summary), StatusLine.queuedLabel, "Not sent", "Retry",
+                            "Edit not sent", "Meet at half past nine"], "the thread root, queued and edited bubbles")
     }
 
     func testTimerNoteAndCountdown() throws {
@@ -187,6 +311,16 @@ final class ViewSnapshotTests: XCTestCase {
         check(try Snapshot.render("timer-note", width: 560) {
             timeline(Fixture.items(events), actions: actions, sent: "$1")
         })
+
+        // The conversation words both timer notes and the countdown, and the timeline shows what it wrote.
+        let messages = Fixture.messages(events)
+        let message = try XCTUnwrap(messages.first { $0.id == "$1" })
+        let countdown = try XCTUnwrap(conversation.disappearsIn(message), "a message that expires has a countdown")
+        let on = try XCTUnwrap(messages.first { $0.id == "$n" }.flatMap { conversation.timerChangeNote(for: $0) })
+        let off = try XCTUnwrap(messages.first { $0.id == "$m" }.flatMap { conversation.timerChangeNote(for: $0) })
+        XCTAssertNotEqual(on, off, "turning the timer on and off read the same")
+        let shown = readableText(width: 560) { timeline(Fixture.items(events), actions: actions, sent: "$1") }
+        assertShows(shown, [countdown, on, off], "the timer notes and countdown")
     }
 
     func testCallNotes() throws {
@@ -208,6 +342,19 @@ final class ViewSnapshotTests: XCTestCase {
         check(try Snapshot.render("call-notes-group", width: 560) {
             timeline(Fixture.items(events), actions: group, sent: "$1")
         })
+
+        // Only someone else's call in a group is named, and the group's timeline shows that name.
+        let messages = Fixture.messages(events)
+        let theirs = try XCTUnwrap(messages.first { $0.id == "$c3" })
+        let mine = try XCTUnwrap(messages.first { $0.id == "$c4" })
+        let caller = try XCTUnwrap(CallNote.caller(of: theirs, direct: false), "a group names the caller")
+        XCTAssertNil(CallNote.caller(of: theirs, direct: true), "a one-to-one chat names no one")
+        XCTAssertNil(CallNote.caller(of: mine, direct: false), "my own call is not named")
+        let oneToOne = readableText(width: 560) { timeline(Fixture.items(events), sent: "$1") }
+        let inGroup = readableText(width: 560) { timeline(Fixture.items(events), actions: group, sent: "$1") }
+        assertShows(oneToOne, ["Voice call not answered", "Call ended", "Missed video call"], "the call notes")
+        XCTAssertFalse(oneToOne.contains(caller), "a one-to-one call note named the caller:\n\(oneToOne)")
+        assertShows(inGroup, [caller], "the group's call notes")
     }
 
     // MARK: The menu
@@ -227,6 +374,15 @@ final class ViewSnapshotTests: XCTestCase {
                 .background(RoundedRectangle(cornerRadius: 8).fill(.background))
                 .padding(10)
         })
+
+        // My sent message ends with the greyed lines saying when it went and when it goes, and the list shows every
+        // line of every section the menu built.
+        let info = try XCTUnwrap(sections.last)
+        XCTAssertEqual(info.map(\.title), ["Sent Oct 20, 1:30 PM", "Disappears in 6 days, 23 hours"])
+        XCTAssertTrue(info.allSatisfy { !$0.isEnabled }, "the time lines only say something")
+        XCTAssertGreaterThan(sections.count, 1, "the menu offers actions above the time lines")
+        let shown = readableText(width: 320) { MessageMenuList(sections: sections) { _ in }.padding(10) }
+        assertShows(shown, sections.flatMap { $0 }.map(\.title), "the message menu")
     }
 
     // MARK: The composer
@@ -234,10 +390,13 @@ final class ViewSnapshotTests: XCTestCase {
     private func composer(
         text: String,
         entities: [TextEntity] = [],
-        voiceRecorder: VoiceRecorderModel? = nil
+        voiceRecorder: VoiceRecorderModel? = nil,
+        stickers: StickersListResult = StickersListResult()
     ) -> ComposerModel {
+        let sender = SnapshotMessageSender()
+        sender.stickers = stickers
         let composer = ComposerModel(
-            sender: SnapshotMessageSender(),
+            sender: sender,
             draftDelay: 0,
             sleep: { _ in },
             now: { Fixture.now },
@@ -262,6 +421,23 @@ final class ViewSnapshotTests: XCTestCase {
             ComposerView(composer: model, preferences: preferences, textHeight: .constant(ComposerTextView.minimumHeight),
                          menus: ComposerMenus(sendLater: {}, createPoll: {}, pollsUnavailable: nil))
         })
+
+        // No bar with nothing selected; selecting text in the box brings up the bar with every formatting kind.
+        let items = FormattingBar.items(features: model.features, network: model.network)
+        XCTAssertEqual(items.map(\.kind), FormattingBar.order)
+        let strikethrough = try XCTUnwrap(items.first { $0.kind == .strikethrough }?.title)
+        let (window, host) = hostToRead(width: 620) {
+            ComposerView(composer: model, preferences: preferences, textHeight: .constant(ComposerTextView.minimumHeight),
+                         menus: ComposerMenus(sendLater: {}, createPoll: {}, pollsUnavailable: nil))
+        }
+        defer { window.contentView = nil }
+        let textView = try XCTUnwrap(host.first(PlainTextView.self))
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        pump(host) { !self.readableText(in: host).contains(strikethrough) }
+        XCTAssertFalse(readableText(in: host).contains(strikethrough), "the bar shows with nothing selected")
+        textView.setSelectedRange(NSRange(location: 11, length: 6))
+        pump(host) { self.readableText(in: host).contains(strikethrough) }
+        assertShows(readableText(in: host), items.map(\.title), "the formatting bar over a selection")
     }
 
     func testComposerEditingAList() throws {
@@ -275,15 +451,31 @@ final class ViewSnapshotTests: XCTestCase {
             ComposerView(composer: model, preferences: preferences, textHeight: .constant(84),
                          menus: ComposerMenus(sendLater: {}, createPoll: {}, pollsUnavailable: nil))
         })
+
+        // Editing puts the composer in edit mode on that message, with its words in the box under "Edit Message".
+        guard case let .editing(eventID, _) = model.mode else { return XCTFail("startEditing left \(model.mode)") }
+        XCTAssertEqual(eventID, "$1")
+        XCTAssertEqual(model.text, "Bring:\nplates\ncups")
+        let (window, host) = hostToRead(width: 620) {
+            ComposerView(composer: model, preferences: preferences, textHeight: .constant(84),
+                         menus: ComposerMenus(sendLater: {}, createPoll: {}, pollsUnavailable: nil))
+        }
+        defer { window.contentView = nil }
+        XCTAssertEqual(host.first(PlainTextView.self)?.string, "Bring:\nplates\ncups", "the box shows the message")
+        assertShows(readableText(in: host), ["Edit Message"], "the composer editing a message")
     }
 
     func testMentionPicker() throws {
+        let members = [Member(userID: "@room", name: "room"),
+                       Member(userID: "@ann:courier.local", name: "Ann Example"),
+                       Member(userID: "@bo:courier.local", name: "Bo Example")]
         check(try Snapshot.render("mention-picker", width: 400) {
-            MentionPicker(members: [Member(userID: "@room", name: "room"),
-                                    Member(userID: "@ann:courier.local", name: "Ann Example"),
-                                    Member(userID: "@bo:courier.local", name: "Bo Example")], index: 1) { _ in }
+            MentionPicker(members: members, index: 1) { _ in }
                 .padding(10)
         })
+        // @room is offered as everyone in the chat, and each person by name.
+        let shown = readableText(width: 400) { MentionPicker(members: members, index: 1) { _ in }.padding(10) }
+        assertShows(shown, ["@room", "Everyone in this chat", "Ann Example", "Bo Example"], "the mention picker")
     }
 
     // MARK: Pickers and panes
@@ -294,6 +486,14 @@ final class ViewSnapshotTests: XCTestCase {
         check(try Snapshot.render("send-later", width: 340) {
             SendLaterPicker(composer: model, preferences: preferences, done: {}, now: Fixture.now)
         })
+        // It offers Remind Me's suggested times for the moment it opened, and asks whether it goes if they reply.
+        let presets = ReminderPresets.presets(now: Fixture.now, calendar: .current)
+        XCTAssertFalse(presets.isEmpty)
+        XCTAssertTrue(presets.allSatisfy { $0.date > Fixture.now }, "a suggestion in the past: \(presets)")
+        let shown = readableText(width: 340) {
+            SendLaterPicker(composer: model, preferences: preferences, done: {}, now: Fixture.now)
+        }
+        assertShows(shown, presets.map(\.title) + ["Send Later", "Schedule"], "the Send Later picker")
     }
 
     func testScheduledStrip() throws {
@@ -310,6 +510,13 @@ final class ViewSnapshotTests: XCTestCase {
         check(try Snapshot.render("scheduled-strip", width: 620) {
             ScheduledList(messages: messages, actions: ScheduledActions(), isOpen: true)
         })
+        // Open, it lists every message, and says why the canceled and missed ones did not go.
+        let shown = readableText(width: 620) {
+            ScheduledList(messages: messages, actions: ScheduledActions(), isOpen: true)
+        }
+        assertShows(shown, messages.map(\.text) + ["Canceled: they wrote first",
+                                                   "Missed its time while Vitruvian Courier was closed", "Send Now"],
+                    "the open scheduled list")
     }
 
     func testPollCreator() throws {
@@ -320,6 +527,14 @@ final class ViewSnapshotTests: XCTestCase {
             PollCreatorWindow(features: PollFeatures(maxOptions: 12, optionMaxLength: 100), create: { _ in true },
                               close: {}, draft: draft)
         })
+        // The empty last row is not an option: two are kept, so ten more fit under the chat's twelve.
+        XCTAssertEqual(draft.sendableOptions, ["Noodles", "Pizza"])
+        let shown = readableText(width: 380) {
+            PollCreatorWindow(features: PollFeatures(maxOptions: 12, optionMaxLength: 100), create: { _ in true },
+                              close: {}, draft: draft)
+        }
+        assertShows(shown, ["Where shall we eat?", "Noodles", "Pizza", "You can enter 10 more options", "Create Poll"],
+                    "the poll creator")
     }
 
     func testMessagesSettingsPane() throws {
@@ -338,6 +553,20 @@ final class ViewSnapshotTests: XCTestCase {
             MessagesSettingsPane(preferences: none, quickReplies: QuickReplies(defaults: defaults()),
                                  isEntitled: { _ in false }, conversation: conversation(none, entitled: false))
         })
+
+        // The saved quick replies are listed by their shortcut; without the plan, the plan's settings say so instead.
+        XCTAssertEqual(Set(replies.all.map(\.title)), ["omw", "thanks"])
+        let entitled = readableText(width: 560, height: 2400) {
+            MessagesSettingsPane(preferences: preferences, quickReplies: replies, isEntitled: { _ in true },
+                                 conversation: conversation(preferences, entitled: true))
+        }
+        assertShows(entitled, [";omw", ";thanks", "Incognito mode"], "Messages settings with the plan")
+        XCTAssertFalse(entitled.contains("Available with a plan"), "the plan's settings are locked with the plan")
+        let noPlan = readableText(width: 560, height: 2400) {
+            MessagesSettingsPane(preferences: none, quickReplies: QuickReplies(defaults: defaults()),
+                                 isEntitled: { _ in false }, conversation: conversation(none, entitled: false))
+        }
+        assertShows(noPlan, ["Available with a plan", "No quick replies yet."], "Messages settings without the plan")
     }
 
     // MARK: Receipts, typing, Incognito and accounts (4.4)
@@ -399,12 +628,53 @@ final class ViewSnapshotTests: XCTestCase {
         check(try Snapshot.render("status-waiting", width: 560) {
             timeline(Fixture.items(waiting, isDirect: true), actions: actions, sent: "$2")
         })
+
+        // What the receipts make of each, and that the line under my newest message says it.
+        func line(_ events: [Event], isDirect: Bool, of id: String = "$3") -> StatusLine? {
+            for item in Fixture.items(events, isDirect: isDirect) {
+                if case let .message(message) = item, message.id == id { return message.statusLine }
+            }
+            return nil
+        }
+        let time = VitruvianCourier.MessageActions(now: { Fixture.now }).timeFormat
+        func seenText(_ line: StatusLine?) throws -> String {
+            try XCTUnwrap(line.flatMap { StatusLine.seenText($0, time: { time.formatTime($0) }, now: Fixture.now) })
+        }
+        XCTAssertEqual(line(chat(delivered), isDirect: true), .delivered)
+        assertShows(readableText(width: 560) { timeline(Fixture.items(chat(delivered), isDirect: true), sent: "$3") },
+                    [StatusLine.deliveredLabel], "a delivered message")
+        let seenAtLine = try seenText(line(chat(seenAt), isDirect: true))
+        XCTAssertTrue(seenAtLine.hasPrefix("Seen at "), "one-to-one Seen names no one, and says when: \(seenAtLine)")
+        assertShows(readableText(width: 560) { timeline(Fixture.items(chat(seenAt), isDirect: true), sent: "$3") },
+                    [seenAtLine], "a message seen one-to-one")
+        let byOne = try seenText(line(chat(seenByOne), isDirect: false))
+        XCTAssertEqual(byOne, "Seen by Ana")
+        assertShows(readableText(width: 560) { timeline(Fixture.items(chat(seenByOne)), sent: "$3") }, [byOne],
+                    "a message seen by one in a group")
+        let byMany = try seenText(line(chat(seenByMany), isDirect: false))
+        XCTAssertTrue(byMany.hasPrefix("Seen by ") && byMany.hasSuffix(" & 2 others"), byMany)
+        assertShows(readableText(width: 560) { timeline(Fixture.items(chat(seenByMany)), sent: "$3") }, [byMany],
+                    "a message seen by three in a group")
+        XCTAssertEqual(line(waiting, isDirect: true, of: "$w1"), .waiting)
+        XCTAssertEqual(line(waiting, isDirect: true, of: "$w2"), .noAccount)
+        assertShows(readableText(width: 560) {
+            timeline(Fixture.items(waiting, isDirect: true), actions: actions, sent: "$2")
+        }, [StatusLine.waitingLabel, StatusLine.noAccountLabel, StatusLine.dontSendTitle], "the waiting messages")
     }
 
     /// Who is typing, above the composer: one person by name, more as a count; nothing when no one is.
     func testTypingLine() throws {
         let preferences = ComposerPreferences(defaults: defaults())
-        for (name, line) in [("typing-one", "Ana is typing…"), ("typing-many", "3 people are typing…")] {
+        // One person by name, more as a count, nothing when no one is: the words the row works out from who types.
+        func typing(_ names: [String]) -> String? {
+            Fixture.row("!t", "Ana Example", ts: 1, preview: "", typing: names).typingLine
+        }
+        XCTAssertNil(typing([]))
+        let one = try XCTUnwrap(typing(["Ana"]))
+        let many = try XCTUnwrap(typing(["Ana", "Bo", "Cy"]))
+        XCTAssertEqual(one, "Ana is typing…")
+        XCTAssertEqual(many, "3 people are typing…")
+        for (name, line) in [("typing-one", one), ("typing-many", many)] {
             let model = composer(text: "")
             check(try Snapshot.render(name, width: 620) {
                 VStack(spacing: 0) {
@@ -413,6 +683,7 @@ final class ViewSnapshotTests: XCTestCase {
                                  textHeight: .constant(ComposerTextView.minimumHeight))
                 }
             })
+            assertShows(readableText(width: 620) { TypingLine(text: line) }, [line], "the typing line")
         }
         // A long name is cut in the middle, on one line, keeping "is typing…".
         let model = composer(text: "")
@@ -446,6 +717,57 @@ final class ViewSnapshotTests: XCTestCase {
             ComposerView(composer: narrow, preferences: preferences,
                          textHeight: .constant(ComposerTextView.minimumHeight), showsIncognitoMark: true)
         })
+
+        // The mark is there only when asked for, and keeps its full width when the window is narrow.
+        func markWidth(_ model: ComposerModel, width: CGFloat, shows: Bool) throws -> CGFloat? {
+            let (window, host) = hostToRead(width: width) {
+                ComposerView(composer: model, preferences: preferences,
+                             textHeight: .constant(ComposerTextView.minimumHeight), showsIncognitoMark: shows)
+            }
+            defer { window.contentView = nil }
+            let text = readableText(in: host)
+            guard shows else {
+                XCTAssertFalse(text.contains("Incognito"), "the mark shows when it is off:\n\(text)")
+                return nil
+            }
+            assertShows(text, ["Incognito"], "the composer with the incognito mark")
+            let node = try XCTUnwrap(accessibilityNode(labelled: "Incognito", in: host), "the mark is one element")
+            return hostFrame(of: node, in: host).width
+        }
+        _ = try markWidth(composer(text: "Back in five"), width: 620, shows: false)
+        let wide = try XCTUnwrap(try markWidth(model, width: 620, shows: true))
+        let narrowWidth = try XCTUnwrap(try markWidth(narrow, width: 360, shows: true))
+        XCTAssertGreaterThan(wide, 20)
+        XCTAssertEqual(narrowWidth, wide, accuracy: 0.5, "the mark was squeezed in a narrow window")
+    }
+
+    /// The smallest accessibility element that reads `label` (as its label, title or value, or the start of one: a
+    /// combined element such as a `Label` reads its words with its picture's).
+    private func accessibilityNode(labelled label: String, in root: NSView) -> AnyObject? {
+        let attribute = NSSelectorFromString("accessibilityAttributeValue:")
+        let getters = ["accessibilityLabel", "accessibilityTitle", "accessibilityValue"].map(NSSelectorFromString)
+        var seen: Set<ObjectIdentifier> = []
+        var matches: [AnyObject] = []
+        func walk(_ element: AnyObject, depth: Int) {
+            guard seen.insert(ObjectIdentifier(element)).inserted else { return }
+            if getters.contains(where: { Self.axText(of: element, $0)?.hasPrefix(label) == true }) {
+                matches.append(element)
+            }
+            guard depth < 64 else { return }
+            var children: [AnyObject] = (element.accessibilityChildren?() ?? []).map { $0 as AnyObject }
+            if element.responds(to: attribute),
+               let raw = element.perform(attribute, with: NSAccessibility.Attribute.children.rawValue as NSString)?
+               .takeUnretainedValue() as? [AnyObject] {
+                children += raw
+            }
+            for child in children { walk(child, depth: depth + 1) }
+        }
+        walk(root, depth: 0)
+        func area(_ node: AnyObject) -> CGFloat {
+            let frame = node.accessibilityFrame?() ?? .zero
+            return frame.width * frame.height
+        }
+        return matches.filter { area($0) > 0 }.min { area($0) < area($1) }
     }
 
     /// Rows whose newest message is mine say how far it got (one tick sent, two delivered, two in colour seen); a
@@ -483,6 +805,18 @@ final class ViewSnapshotTests: XCTestCase {
                         status: .sent, login: "Hiking and Climbing Club of the Northern Valleys"),
         ]
         check(try Snapshot.render("inbox-rows-ticks-narrow", width: 260) { list(narrow) })
+
+        // Only my own newest message gets a tick, one per stage; only a chat on a second account gets a tag.
+        XCTAssertEqual(rows.map(\.previewTick), [.seen, .delivered, .sent, .seen, nil, nil])
+        XCTAssertEqual(rows.map(\.accountTag), [nil, "+1 555 0102", nil, "Work workspace", "+1 555 0101", nil])
+        let shown = readableText(width: 340) { list(rows) }
+        assertShows(shown, [PreviewTick.seen.label, PreviewTick.delivered.label, PreviewTick.sent.label,
+                            "On your +1 555 0102 account", "On your Work workspace account", "Bo Example",
+                            "Weekend Hikers"], "the inbox rows")
+        // At the narrowest the name keeps its place and the long tag is still there for VoiceOver.
+        assertShows(readableText(width: 260) { list(narrow) },
+                    ["Fay Example", "On your Hiking and Climbing Club of the Northern Valleys account"],
+                    "the narrowest inbox rows")
     }
 
     /// A banner names the account that needs the person when its network has two; the strip says "Starting…" for
@@ -508,6 +842,21 @@ final class ViewSnapshotTests: XCTestCase {
                 ForEach(banners) { banner in AccountBannerView(banner: banner) {} }
             }
         })
+
+        // The banner names the account only where it has one; the strip says what each is doing and whose it is.
+        XCTAssertEqual(banners.map(\.titleName), ["WhatsApp (+1 555 0102)", "Slack"])
+        XCTAssertEqual(items.map(\.statusLabel), [NetworkChoice.startingLabel, "Reconnecting…", nil, nil])
+        XCTAssertTrue(items[0].tooltip.hasPrefix("Signal") && items[0].tooltip.contains(NetworkChoice.startingLabel))
+        XCTAssertTrue(items[1].tooltip.contains("+1 555 0101") && items[1].tooltip.contains("Reconnecting…"))
+        XCTAssertTrue(items[2].tooltip.contains("+1 555 0102"), "an account of a network with two is named")
+        XCTAssertEqual(items[3].tooltip, "Telegram", "a network's only account is not named")
+        let shown = readableText(width: 340) {
+            VStack(spacing: 0) {
+                AccountStatusStrip(items: items)
+                ForEach(banners) { banner in AccountBannerView(banner: banner) {} }
+            }
+        }
+        assertShows(shown, items.map(\.tooltip) + ["Reconnect"], "the account strip and banners")
     }
 
     /// Add a Network with WhatsApp linked twice, Google Messages once, Slack three times, Signal still starting and
@@ -607,13 +956,20 @@ final class ViewSnapshotTests: XCTestCase {
 
     func testChatInfoPaneGroupWithAdminsLightAndDark() throws {
         let info = Fixture.groupChatInfoWithAdmins()
-        let sizes = try Snapshot.render("chat-info-group-admins", width: 280, height: 760) {
+        check(try Snapshot.render("chat-info-group-admins", width: 280, height: 760) {
             ChatInfoPane(info: info, bookmarks: [], now: { Fixture.now })
-        }
-        XCTAssertEqual(sizes.count, 2)
-        for size in sizes {
-            XCTAssertGreaterThanOrEqual(size.width, 280)
-        }
+        })
+
+        // In a group where not everyone is an admin, the admins carry the badge and the bot its own.
+        let badged = info.members.filter { ChatInfoPresentation.showsAdminBadge(for: $0, in: info.members) }
+        XCTAssertEqual(badged.map(\.name), ["Alice Example"])
+        var allAdmins = info.members
+        for index in allAdmins.indices { allAdmins[index].isAdmin = true }
+        XCTAssertFalse(allAdmins.contains { ChatInfoPresentation.showsAdminBadge(for: $0, in: allAdmins) },
+                       "when everyone is an admin, no one is badged")
+        let shown = readableText(width: 280, height: 2000) { ChatInfoPane(info: info, bookmarks: [], now: { Fixture.now }) }
+        assertShows(shown, info.members.map { ChatInfoPane.participantDisplayName(for: $0) } + ["Admin", "Bot"],
+                    "the group's participants")
     }
 
     func testChatInfoPaneMediaGridLinksAndUnencryptedStates() throws {
@@ -738,19 +1094,22 @@ final class ViewSnapshotTests: XCTestCase {
             events: [],
             summary: "Alice and 2 others joined the group"
         )
-        let sizes = try Snapshot.render("timeline-membership-run", width: 520, height: 120) {
+        check(try Snapshot.render("timeline-membership-run", width: 520, height: 120) {
+            TimelineItemView(
+                item: item, isSelected: false, isHighlighted: false, showsSent: false,
+                actions: VitruvianCourier.MessageActions(), ui: MessageUI()
+            )
+            .padding(16)
+        })
+        // A run of joins in the timeline is drawn as its one summary line.
+        let shown = readableText(width: 520) {
             TimelineItemView(
                 item: item, isSelected: false, isHighlighted: false, showsSent: false,
                 actions: VitruvianCourier.MessageActions(), ui: MessageUI()
             )
             .padding(16)
         }
-        XCTAssertEqual(sizes.count, 2)
-        let rowSizes = try Snapshot.render("timeline-membership-run", width: 520, height: 120) {
-            MembershipRunRow(summary: "Alice and 2 others joined the group", isSelected: false)
-                .padding(16)
-        }
-        XCTAssertEqual(rowSizes.count, 2)
+        assertShows(shown, ["Alice and 2 others joined the group"], "the membership run in the timeline")
     }
 
     func testEditGroupSheetAndReportSpamSheetLightAndDark() throws {
@@ -1231,6 +1590,33 @@ final class ViewSnapshotTests: XCTestCase {
                 now: Fixture.now
             )
         })
+
+        // The bridge finds the contact by the member's identifiers, finds none in an empty book, and knows when
+        // access is off; the card says each.
+        XCTAssertEqual(matchedBridge.matchedContact?.fullName, "Alice Example")
+        XCTAssertNil(unmatchedBridge.matchedContact)
+        XCTAssertFalse(unmatchedBridge.isAccessDenied)
+        XCTAssertTrue(deniedBridge.isAccessDenied)
+        XCTAssertNil(deniedBridge.matchedContact)
+        let matched = readableText(width: 320) {
+            UserHoverCard(member: member, network: "signal", sharedGroups: sharedGroups,
+                          contactsBridge: matchedBridge, now: Fixture.now)
+        }
+        assertShows(matched, ["In Contacts: Alice Example", "Example Studio", "Shared Groups"]
+            + sharedGroups.map(\.roomName), "the card of a member in Contacts")
+        let unmatched = readableText(width: 320) {
+            UserHoverCard(member: member, network: "signal", sharedGroups: sharedGroups,
+                          contactsBridge: unmatchedBridge, now: Fixture.now, initialShowSaveForm: true)
+        }
+        XCTAssertFalse(unmatched.contains("In Contacts:"), "an unmatched member is not said to be in Contacts")
+        assertShows(unmatched, ["Save"], "the Save to Contacts form")
+        let denied = readableText(width: 320) {
+            UserHoverCard(member: member, network: "signal", sharedGroups: sharedGroups,
+                          contactsBridge: deniedBridge, now: Fixture.now)
+        }
+        assertShows(denied, ["Contacts access is turned off in System Settings.", "Open System Settings"],
+                    "the card with Contacts access off")
+        XCTAssertFalse(denied.contains("In Contacts:"))
     }
 
     // MARK: - Part 4.5a Task 13: Calendar Right Pane & Detected Dates
@@ -1733,6 +2119,17 @@ final class ViewSnapshotTests: XCTestCase {
             )
         })
 
+        let idleShown = readableText(width: 620) {
+            ComposerView(
+                composer: idleComposer,
+                preferences: preferences,
+                textHeight: .constant(ComposerTextView.minimumHeight),
+                menus: ComposerMenus(sendLater: {}, createPoll: {}, pollsUnavailable: nil)
+            )
+        }
+        XCTAssertFalse(idleShown.contains("Stop recording"), "an idle composer shows the recording bar")
+        XCTAssertFalse(idleShown.contains("Voice note ready"), "an idle composer shows the review bar")
+
         // 2. Active voice recording bar with timer, live waveform levels, BrandStopButton, cancel, and send.
         let startTime = Date(timeIntervalSince1970: 1_700_000_000)
         var currentTime = startTime
@@ -1758,6 +2155,21 @@ final class ViewSnapshotTests: XCTestCase {
             )
         })
 
+        guard case let .recording(_, elapsedMS, levels) = recordingRecorder.state else {
+            return XCTFail("start() with access left \(recordingRecorder.state)")
+        }
+        XCTAssertGreaterThan(elapsedMS, 0, "the timer runs from the model's clock")
+        XCTAssertFalse(levels.isEmpty, "the meter samples reach the waveform")
+        assertShows(readableText(width: 620) {
+            ComposerView(
+                composer: recordingComposer,
+                preferences: preferences,
+                textHeight: .constant(ComposerTextView.minimumHeight),
+                menus: ComposerMenus(sendLater: {}, createPoll: {}, pollsUnavailable: nil)
+            )
+        }, ["Stop recording", "Cancel recording"],
+                    "the recording bar")
+
         // 3. Review-before-send state after pressing BrandStopButton.
         await recordingRecorder.stopForReview()
         check(try Snapshot.render("composer-voice-review", width: 620) {
@@ -1768,6 +2180,20 @@ final class ViewSnapshotTests: XCTestCase {
                 menus: ComposerMenus(sendLater: {}, createPoll: {}, pollsUnavailable: nil)
             )
         })
+
+        guard case .reviewing = recordingRecorder.state else {
+            return XCTFail("stopForReview() left \(recordingRecorder.state)")
+        }
+        let review = readableText(width: 620) {
+            ComposerView(
+                composer: recordingComposer,
+                preferences: preferences,
+                textHeight: .constant(ComposerTextView.minimumHeight),
+                menus: ComposerMenus(sendLater: {}, createPoll: {}, pollsUnavailable: nil)
+            )
+        }
+        assertShows(review, ["Voice note ready", "Send voice note", "Discard recording"], "the review bar")
+        XCTAssertFalse(review.contains("Stop recording"), "the review bar still offers Stop")
 
         // 4. Permission-denied state with plain words and Open System Settings.
         let deniedBackend = SnapshotVoiceBackend(devices: devices, authStatus: .denied)
@@ -1782,6 +2208,19 @@ final class ViewSnapshotTests: XCTestCase {
                 menus: ComposerMenus(sendLater: {}, createPoll: {}, pollsUnavailable: nil)
             )
         })
+
+        XCTAssertEqual(deniedRecorder.state, .permissionDenied)
+        assertShows(readableText(width: 620) {
+            ComposerView(
+                composer: deniedComposer,
+                preferences: preferences,
+                textHeight: .constant(ComposerTextView.minimumHeight),
+                menus: ComposerMenus(sendLater: {}, createPoll: {}, pollsUnavailable: nil)
+            )
+        }, [
+            "Microphone access is turned off for Vitruvian Courier. Allow microphone access in System Settings to record voice notes.",
+            "Open System Settings",
+        ], "the composer with microphone access off")
 
         // 5. MessagesSettingsPane showing the Microphone picker.
         preferences.preferredMicrophoneUID = "studio-mic"
@@ -2677,6 +3116,13 @@ final class ViewSnapshotTests: XCTestCase {
         check(try Snapshot.render("sticker-picker-populated", width: 340) {
             StickerPickerPopover(composer: populatedModel)
         })
+
+        // Empty, it says there are none and how to add some; with packs, the first pack's stickers are there by name.
+        let empty = readableText(width: 340) { StickerPickerPopover(composer: emptyModel) }
+        assertShows(empty, ["No stickers yet"], "the empty sticker picker")
+        let populated = readableText(width: 340) { StickerPickerPopover(composer: populatedModel) }
+        assertShows(populated, ["Smiling Cat", "Party Parrot", "Rocket Launch", "Thumbs Up"], "the sticker picker")
+        XCTAssertFalse(populated.contains("No stickers yet"), "a picker with stickers says it has none")
     }
 
     // MARK: - Milestone 4.5c Task 8: GIFPickerStrip and pending GIF pill snapshots
@@ -2687,34 +3133,33 @@ final class ViewSnapshotTests: XCTestCase {
             GIFPickerStrip(composer: emptyModel)
         })
 
-        let populatedModel = composer(text: "")
-        populatedModel.setStickerCatalogForTesting(
-            packs: [],
-            recentGIFs: [
-                StickerItemWire(
-                    id: "gif:1",
-                    packID: "recent_gifs",
-                    name: "Party Parrot",
-                    emoji: "🦜",
-                    mediaURL: "courier://media/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
-                    mimeType: "image/gif",
-                    width: 320,
-                    height: 240,
-                    usage: ["gif"]
-                ),
-                StickerItemWire(
-                    id: "gif:2",
-                    packID: "recent_gifs",
-                    name: "Mind Blown",
-                    emoji: "🤯",
-                    mediaURL: "courier://media/1122334455667788112233445566778811223344556677881122334455667788",
-                    mimeType: "video/mp4",
-                    width: 480,
-                    height: 270,
-                    usage: ["gif"]
-                ),
-            ]
-        )
+        let recentGIFs = [
+            StickerItemWire(
+                id: "gif:1",
+                packID: "recent_gifs",
+                name: "Party Parrot",
+                emoji: "🦜",
+                mediaURL: "courier://media/fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+                mimeType: "image/gif",
+                width: 320,
+                height: 240,
+                usage: ["gif"]
+            ),
+            StickerItemWire(
+                id: "gif:2",
+                packID: "recent_gifs",
+                name: "Mind Blown",
+                emoji: "🤯",
+                mediaURL: "courier://media/1122334455667788112233445566778811223344556677881122334455667788",
+                mimeType: "video/mp4",
+                width: 480,
+                height: 270,
+                usage: ["gif"]
+            ),
+        ]
+        // The strip loads the catalog when it is shown: the engine answers with these too.
+        let populatedModel = composer(text: "", stickers: StickersListResult(packs: [], recentGIFs: recentGIFs))
+        populatedModel.setStickerCatalogForTesting(packs: [], recentGIFs: recentGIFs)
         check(try Snapshot.render("gif-picker-populated", width: 620) {
             GIFPickerStrip(composer: populatedModel)
         })
@@ -2741,6 +3186,23 @@ final class ViewSnapshotTests: XCTestCase {
                 menus: ComposerMenus(sendLater: {}, createPoll: {}, pollsUnavailable: nil)
             )
         })
+
+        // Offline (no online search), the strip lists the recent GIFs or says there are none; a staged GIF shows
+        // above the box by name.
+        XCTAssertFalse(emptyModel.canSearchGIFsOnline)
+        assertShows(readableText(width: 620) { GIFPickerStrip(composer: emptyModel) }, ["No recent GIFs"],
+                    "the empty GIF strip")
+        let populated = readableText(width: 620) { GIFPickerStrip(composer: populatedModel) }
+        XCTAssertFalse(populated.contains("No recent GIFs"), "a strip with recent GIFs says it has none:\n\(populated)")
+        let staged = readableText(width: 620) {
+            ComposerView(
+                composer: stagedModel,
+                preferences: preferences,
+                textHeight: .constant(ComposerTextView.minimumHeight),
+                menus: ComposerMenus(sendLater: {}, createPoll: {}, pollsUnavailable: nil)
+            )
+        }
+        assertShows(staged, ["Party Parrot", "Check out this loop"], "the composer with a staged GIF")
     }
 
     // MARK: - Milestone 4.5c Task 9 & Batch 6 Package A: Inline tool row, network badge, visible send, Tab focus
@@ -3101,10 +3563,8 @@ final class ViewSnapshotTests: XCTestCase {
     private func hostOpenToolRow(
         model: ComposerModel, preferences: ComposerPreferences, width: CGFloat = 640
     ) -> (window: NSWindow, host: NSHostingView<some View>) {
-        _ = NSApplication.shared
-        let attribute = "AXEnhancedUserInterface"
-        let setter = NSSelectorFromString("accessibilitySetValue:forAttribute:")
-        NSApp.perform(setter, with: true, with: attribute)
+        // tearDown puts the accessibility setting back, so later tests don't run with it on.
+        enableEnhancedAccessibility()
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: 140),
             styleMask: [.titled], backing: .buffered, defer: false)
@@ -3117,16 +3577,20 @@ final class ViewSnapshotTests: XCTestCase {
             ).frame(width: width))
         host.frame = NSRect(x: 0, y: 0, width: width, height: 60)
         window.contentView = host
-        pump(host, times: 25)
+        pump(host) { host.first(PlainTextView.self) != nil && self.accessibilityNode("composer.send", in: host) != nil }
         return (window, host)
     }
 
-    private func pump(_ host: NSView, times: Int = 15) {
+    /// Runs the main run loop until `condition` holds (or `timeout` passes, when the caller's assert then fails),
+    /// then until it goes quiet, instead of for a fixed time.
+    private func pump(_ host: NSView, timeout: TimeInterval = 5, until condition: () -> Bool) {
         host.layoutSubtreeIfNeeded()
-        for _ in 0 ..< times {
-            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.002))
             host.layoutSubtreeIfNeeded()
         }
+        AppearanceSnapshot.settle(host)
     }
 
     private func keyEvent(_ code: UInt16, characters: String, modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
@@ -3152,7 +3616,7 @@ final class ViewSnapshotTests: XCTestCase {
         XCTAssertTrue(proxy.canBecomeKeyView)
         XCTAssertTrue(window.makeFirstResponder(proxy))
         proxy.keyDown(with: keyEvent(49, characters: " "))
-        pump(host)
+        pump(host) { model.isToolRowOpen && window.firstResponder is ComposerToolNSButton }
         XCTAssertTrue(model.isToolRowOpen)
         let tools = host.descendants { $0 is ComposerToolNSButton }.compactMap { $0 as? ComposerToolNSButton }
         XCTAssertGreaterThanOrEqual(tools.count, 7)
@@ -3176,10 +3640,10 @@ final class ViewSnapshotTests: XCTestCase {
         // Escape from any tool (not only the text box) closes the row and returns focus to the text.
         for button in tools {
             model.isToolRowOpen = true
-            pump(host, times: 5)
+            pump(host) { button.window === window }
             XCTAssertTrue(window.makeFirstResponder(button))
             button.keyDown(with: keyEvent(53, characters: "\u{1B}"))
-            pump(host)
+            pump(host) { !model.isToolRowOpen && window.firstResponder === textView }
             XCTAssertFalse(model.isToolRowOpen, "Escape from \(button.accessibilityIdentifier()) left the row open")
             XCTAssertTrue(
                 window.firstResponder === textView,
@@ -3189,11 +3653,11 @@ final class ViewSnapshotTests: XCTestCase {
         // The + toggled again by keyboard closes the row too.
         XCTAssertTrue(window.makeFirstResponder(proxy))
         proxy.keyDown(with: keyEvent(36, characters: "\r"))
-        pump(host)
+        pump(host) { model.isToolRowOpen }
         XCTAssertTrue(model.isToolRowOpen)
         let closeProxy = try XCTUnwrap(host.firstDescendant { $0 is ComposerKeyProxyButton } as? ComposerKeyProxyButton)
         closeProxy.keyDown(with: keyEvent(53, characters: "\u{1B}"))
-        pump(host)
+        pump(host) { !model.isToolRowOpen }
         XCTAssertFalse(model.isToolRowOpen)
     }
 
@@ -3208,12 +3672,12 @@ final class ViewSnapshotTests: XCTestCase {
         XCTAssertTrue(window.makeFirstResponder(textView))
 
         textView.insertText("hello :smi", replacementRange: textView.selectedRange())
-        pump(host)
+        pump(host) { model.emojiQuery == "smi" && !model.emojiCandidates.isEmpty }
         XCTAssertEqual(model.emojiQuery, "smi", "the emoji picker should be open")
         XCTAssertFalse(model.emojiCandidates.isEmpty)
 
         textView.doCommand(by: #selector(NSResponder.insertTab(_:)))
-        pump(host)
+        pump(host) { model.emojiQuery == nil }
         XCTAssertNil(model.emojiQuery, "Tab accepts the suggestion and closes the picker")
         XCTAssertFalse(model.text.contains(":smi"), "the :smi shortcode was replaced: \(model.text)")
         XCTAssertFalse(model.text.contains("\t"), "Tab must not insert whitespace: \(model.text)")
@@ -3804,20 +4268,7 @@ final class ViewSnapshotTests: XCTestCase {
         )
     }
 
-    // MARK: - Part 4.6 Task 6: App Lock Overlay
-
-    func testAppLockOverlayLightAndDark() async throws {
-        let model = SystemLifecycleModel(
-            loginItemService: SnapshotLoginItemService(),
-            biometricService: SnapshotBiometricService(),
-            defaults: defaults()
-        )
-        model.autoLockEnabled = true
-        model.lockNow()
-        check(try Snapshot.render("app-lock-overlay", width: 520, height: 360) {
-            AppLockOverlay(model: model)
-        })
-    }
+    // MARK: - Part 4.6 Task 6: Notification Center restart (App Lock Overlay: testProblemReportSheetAndAppLockOverlaySnapshots)
 
     func testNotifierRestartNotificationCenterClearsDeliveredKillsDaemonAndReRequestsSettings() {
         let notifier = Notifier()
@@ -3921,19 +4372,48 @@ final class ViewSnapshotTests: XCTestCase {
             KeyboardShortcutsSheet(registry: sheetRegistry)
         }
 
-        // 2. Shortcut recorder in recording state ("Press keys…")
+        // 2. Shortcut recorder in recording state ("Press keys…"): the row shows it while the registry records for it.
         let recordingRegistry = HotkeyRegistry(defaults: defaults())
-        try assertLightAndDarkSnapshot("hotkeys-recorder-recording", width: 620, height: 520) {
+        recordingRegistry.beginRecording(for: "Search: Room")
+        XCTAssertEqual(recordingRegistry.recordingHotkeyID, "Search: Room", "Record Shortcut must start recording that row")
+        let recording = try renderRecordingSettingAnchors("hotkeys-recorder-recording", width: 620, height: 520) {
+            // Again for each appearance: the pane cancels recording when it leaves its window.
             let _ = recordingRegistry.beginRecording(for: "Search: Room")
             HotkeysSettingsPane(registry: recordingRegistry, lifecycle: lifecycle)
         }
+        assertDrawsOnlySettings(of: .hotkeys, recording.rendered)
 
-        // 3. Shortcut recorder in conflict state ("⌘K is already used by Search")
+        // 3. Shortcut recorder in conflict state ("⌘K is already used by Search"): the chord is refused, the row keeps
+        //    its own shortcut, and the conflict the row shows names the action that has ⌘K.
         let conflictRegistry = HotkeyRegistry(defaults: defaults())
-        _ = conflictRegistry.record(KeyChord(key: "k", command: true), for: "Search: Room")
+        let result = conflictRegistry.record(KeyChord(key: "k", command: true), for: "Search: Room")
+        guard case let .failure(.alreadyUsed(_, existingAction, message)) = result else {
+            return XCTFail("⌘K for Search in Chat must be refused as already used, got \(result)")
+        }
+        XCTAssertEqual(existingAction, "Search")
+        XCTAssertTrue(message.contains("Search"), message)
+        XCTAssertEqual(conflictRegistry.conflictErrors["Search: Room"]?.message, message,
+                       "The row shows the conflict it was refused for")
+        XCTAssertEqual(conflictRegistry.chords(for: "Search: Room"), [KeyChord(key: "f", command: true)],
+                       "A refused chord must not replace the row's shortcut")
         try assertLightAndDarkSnapshot("hotkeys-recorder-conflict", width: 620, height: 520) {
             HotkeysSettingsPane(registry: conflictRegistry, lifecycle: lifecycle)
         }
+
+        // The recording row ("Press keys…" and Cancel) and the conflict line each change what the pane draws.
+        let idleRegistry = HotkeyRegistry(defaults: defaults())
+        try Snapshot.render("hotkeys-recorder-idle", width: 620, height: 520) {
+            HotkeysSettingsPane(registry: idleRegistry, lifecycle: lifecycle)
+        }
+        let idle = try Data(contentsOf: Snapshot.directory.appendingPathComponent("hotkeys-recorder-idle-light.png"))
+        XCTAssertNotEqual(
+            try Data(contentsOf: Snapshot.directory.appendingPathComponent("hotkeys-recorder-recording-light.png")), idle,
+            "A row that is recording must show it"
+        )
+        XCTAssertNotEqual(
+            try Data(contentsOf: Snapshot.directory.appendingPathComponent("hotkeys-recorder-conflict-light.png")), idle,
+            "A row with a conflict must show it"
+        )
     }
 
     func testPictureInPictureAndQuickLookCloseOnAppLock() throws {
@@ -4299,394 +4779,6 @@ final class ViewSnapshotTests: XCTestCase {
         XCTAssertEqual(labelEditorNSWindow.title, "New Label", "Label Editor window title must be restored on unlock")
     }
 
-    // MARK: - Milestone 4.6 Tasks 10, 11, 12: Accounts, Bridges, Problem Report, and Settings Shell with Search
-
-    func testMilestone46SettingsAccountsBridgesProblemReportAndSearchLightAndDark() throws {
-        struct StubDockTile: DockTileService {
-            func isAppInDock(bundleIdentifier: String) -> Bool {
-                bundleIdentifier == "net.whatsapp.WhatsApp" || bundleIdentifier == "ru.keepcoder.Telegram"
-            }
-            func removeAppFromDock(bundleIdentifier _: String) -> Bool { true }
-        }
-        final class StubPasteboard: TextPasteboard {
-            func setString(_: String) {}
-        }
-
-        let testDefaults = defaults()
-        let app = offlineApp()
-        let lifecycle = SystemLifecycleModel(
-            loginItemService: SnapshotLoginItemService(),
-            biometricService: SnapshotBiometricService(),
-            defaults: testDefaults
-        )
-        let inboxPrefs = InboxPreferences(defaults: testDefaults)
-        let composerPrefs = ComposerPreferences(defaults: testDefaults)
-        let notificationPrefs = NotificationPreferences(defaults: testDefaults)
-        let dockPrefs = DockAndTrayPreferences(defaults: testDefaults)
-        let quickReplies = QuickReplies(defaults: testDefaults)
-        try quickReplies.add(title: "omw", text: "On my way, {first_name}!")
-        try quickReplies.add(title: "intro", text: "Hi {full_name} ({username}), my number is {phone_number}.")
-        let hotkeys = HotkeyRegistry(defaults: testDefaults, isAppLocked: { lifecycle.isLocked })
-        let inbox = InboxModel(appModel: app, preferences: inboxPrefs, lifecycle: lifecycle)
-        let spaces = SpacesModel(appModel: app, inbox: inbox, lifecycle: lifecycle)
-        let labels = LabelsModel(appModel: app, lifecycle: lifecycle)
-        let conv = conversation(composerPrefs, entitled: true)
-        let login = LoginFlowModel(
-            caller: SnapshotLoginCaller(),
-            accounts: { app.accounts },
-            reloadAccounts: {},
-            credentials: SnapshotCredentials(),
-            builtInCredentials: { nil },
-            restartEngine: {}
-        )
-
-        let bridgesFixtureJSON = """
-        [
-          {
-            "network": "telegram",
-            "display_name": "Telegram",
-            "bridge_id": "telegram",
-            "module_path": "go.mau.fi/mautrix-telegram",
-            "version": "v0.2609.0",
-            "mautrix_version": "v0.31.0",
-            "state": "CONNECTED",
-            "started_at": 1761400000000,
-            "accounts": [
-              {
-                "network": "telegram",
-                "display_name": "Telegram",
-                "flows": ["phone", "qr"],
-                "state": "CONNECTED",
-                "error": "",
-                "remote_name": "@alice_example",
-                "not_started": "",
-                "syncs": ["messages"],
-                "logins": [
-                  {
-                    "account_id": "tg-1",
-                    "remote_name": "@alice_example",
-                    "state": "CONNECTED",
-                    "error": ""
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "network": "whatsapp",
-            "display_name": "WhatsApp",
-            "bridge_id": "whatsapp",
-            "module_path": "go.mau.fi/mautrix-whatsapp",
-            "version": "v0.2609.0",
-            "mautrix_version": "v0.31.0",
-            "state": "CONNECTED",
-            "started_at": 1761400000000,
-            "accounts": [
-              {
-                "network": "whatsapp",
-                "display_name": "WhatsApp",
-                "flows": ["qr", "phone"],
-                "state": "CONNECTED",
-                "error": "",
-                "remote_name": "+1 555 010 0101",
-                "not_started": "",
-                "syncs": ["messages"],
-                "logins": [
-                  {
-                    "account_id": "wa-1",
-                    "remote_name": "+1 555 010 0101",
-                    "state": "CONNECTED",
-                    "error": ""
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "network": "slack",
-            "display_name": "Slack",
-            "bridge_id": "slack",
-            "module_path": "go.mau.fi/mautrix-slack",
-            "version": "v0.2609.1",
-            "mautrix_version": "v0.31.0",
-            "state": "BAD_CREDENTIALS",
-            "error": "token_revoked",
-            "message": "Your Slack session expired. Reconnect to continue receiving messages.",
-            "started_at": 1761400000000,
-            "accounts": [
-              {
-                "network": "slack",
-                "display_name": "Slack",
-                "flows": ["token"],
-                "state": "BAD_CREDENTIALS",
-                "error": "token_revoked",
-                "message": "Your Slack session expired.",
-                "remote_name": "Example Workspace",
-                "not_started": "",
-                "syncs": ["messages"],
-                "logins": [
-                  {
-                    "account_id": "sl-1",
-                    "remote_name": "Example Workspace",
-                    "state": "BAD_CREDENTIALS",
-                    "error": "token_revoked",
-                    "message": "Your Slack session expired."
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-        """
-        let bridges = try JSONDecoder().decode([BridgeInfo].self, from: Data(bridgesFixtureJSON.utf8))
-        let subAccountsJSON = """
-        [
-          {
-            "network": "telegram",
-            "account_id": "tg-1",
-            "sub_id": "!folder1:courier.local",
-            "title": "Work Chats",
-            "avatar_uri": "",
-            "kind": "space",
-            "enabled": true,
-            "show_in_inbox": "all"
-          },
-          {
-            "network": "telegram",
-            "account_id": "tg-1",
-            "sub_id": "!folder2:courier.local",
-            "title": "Muted Channels",
-            "avatar_uri": "",
-            "kind": "space",
-            "enabled": false,
-            "show_in_inbox": "none"
-          },
-          {
-            "network": "telegram",
-            "account_id": "tg-1",
-            "sub_id": "!bot1:courier.local",
-            "title": "Vitruvian Courier Helper Bot",
-            "avatar_uri": "",
-            "kind": "bot",
-            "enabled": true,
-            "show_in_inbox": "dms"
-          }
-        ]
-        """
-        let subAccounts = try JSONDecoder().decode([SubAccountItem].self, from: Data(subAccountsJSON.utf8))
-
-        let accountsModel = AccountsAndBridgesModel(
-            appModel: app,
-            dockTileService: StubDockTile(),
-            pasteboard: StubPasteboard(),
-            lifecycle: lifecycle
-        )
-        accountsModel.setSnapshotStateForTesting(
-            bridges: bridges,
-            subAccountsByKey: ["telegram:tg-1": subAccounts],
-            selectedAccountKey: "telegram:tg-1",
-            expandedBridgeNetworks: ["whatsapp", "slack"]
-        )
-
-        // 1. Accounts pane (Telegram selected with Folders & Bots + Dock cleanup + Space settings)
-        check(try Snapshot.render("settings-accounts", width: 760, height: 640) {
-            AccountsSettingsPane(
-                model: accountsModel,
-                spaces: spaces,
-                notifications: notificationPrefs,
-                onAddAccount: {},
-                onReconnect: { _, _ in }
-            )
-        })
-
-        // 2. Remove Account confirmation dialog sheet
-        accountsModel.requestRemoveAccount(
-            network: "whatsapp",
-            accountID: "wa-1",
-            remoteName: "+1 555 010 0101",
-            displayName: "WhatsApp"
-        )
-        if let removal = accountsModel.pendingRemoval {
-            check(try Snapshot.render("settings-accounts-remove-confirm", width: 440) {
-                RemoveAccountConfirmationSheet(
-                    confirmation: .constant(removal),
-                    onConfirm: {},
-                    onCancel: {}
-                )
-            })
-        }
-        accountsModel.cancelRemoveAccount()
-
-        // 3. Bridges pane (connected + error state + expanded details)
-        check(try Snapshot.render("settings-bridges", width: 720, height: 620) {
-            BridgesSettingsPane(
-                model: accountsModel,
-                onOpenAccountSettings: { _, _ in },
-                onAddAccount: { _ in }
-            )
-        })
-
-        // 4. Problem Report sheet (with scrubbed JSON + stderr preview & Include Message Details toggle)
-        let diagJSON = """
-        {
-          "protocol_version": 9,
-          "schema_version": 10,
-          "go_version": "go1.26.2",
-          "bridges": \(bridgesFixtureJSON),
-          "scrubbed_stderr": [
-            "{\\"level\\":\\"warn\\",\\"network\\":\\"whatsapp\\",\\"message\\":\\"websocket closed\\",\\"retry_in\\":5}",
-            "panic: runtime error: index out of range",
-            "goroutine 42 [running]:",
-            "apps/desktop/vitruvian-courier/engine/internal/host.(*Manager).Run()",
-            "\\tapps/desktop/vitruvian-courier/engine/internal/host/manager.go:188 +0x120"
-          ],
-          "room_details": {
-            "room_id": "!room1:courier.local",
-            "network": "whatsapp",
-            "is_direct": true
-          },
-          "message_details": {
-            "event_id": "$evt1",
-            "room_id": "!room1:courier.local",
-            "network": "whatsapp",
-            "type": "m.room.message",
-            "ts": 1761401234000,
-            "status": "failed",
-            "status_reason": "[id] not reachable",
-            "has_media": false,
-            "is_redacted": false
-          }
-        }
-        """
-        let exportedDiag = try JSONDecoder().decode(DiagnosticsExportResult.self, from: Data(diagJSON.utf8))
-        let reportModel = ProblemReportModel(
-            appModel: app,
-            contextRoomID: "!room1:courier.local",
-            contextEventID: "$evt1"
-        )
-        reportModel.descriptionText = "Sending a message in WhatsApp failed right after waking my Mac from sleep."
-        reportModel.includeMessageDetails = true
-        reportModel.setSnapshotStateForTesting(diagnostics: exportedDiag)
-
-        check(try Snapshot.render("problem-report-sheet", width: 580, height: 620) {
-            ProblemReportSheet(model: reportModel, pasteboard: StubPasteboard(), onDismiss: {})
-        })
-
-        // 5. Two-column Settings shell with active search results ("delay" matching suggestions) and highlighted target
-        let nav = SettingsNavigationModel(selectedPane: .notifications)
-        nav.searchQuery = "delay"
-        nav.highlightedSettingID = "notifications.delay"
-        check(try Snapshot.render("settings-window-search", width: 980, height: 640) {
-            SettingsWindow(
-                navigation: nav,
-                app: app,
-                inbox: inbox,
-                spaces: spaces,
-                labels: labels,
-                conversation: conv,
-                inboxPreferences: inboxPrefs,
-                composerPreferences: composerPrefs,
-                notificationPreferences: notificationPrefs,
-                quickReplies: quickReplies,
-                hotkeys: hotkeys,
-                lifecycle: lifecycle,
-                dockPreferences: dockPrefs,
-                accountsAndBridges: accountsModel,
-                loginFlow: login,
-                problemReport: reportModel
-            )
-        })
-
-        // 6. Settings shell showing Appearance, Notifications, Quick Replies, and About panes
-        let appearanceNav = SettingsNavigationModel(selectedPane: .appearance)
-        check(try Snapshot.render("settings-appearance", width: 980, height: 640) {
-            SettingsWindow(
-                navigation: appearanceNav,
-                app: app,
-                inbox: inbox,
-                spaces: spaces,
-                labels: labels,
-                conversation: conv,
-                inboxPreferences: inboxPrefs,
-                composerPreferences: composerPrefs,
-                notificationPreferences: notificationPrefs,
-                quickReplies: quickReplies,
-                hotkeys: hotkeys,
-                lifecycle: lifecycle,
-                dockPreferences: dockPrefs,
-                accountsAndBridges: accountsModel,
-                loginFlow: login,
-                problemReport: reportModel
-            )
-        })
-
-        let notifNav = SettingsNavigationModel(selectedPane: .notifications)
-        check(try Snapshot.render("settings-notifications", width: 980, height: 640) {
-            SettingsWindow(
-                navigation: notifNav,
-                app: app,
-                inbox: inbox,
-                spaces: spaces,
-                labels: labels,
-                conversation: conv,
-                inboxPreferences: inboxPrefs,
-                composerPreferences: composerPrefs,
-                notificationPreferences: notificationPrefs,
-                quickReplies: quickReplies,
-                hotkeys: hotkeys,
-                lifecycle: lifecycle,
-                dockPreferences: dockPrefs,
-                accountsAndBridges: accountsModel,
-                loginFlow: login,
-                problemReport: reportModel
-            )
-        })
-
-        let quickRepliesNav = SettingsNavigationModel(selectedPane: .quickReplies)
-        check(try Snapshot.render("settings-quick-replies", width: 980, height: 580) {
-            SettingsWindow(
-                navigation: quickRepliesNav,
-                app: app,
-                inbox: inbox,
-                spaces: spaces,
-                labels: labels,
-                conversation: conv,
-                inboxPreferences: inboxPrefs,
-                composerPreferences: composerPrefs,
-                notificationPreferences: notificationPrefs,
-                quickReplies: quickReplies,
-                hotkeys: hotkeys,
-                lifecycle: lifecycle,
-                dockPreferences: dockPrefs,
-                accountsAndBridges: accountsModel,
-                loginFlow: login,
-                problemReport: reportModel
-            )
-        })
-
-        let aboutNav = SettingsNavigationModel(selectedPane: .about)
-        check(try Snapshot.render("settings-about", width: 980, height: 600) {
-            SettingsWindow(
-                navigation: aboutNav,
-                app: app,
-                inbox: inbox,
-                spaces: spaces,
-                labels: labels,
-                conversation: conv,
-                inboxPreferences: inboxPrefs,
-                composerPreferences: composerPrefs,
-                notificationPreferences: notificationPrefs,
-                quickReplies: quickReplies,
-                hotkeys: hotkeys,
-                lifecycle: lifecycle,
-                dockPreferences: dockPrefs,
-                accountsAndBridges: accountsModel,
-                loginFlow: login,
-                problemReport: reportModel
-            )
-        })
-    }
-
     func testInboxListAndSearchRowsObserveComposerPreferencesTimeFormat() throws {
         let testDefaults = defaults()
         let app = offlineApp()
@@ -4909,6 +5001,43 @@ final class ViewSnapshotTests: XCTestCase {
     }
 
     // MARK: - Milestone 4.6 Task 13: Light & Dark View Snapshot Suite
+
+    /// Draws `view` light and dark (PNGs for a person to look at) while recording which settings rows it drew
+    /// (`.settingAnchor`) and which of them it highlighted, so a test can check that a pane shows its own settings.
+    private func renderRecordingSettingAnchors<V: View>(
+        _ name: String,
+        width: CGFloat,
+        height: CGFloat? = nil,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        @ViewBuilder _ view: () -> V
+    ) throws -> (rendered: Set<String>, highlighted: Set<String>) {
+        SettingAnchorTracker.reset()
+        SettingAnchorTracker.isTracking = true
+        defer {
+            SettingAnchorTracker.isTracking = false
+            SettingAnchorTracker.reset()
+        }
+        try assertLightAndDarkSnapshot(name, width: width, height: height, file: file, line: line, view)
+        return (SettingAnchorTracker.renderedIDs, SettingAnchorTracker.highlightedIDs)
+    }
+
+    /// The pane drew settings rows, and every one of them belongs to `pane` (a setting's ID starts with its pane's
+    /// name, as in `general.requireTouchID`), so it is not showing another pane's settings or none at all.
+    private func assertDrawsOnlySettings(
+        of pane: SettingsPaneID,
+        _ rendered: Set<String>,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertFalse(rendered.isEmpty, "the \(pane.rawValue) pane drew none of its settings", file: file, line: line)
+        let strays = rendered.filter { id in
+            let owner = SettingsNavigationModel.definition(for: id)?.pane.rawValue
+                ?? String(id.prefix(while: { $0 != "." }))
+            return owner != pane.rawValue
+        }
+        XCTAssertEqual(strays, [], "the \(pane.rawValue) pane drew other panes' settings", file: file, line: line)
+    }
 
     private func makeMilestone46SnapshotFixture() throws -> (
         app: AppModel,
@@ -5265,7 +5394,7 @@ final class ViewSnapshotTests: XCTestCase {
         let f = try makeMilestone46SnapshotFixture()
 
         let generalNav = SettingsNavigationModel(selectedPane: .general)
-        try assertLightAndDarkSnapshot("settings-window-general", width: 980, height: 1580) {
+        let general = try renderRecordingSettingAnchors("settings-window-general", width: 980, height: 1580) {
             SettingsWindow(
                 navigation: generalNav,
                 app: f.app,
@@ -5286,10 +5415,16 @@ final class ViewSnapshotTests: XCTestCase {
             )
         }
 
+        assertDrawsOnlySettings(of: .general, general.rendered)
+        XCTAssertEqual(general.highlighted, [], "Nothing was searched for, so no setting may be highlighted")
+
         let searchNav = SettingsNavigationModel(selectedPane: .general)
         searchNav.searchQuery = "Touch ID"
         searchNav.highlightedSettingID = "general.requireTouchID"
-        try assertLightAndDarkSnapshot("settings-window-search-suggestions", width: 980, height: 680) {
+        // The suggestions list on the left shows what the query matches.
+        XCTAssertTrue(searchNav.suggestions.map(\.id).contains("general.requireTouchID"),
+                      "Searching \"Touch ID\" must suggest the Require Touch ID setting: \(searchNav.suggestions.map(\.id))")
+        let search = try renderRecordingSettingAnchors("settings-window-search-suggestions", width: 980, height: 680) {
             SettingsWindow(
                 navigation: searchNav,
                 app: f.app,
@@ -5309,13 +5444,16 @@ final class ViewSnapshotTests: XCTestCase {
                 problemReport: f.reportModel
             )
         }
+        XCTAssertTrue(search.highlighted.isSubset(of: ["general.requireTouchID"]),
+                      "Only the setting jumped to may be highlighted: \(search.highlighted)")
+        assertDrawsOnlySettings(of: .general, search.rendered)
     }
 
     func testSettingsWindowAppearanceAndNotificationsSnapshots() throws {
         let f = try makeMilestone46SnapshotFixture()
 
         let appearanceNav = SettingsNavigationModel(selectedPane: .appearance)
-        try assertLightAndDarkSnapshot("settings-window-appearance", width: 980, height: 1020) {
+        let appearance = try renderRecordingSettingAnchors("settings-window-appearance", width: 980, height: 1020) {
             SettingsWindow(
                 navigation: appearanceNav,
                 app: f.app,
@@ -5336,8 +5474,10 @@ final class ViewSnapshotTests: XCTestCase {
             )
         }
 
+        assertDrawsOnlySettings(of: .appearance, appearance.rendered)
+
         let notificationsNav = SettingsNavigationModel(selectedPane: .notifications)
-        try assertLightAndDarkSnapshot("settings-window-notifications", width: 980, height: 920) {
+        let notifications = try renderRecordingSettingAnchors("settings-window-notifications", width: 980, height: 920) {
             SettingsWindow(
                 navigation: notificationsNav,
                 app: f.app,
@@ -5357,6 +5497,7 @@ final class ViewSnapshotTests: XCTestCase {
                 problemReport: f.reportModel
             )
         }
+        assertDrawsOnlySettings(of: .notifications, notifications.rendered)
     }
 
     func testAccountsAndAccountDetailPaneSnapshots() throws {
@@ -5432,20 +5573,36 @@ final class ViewSnapshotTests: XCTestCase {
         let f = try makeMilestone46SnapshotFixture()
         f.accountsModel.expandedBridgeNetworks = ["whatsapp", "slack"]
 
-        try assertLightAndDarkSnapshot("settings-bridges-expanded", width: 760, height: 660) {
+        let pane = try renderRecordingSettingAnchors("settings-bridges-expanded", width: 760, height: 660) {
             BridgesSettingsPane(
                 model: f.accountsModel,
                 onOpenAccountSettings: { _, _ in },
                 onAddAccount: { _ in }
             )
         }
+        assertDrawsOnlySettings(of: .bridges, pane.rendered)
+
+        // Expanded rows open their details: the same pane with every bridge collapsed must look different.
+        f.accountsModel.expandedBridgeNetworks = []
+        try Snapshot.render("settings-bridges-collapsed", width: 760, height: 660) {
+            BridgesSettingsPane(
+                model: f.accountsModel,
+                onOpenAccountSettings: { _, _ in },
+                onAddAccount: { _ in }
+            )
+        }
+        XCTAssertNotEqual(
+            try Data(contentsOf: Snapshot.directory.appendingPathComponent("settings-bridges-expanded-light.png")),
+            try Data(contentsOf: Snapshot.directory.appendingPathComponent("settings-bridges-collapsed-light.png")),
+            "Expanding a bridge must show its details"
+        )
     }
 
     func testQuickRepliesAndAboutPanesSnapshots() throws {
         let f = try makeMilestone46SnapshotFixture()
 
         let quickRepliesNav = SettingsNavigationModel(selectedPane: .quickReplies)
-        try assertLightAndDarkSnapshot("settings-window-quick-replies", width: 980, height: 600) {
+        let quickReplies = try renderRecordingSettingAnchors("settings-window-quick-replies", width: 980, height: 600) {
             SettingsWindow(
                 navigation: quickRepliesNav,
                 app: f.app,
@@ -5466,7 +5623,9 @@ final class ViewSnapshotTests: XCTestCase {
             )
         }
 
-        try assertLightAndDarkSnapshot("settings-about-expanded", width: 760, height: 1120) {
+        assertDrawsOnlySettings(of: .quickReplies, quickReplies.rendered)
+
+        let about = try renderRecordingSettingAnchors("settings-about-expanded", width: 760, height: 1120) {
             AboutSettingsPane(
                 lifecycle: f.lifecycle,
                 highlightedSettingID: "about.changelog",
@@ -5475,16 +5634,33 @@ final class ViewSnapshotTests: XCTestCase {
                 showLegalNotices: true
             )
         }
+        assertDrawsOnlySettings(of: .about, about.rendered)
+        XCTAssertEqual(about.highlighted, ["about.changelog"], "The About pane must highlight the setting it was opened on")
     }
 
     func testProblemReportSheetAndAppLockOverlaySnapshots() throws {
         let f = try makeMilestone46SnapshotFixture()
 
+        // The preview shows what the report will hold: the description, the engine's scrubbed log, and this message's
+        // details only while "Include message details" is on.
+        let report = f.reportModel
+        XCTAssertTrue(report.previewJSONText.contains("waking my Mac from sleep"), report.previewJSONText)
+        XCTAssertTrue(report.previewJSONText.contains("message_details"), report.previewJSONText)
+        XCTAssertTrue(report.previewJSONText.contains("$evt1"), report.previewJSONText)
+        XCTAssertFalse(report.previewStderrText.isEmpty, "The scrubbed engine log must be in the preview")
         try assertLightAndDarkSnapshot("problem-report-sheet-preview", width: 580, height: 620) {
             ProblemReportSheet(model: f.reportModel, onDismiss: {})
         }
+        report.includeMessageDetails = false
+        XCTAssertFalse(report.previewJSONText.contains("message_details"),
+                       "Message details must leave the preview when the person turns them off")
+        XCTAssertFalse(report.previewJSONText.contains("$evt1"), report.previewJSONText)
+        XCTAssertTrue(report.previewJSONText.contains("waking my Mac from sleep"), "The rest of the report stays")
+        report.includeMessageDetails = true
+        XCTAssertTrue(report.previewJSONText.contains("$evt1"), "Turning the details back on brings them back")
 
         f.lifecycle.lockApp()
+        XCTAssertTrue(f.lifecycle.isLocked)
         try assertLightAndDarkSnapshot("app-lock-overlay-screen", width: 640, height: 440) {
             AppLockOverlay(model: f.lifecycle)
         }
@@ -5727,7 +5903,29 @@ final class ViewSnapshotTests: XCTestCase {
         }
     }
 
-    func testSection22IconCatalogPickerAndRemovedMediaSnapshotsLightAndDark() throws {
+    /// The label icon picker opens its searchable catalog under the short grid when asked to show all icons. The
+    /// removed-media placeholder and the empty-state unread cards are drawn for a person to look at (the PNGs); for
+    /// them this only checks that they render.
+    func testSection22IconCatalogPickerRemovedMediaAndEmptyStateCardsLightAndDark() throws {
+        func pickerHeight(_ name: String, showsCatalog: Bool) throws -> CGFloat {
+            let sizes = try Snapshot.render(name, width: 500) {
+                IconColorPicker(
+                    color: .constant(5),
+                    icon: .constant("snowflake"),
+                    showsAllIconsInitially: showsCatalog,
+                    initialSearchQuery: "",
+                    initialCategory: .all
+                )
+                .padding(16)
+            }
+            return try XCTUnwrap(sizes.first).height
+        }
+        XCTAssertGreaterThan(
+            try pickerHeight("m47-icon-color-picker-catalog-open", showsCatalog: true),
+            try pickerHeight("m47-icon-color-picker-catalog-closed", showsCatalog: false) + 40,
+            "Showing all icons must open the searchable icon catalog under the short grid"
+        )
+
         try assertLightAndDarkSnapshot("m47-icon-color-picker-catalog", width: 500) {
             VStack(alignment: .leading, spacing: 16) {
                 IconColorPicker(
@@ -5779,6 +5977,27 @@ final class ViewSnapshotTests: XCTestCase {
                 }
             }
             .padding(16)
+            .background(Color(nsColor: .windowBackgroundColor))
+        }
+
+        let unreadRows = [
+            Fixture.row("!dm-alice:courier.local", "Alice Example", network: "signal", ts: 5, preview: "Can you review the trail map before tomorrow?", unread: 3),
+            Fixture.row("!grp-trail:courier.local", "Weekend Trail Crew", network: "whatsapp", direct: false, ts: 12, preview: "Bob: Bringing extra headlamps", unread: 7),
+            Fixture.row("!dm-carol:courier.local", "Carol Chen", network: "telegram", ts: 25, preview: "Shared 4 photos from Half Dome", unread: 1),
+        ]
+        try assertLightAndDarkSnapshot("m47-empty-state-unread-cards", width: 640, height: 440) {
+            ZStack {
+                ChatWallpaperCanvasView(
+                    preset: .auroraGlow,
+                    customImagePath: nil,
+                    opacity: 0.45,
+                    blur: false,
+                    reduceTransparency: false
+                )
+                EmptyStateUnreadCardsView(unreadRows: unreadRows) { _ in }
+                    .padding(24)
+            }
+            .frame(width: 640, height: 440)
             .background(Color(nsColor: .windowBackgroundColor))
         }
     }
@@ -5894,7 +6113,7 @@ final class ViewSnapshotTests: XCTestCase {
         appearance.fontSizeScale = .large
         appearance.zoomPercent = 110
 
-        try assertLightAndDarkSnapshot("m47-appearance-settings-pane", width: 680, height: 860) {
+        let pane = try renderRecordingSettingAnchors("m47-appearance-settings-pane", width: 680, height: 860) {
             AppearanceSettingsPane(
                 inboxPreferences: inboxPrefs,
                 composerPreferences: composerPrefs,
@@ -5905,6 +6124,7 @@ final class ViewSnapshotTests: XCTestCase {
             .frame(width: 680, height: 860)
             .background(Color(nsColor: .windowBackgroundColor))
         }
+        assertDrawsOnlySettings(of: .appearance, pane.rendered)
 
         try assertLightAndDarkSnapshot("m47-app-icon-picker", width: 560, height: 340) {
             AppIconPickerView(appearance: appearance)
@@ -5929,6 +6149,16 @@ final class ViewSnapshotTests: XCTestCase {
             ),
             for: Fixture.room
         )
+        // The override is what this chat's window and bubbles draw with; other chats keep the app's theme.
+        let themed = appearance.effectiveTheme(for: Fixture.room)
+        XCTAssertTrue(themed.isOverriddenForRoom)
+        XCTAssertEqual(themed.preset, .evergreen)
+        XCTAssertEqual(themed.outgoingBubbleHexLight, "#059669")
+        XCTAssertEqual(themed.wallpaper, .subtleGrid)
+        let other = appearance.effectiveTheme(for: "!another-chat:courier.local")
+        XCTAssertFalse(other.isOverriddenForRoom)
+        XCTAssertEqual(other.preset, .midnightIndigo)
+        XCTAssertEqual(other.wallpaper, .topographicLines)
 
         try assertLightAndDarkSnapshot("m47-chat-theme-window", width: 540, height: 640) {
             ChatThemeWindow(
@@ -5984,6 +6214,32 @@ final class ViewSnapshotTests: XCTestCase {
             .frame(width: 580, height: 320)
             .background(Color(nsColor: .windowBackgroundColor))
         }
+
+        // Redact mode hides the sender's name and picture: the same chat with it off must not look the same.
+        let plainAppearance = AppearancePreferences(defaults: suite)
+        plainAppearance.themePreset = .midnightIndigo
+        plainAppearance.defaultWallpaper = .topographicLines
+        plainAppearance.fontSizeScale = .extraLarge
+        plainAppearance.redactNamesAndPictures = false
+        func renderConversation(_ name: String, _ prefs: AppearancePreferences) throws -> Data {
+            var conversationActions = MessageActions()
+            conversationActions.appearance = prefs
+            try Snapshot.render(name, width: 580, height: 320) {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Fixture.items(messages, isDirect: false)) { item in
+                        TimelineItemView(item: item, isSelected: false, showsSent: true, actions: conversationActions, ui: ui)
+                    }
+                }
+                .padding(16)
+                .environment(\.appearancePreferences, prefs)
+            }
+            return try Data(contentsOf: Snapshot.directory.appendingPathComponent("\(name)-light.png"))
+        }
+        XCTAssertNotEqual(
+            try renderConversation("m47-conversation-redacted", redactedAppearance),
+            try renderConversation("m47-conversation-not-redacted", plainAppearance),
+            "Redact mode must hide names and pictures in the conversation"
+        )
     }
 
     /// Zoom (⌘= / ⌘- / ⌘0, or the Settings stepper) makes the conversation's text larger: at 125% the same messages
@@ -6062,11 +6318,28 @@ final class ViewSnapshotTests: XCTestCase {
             )
         )
 
-        try assertLightAndDarkSnapshot("m47-storage-settings-pane", width: 660, height: 640) {
+        let pane = try renderRecordingSettingAnchors("m47-storage-settings-pane", width: 660, height: 640) {
             StorageSettingsPane(model: model, lifecycle: lifecycle)
                 .frame(width: 660, height: 640)
                 .background(Color(nsColor: .windowBackgroundColor))
         }
+        assertDrawsOnlySettings(of: .storage, pane.rendered)
+        XCTAssertTrue(pane.rendered.contains("storage.overview"),
+                      "The Storage pane must open on its usage overview: \(pane.rendered)")
+
+        // With usage read, the pane draws the byte totals and the per-chat list; before (an engine that has not
+        // answered), it says it is still calculating. The two must not look the same.
+        let unread = StorageModel(appModel: app, lifecycle: lifecycle)
+        try Snapshot.render("m47-storage-settings-pane-calculating", width: 660, height: 640) {
+            StorageSettingsPane(model: unread, lifecycle: lifecycle)
+                .frame(width: 660, height: 640)
+                .background(Color(nsColor: .windowBackgroundColor))
+        }
+        XCTAssertNotEqual(
+            try Data(contentsOf: Snapshot.directory.appendingPathComponent("m47-storage-settings-pane-light.png")),
+            try Data(contentsOf: Snapshot.directory.appendingPathComponent("m47-storage-settings-pane-calculating-light.png")),
+            "The Storage pane must draw the usage it was given"
+        )
     }
 
     func testAISettingsAIPaneTranslationAndPlusSettingsSnapshotsLightAndDark() throws {
@@ -6079,11 +6352,12 @@ final class ViewSnapshotTests: XCTestCase {
         let aiPrefs = AIPreferences(defaults: suite)
         aiPrefs.translationLanguages = ["English", "Arabic", "Spanish"]
 
-        try assertLightAndDarkSnapshot("m47-ai-settings-pane", width: 660, height: 720) {
+        let aiPane = try renderRecordingSettingAnchors("m47-ai-settings-pane", width: 660, height: 720) {
             AISettingsPane(preferences: aiPrefs, lifecycle: lifecycle)
                 .frame(width: 660, height: 720)
                 .background(Color(nsColor: .windowBackgroundColor))
         }
+        assertDrawsOnlySettings(of: .ai, aiPane.rendered)
 
         try assertLightAndDarkSnapshot("m47-ai-pane-and-translation-row", width: 640, height: 480) {
             HStack(spacing: 0) {
@@ -6117,36 +6391,28 @@ final class ViewSnapshotTests: XCTestCase {
             .background(Color(nsColor: .windowBackgroundColor))
         }
 
-        try assertLightAndDarkSnapshot("m47-integrations-settings-pane", width: 640, height: 440) {
+        // The Plan pane says what this Mac has: drawn alone under the same conditions, the included plan and no plan
+        // must not come out the same, and both are the Plan pane's own settings.
+        let included = try renderRecordingSettingAnchors("m47-plus-settings-included", width: 680, height: 380) {
+            PlusSettingsPane(entitlement: AlwaysEntitled())
+        }
+        let noPlan = try renderRecordingSettingAnchors("m47-plus-settings-noplan", width: 680, height: 380) {
+            PlusSettingsPane(entitlement: NoPlan())
+        }
+        assertDrawsOnlySettings(of: .plan, included.rendered)
+        assertDrawsOnlySettings(of: .plan, noPlan.rendered)
+        XCTAssertNotEqual(
+            try Data(contentsOf: Snapshot.directory.appendingPathComponent("m47-plus-settings-included-light.png")),
+            try Data(contentsOf: Snapshot.directory.appendingPathComponent("m47-plus-settings-noplan-light.png")),
+            "The Plan pane must show whether this Mac's plan is included, not the same pane for both"
+        )
+
+        let integrations = try renderRecordingSettingAnchors("m47-integrations-settings-pane", width: 640, height: 440) {
             IntegrationsSettingsPane(model: IntegrationsModel(appModel: nil, enginePath: "/nonexistent/vitruvian-courier-engine"))
                 .frame(width: 640, height: 440)
                 .background(Color(nsColor: .windowBackgroundColor))
         }
-    }
-
-    func testSection22IconCatalogPickerAndEmptyStateCardsSnapshotsLightAndDark() throws {
-        XCTAssertEqual(EmptyStateUnreadCardsView.featuredHeaderTitle, "Unread Highlights")
-        let unreadRows = [
-            Fixture.row("!dm-alice:courier.local", "Alice Example", network: "signal", ts: 5, preview: "Can you review the trail map before tomorrow?", unread: 3),
-            Fixture.row("!grp-trail:courier.local", "Weekend Trail Crew", network: "whatsapp", direct: false, ts: 12, preview: "Bob: Bringing extra headlamps", unread: 7),
-            Fixture.row("!dm-carol:courier.local", "Carol Chen", network: "telegram", ts: 25, preview: "Shared 4 photos from Half Dome", unread: 1),
-        ]
-
-        try assertLightAndDarkSnapshot("m47-empty-state-unread-cards", width: 640, height: 440) {
-            ZStack {
-                ChatWallpaperCanvasView(
-                    preset: .auroraGlow,
-                    customImagePath: nil,
-                    opacity: 0.45,
-                    blur: false,
-                    reduceTransparency: false
-                )
-                EmptyStateUnreadCardsView(unreadRows: unreadRows) { _ in }
-                    .padding(24)
-            }
-            .frame(width: 640, height: 440)
-            .background(Color(nsColor: .windowBackgroundColor))
-        }
+        assertDrawsOnlySettings(of: .integrations, integrations.rendered)
     }
 
     func testTalkToTypeAndVoiceNoteTranscriptSnapshotsLightAndDark() throws {
@@ -6188,6 +6454,25 @@ final class ViewSnapshotTests: XCTestCase {
             .padding(14)
             .background(Color(nsColor: .windowBackgroundColor))
         }
+
+        // The listening strip and the microphone notice each take room above the text box: a composer showing one is
+        // taller than the same composer with Talk to Type idle.
+        func composerHeight(_ name: String, _ model: ComposerModel) throws -> CGFloat {
+            let sizes = try Snapshot.render(name, width: 620) {
+                ComposerView(
+                    composer: model,
+                    preferences: preferences,
+                    textHeight: .constant(ComposerTextView.minimumHeight),
+                    menus: ComposerMenus(sendLater: {}, createPoll: {}, pollsUnavailable: nil)
+                )
+            }
+            return try XCTUnwrap(sizes.first).height
+        }
+        let idleHeight = try composerHeight("speech-talk-to-type-idle", composer(text: "Hey Alice,"))
+        XCTAssertGreaterThan(try composerHeight("speech-talk-to-type-listening", listeningComposer), idleHeight + 10,
+                             "While listening, the composer must show the listening strip")
+        XCTAssertGreaterThan(try composerHeight("speech-talk-to-type-denied", deniedComposer), idleHeight + 10,
+                             "A denied microphone must show its notice above the composer")
 
         var incomingVoice = Fixture.event(
             "$vn-speech-1",
@@ -6246,6 +6531,35 @@ final class ViewSnapshotTests: XCTestCase {
             .padding(16)
             .background(Color(nsColor: .windowBackgroundColor))
         }
+
+        // An open transcript shows its text under the note; a collapsed one shows only its header row.
+        func voiceNoteHeight(_ name: String, collapsed: Bool) throws -> CGFloat {
+            let store = VoiceNoteTranscriptStore()
+            store.setEntryForTesting(
+                .transcribed(
+                    text: "Let’s meet by the north entrance at nine thirty, then walk up to the lookout together.",
+                    provenance: .onThisMac,
+                    isCollapsed: collapsed
+                ),
+                for: "$vn-speech-1"
+            )
+            let sizes = try Snapshot.render(name, width: 400) {
+                VoiceNoteView(
+                    message: voiceMessages[0],
+                    chatTitle: "Saturday Hike",
+                    audioPlayer: player,
+                    queueInRoom: [],
+                    transcriptStore: store
+                )
+                .padding(16)
+            }
+            return try XCTUnwrap(sizes.first).height
+        }
+        XCTAssertGreaterThan(
+            try voiceNoteHeight("speech-voice-note-transcript-open", collapsed: false),
+            try voiceNoteHeight("speech-voice-note-transcript-collapsed", collapsed: true) + 10,
+            "An open transcript must show its text; a collapsed one must hide it"
+        )
     }
 
     // MARK: - Chat Info panel & detached ChatInfoWindow (Round 2)
@@ -6262,27 +6576,41 @@ final class ViewSnapshotTests: XCTestCase {
         }
     }
 
-    private func settleChatInfoHost(_ host: NSView, passes: Int = 60, until condition: (() -> Bool)? = nil) {
-        for _ in 0 ..< passes {
-            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
+    /// Runs the main run loop for `host` until `condition` holds (giving up after `timeout`, 5 s by default), or, with
+    /// no condition, until the run loop has nothing left to do for it (at most `timeout`, 0.3 s by default: what the
+    /// fixed 60 passes this replaces could take). Either way a passing run costs only what the views actually need.
+    private func settleChatInfoHost(_ host: NSView, timeout: TimeInterval? = nil, until condition: (() -> Bool)? = nil) {
+        let deadline = CFAbsoluteTimeGetCurrent() + (timeout ?? (condition == nil ? 0.3 : 5))
+        var quietPasses = 0
+        while CFAbsoluteTimeGetCurrent() < deadline {
+            let handled = CFRunLoopRunInMode(.defaultMode, 0.005, true) == .handledSource
             host.window?.displayIfNeeded()
             host.layoutSubtreeIfNeeded()
-            if condition?() == true { break }
+            if let condition {
+                if condition() { return }
+                continue
+            }
+            if handled || host.needsLayout || host.window?.viewsNeedDisplay == true {
+                quietPasses = 0
+            } else {
+                quietPasses += 1
+                if quietPasses >= 3 { return }
+            }
         }
     }
 
-    private func clickQuickAction(
-        labeled label: String,
-        window: NSWindow,
-        host: NSView,
-        probe: QuickActionProbeBox,
-        clickIndex: inout Int
-    ) throws {
-        settleChatInfoHost(host) { probe.rects[label] != nil }
-        let rect = try XCTUnwrap(probe.rects[label], "Missing quick-action button \(label)")
+    /// When the last `sendChatInfoClick` went (system uptime).
+    private var lastChatInfoClick = -Double.infinity
+
+    /// A synthetic single click at `location` (window coordinates). It goes at least a double-click interval after the
+    /// last one, waiting out what is left of it in real time, so no two are read as a double click: SwiftUI goes by
+    /// the clock, not the events' timestamps.
+    private func sendChatInfoClick(at location: NSPoint, window: NSWindow, clickIndex: inout Int) throws {
         clickIndex += 1
-        let timestamp = ProcessInfo.processInfo.systemUptime + Double(clickIndex) * (NSEvent.doubleClickInterval + 0.1)
-        let location = NSPoint(x: rect.midX, y: rect.midY)
+        let wait = lastChatInfoClick + NSEvent.doubleClickInterval + 0.1 - ProcessInfo.processInfo.systemUptime
+        if wait > 0 { RunLoop.main.run(until: Date(timeIntervalSinceNow: wait)) }
+        let timestamp = ProcessInfo.processInfo.systemUptime
+        lastChatInfoClick = timestamp
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try XCTUnwrap(NSEvent.mouseEvent(
                 with: type,
@@ -6297,7 +6625,43 @@ final class ViewSnapshotTests: XCTestCase {
             ))
             NSApp.sendEvent(event)
         }
-        settleChatInfoHost(host, passes: 20)
+    }
+
+    private func clickQuickAction(
+        labeled label: String,
+        window: NSWindow,
+        host: NSView,
+        probe: QuickActionProbeBox,
+        clickIndex: inout Int
+    ) throws {
+        settleChatInfoHost(host) { probe.rects[label] != nil }
+        let rect = try XCTUnwrap(probe.rects[label], "Missing quick-action button \(label)")
+        try sendChatInfoClick(at: NSPoint(x: rect.midX, y: rect.midY), window: window, clickIndex: &clickIndex)
+        settleChatInfoHost(host)
+    }
+
+    private final class ClickCanary { var clicks = 0 }
+
+    /// Whether synthetic clicks reach a window here at all: a button that only counts its clicks, in a window hosted
+    /// the same way as Chat Info's. When it gets the click, a Chat Info action that does not react is a defect, not a
+    /// missing window server, so the test fails instead of skipping.
+    private func chatInfoWindowsTakeClicks(clickIndex: inout Int) throws -> Bool {
+        let canary = ClickCanary()
+        let size = NSSize(width: 120, height: 60)
+        let (window, host) = hostChatInfoWindow(
+            Button { canary.clicks += 1 } label: {
+                Color.clear.frame(width: size.width, height: size.height).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain),
+            size: size
+        )
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        try sendChatInfoClick(at: NSPoint(x: size.width / 2, y: size.height / 2), window: window, clickIndex: &clickIndex)
+        settleChatInfoHost(host, timeout: 1) { canary.clicks > 0 }
+        return canary.clicks > 0
     }
 
     private func hostChatInfoWindow<V: View>(_ view: V, size: NSSize) -> (NSWindow, NSView) {
@@ -6381,6 +6745,10 @@ final class ViewSnapshotTests: XCTestCase {
         }
 
         var clickIndex = 0
+        // Skip only when a click on a plain counting button gets nowhere either: a Search click that does nothing while
+        // that one lands is broken Search wiring, and must fail.
+        let windowsTakeClicks = try chatInfoWindowsTakeClicks(clickIndex: &clickIndex)
+        try XCTSkipUnless(windowsTakeClicks, "the window got no clicks (no window server for it here)")
         let openedBefore = mainWindowOpens
         try clickQuickAction(
             labeled: String(localized: "Search"),
@@ -6388,10 +6756,6 @@ final class ViewSnapshotTests: XCTestCase {
             host: detachedHost,
             probe: detachedProbe,
             clickIndex: &clickIndex
-        )
-        try XCTSkipIf(
-            delegate.search.phase == .closed && mainWindowOpens == openedBefore,
-            "the window got no clicks (no window server for it here)"
         )
         XCTAssertEqual(mainWindowOpens, openedBefore + 1, "Detached Search must bring the main window forward")
         XCTAssertNotEqual(delegate.search.phase, .closed, "Detached Search must open SearchModel")
@@ -6812,11 +7176,8 @@ final class ViewSnapshotTests: XCTestCase {
             window.orderOut(nil)
             window.contentView = nil
         }
-        // Let AvatarView's async image task finish loading from disk.
-        for _ in 0 ..< 40 {
-            if AvatarCache.shared.cachedImage(atPath: localPath) != nil { break }
-            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
-        }
+        // Let AvatarView's async image task finish loading from disk, then let the header draw it.
+        settleChatInfoHost(host) { AvatarCache.shared.cachedImage(atPath: localPath) != nil }
         settleChatInfoHost(host)
         window.displayIfNeeded()
 
@@ -6884,6 +7245,9 @@ private struct SnapshotCredentials: CredentialStore {
 
 /// A sender that sends nothing, for the composers the snapshots draw.
 final class SnapshotMessageSender: MessageSending, @unchecked Sendable {
+    /// What the engine answers for the sticker and GIF catalog: a picker shown in a window loads it.
+    var stickers = StickersListResult()
+    func listStickers(refreshBridgePacks _: Bool) async throws -> StickersListResult { stickers }
     func sendText(roomID _: String, text _: String, replyTo _: String?) async throws {}
     func sendFile(roomID _: String, url _: URL, size _: Int64, replyTo _: String?) async throws {}
     func send(roomID _: String, rich _: RichText, replyTo _: String?, threadRoot _: String?, holdMillis _: Int) async throws -> String { "$snap" }

@@ -28,6 +28,8 @@ public enum LocalFileFacts {
         var facts: [String: Fact] = [:]
         var inFlight = Set<String>()
         var warmer: (@Sendable (String) -> Void)?
+        /// What "now" is when a fact is stamped and when its age is judged: the real time, unless a test sets it.
+        var now: @Sendable () -> Date = { Date() }
     }
 
     private nonisolated static let state = State()
@@ -36,9 +38,9 @@ public enum LocalFileFacts {
     /// What the memory holds (never reads disk); nil when unknown or when a "missing" has expired. An unknown or
     /// expired path is looked up in the background.
     public nonisolated static func exists(_ path: String) -> Bool? {
-        let fact = state.lock.withLock { state.facts[path] }
+        let (fact, now) = state.lock.withLock { (state.facts[path], state.now) }
         if let fact {
-            if fact.exists || Date().timeIntervalSince(fact.at) < missingLifetime { return fact.exists }
+            if fact.exists || now().timeIntervalSince(fact.at) < missingLifetime { return fact.exists }
             lookUpInBackground(path)
             // Expired "missing": still the best answer until the lookup says otherwise.
             return fact.exists
@@ -74,6 +76,12 @@ public enum LocalFileFacts {
         state.lock.withLock { state.facts.removeAll() }
     }
 
+    /// Replaces the clock a "missing" answer's age is judged by, for tests, so they can step past `missingLifetime`
+    /// instead of waiting it out; nil puts the real clock back.
+    public nonisolated static func setClockForTesting(_ now: (@Sendable () -> Date)?) {
+        state.lock.withLock { state.now = now ?? { Date() } }
+    }
+
     /// Local files the events refer to: media, thumbnails and link-preview pictures.
     public nonisolated static func paths(in events: [Event]) -> [String] {
         var seen = Set<String>()
@@ -101,7 +109,7 @@ public enum LocalFileFacts {
         let there = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
         let (announce, warmer) = state.lock.withLock { () -> (Bool, (@Sendable (String) -> Void)?) in
             let before = state.facts[path]?.exists
-            state.facts[path] = Fact(exists: there, at: Date())
+            state.facts[path] = Fact(exists: there, at: state.now())
             state.inFlight.remove(path)
             trimIfNeeded()
             // A flip is always news; a first sighting only when someone is waiting on it.

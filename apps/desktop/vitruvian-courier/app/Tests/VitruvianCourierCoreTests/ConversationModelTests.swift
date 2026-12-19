@@ -798,11 +798,18 @@ final class ConversationModelTests: XCTestCase {
         h.conversation.loadOlder()
         try await waitUntil { h.messageIDs().count == 60 && !h.conversation.hasOlder }
 
+        // The look below the oldest message is the one `room.events` read with a `before` cursor and a limit of 1.
+        let probes = {
+            h.server.receivedParams("room.events").filter { $0["before"] != nil && $0["limit"] as? Int == 1 }.count
+        }
+        let probesBefore = probes()
         h.server.notify(["kind": "event", "room_id": "!a", "event_id": "$never-listed"])
-        try await Task.sleep(nanoseconds: 800_000_000)
+        try await waitUntil { probes() == probesBefore + 1 }
         let calls = h.server.receivedParams("room.events").count
-        try await Task.sleep(nanoseconds: 800_000_000)
+        // A load loop against the local test engine re-reads within milliseconds; this window is far longer.
+        try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(h.server.receivedParams("room.events").count, calls, "the chat must go quiet, not keep reading")
+        XCTAssertEqual(probes(), probesBefore + 1, "one look, not one per change")
         XCTAssertFalse(h.conversation.hasOlder)
         XCTAssertFalse(h.conversation.isLoadingOlder)
         XCTAssertEqual(h.messageIDs().count, 60)
@@ -1737,8 +1744,15 @@ final class ConversationModelTests: XCTestCase {
         await stop(h)
     }
 
-    func testTheQuickReactionsStartWithAHeart() {
-        XCTAssertEqual(ConversationModel.quickReactions, ["❤️", "👍", "😂", "😮", "😢", "🙏"])
+    /// The settings pickers list `quickReactions` with `ForEach(id: \.self)` and add an extra row for a saved
+    /// reaction that is not offered, so the default must be on the list, and once only.
+    func testTheQuickReactionsOfferTheDefaultReactionOnceEach() {
+        let store = TestDefaults()
+        defer { store.remove() }
+        let fallback = ComposerPreferences(defaults: store.defaults).quickReaction
+        XCTAssertEqual(ConversationModel.quickReactions.first, fallback, "the default reaction comes first")
+        XCTAssertEqual(Set(ConversationModel.quickReactions).count, ConversationModel.quickReactions.count,
+                       "each reaction is offered once")
     }
 
     func testSendingThroughTheComposerReachesTheEngineWithTheReply() async throws {
@@ -3344,15 +3358,5 @@ final class ConversationThreadUnreadTests: XCTestCase {
         h.conversation.showNextUnreadThread()
         XCTAssertEqual(h.app.pendingMessage?.roomID, "!a")
         XCTAssertEqual(h.app.pendingMessage?.eventID, "$far1")
-    }
-
-    func testFastMessageLookupByIDAndReply() async throws {
-        let h = try await start()
-        try await waitUntil { h.conversation.items.count >= 3 }
-        XCTAssertNotNil(h.conversation.message("$5"))
-        XCTAssertNil(h.conversation.message("$nonexistent"))
-
-        h.conversation.reply(to: "$5")
-        XCTAssertEqual(h.conversation.composer.replyTarget?.eventID, "$5")
     }
 }

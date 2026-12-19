@@ -434,31 +434,46 @@ final class CourierViewsAndRailTests: XCTestCase {
         deniedComposer.open("!chat-denied:courier.local")
         deniedComposer.text = "Text in composer"
         XCTAssertFalse(deniedComposer.entitlement.isEntitled(.sendLater))
-        let (deniedWin, deniedHost) = host(
-            ComposerView(
-                composer: deniedComposer,
-                preferences: prefs,
-                textHeight: .constant(ComposerTextView.minimumHeight),
-                menus: ComposerMenus(sendLater: {}, createPoll: {}, pollsUnavailable: nil)
-            ),
-            size: NSSize(width: 520, height: 120)
-        )
-        defer { deniedWin.contentView = nil }
-        XCTAssertFalse(accessibilityStrings(in: deniedHost).contains { $0.contains("send this later?") },
-                       "unentitled composer must never show the nudge")
 
-        let (noMenuWin, noMenuHost) = host(
-            ComposerView(
-                composer: activeComposer,
-                preferences: prefs,
-                textHeight: .constant(ComposerTextView.minimumHeight),
-                menus: ComposerMenus(sendLater: nil, createPoll: nil, pollsUnavailable: nil)
-            ),
-            size: NSSize(width: 520, height: 120)
-        )
-        defer { noMenuWin.contentView = nil }
-        XCTAssertFalse(accessibilityStrings(in: noMenuHost).contains { $0.contains("send this later?") },
+        // Not dismissed from here on, so only the composer's own gating can hide the nudge. Each ComposerView is told
+        // the time: 23:30 (late) and 14:00 (day), in this Mac's own calendar, which is the one the nudge reads.
+        SendLaterNudgeSession.shared.dismissed = false
+        let calendarHere = Calendar.current
+        let lateHere = calendarHere.date(bySettingHour: 23, minute: 30, second: 0, of: Fixture.now)!
+        let dayHere = calendarHere.date(bySettingHour: 14, minute: 0, second: 0, of: Fixture.now)!
+        XCTAssertTrue(SendLaterNudge.isLate(now: lateHere))
+        XCTAssertFalse(SendLaterNudge.isLate(now: dayHere))
+
+        /// Whether a ComposerView for `model`, with `menus`, at `time`, shows the nudge.
+        func showsNudge(_ model: ComposerModel, menus: ComposerMenus, at time: Date) -> Bool {
+            let (window, hosted) = host(
+                ComposerView(
+                    composer: model,
+                    preferences: prefs,
+                    textHeight: .constant(ComposerTextView.minimumHeight),
+                    menus: menus,
+                    now: { time }
+                ),
+                size: NSSize(width: 520, height: 120)
+            )
+            defer { window.contentView = nil }
+            return accessibilityStrings(in: hosted).contains { $0.contains("send this later?") }
+        }
+        let withSendLater = ComposerMenus(sendLater: {}, createPoll: {}, pollsUnavailable: nil)
+        let withoutSendLater = ComposerMenus(sendLater: nil, createPoll: nil, pollsUnavailable: nil)
+
+        XCTAssertTrue(showsNudge(activeComposer, menus: withSendLater, at: lateHere),
+                      "late at night, an entitled composer with Send Later and text shows the nudge")
+        XCTAssertFalse(showsNudge(activeComposer, menus: withSendLater, at: dayHere),
+                       "by day it does not")
+        XCTAssertFalse(showsNudge(deniedComposer, menus: withSendLater, at: lateHere),
+                       "unentitled composer must never show the nudge")
+        XCTAssertFalse(showsNudge(activeComposer, menus: withoutSendLater, at: lateHere),
                        "composer without sendLater menu (e.g. ThreadPane) must never show the nudge")
+        SendLaterNudgeSession.shared.dismissed = true
+        XCTAssertFalse(showsNudge(activeComposer, menus: withSendLater, at: lateHere),
+                       "once dismissed, not even late at night")
+        SendLaterNudgeSession.shared.dismissed = false
     }
 
     // MARK: - Request rows: same network, previews off / on

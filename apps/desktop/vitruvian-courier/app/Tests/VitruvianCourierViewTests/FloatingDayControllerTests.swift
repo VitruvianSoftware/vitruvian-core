@@ -54,17 +54,22 @@ final class FloatingDayControllerTests: XCTestCase {
 
     func testARunOfScrollEventsStartsOneFadeOutTimerAndItHidesAfterTheLastOne() async {
         let controller = FloatingDayController(words: { _, _ in "Today" })
+        // A shorter fade-out than the real second, so the test does not wait it out; the timing rule is the same.
+        controller.fadeOutDelay = 0.6
         for _ in 0 ..< 50 { controller.userScrolled(day: day) }
         XCTAssertEqual(controller.hideTimerStarts, 1, "one timer, pushed back, not one per event")
         XCTAssertTrue(controller.model.isVisible)
-        // Scrolling goes on for a while: the timer is pushed back past its first deadline.
-        try? await Task.sleep(for: .milliseconds(400))
+        // Scrolling goes on for a while: the timer is pushed back past its first deadline (0.6 s).
+        try? await Task.sleep(for: .milliseconds(350))
         controller.userScrolled(day: day)
-        try? await Task.sleep(for: .milliseconds(400))
-        XCTAssertTrue(controller.model.isVisible, "the last scroll was 0.4 s ago: still showing")
+        let lastScroll = Date()
+        try? await Task.sleep(for: .milliseconds(350))
+        XCTAssertTrue(controller.model.isVisible, "the last scroll was 0.35 s ago: still showing")
         XCTAssertEqual(controller.hideTimerStarts, 1)
-        try? await Task.sleep(for: .milliseconds(1000))
-        XCTAssertFalse(controller.model.isVisible, "a second after the last scroll it has faded")
+        let deadline = Date().addingTimeInterval(5)
+        while controller.model.isVisible, Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(controller.model.isVisible, "once the delay after the last scroll has passed it has faded")
+        XCTAssertLessThan(Date().timeIntervalSince(lastScroll), controller.fadeOutDelay + 1.0, "and not long after it")
         controller.userScrolled(day: day)
         XCTAssertEqual(controller.hideTimerStarts, 2, "a new run of scrolling starts a new timer")
     }

@@ -416,7 +416,7 @@ final class TimelineTableBehaviorQATests: XCTestCase {
 
         let tableView = try XCTUnwrap(host.first(TimelineNSTableView.self))
         let coordinator = try XCTUnwrap(tableView.delegate as? TimelineTableView.Coordinator)
-        await asyncPump(host, for: 0.15)
+        await asyncPump(host, for: 2) { coordinator.entries.contains { $0.id == "$30" && $0.isHighlighted } }
 
         let targetRow = try XCTUnwrap(coordinator.entries.firstIndex { $0.id == "$30" })
         let neighborRow = try XCTUnwrap(coordinator.entries.firstIndex { $0.id == "$29" })
@@ -433,7 +433,7 @@ final class TimelineTableBehaviorQATests: XCTestCase {
             if coordinator.heightCache.misses != lastMisses {
                 lastMisses = coordinator.heightCache.misses
                 quietSince = Date()
-            } else if Date().timeIntervalSince(quietSince) >= 0.3 {
+            } else if Date().timeIntervalSince(quietSince) >= 0.2 {
                 break
             }
         }
@@ -441,8 +441,9 @@ final class TimelineTableBehaviorQATests: XCTestCase {
         // Release the 3s highlight timer and verify only a targeted visual update runs (zero height cache misses).
         coordinator.heightCache.resetCounters()
         sleepGate.releaseHighlights()
-        await asyncPump(host, for: 1.0) { conversation.highlightedMessageID == nil }
-        await asyncPump(host, for: 0.15)
+        await asyncPump(host, for: 2) { conversation.highlightedMessageID == nil }
+        await asyncPump(host, for: 2) { coordinator.entries.contains { $0.id == "$30" && !$0.isHighlighted } }
+        await asyncPump(host, for: 0.1) // a re-measure the clearing set off would show by now
 
         XCTAssertNil(conversation.highlightedMessageID)
         let updatedTargetRow = try XCTUnwrap(coordinator.entries.firstIndex { $0.id == "$30" })
@@ -542,9 +543,10 @@ final class TimelineTableBehaviorQATests: XCTestCase {
         }
 
         app.open(.message(roomID: roomID, eventID: "$25"))
-        // Wait past scrollToMessage's 0.05s + 0.30s serial confirmation delay.
+        // Wait past scrollToMessage's 0.05s + 0.30s serial confirmation delay (real time: the table has no injectable
+        // clock for it), so a loadNewer() it wrongly set off would have been asked for.
         await asyncPump(host, for: 2.0) { conversation.isLoaded && host.first(TimelineNSTableView.self) != nil }
-        await asyncPump(host, for: 0.5)
+        await asyncPump(host, for: 0.4)
 
         XCTAssertTrue(conversation.isAwayFromLatest, "window around $25 starts away from latest")
         XCTAssertEqual(
@@ -688,7 +690,10 @@ final class TimelineTableBehaviorQATests: XCTestCase {
         let tableView = try XCTUnwrap(host.first(TimelineNSTableView.self))
         let scrollView = try XCTUnwrap(host.first(NSScrollView.self))
         let coordinator = try XCTUnwrap(tableView.delegate as? TimelineTableView.Coordinator)
-        pump(host, for: 0.25)
+        pump(host, for: 3) {
+            guard let row = coordinator.entries.firstIndex(where: { $0.id == "$m45" }) else { return false }
+            return tableView.view(atColumn: 0, row: row, makeIfNecessary: false) is TimelineCell
+        }
 
         // 1. Context menu at bottom row ($m45) acts on $m45.
         func invokeCopyFromContextMenu(for messageID: String) throws {
@@ -703,23 +708,29 @@ final class TimelineTableBehaviorQATests: XCTestCase {
             let menu = try XCTUnwrap(cell.hostingView.menu(for: rightClick), "row \(messageID) must expose its SwiftUI context menu")
             let copyItem = try XCTUnwrap(menu.items.first { $0.isEnabled && $0.action != nil && $0.submenu == nil })
             _ = copyItem.target?.perform(copyItem.action, with: copyItem)
-            pump(host, for: 0.1)
+            pump(host, for: 2) { performedCommands.last?.1 == messageID }
         }
 
         try invokeCopyFromContextMenu(for: "$m45")
         XCTAssertEqual(performedCommands.last?.1, "$m45", "context menu on $m45 must dispatch $m45")
 
         // 2. Click on image rows $img1 and $img2 opens each image in lightbox for the exact clicked row.
+        var lastClick: TimeInterval?
         for imgID in ["$img1", "$img2"] {
             let row = try XCTUnwrap(coordinator.entries.firstIndex { $0.id == imgID })
             tableView.scrollRowToVisible(row)
-            pump(host, for: 0.15)
+            pump(host, for: 3) { tableView.view(atColumn: 0, row: row, makeIfNecessary: false) is TimelineCell }
             let rowRect = tableView.rect(ofRow: row)
             // Click near bubble image center (incoming left side vs outgoing right side).
             let localX: CGFloat = imgID == "$img1" ? 160 : (rowRect.width - 160)
             let winPoint = tableView.convert(NSPoint(x: localX, y: rowRect.midY), to: nil)
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval + 0.08))
+            // Not a double click with the one before: only what is left of the double-click interval since it is waited.
+            if let lastClick {
+                let left = lastClick + NSEvent.doubleClickInterval + 0.08 - ProcessInfo.processInfo.systemUptime
+                if left > 0 { RunLoop.main.run(until: Date(timeIntervalSinceNow: left)) }
+            }
             let ts = ProcessInfo.processInfo.systemUptime
+            lastClick = ts
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let ev = try XCTUnwrap(NSEvent.mouseEvent(
                     with: type, location: winPoint, modifierFlags: [], timestamp: ts,
@@ -743,7 +754,7 @@ final class TimelineTableBehaviorQATests: XCTestCase {
             let minY = tableView.bounds.minY - scrollView.contentInsets.top
             clip.scroll(to: NSPoint(x: 0, y: max(minY, clip.bounds.origin.y - 180)))
             scrollView.reflectScrolledClipView(clip)
-            pump(host, for: 0.02)
+            pump(host, for: 0.005) // one pass: lays the newly visible rows out
         }
         XCTAssertGreaterThan(coordinator.reusedCellCount, 0, "scrolling to top must reuse cells")
         performedCommands.removeAll()
@@ -811,7 +822,18 @@ final class TimelineTableBehaviorQATests: XCTestCase {
             pump(host, for: 0.4) { host.first(TimelineNSTableView.self) != nil }
             let tableView = try XCTUnwrap(host.first(TimelineNSTableView.self))
             let coordinator = try XCTUnwrap(tableView.delegate as? TimelineTableView.Coordinator)
-            pump(host, for: 0.3)
+            // Let the background measuring of rows finish, so what is counted below is only what each change does.
+            var lastMisses = -1
+            var quietSince = Date()
+            pump(host, for: 5) {
+                if coordinator.heightCache.misses != lastMisses {
+                    lastMisses = coordinator.heightCache.misses
+                    quietSince = Date()
+                    return false
+                }
+                return Date().timeIntervalSince(quietSince) >= 0.15
+                    && tableView.view(atColumn: 0, row: coordinator.entries.count - 1, makeIfNecessary: false) is TimelineCell
+            }
 
             weakCoordinator = coordinator
             weakTableView = tableView
@@ -825,7 +847,8 @@ final class TimelineTableBehaviorQATests: XCTestCase {
             var edited = baseEvents
             edited[19] = Fixture.text("$m20", "Edited message #20 with enough text to wrap onto another line cleanly.", mine: true, ts: 20)
             conversation.setSnapshotItemsForTesting(Fixture.items(edited, isDirect: false))
-            pump(host, for: 0.2)
+            pump(host, for: 3) { coordinator.heightCache.misses >= 1 }
+            pump(host, for: 0.1) // a second, wrong re-measure would show by now
             XCTAssertEqual(coordinator.heightCache.misses, 1, "editing a single message must re-measure only that 1 row")
             XCTAssertGreaterThan(coordinator.heightCache.hits, 0)
 
@@ -839,12 +862,13 @@ final class TimelineTableBehaviorQATests: XCTestCase {
                 ]),
             ]
             conversation.setSnapshotItemsForTesting(Fixture.items(withReaction, isDirect: false))
-            pump(host, for: 0.2)
+            pump(host, for: 3) { coordinator.heightCache.misses >= 1 }
+            pump(host, for: 0.1) // a second, wrong re-measure would show by now
             XCTAssertEqual(coordinator.heightCache.misses, 1, "reacting to a single message must re-measure only that 1 row")
 
             // 3. Switching hidden timelineEngine to .swiftui unmounts the table and keeps working on LazyVStack.
             prefs.timelineEngine = .swiftui
-            pump(host, for: 0.3) { host.first(TimelineNSTableView.self) == nil }
+            pump(host, for: 3) { host.first(TimelineNSTableView.self) == nil }
             XCTAssertNil(host.first(TimelineNSTableView.self), "swiftui engine must unmount TimelineNSTableView")
             XCTAssertNotNil(host.first(NSScrollView.self), "swiftui fallback engine must still render its ScrollView")
 
@@ -854,7 +878,8 @@ final class TimelineTableBehaviorQATests: XCTestCase {
             window = nil
         }
 
-        for _ in 0 ..< 25 {
+        // Drain until all three are gone (up to 50 passes, the old 25 doubled as a backstop).
+        for _ in 0 ..< 50 where weakCoordinator != nil || weakTableView != nil || weakCellHostingView != nil {
             _ = autoreleasepool {
                 RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
             }

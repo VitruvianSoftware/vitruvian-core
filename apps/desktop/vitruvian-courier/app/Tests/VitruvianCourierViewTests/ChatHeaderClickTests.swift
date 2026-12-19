@@ -78,9 +78,21 @@ class ChatHeaderClickTests: XCTestCase {
         }
     }
 
-    /// A click at a point in the host's coordinates (top-left origin).
+    /// Where and when the last click went (host coordinates, system uptime).
+    private var lastClick: (point: CGPoint, at: TimeInterval)?
+    /// Clicks further apart than this can't pair into a double click: they land on different controls.
+    private static let doubleClickReach: CGFloat = 40
+
+    /// A click at a point in the host's coordinates (top-left origin). Two clicks close together in place and time
+    /// would make a double click, which is not two toggles, so a click near the last one first waits out the rest of
+    /// the double-click interval. A click elsewhere (the canary, then the header) can't pair with it and goes at once,
+    /// instead of every click waiting the whole interval.
     private func click(_ point: CGPoint) throws {
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval + 0.1))
+        if let last = lastClick,
+           hypot(point.x - last.point.x, point.y - last.point.y) < Self.doubleClickReach {
+            let wait = last.at + NSEvent.doubleClickInterval + 0.1 - ProcessInfo.processInfo.systemUptime
+            if wait > 0 { RunLoop.main.run(until: Date(timeIntervalSinceNow: wait)) }
+        }
         let now = ProcessInfo.processInfo.systemUptime
         let location = NSPoint(x: point.x, y: host.bounds.height - point.y)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -89,6 +101,7 @@ class ChatHeaderClickTests: XCTestCase {
                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
             NSApp.sendEvent(event)
         }
+        lastClick = (point, now)
         settle()
     }
 

@@ -44,7 +44,7 @@ final class LongChatNameToolbarTests: XCTestCase {
         // overflow menu.
         for width: CGFloat in [860, 1020, 780] {
             window.setContentSize(NSSize(width: width, height: 660))
-            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            waitForToolbarLayout(in: window)
             try checkHeaderAndButtonsFit(in: window)
         }
     }
@@ -150,8 +150,42 @@ final class LongChatNameToolbarTests: XCTestCase {
         window.orderFrontRegardless()
         self.window = window
         // The chat column is measured, then the toolbar lays its items out again.
-        RunLoop.main.run(until: Date().addingTimeInterval(2))
+        waitForToolbarLayout(in: window)
         return window
+    }
+
+    /// Runs the run loop until the chat's toolbar items are laid out (a header with a width, and at least one button)
+    /// and their visibility and frames have stayed the same for `still` seconds: the toolbar has finished its second
+    /// pass, whatever it decided. Gives up after `timeout`, and the checks then say what is wrong. This replaces fixed
+    /// waits of 2 s (opening) and 1 s (each resize).
+    private func waitForToolbarLayout(in window: NSWindow, still: TimeInterval = 0.5, timeout: TimeInterval = 5) {
+        let deadline = Date().addingTimeInterval(timeout)
+        var last: String?
+        var unchangedSince = Date()
+        while Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+            let now = toolbarLayoutSignature(in: window)
+            if now != last {
+                last = now
+                unchangedSince = Date()
+            } else if now != nil, Date().timeIntervalSince(unchangedSince) >= still {
+                return
+            }
+        }
+    }
+
+    /// The chat's toolbar items' ids, visibility and frames, or nil until a header with a width and a button are there.
+    /// The same items `chatItems` reads, without its assertions.
+    private func toolbarLayoutSignature(in window: NSWindow) -> String? {
+        guard let toolbar = window.toolbar,
+              let separator = toolbar.items.lastIndex(where: { $0.itemIdentifier.rawValue.contains("splitViewSeparator") })
+        else { return nil }
+        let visible = Set((toolbar.visibleItems ?? []).map(\.itemIdentifier))
+        let items = toolbar.items[(separator + 1)...]
+            .filter { $0.itemIdentifier != .space && $0.itemIdentifier != .flexibleSpace }
+            .map { ChatItem(id: $0.itemIdentifier.rawValue, isVisible: visible.contains($0.itemIdentifier), view: $0.view) }
+        guard items.count >= 2, let header = items.first, header.frame.width > 0 else { return nil }
+        return items.map { "\($0.id) \($0.isVisible) \(NSStringFromRect($0.frame))" }.joined(separator: "|")
     }
 
     private struct ChatItem {

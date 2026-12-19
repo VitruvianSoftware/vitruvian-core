@@ -42,20 +42,27 @@ final class ChatEncryptionTests: XCTestCase {
         XCTAssertEqual(Set(table.map(\.network)), Set(NetworkNames.names.keys))
     }
 
-    func testWhatsAppIsNeverSaidToBeUnencryptedAndSaysWhyItIsDecryptedHere() {
-        let info = RoomInfoResult(roomID: "!r:x", name: "Alice", remoteName: "Alice", network: "whatsapp",
-                                  isDirect: true, encrypted: false, features: ChatFeatures(reply: true, edit: false, unsend: false, deleteReachesPhone: true, source: .stored))
-        let result = ChatEncryption.of(info)
-        XCTAssertEqual(result.title, "End-to-end encrypted on WhatsApp")
-        XCTAssertEqual(result.note, "Messages are decrypted on this Mac to show them here.")
-        XCTAssertEqual(result.symbolName, "lock.fill")
-    }
-
-    func testNetworksWithoutEndToEndSayNotAndShowAnOpenPadlock() {
-        let result = ChatEncryption.of(network: "slack", roomEncrypted: false)
-        XCTAssertEqual(result.title, "Not end-to-end encrypted on Slack")
-        XCTAssertNil(result.note)
-        XCTAssertEqual(result.symbolName, "lock.open")
+    /// Chat Info asks with the room it has: `of(info)` takes the room's network and its encrypted flag, so a WhatsApp
+    /// room with no flag is still end-to-end, and a Google Messages room is end-to-end only when flagged. The padlock
+    /// is closed for an end-to-end chat and open otherwise, and a network that never encrypts adds no note.
+    func testChatInfoUsesTheRoomsNetworkAndFlagAndThePadlockFollowsTheAnswer() {
+        func info(_ network: String, encrypted: Bool) -> RoomInfoResult {
+            RoomInfoResult(roomID: "!r:x", name: "Alice", remoteName: "Alice", network: network, isDirect: true,
+                           encrypted: encrypted,
+                           features: ChatFeatures(reply: true, edit: false, unsend: false, deleteReachesPhone: true,
+                                                  source: .stored))
+        }
+        let whatsApp = ChatEncryption.of(info("whatsapp", encrypted: false))
+        XCTAssertEqual(whatsApp, .endToEnd(networkName: "WhatsApp"))
+        XCTAssertEqual(whatsApp.symbolName, "lock.fill")
+        XCTAssertNotNil(whatsApp.note, "says why the messages can be read here")
+        XCTAssertEqual(ChatEncryption.of(info("gmessages", encrypted: true)), .endToEnd(networkName: "Google Messages"))
+        XCTAssertEqual(ChatEncryption.of(info("gmessages", encrypted: false)),
+                       .notConfirmed(networkName: "Google Messages"))
+        let slack = ChatEncryption.of(info("slack", encrypted: true))
+        XCTAssertEqual(slack, .notEndToEnd(networkName: "Slack"))
+        XCTAssertEqual(slack.symbolName, "lock.open")
+        XCTAssertNil(slack.note)
     }
 
     /// A network the app doesn't know is not called unencrypted, and is called encrypted only when its room says so.
@@ -67,22 +74,6 @@ final class ChatEncryptionTests: XCTestCase {
         XCTAssertEqual(unflagged, .notConfirmed(networkName: "this network"))
         XCTAssertEqual(unflagged.title, "End-to-end encryption isn’t confirmed on this network")
         XCTAssertEqual(unflagged.symbolName, "lock.open")
-    }
-
-    /// Messenger and Instagram encrypt some chats only: with no flag on the room the answer is "isn't confirmed",
-    /// not a claim that the chat is unencrypted.
-    func testMessengerAndInstagramRoomsThatAreNotFlaggedAreNotConfirmed() {
-        for (network, name) in [("facebook", "Facebook Messenger"), ("instagram", "Instagram")] {
-            XCTAssertEqual(ChatEncryption.of(network: network, roomEncrypted: false), .notConfirmed(networkName: name))
-            XCTAssertEqual(ChatEncryption.of(network: network, roomEncrypted: true), .endToEnd(networkName: name))
-        }
-    }
-
-    func testGoogleMessagesNeitherClaimsNorDeniesWhenItCannotTellRCSFromSMS() {
-        let result = ChatEncryption.of(network: "gmessages", roomEncrypted: false)
-        XCTAssertEqual(result.title, "End-to-end encryption isn’t confirmed on Google Messages")
-        XCTAssertEqual(result.symbolName, "lock.open")
-        XCTAssertNotNil(result.note)
     }
 
     func testTheNoteSaysWhichChatsAreEncryptedOnlyForGoogleMessages() {

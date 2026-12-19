@@ -152,17 +152,6 @@ final class TimelineTests: XCTestCase {
         XCTAssertEqual(shown[0].reactions.map(\.key), ["❤️"])
     }
 
-    func testARedactedEditIsNotApplied() {
-        let events = [
-            message("$1", ts: at(14, 10, 0), body: "original"),
-            edit("$2", of: "$1", to: "changed", ts: at(14, 10, 1)),
-            redaction("$d", of: "$2", ts: at(14, 10, 2)),
-        ]
-        let shown = messages(build(events))
-        XCTAssertEqual(shown[0].body, "original")
-        XCTAssertFalse(shown[0].isEdited)
-    }
-
     // MARK: - Reactions
 
     func testReactionsGroupUnderTarget() {
@@ -839,6 +828,15 @@ final class TimelineTests: XCTestCase {
         XCTAssertTrue(shown[0].isEdited)
         XCTAssertEqual(shown[0].editCount, 2)
         XCTAssertNil(shown[0].editFailed)
+
+        // A message whose only edit was deleted reads as never edited.
+        let onlyEditDeleted = messages(build([
+            message("$7", ts: at(14, 12, 0), body: "original"),
+            edit("$8", of: "$7", to: "changed", ts: at(14, 12, 1)),
+            redaction("$d", of: "$8", ts: at(14, 12, 2)),
+        ]))
+        XCTAssertEqual(onlyEditDeleted[0].body, "original")
+        XCTAssertFalse(onlyEditDeleted[0].isEdited)
 
         // A message's own formatting, before any edit.
         let formatted = message("$5", ts: at(14, 11, 0), body: "make it bold",

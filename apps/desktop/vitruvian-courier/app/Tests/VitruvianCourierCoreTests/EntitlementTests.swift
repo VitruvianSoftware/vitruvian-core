@@ -24,11 +24,11 @@ final class EntitlementTests: XCTestCase {
         func isEntitled(_ feature: Feature) -> Bool { !denied.contains(feature) }
     }
 
+    /// Kept: `AlwaysEntitled` is the provider the shipped app uses (AppDelegate), so this is the promise that no
+    /// feature is locked behind a plan until subscriptions exist.
     func testAlwaysEntitledAllowsEveryFeature() {
         let provider = AlwaysEntitled()
         for feature in Feature.allCases { XCTAssertTrue(provider.isEntitled(feature), feature.rawValue) }
-        XCTAssertEqual(Feature.allCases.map(\.rawValue),
-                       ["reminders", "send_later", "undo_send", "incognito", "low_priority", "auto_archive"])
     }
 
     func testDeniedReminderShowsAPlanToastAndCallsNothing() async throws {

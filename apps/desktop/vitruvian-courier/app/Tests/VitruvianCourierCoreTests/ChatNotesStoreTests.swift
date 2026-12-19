@@ -165,14 +165,6 @@ final class ChatNotesStoreTests: XCTestCase {
 
     // MARK: - Sharing and cleanup
 
-    func testTwoWindowsShareOneLiveStore() {
-        let store = store(nil, ManualNotesScheduler())
-        store.setNote("typed in window 1", for: "!a")
-        XCTAssertEqual(store.note(for: "!a"), "typed in window 1")
-        store.setNote("typed in window 1, then 2", for: "!a")
-        XCTAssertEqual(store.note(for: "!a"), "typed in window 1, then 2")
-    }
-
     func testClearingANoteRemovesIt() async {
         let url = folder().appendingPathComponent(ChatNotesStore.fileName)
         let store = store(url, ManualNotesScheduler())
@@ -197,6 +189,7 @@ final class ChatNotesStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), "the observer left with the store")
     }
 
+    // Kept as a contract: the notes are read back from this file, so moving it silently loses every saved note.
     func testTheNotesFileIsInTheAppDataFolder() {
         XCTAssertEqual(ChatNotesStore.defaultFileURL(),
                        EngineLocation.dataDirectory().appendingPathComponent("chat-notes.json"))

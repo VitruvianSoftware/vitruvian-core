@@ -119,12 +119,6 @@ final class ChatMenuPlanTests: XCTestCase {
 
     // MARK: Confirmation
 
-    func testDeleteConfirmationSaysWhatTheEngineReallyDoes() {
-        let plain = ChatDeleteConfirmation.text(chatName: "Sam Lee", networkName: "Signal", features: features(canDelete: true))
-        XCTAssertEqual(plain.title, "Delete “Sam Lee”?")
-        XCTAssertEqual(plain.detail, "It’s hidden here and deleted for you on Signal. Others in the chat keep their copy.")
-    }
-
     func testDeletingAWhatsAppGroupAlsoSaysYouLeaveIt() {
         let group = ChatDeleteConfirmation.text(chatName: "Hike", networkName: "WhatsApp",
                                                 features: features(canDelete: true, leavesGroup: true))

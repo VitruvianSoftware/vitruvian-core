@@ -759,6 +759,15 @@ public final class SearchModel: ObservableObject {
         }
     }
 
+    /// How many chat-row reads were started since the query last changed. Tests read it to show a read was never
+    /// started (so its request can never be sent) without waiting for the engine to go quiet.
+    var rowReadsStartedForTesting: Int { rowReadTasks.count }
+
+    /// Waits for the chat-row reads started since the query last changed to finish (tests).
+    func rowReadsFinishedForTesting() async {
+        for task in rowReadTasks { await task.value }
+    }
+
     /// A change of query, or closing: the reads under way are dropped, not waited for.
     private func cancelRowReads() {
         rowReadToken += 1

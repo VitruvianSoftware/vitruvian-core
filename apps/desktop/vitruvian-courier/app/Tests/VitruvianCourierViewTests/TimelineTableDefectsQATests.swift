@@ -51,6 +51,9 @@ final class TimelineTableDefectsQATests: XCTestCase {
         }
     }
 
+    /// How long a click or a layout change may take to have its effect before the test gives up and asserts.
+    private static let effectTimeout: TimeInterval = 5
+
     // MARK: Defect 1 — Overhanging hover action bar clicks on wide bubbles miss the bar and select the row above
 
     func testOverhangingActionBarClickOnWideBubbleHitsReplyInsteadOfSelectingRowAbove() throws {
@@ -161,9 +164,15 @@ final class TimelineTableDefectsQATests: XCTestCase {
 
         pump(host, for: 0.4) { state.frames["$m1"] != nil && state.frames["$m2"] != nil }
 
-        func sendClick(at topOriginPoint: CGPoint) throws {
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval + 0.08))
-            let ts = ProcessInfo.processInfo.systemUptime
+        // Each click goes at least a double-click interval (and a little) after the last, so the two don't read as a
+        // double click: it waits out what is left of it, in real time (SwiftUI goes by the clock, not the events'
+        // timestamps), and then waits for its effect instead of a fixed time.
+        var lastClick = -Double.infinity
+        func sendClick(at topOriginPoint: CGPoint, until done: @escaping () -> Bool) throws {
+            let wait = lastClick + NSEvent.doubleClickInterval + 0.08 - ProcessInfo.processInfo.systemUptime
+            if wait > 0 { RunLoop.main.run(until: Date(timeIntervalSinceNow: wait)) }
+            lastClick = ProcessInfo.processInfo.systemUptime
+            let ts = lastClick
             let winPoint = NSPoint(x: topOriginPoint.x, y: host.bounds.height - topOriginPoint.y)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let ev = try XCTUnwrap(NSEvent.mouseEvent(
@@ -172,18 +181,20 @@ final class TimelineTableDefectsQATests: XCTestCase {
                 ))
                 NSApp.sendEvent(ev)
             }
-            pump(host, for: 0.15)
+            pump(host, for: Self.effectTimeout, until: done)
         }
 
         let m2Frame = try XCTUnwrap(state.frames["$m2"])
-        try sendClick(at: CGPoint(x: m2Frame.midX, y: m2Frame.midY))
+        try sendClick(at: CGPoint(x: m2Frame.midX, y: m2Frame.midY)) { state.selected != nil }
         try XCTSkipIf(state.selected == nil, "the window got no clicks (no window server for it here)")
         XCTAssertEqual(state.selected, "$m2")
 
         let replyBarFrame = try XCTUnwrap(state.frames["bar/Reply"], "action bar Reply button must be laid out")
         XCTAssertLessThan(replyBarFrame.midY, m2Frame.minY, "wide continuation bubble's Reply button overhangs above $m2's row")
 
-        try sendClick(at: CGPoint(x: replyBarFrame.midX, y: replyBarFrame.midY))
+        try sendClick(at: CGPoint(x: replyBarFrame.midX, y: replyBarFrame.midY)) {
+            state.repliedTo != nil || state.selected != "$m2"
+        }
         XCTAssertEqual(state.selected, "$m2", "clicking $m2's overhanging Reply button must keep $m2 selected, not select $m1")
         XCTAssertEqual(state.repliedTo, "$m2", "clicking $m2's overhanging Reply button must invoke Reply on $m2")
     }
@@ -266,14 +277,19 @@ final class TimelineTableDefectsQATests: XCTestCase {
         let tableView = try XCTUnwrap(host.first(TimelineNSTableView.self))
         let scrollView = try XCTUnwrap(host.first(NSScrollView.self))
         let coordinator = try XCTUnwrap(tableView.delegate as? TimelineTableView.Coordinator)
-        pump(host, for: 0.2)
+        let clip = scrollView.contentView
+        // Every row laid out, taller than the window at this width, and nothing left waiting.
+        pump(host, for: Self.effectTimeout) {
+            tableView.numberOfRows > 0 && tableView.numberOfRows == coordinator.entries.count
+                && tableView.bounds.height > clip.bounds.height
+        }
+        AppearanceSnapshot.settle(host, within: 0.2)
 
         // Scroll slightly up at 360pt width so conversation.isAtBottom flips to false.
         coordinator.noteUserScrollForTesting()
-        let clip = scrollView.contentView
         clip.scroll(to: NSPoint(x: 0, y: max(0, clip.bounds.origin.y - 80)))
         scrollView.reflectScrolledClipView(clip)
-        pump(host, for: 0.25)
+        pump(host, for: Self.effectTimeout) { !conversation.isAtBottom }
         XCTAssertFalse(conversation.isAtBottom, "scrolling up 80pt at narrow width leaves bottom")
 
         // Widen window to 1100pt x 360pt (pure horizontal width resize) so unwrapped rows shrink and bring bottom into view.
@@ -281,7 +297,13 @@ final class TimelineTableDefectsQATests: XCTestCase {
         window.setContentSize(wide)
         host.frame = NSRect(origin: .zero, size: wide)
         host.layoutSubtreeIfNeeded()
-        pump(host, for: 0.35) // > 100ms resize debounce
+        // Until the 100 ms resize debounce has run and everything below holds (the assertions then say which didn't).
+        pump(host, for: Self.effectTimeout) {
+            let lastRowMaxY = tableView.rect(ofRow: coordinator.entries.count - 1).maxY
+            return conversation.isAtBottom
+                && clip.bounds.maxY - scrollView.contentInsets.bottom >= lastRowMaxY - 2
+                && abs((probeFrames["item/$w10"]?.width ?? 0) - 1100) <= 30
+        }
 
         let lastRowMaxY = tableView.rect(ofRow: coordinator.entries.count - 1).maxY
         XCTAssertGreaterThanOrEqual(
@@ -369,14 +391,18 @@ final class TimelineTableDefectsQATests: XCTestCase {
         let tableView = try XCTUnwrap(host.first(TimelineNSTableView.self))
         let scrollView = try XCTUnwrap(host.first(NSScrollView.self))
         let coordinator = try XCTUnwrap(tableView.delegate as? TimelineTableView.Coordinator)
-        pump(host, for: 0.25)
+        let clip = scrollView.contentView
+        pump(host, for: Self.effectTimeout) {
+            tableView.numberOfRows > 0 && tableView.numberOfRows == coordinator.entries.count
+                && tableView.bounds.height > clip.bounds.height
+        }
+        AppearanceSnapshot.settle(host, within: 0.25)
 
         // Scroll to the middle of the chat so $c1 is far above the viewport (screenMinY << 0) and $c20 is visible.
         coordinator.noteUserScrollForTesting()
-        let clip = scrollView.contentView
         clip.scroll(to: NSPoint(x: 0, y: max(0, clip.bounds.origin.y - 260)))
         scrollView.reflectScrolledClipView(clip)
-        pump(host, for: 0.25)
+        AppearanceSnapshot.settle(host, within: 0.25)
 
         let visible = tableView.rows(in: tableView.visibleRect)
         let watchedID = coordinator.entries[visible.location + visible.length / 2].id
@@ -392,7 +418,11 @@ final class TimelineTableDefectsQATests: XCTestCase {
         }
         conversation.setEarlierAnchorForTesting("$c1")
         conversation.setSnapshotItemsForTesting(Fixture.items(earlierEvents + currentEvents, isDirect: false), hasOlder: false)
-        pump(host, for: 0.25)
+        // Until the table has the new rows, then until nothing is left waiting (an anchor fix-up, or a jump).
+        pump(host, for: Self.effectTimeout) {
+            coordinator.entries.contains { $0.id == "$e1" } && tableView.numberOfRows == coordinator.entries.count
+        }
+        AppearanceSnapshot.settle(host, within: 0.25)
 
         XCTAssertEqual(
             try watchedScreenMinY(),
@@ -468,29 +498,34 @@ final class TimelineTableDefectsQATests: XCTestCase {
         let tableView = try XCTUnwrap(host.first(TimelineNSTableView.self))
         let scrollView = try XCTUnwrap(host.first(NSScrollView.self))
         let coordinator = try XCTUnwrap(tableView.delegate as? TimelineTableView.Coordinator)
-        pump(host, for: 0.2)
+        let clip = scrollView.contentView
+        pump(host, for: Self.effectTimeout) {
+            tableView.numberOfRows > 0 && tableView.numberOfRows == coordinator.entries.count
+                && tableView.bounds.height > clip.bounds.height
+        }
+        AppearanceSnapshot.settle(host, within: 0.2)
 
         // Scroll to exact top -> $p1 is reported at its top rect.
-        let clip = scrollView.contentView
         let topY = tableView.bounds.minY - scrollView.contentInsets.top
         coordinator.noteUserScrollForTesting()
         clip.scroll(to: NSPoint(x: 0, y: topY))
         scrollView.reflectScrolledClipView(clip)
-        pump(host, for: 0.15)
+        pump(host, for: Self.effectTimeout) { frames["item/$p1"] != nil }
         XCTAssertNotNil(frames["item/$p1"])
 
         // Scroll to bottom so $p1 leaves visibleRange completely, clear recorded frames, then scroll back to topY.
+        // The table has handled the scroll once nothing is left waiting.
         let maxY = max(topY, tableView.bounds.maxY + scrollView.contentInsets.bottom - clip.bounds.height)
         coordinator.noteUserScrollForTesting()
         clip.scroll(to: NSPoint(x: 0, y: maxY))
         scrollView.reflectScrolledClipView(clip)
-        pump(host, for: 0.15)
+        AppearanceSnapshot.settle(host, within: 0.15)
         frames.removeAll()
 
         coordinator.noteUserScrollForTesting()
         clip.scroll(to: NSPoint(x: 0, y: topY))
         scrollView.reflectScrolledClipView(clip)
-        pump(host, for: 0.15)
+        pump(host, for: Self.effectTimeout) { frames["item/$p1"] != nil }
 
         XCTAssertNotNil(
             frames["item/$p1"],
@@ -584,8 +619,11 @@ final class TimelineTableDefectsQATests: XCTestCase {
         pump(host, for: 0.4) { host.first(TimelineNSTableView.self) != nil }
         let tableView = try XCTUnwrap(host.first(TimelineNSTableView.self))
         let coordinator = try XCTUnwrap(tableView.delegate as? TimelineTableView.Coordinator)
-        // Allow GIFAttachmentView's detached NSImage decode task to complete.
-        pump(host, for: 0.5)
+        // Until GIFAttachmentView's detached NSImage decode task has completed and the row re-measured.
+        pump(host, for: Self.effectTimeout) {
+            guard let row = coordinator.entries.firstIndex(where: { $0.id == "$gif1" }) else { return false }
+            return tableView.rect(ofRow: row).height >= 400
+        }
 
         let gifRow = try XCTUnwrap(coordinator.entries.firstIndex { $0.id == "$gif1" })
         let gifRowHeight = tableView.rect(ofRow: gifRow).height

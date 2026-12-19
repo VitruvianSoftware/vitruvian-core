@@ -59,13 +59,6 @@ final class NetworkTagTests: XCTestCase {
         XCTAssertEqual(direct("+12066409886 (WA)").displayTitle, "+12066409886")
     }
 
-    /// The header and the composer's "Message … on WhatsApp" are built from the same title.
-    func testTheComposerPlaceholderNamesThePersonWithoutTheTag() {
-        let title = direct("Toan Vu (WA)").displayTitle
-        XCTAssertEqual(ConversationModel.composerPlaceholder(chatName: title, network: "whatsapp"),
-                       "Message Toan Vu on WhatsApp")
-    }
-
     func testTheChatInfoTitleAgreesWithTheRow() {
         let info = RoomInfoResult(roomID: "!a", name: "Toan Vu (WA)", remoteName: "Toan Vu (WA)", network: "whatsapp",
                                   isDirect: true, features: .noFeatures)
@@ -94,13 +87,10 @@ final class NetworkTagTests: XCTestCase {
         XCTAssertEqual(ChatDisplayTitle.format(name: "Trail Crew (WA)", isDirect: false, localName: "Trail Crew (WA)"),
                        "Trail Crew")
         XCTAssertEqual(ChatDisplayTitle.format(name: "#general (Work)", isDirect: false), "#general (Work)")
+        XCTAssertEqual(ChatDisplayTitle.format(name: "Book club (2)", isDirect: false), "Book club (2)")
         XCTAssertEqual(InboxRow(roomID: "!g", network: "whatsapp", name: "Trail Crew (WA)", avatarPath: "", isDirect: false,
                                 lastTS: 0, preview: "", previewKind: .text, previewMine: false, unread: 0,
                                 muted: false).displayTitle, "Trail Crew")
-    }
-
-    func testAGroupsOwnNameIsLeftAlone() {
-        XCTAssertEqual(ChatDisplayTitle.format(name: "Book club (2)", isDirect: false), "Book club (2)")
     }
 
     // MARK: - Messages and people

@@ -104,9 +104,28 @@ final class TelegramCredentialSourceTests: XCTestCase {
         XCTAssertNil(TelegramBuiltIn.load(plistAt: garbage))
     }
 
-    func testABundleWithoutTheFileHasNone() {
-        // The test runner's own bundle carries no app ID.
-        XCTAssertNil(TelegramBuiltIn.load(from: .main))
+    func testABundleCarryingTheFileIsReadAndOneWithoutItHasNone() throws {
+        func bundle(withFile: Bool) throws -> Bundle {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("Courier-\(UUID().uuidString).app")
+            addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+            let contents = root.appendingPathComponent("Contents")
+            let resources = contents.appendingPathComponent("Resources")
+            try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+            let info: [String: Any] = ["CFBundleIdentifier": "test.courier.bundle-\(UUID().uuidString)",
+                                       "CFBundlePackageType": "APPL"]
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+            if withFile {
+                let pair: [String: Any] = [TelegramBuiltIn.apiIDKey: 1_111_111, TelegramBuiltIn.apiHashKey: builtIn.apiHash]
+                try PropertyListSerialization.data(fromPropertyList: pair, format: .xml, options: 0)
+                    .write(to: resources.appendingPathComponent(
+                        "\(TelegramBuiltIn.resourceName).\(TelegramBuiltIn.resourceExtension)"))
+            }
+            return try XCTUnwrap(Bundle(url: root))
+        }
+        XCTAssertEqual(TelegramBuiltIn.load(from: try bundle(withFile: true)), builtIn, "read from Contents/Resources")
+        XCTAssertNil(TelegramBuiltIn.load(from: try bundle(withFile: false)))
+        XCTAssertNil(TelegramBuiltIn.load(from: .main), "the test runner's own bundle carries no app ID")
     }
 
     func testTheValuesAreNeverInADescription() {

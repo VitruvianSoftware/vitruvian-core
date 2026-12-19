@@ -206,28 +206,42 @@ final class PasteboardAttachmentExtractorTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: oldURL.deletingLastPathComponent().path))
     }
 
-    func testTimeFormatPreferenceCachesFormattersAndFlushesOnLocaleChange() {
-        let sampleDate = Date(timeIntervalSince1970: 1_762_320_000)
-        let tz = TimeZone(identifier: "UTC")!
+    /// The formatters are cached by preference, locale and time zone: a second zone gets a formatter of its own, not
+    /// the first zone's from the cache, and a flushed cache (the locale changed) still formats right.
+    func testTimeFormatCacheKeepsEachTimeZoneApartAndSurvivesAFlush() throws {
+        let sampleDate = Date(timeIntervalSince1970: 1_762_320_000) // 05:20 UTC, 14:20 in Tokyo
         let locale = Locale(identifier: "en_US")
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
 
-        let first = TimeFormatPreference.twelveHour.formatTime(sampleDate, locale: locale, timeZone: tz)
-        let second = TimeFormatPreference.twelveHour.formatTime(sampleDate, locale: locale, timeZone: tz)
-        XCTAssertEqual(first, second)
+        XCTAssertEqual(TimeFormatPreference.twentyFourHour.formatTime(sampleDate, locale: locale, timeZone: utc), "05:20")
+        XCTAssertEqual(TimeFormatPreference.twentyFourHour.formatTime(sampleDate, locale: locale, timeZone: tokyo), "14:20")
+        XCTAssertEqual(TimeFormatPreference.twentyFourHour.formatTime(sampleDate, locale: locale, timeZone: utc), "05:20")
+        let utcDateTime = TimeFormatPreference.system.formatDateTime(sampleDate, locale: locale, timeZone: utc)
+        let tokyoDateTime = TimeFormatPreference.system.formatDateTime(sampleDate, locale: locale, timeZone: tokyo)
+        XCTAssertNotEqual(utcDateTime, tokyoDateTime, "each zone has its own date-and-time formatter")
 
         NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
-        let afterFlush = TimeFormatPreference.twentyFourHour.formatDateTime(sampleDate, locale: locale, timeZone: tz)
-        XCTAssertFalse(afterFlush.isEmpty)
+        XCTAssertEqual(TimeFormatPreference.twentyFourHour.formatTime(sampleDate, locale: locale, timeZone: tokyo), "14:20")
     }
 
-    func testRichTextLayoutMemoizesBlocks() {
-        let rich = RichText(
-            text: "Hello world\nSecond line",
-            entities: [TextEntity(kind: .bold, offset: 0, length: 5)]
-        )
-        let first = RichTextLayout.blocks(of: rich)
-        let second = RichTextLayout.blocks(of: rich)
-        XCTAssertEqual(first, second)
-        XCTAssertEqual(first.count, 1)
+    /// Layouts are cached by the whole RichText: the same words with other formatting must not get the first one's
+    /// cached blocks.
+    func testRichTextLayoutCacheKeepsTheSameWordsWithOtherFormattingApart() {
+        let text = "Hello world\nSecond line"
+        let bold = RichText(text: text, entities: [TextEntity(kind: .bold, offset: 0, length: 5)])
+        let italic = RichText(text: text, entities: [TextEntity(kind: .italic, offset: 0, length: 5)])
+        let plain = RichText(text: text)
+
+        let boldBlocks = RichTextLayout.blocks(of: bold)
+        XCTAssertEqual(boldBlocks.count, 1)
+        XCTAssertEqual(boldBlocks.first?.lines.first?.first?.bold, true)
+        XCTAssertEqual(RichTextLayout.blocks(of: bold), boldBlocks, "read again, from the cache")
+
+        let italicRuns = RichTextLayout.blocks(of: italic).flatMap(\.lines).flatMap { $0 }
+        XCTAssertTrue(italicRuns.contains { $0.italic })
+        XCTAssertFalse(italicRuns.contains { $0.bold }, "not the bold layout from the cache")
+        let plainRuns = RichTextLayout.blocks(of: plain).flatMap(\.lines).flatMap { $0 }
+        XCTAssertFalse(plainRuns.contains { $0.bold || $0.italic })
     }
 }

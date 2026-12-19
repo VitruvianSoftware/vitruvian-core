@@ -62,6 +62,7 @@ final class UpdatesSnapshotTests: XCTestCase {
             biometricService: SnapshotBiometricService(),
             defaults: ScratchDefaults.suite(named: "courier.snapshots.updates.lifecycle.\(UUID().uuidString)")!
         )
+        let checkedAt = Date(timeIntervalSince1970: 1_800_000_000)
         let cases: [(String, Releases)] = [
             ("available", Releases(tags: ["vitruvian-courier-v0.7.0", "vitruvian-courier-v0.8.0"], status: 200)),
             ("current", Releases(tags: ["vitruvian-courier-v0.7.0"], status: 200)),
@@ -69,10 +70,25 @@ final class UpdatesSnapshotTests: XCTestCase {
         ]
         for (name, releases) in cases {
             let model = await updates(releases)
-            let sizes = try Snapshot.render("settings-about-update-\(name)", width: 640, height: 520) {
+            // The state each picture shows: what the check made of the release list.
+            switch name {
+            case "available":
+                XCTAssertEqual(model.availableVersion?.description, "0.8.0", "the newer release is on offer")
+                XCTAssertEqual(model.lastChecked, checkedAt)
+            case "current":
+                XCTAssertEqual(model.phase, .upToDate)
+                XCTAssertNil(model.availableVersion)
+                XCTAssertEqual(model.lastChecked, checkedAt)
+            default:
+                guard case .failed = model.phase else {
+                    XCTFail("a refused check must show as failed, not \(model.phase)")
+                    continue
+                }
+                XCTAssertNil(model.lastChecked, "a check that failed is not a check made")
+            }
+            try Snapshot.render("settings-about-update-\(name)", width: 640, height: 520) {
                 AboutSettingsPane(lifecycle: lifecycle, appVersion: "0.7.0", buildNumber: "0.7.0", updates: model)
             }
-            XCTAssertEqual(sizes.count, 2)
         }
     }
 }

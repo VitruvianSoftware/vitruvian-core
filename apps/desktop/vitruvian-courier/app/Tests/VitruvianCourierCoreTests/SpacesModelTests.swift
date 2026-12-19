@@ -261,11 +261,13 @@ final class SpacesModelTests: XCTestCase {
         try await waitUntil { spaces.badgeCount == 0 }
     }
 
-    func testEditingSpacesIsAFlagTheViewsBindTo() async throws {
+    /// Locking the app ends Edit Spaces, so the editor (space names, chat counts) does not stay up behind the lock.
+    func testLockingTheAppEndsEditingSpaces() async throws {
         let (_, spaces, _) = try await start()
         XCTAssertFalse(spaces.isEditing)
         spaces.isEditing = true
-        XCTAssertTrue(spaces.isEditing)
+        NotificationCenter.default.post(name: SystemLifecycleModel.didLockNotification, object: nil)
+        XCTAssertFalse(spaces.isEditing, "a lock must close Edit Spaces")
     }
 
     func testBadgeCountModesUnreadChatsAllChatsAndNone() {

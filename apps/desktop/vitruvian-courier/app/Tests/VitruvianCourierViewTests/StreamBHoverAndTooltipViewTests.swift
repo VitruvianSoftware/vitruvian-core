@@ -305,7 +305,7 @@ final class StreamBHoverAndTooltipViewTests: XCTestCase {
 
     // MARK: - Items 2, 3, 10, 18: Snapshot smoke renders (light & dark)
 
-    func testStreamBViewsRenderLightAndDarkSnapshots() throws {
+    func testStreamBViewsAreDrawnWholeLightAndDark() throws {
         let defaults = try makeDefaults()
         let style = RowStyle(InboxPreferences(defaults: defaults))
         let preferences = ComposerPreferences(defaults: defaults)
@@ -326,6 +326,7 @@ final class StreamBHoverAndTooltipViewTests: XCTestCase {
             archived: true
         )
 
+        let probes = StreamBProbes()
         let rowSizes = try Snapshot.render("stream-b-inbox-rows", width: 340) {
             VStack(spacing: 0) {
                 InboxRowView(
@@ -340,6 +341,7 @@ final class StreamBHoverAndTooltipViewTests: XCTestCase {
                     accept: {},
                     decline: {}
                 ) { EmptyView() }
+                .probedStreamB("row/hovered", in: probes)
                 .padding(.horizontal, 10)
                 Divider()
                 InboxRowView(
@@ -354,6 +356,7 @@ final class StreamBHoverAndTooltipViewTests: XCTestCase {
                     accept: {},
                     decline: {}
                 ) { EmptyView() }
+                .probedStreamB("row/archived", in: probes)
                 .padding(.horizontal, 10)
                 Divider()
                 InboxRowView(
@@ -368,10 +371,12 @@ final class StreamBHoverAndTooltipViewTests: XCTestCase {
                     accept: {},
                     decline: {}
                 ) { EmptyView() }
+                .probedStreamB("row/selecting", in: probes)
                 .padding(.horizontal, 10)
             }
         }
         XCTAssertEqual(rowSizes.count, 2)
+        assertDrawn(["row/hovered", "row/archived", "row/selecting"], in: probes, width: 340)
 
         let tooltipSizes = try Snapshot.render("stream-b-tooltip", width: 260) {
             CourierTooltipView(
@@ -382,8 +387,10 @@ final class StreamBHoverAndTooltipViewTests: XCTestCase {
                     edge: .top
                 )
             )
+            .probedStreamB("tooltip", in: probes)
         }
         XCTAssertEqual(tooltipSizes.count, 2)
+        assertDrawn(["tooltip"], in: probes, width: 260)
 
         let emptyComposer = ComposerModel(
             sender: SnapshotMessageSender(),
@@ -413,13 +420,50 @@ final class StreamBHoverAndTooltipViewTests: XCTestCase {
                     preferences: preferences,
                     textHeight: .constant(ComposerTextView.minimumHeight)
                 )
+                .probedStreamB("composer/empty", in: probes)
                 ComposerView(
                     composer: readyComposer,
                     preferences: preferences,
                     textHeight: .constant(ComposerTextView.minimumHeight)
                 )
+                .probedStreamB("composer/ready", in: probes)
             }
         }
         XCTAssertEqual(composerSizes.count, 2)
+        assertDrawn(["composer/empty", "composer/ready"], in: probes, width: 580)
+        XCTAssertFalse(emptyComposer.canSend)
+        XCTAssertTrue(readyComposer.canSend, "the two composers really are in the two send states drawn")
+    }
+
+    /// Every probe in `names` was laid out, with a real size, and inside the `width` it had.
+    private func assertDrawn(_ names: [String], in probes: StreamBProbes, width: CGFloat,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        for name in names {
+            guard let frame = probes.frames[name] else {
+                XCTFail("\(name) was never laid out", file: file, line: line)
+                continue
+            }
+            XCTAssertGreaterThan(frame.width, 0, "\(name) has no width", file: file, line: line)
+            XCTAssertGreaterThan(frame.height, 0, "\(name) has no height", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(frame.minX, -0.5, "\(name) is cut off on the left: \(frame)", file: file, line: line)
+            XCTAssertLessThanOrEqual(frame.maxX, width + 0.5, "\(name) is cut off on the right: \(frame)",
+                                     file: file, line: line)
+        }
+    }
+}
+
+/// Where each probed piece was laid out in the last render, in the rendered view's points.
+@MainActor
+private final class StreamBProbes {
+    var frames: [String: CGRect] = [:]
+}
+
+private extension View {
+    /// Records this view's frame in `probes` under `name` whenever it is laid out.
+    @MainActor
+    func probedStreamB(_ name: String, in probes: StreamBProbes) -> some View {
+        onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            probes.frames[name] = frame
+        }
     }
 }

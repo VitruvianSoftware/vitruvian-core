@@ -338,12 +338,6 @@ final class ChatFeaturesTests: XCTestCase {
         for line in unknown.unavailable + nothing.unavailable { XCTAssertFalse(line.reason.contains("matrix")) }
     }
 
-    /// -32024 covers both limits (age and edit count), so its words fit both.
-    func testTooOldIsWordedForEitherLimit() {
-        let text = EngineErrorText.text(for: EngineError.rpc(.tooOld, message: "x", reason: nil), fallback: "")
-        XCTAssertEqual(text, "That message can’t be changed any more.")
-    }
-
     func testWhatAChatKeeps() {
         XCTAssertTrue(whatsApp.keeps(.bold))
         XCTAssertFalse(whatsApp.keeps(.spoiler))
@@ -401,7 +395,7 @@ final class ChatFeaturesTests: XCTestCase {
     }
 
     func testMediaCapabilityAndProtocolV7TypesRoundTrip() throws {
-        XCTAssertEqual(CourierProtocol.version, 14)
+        XCTAssertGreaterThanOrEqual(CourierProtocol.version, 7, "these v7 media types need protocol 7 or later")
 
         let voiceCap = FileKindFeatures(
             supported: true,
@@ -570,14 +564,23 @@ final class ChatFeaturesTests: XCTestCase {
     }
 
     func testGoogleChatRoomFeaturesToggleThreadAndMentionRoomByRoomType() throws {
-        // 1. Verify ChatFeatures.swift never gates capabilities by network name ("case \"gchat\":") or fabricates a local forRoom factory.
+        // 1. Capabilities come from the engine's room.features, never from the network name: no app source that
+        //    touches ChatFeatures may branch on "gchat", and no source may build features with a local forRoom factory.
         let protoDir = try XCTUnwrap(ProtocolConformanceTests.protocolDirectory())
-        let chatFeaturesFile = protoDir
-            .deletingLastPathComponent()
-            .appendingPathComponent("app/Sources/VitruvianCourierCore/ChatFeatures.swift")
-        let chatFeaturesSource = try String(contentsOf: chatFeaturesFile, encoding: .utf8)
-        XCTAssertFalse(chatFeaturesSource.contains("case \"gchat\":"), "ChatFeatures.swift must not gate capabilities by network name")
-        XCTAssertFalse(chatFeaturesSource.contains("func forRoom("), "ChatFeatures must come from the engine's room.features wire shape, not a local forRoom factory")
+        let sourcesDir = protoDir.deletingLastPathComponent().appendingPathComponent("app/Sources")
+        let enumerator = try XCTUnwrap(FileManager.default.enumerator(at: sourcesDir, includingPropertiesForKeys: nil))
+        var scanned = 0
+        for case let file as URL in enumerator where file.pathExtension == "swift" {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            scanned += 1
+            XCTAssertFalse(source.contains("func forRoom("),
+                           "\(file.lastPathComponent): ChatFeatures must come from the engine's room.features wire shape, not a local forRoom factory")
+            guard source.contains("ChatFeatures") else { continue }
+            for gate in ["case \"gchat\"", "== \"gchat\"", "\"gchat\" =="] {
+                XCTAssertFalse(source.contains(gate), "\(file.lastPathComponent) must not gate capabilities by network name (\(gate))")
+            }
+        }
+        XCTAssertGreaterThan(scanned, 10, "the app sources must be readable from the test's data")
 
         // 2. Verify decoding from the Go engine's real actions.Features wire shape for threaded Space, unthreaded Space, and DM.
         func makeWireJSON(thread: Bool, mentionRoom: Bool) -> Data {

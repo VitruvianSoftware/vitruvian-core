@@ -12,7 +12,7 @@ import XCTest
 
 @testable import VitruvianCourier
 
-/// QA Round 2 defect reproduction tests (expected to fail against f89c025ef; left uncommitted per QA rules).
+/// QA Round 2 defect reproduction tests: each failed against f89c025ef and now guards its fix.
 @MainActor
 final class TimelineTableRound2DefectsQATests: XCTestCase {
     private var suites: [String] = []
@@ -258,11 +258,13 @@ final class TimelineTableRound2DefectsQATests: XCTestCase {
         let rowIdx = try XCTUnwrap(coordinator.entries.firstIndex { $0.id == "$link-dl" })
         let heightWhileMissing = tableView.rect(ofRow: rowIdx).height
 
-        // Wait past missingLifetime (0.5 s), write the image to disk, and run warm(paths:) as a page refresh does.
-        pump(host, for: LocalFileFacts.missingLifetime + 0.08)
+        // Move the facts' clock past missingLifetime (rather than waiting it out), write the image to disk, and run
+        // warm(paths:) as a page refresh does.
+        LocalFileFacts.setClockForTesting { Date().addingTimeInterval(LocalFileFacts.missingLifetime + 0.01) }
+        defer { LocalFileFacts.setClockForTesting(nil) }
         try writePNG(to: lateImageURL, width: 640, height: 360)
         LocalFileFacts.warm(paths: [lateImageURL.path])
-        pump(host, for: 0.4)
+        pump(host, for: 5) { tableView.rect(ofRow: rowIdx).height > heightWhileMissing + 100 }
 
         let heightAfterFileAppeared = tableView.rect(ofRow: rowIdx).height
         XCTAssertGreaterThan(
