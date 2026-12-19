@@ -137,7 +137,7 @@ pub fn run() -> i32 {
     let os_release_path = env_or_default("OS_RELEASE_PATH", "/etc/os-release");
     let runner_home = env_or_default("RUNNER_HOME", "/home/runner");
     let bazel_version = env_or_default("BAZEL_VERSION", "9.3.2");
-    let rust_version = env_or_default("RUST_VERSION", "1.75.0");
+    let rust_version = env_or_default("RUST_VERSION", "1.98.1");
 
     let vid = read_version_id(&os_release_path);
     check(&format!("test {} = 26.04", vid), vid == "26.04", &mut fail);
@@ -410,6 +410,48 @@ mod tests {
     #[test]
     fn test_is_executable_false_missing() {
         assert!(!is_executable("/nonexistent/file"));
+    }
+
+    /// The runner compiles CI tools with the Dockerfile's rustc
+    /// (.github/actions/build-ci-tool), so it must be the Bazel Rust toolchain
+    /// MODULE.bazel pins. When they drifted (1.75 vs 1.98.1, #6912), a tool
+    /// using newer std built in PR checks and failed only in the merge queue.
+    #[test]
+    fn dockerfile_rust_matches_module_bazel_toolchain() {
+        let read = |candidates: [&str; 2]| {
+            let p = candidates
+                .into_iter()
+                .find(|p| Path::new(p).is_file())
+                .unwrap_or_else(|| panic!("{candidates:?} must be present in test data"));
+            fs::read_to_string(p).unwrap()
+        };
+        let df = read(["tools/ci-runner/Dockerfile", "Dockerfile"]);
+        let module = read(["MODULE.bazel", "../MODULE.bazel"]);
+        let docker_rust = df
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("ARG RUST_VERSION="))
+            .expect("missing ARG RUST_VERSION in Dockerfile")
+            .trim()
+            .to_string();
+        let toolchain = module
+            .split("rust.toolchain(")
+            .nth(1)
+            .expect("no rust.toolchain( in MODULE.bazel");
+        let versions = toolchain
+            .split("versions = [")
+            .nth(1)
+            .and_then(|s| s.split(']').next())
+            .expect("no versions = [...] in rust.toolchain");
+        let bazel_rust: Vec<&str> = versions
+            .split(',')
+            .map(|v| v.trim().trim_matches('"'))
+            .filter(|v| !v.is_empty())
+            .collect();
+        assert!(
+            bazel_rust.contains(&docker_rust.as_str()),
+            "Dockerfile ARG RUST_VERSION={docker_rust} is not the Bazel Rust toolchain \
+             {bazel_rust:?} from MODULE.bazel; bump it (and RUST_SHA256) to match"
+        );
     }
 
     #[test]

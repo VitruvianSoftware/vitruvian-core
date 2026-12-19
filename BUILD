@@ -99,11 +99,15 @@ exports_files(
     visibility = ["//tools/ci:__pkg__"],
 )
 
-# The module file, exported so oauth-user-inspector's dockerfile_test can
-# check the Dockerfile builds the server with this file's Rust toolchain.
+# The module file, exported so oauth-user-inspector's dockerfile_test and the
+# CI runner image's parity test can check their Dockerfiles use this file's
+# Rust toolchain.
 exports_files(
     ["MODULE.bazel"],
-    visibility = ["//apps/web/oauth-user-inspector:__pkg__"],
+    visibility = [
+        "//apps/web/oauth-user-inspector:__pkg__",
+        "//tools/ci-runner:__pkg__",
+    ],
 )
 
 # Exported so setup-bazel's bazelisk_cache_key_test verifies the live
