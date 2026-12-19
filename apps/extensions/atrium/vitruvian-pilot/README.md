@@ -48,12 +48,15 @@ panel and Pilot plans it with a model and acts:
   pointer and keyboard stay yours) and Drive (it moves your pointer and types;
   Esc twice takes over). Changing the mode starts a new session.
 - **Provider and Model.** Two pickers: the provider (on this Mac: Ollama
-  or oMLX; Antigravity through agy; Anthropic, OpenAI, Gemini, OpenRouter;
-  or Other, to type `vendor:model`), then its model. Ollama's models are
+  or oMLX; Antigravity through agy, Claude Code, GitHub Copilot, the ChatGPT
+  plan through Codex; Anthropic, OpenAI, Gemini, OpenRouter; or Other, to
+  type `vendor:model`), then its model. Ollama's models are
   read live (`/api/tags`, only those whose `/api/show` capabilities include
   vision), oMLX's too (`/v1/models` with its key, without its speech, voice
-  and embedding models), and agy's from `agy models` (without its
-  orchestrators); a provider not running or not installed says so. A cloud
+  and embedding models), agy's from `agy models` (without its
+  orchestrators), and the ChatGPT plan's from Codex (`default` first) once
+  it is signed in with ChatGPT; a provider not running, not installed or
+  not signed in says so. A cloud
   vendor offers Freefall's own default model (`BrainLaunch.providers`), and
   Anthropic the current Claude family. Picking a provider starts on a model
   that works: Gemma 4 26B for Ollama, Helium Medium for agy (the lowest tier
@@ -87,6 +90,28 @@ panel and Pilot plans it with a model and acts:
   agy adds about 40,000 input tokens a call to your plan's usage, Copilot
   about 20,000. `pilot-brain ask <spec> <text>` runs one call by hand
   (`FREEFALL_HARNESS_KEEP=1` keeps its folder and stderr).
+  **ChatGPT plan** (`chatgpt:<model>`, `chatgpt:default` lets Codex pick a
+  model the plan includes): plans with your ChatGPT plan through the Codex
+  CLI you installed, with no key, as Freefall's "Use my ChatGPT plan" does
+  (`brain/src/providers/codex.rs`, a port of its `providers/chatgpt.py`).
+  Codex runs as `codex app-server` with its shell, apps, plugins, browser,
+  computer use, image tools, sub-agents, web search and every MCP server
+  off (the running server must then report none on), a read-only sandbox,
+  no approvals and threads it does not keep; the model gets one tool that
+  hands Pilot its command lines, and any other step stops the turn. Pilot
+  adds what it does for the other harnesses: the same macOS sandbox (its
+  own native binary only, its own Codex folder only, no credential file)
+  and an environment without keys. It must be signed in with ChatGPT: an
+  API-key sign-in is refused, so it never bills a key. When your own
+  `~/.codex` is on ChatGPT, Pilot uses it; otherwise (it may hold an API
+  key you use elsewhere) Pilot keeps its own Codex folder,
+  `~/.freefall/codex-home`, and the panel's **Sign in with ChatGPT** runs
+  Codex's own sign-in for it (`pilot-brain chatgpt login`; the page opens
+  in your browser, and Codex, not Pilot, keeps the sign-in).
+  `pilot-brain chatgpt status` prints which folder, its sign-in and the
+  models Codex offers. `FREEFALL_CODEX_BIN`, `FREEFALL_CODEX_HOME` and
+  `FREEFALL_CODEX_EFFORT` (default `low`) override the program, the folder
+  and the reasoning effort.
 - **Self-test.** `Pilot: Self-Test` runs the scripted Demo model in dry-run
   on blank frames through the real brain and session, as Freefall's app
   `--self-test` does, so it needs no permission.

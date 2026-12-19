@@ -130,7 +130,10 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
             // Its models are not read yet: it starts on its default once they are.
             agentState.providerPick = picked
         }
-        if picked.isLive { refreshModels(includeAgy: picked == .agy) }
+        if picked.isLive { refreshModels(includeAgy: picked == .agy || picked == .chatgpt) }
+    case AgentBlocks.chatgptSignIn?:
+        guard !agentState.chatgptLogin.running, !dryRun else { return .keep }
+        signInWithChatGPT()
     case AgentBlocks.modelPick?:
         guard let model = event.text, !model.isEmpty, let vendor = agentState.provider.vendor else { return .keep }
         useModel(app, "\(vendor):\(model)")
@@ -159,7 +162,7 @@ func useModel(_ app: App, _ spec: String) {
 /// the toolkit's thread, and shows them.
 func refreshModels(includeAgy: Bool) {
     let waker = tool.waker
-    PilotModels.readAll(includeAgy: includeAgy) { lists in
+    PilotModels.readAll(includeAgy: includeAgy, brain: brainPath) { lists in
         waker.later { app in
             for (provider, models) in lists { agentState.modelLists[provider] = models }
             // A provider picked before its models were read starts on its default.
@@ -169,6 +172,52 @@ func refreshModels(includeAgy: Bool) {
             }
             show(app, island)
         }
+    }
+}
+
+/// Sign in with ChatGPT: `pilot-brain chatgpt login` runs Codex's own
+/// sign-in (it opens the page in the browser and saves its own sign-in;
+/// Pilot never sees it). Its sign-in link is offered in the panel too, and
+/// the ChatGPT models are read again when it ends.
+func signInWithChatGPT() {
+    agentState.chatgptLogin = .waiting(link: nil)
+    let waker = tool.waker
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: brainPath)
+    p.arguments = ["chatgpt", "login"]
+    let out = Pipe()
+    let err = Pipe()
+    p.standardOutput = out
+    p.standardError = err
+    out.fileHandleForReading.readabilityHandler = { handle in
+        let chunk = String(decoding: handle.availableData, as: UTF8.self)
+        guard let link = chunk.split(whereSeparator: \.isNewline).lazy
+            .compactMap({ PilotModels.signInLink(in: String($0)) }).first else { return }
+        waker.later { app in
+            if agentState.chatgptLogin.running { agentState.chatgptLogin = .waiting(link: link) }
+            show(app, island)
+        }
+    }
+    p.terminationHandler = { done in
+        out.fileHandleForReading.readabilityHandler = nil
+        let why = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let ok = done.terminationStatus == 0
+        waker.later { app in
+            agentState.chatgptLogin = ok ? .idle : .failed(why.isEmpty ? "Sign-in did not finish. Try again." : why)
+            // A brain started before the sign-in starts again with it.
+            if ok, ModelProvider.of(agentState.model) == .chatgpt {
+                let spec = agentState.model
+                withAgent { _ = $0.setModel(spec) }
+            }
+            show(app, island)
+            refreshModels(includeAgy: true)
+        }
+    }
+    do {
+        try p.run()
+    } catch {
+        agentState.chatgptLogin = .failed("Could not start the sign-in: \(error.localizedDescription)")
     }
 }
 
@@ -302,6 +351,7 @@ if dryRun {
                 var next = snapshot
                 next.modelLists = agentState.modelLists
                 next.providerPick = agentState.providerPick
+                next.chatgptLogin = agentState.chatgptLogin
                 agentState = next
                 noticeConfirm(app, snapshot.confirm)
                 show(app, island)

@@ -31,6 +31,7 @@ public enum AgentBlocks {
     public static let model = "model"
     public static let provider = "modelProvider"
     public static let modelPick = "modelPick"
+    public static let chatgptSignIn = "chatgptSignIn"
     public static let key = "apiKey"
     /// `allow.<id>` / `deny.<id>`: answers that name the confirmation they
     /// answer, so a late click (a notification, an old page) never answers
@@ -137,6 +138,20 @@ public extension AgentState {
             }
             if let hint = AgentState.providerHint(provider) {
                 text(.plain(hint), style: .secondary)
+            }
+            if provider == .chatgpt {
+                switch chatgptLogin {
+                case let .waiting(page):
+                    text("Finish signing in with ChatGPT on the page that opened in your browser.", style: .secondary)
+                    if let page { link("Open the sign-in page", url: page.absoluteString) }
+                case let .failed(why):
+                    text(.plain(why), style: .secondary)
+                    button(AgentBlocks.chatgptSignIn, "Sign in with ChatGPT", enabled: !busy)
+                case .idle:
+                    if PilotModels.needsChatGPTSignIn(modelLists) {
+                        button(AgentBlocks.chatgptSignIn, "Sign in with ChatGPT", enabled: !busy)
+                    }
+                }
             }
         }
         if AgentModels.keyName(for: model) != nil {

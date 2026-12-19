@@ -185,6 +185,19 @@ fn provider_specs_are_read_as_python_reads_them() {
                     .unwrap();
                 assert_eq!(got.as_deref(), Some(want), "{spec}");
             }
+            // Python accepts `codex:` (the ChatGPT plan) and finds Codex at
+            // the first call; Pilot looks for it as the model is made, so
+            // with no HOME it says what is missing, never that the vendor
+            // is unknown or not ported.
+            None if spec.starts_with("codex:") || spec.starts_with("chatgpt:") => {
+                if let Some(e) = got {
+                    assert!(
+                        !e.contains("unknown provider")
+                            && !e.contains("not available in Vitruvian Pilot"),
+                        "{spec}: {e}"
+                    );
+                }
+            }
             // Vendors Pilot has not ported are refused by name.
             None => {
                 let got = got.unwrap_or_else(|| panic!("{spec}: an unported vendor was accepted"));

@@ -162,6 +162,8 @@ pub enum Kind {
     Agy,
     Copilot,
     ClaudeCode,
+    /// `chatgpt:` (`codex:`): the ChatGPT plan through Codex ([`super::codex`]).
+    Codex,
 }
 
 impl Kind {
@@ -171,6 +173,7 @@ impl Kind {
             "agy" => Some(Kind::Agy),
             "copilot" => Some(Kind::Copilot),
             "claude-code" => Some(Kind::ClaudeCode),
+            "chatgpt" | "codex" => Some(Kind::Codex),
             _ => None,
         }
     }
@@ -180,6 +183,7 @@ impl Kind {
             Kind::Agy => "agy",
             Kind::Copilot => "copilot",
             Kind::ClaudeCode => "claude-code",
+            Kind::Codex => "chatgpt",
         }
     }
 }
@@ -195,6 +199,9 @@ pub struct Plan {
     pub work: PathBuf,
     /// Environment it is started with besides TMPDIR (its working folder).
     pub env: Vec<(String, String)>,
+    /// Started with only what it needs of the brain's environment (no API
+    /// keys): Codex, as Freefall starts it.
+    pub clean_env: bool,
 }
 
 /// Copilot's plan mode in its ACP session modes.
@@ -321,6 +328,7 @@ impl Plan {
                     program,
                     work,
                     env: vec![],
+                    clean_env: false,
                 })
             }
             Kind::Copilot => {
@@ -373,6 +381,7 @@ impl Plan {
                     program,
                     work,
                     env: vec![],
+                    clean_env: false,
                 })
             }
             Kind::ClaudeCode => {
@@ -402,8 +411,10 @@ impl Plan {
                     )],
                     program,
                     work,
+                    clean_env: false,
                 })
             }
+            Kind::Codex => codex_plan(model, env, &home, work),
         }
     }
 
@@ -424,6 +435,172 @@ impl Plan {
 /// unresolved: a lookup reads them before it reaches the folder.
 fn links(home: &Path, rels: &[&str]) -> Vec<PathBuf> {
     rels.iter().map(|r| home.join(r)).collect()
+}
+
+/// What Codex keeps of the brain's environment (Freefall's `_ENV_KEEP`):
+/// enough to run and reach the network, never a key.
+pub fn keep_env(name: &str) -> bool {
+    const KEEP: &[&str] = &[
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "LANG",
+        "TERM",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "https_proxy",
+        "http_proxy",
+        "no_proxy",
+        "all_proxy",
+        "__CF_USER_TEXT_ENCODING",
+    ];
+    KEEP.contains(&name) || name.starts_with("LC_")
+}
+
+/// Codex run from `program` (the native binary) on the Codex folder
+/// `codex_home`, under its sandbox: its own program (and `extra_exec`),
+/// its package and that folder, nothing else of the person's.
+pub fn codex_run(
+    program: &Path,
+    codex_home: &Path,
+    home: &Path,
+    work: &Path,
+    args: Vec<String>,
+    extra_exec: &[&str],
+) -> Plan {
+    let real_home = codex_home
+        .canonicalize()
+        .unwrap_or_else(|_| codex_home.to_path_buf());
+    // vendor/<triple>/bin/codex: the package's files beside it.
+    let package = program
+        .parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    Plan {
+        kind: Kind::Codex,
+        program: program.to_path_buf(),
+        args,
+        sandbox: Sandbox {
+            exec: std::iter::once(program.to_path_buf())
+                .chain(extra_exec.iter().map(PathBuf::from))
+                .collect(),
+            read: vec![home.join("Library/Keychains"), package],
+            read_files: vec![codex_home.to_path_buf()],
+            write: vec![real_home.clone(), work.to_path_buf()],
+            write_files: vec![],
+        },
+        work: work.to_path_buf(),
+        env: vec![("CODEX_HOME".into(), real_home.display().to_string())],
+        clean_env: true,
+    }
+}
+
+/// A one-off Codex command under its sandbox: (exit code, stdout,
+/// stderr), or None when it did not start or finish in `timeout`.
+pub fn run_once(plan: &Plan, timeout: Duration) -> Option<(Option<i32>, String, String)> {
+    let mut child = start_sandboxed(plan).ok()?;
+    drop(child.stdin.take());
+    let mut out = child.stdout.take()?;
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = std::io::Read::read_to_string(&mut out, &mut s);
+        let _ = tx.send(s);
+    });
+    let Ok(stdout) = rx.recv_timeout(timeout) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    let code = child.wait().ok().and_then(|s| s.code());
+    let stderr = std::fs::read_to_string(plan.work.join("stderr.log")).unwrap_or_default();
+    Some((code, stdout, stderr))
+}
+
+/// Where Codex is and which folder it plans on.
+pub struct CodexSetup {
+    pub program: PathBuf,
+    pub codex_home: PathBuf,
+    pub sign_in: super::codex::SignIn,
+}
+
+/// Finds Codex and the Codex folder to use (see [`super::codex::choose_home`]),
+/// each folder's sign-in read with `codex login status` under the sandbox.
+pub fn codex_setup(env: &super::Env, home: &Path, work: &Path) -> Result<CodexSetup, String> {
+    use super::codex;
+    // SAFETY: getuid cannot fail.
+    let me = unsafe { libc::getuid() };
+    let found = codex::find_codex(env, home, me).ok_or(codex::INSTALL_HINT)?;
+    let program = codex::native(&found, me).ok_or(codex::INSTALL_HINT)?;
+    let (codex_home, sign_in) = codex::choose_home(home, env, &mut |h| {
+        let plan = codex_run(
+            &program,
+            h,
+            home,
+            work,
+            vec!["login".into(), "status".into()],
+            &[],
+        );
+        run_once(&plan, Duration::from_secs(15))
+            .map(|(code, out, err)| codex::login_kind(code, &format!("{out}\n{err}")))
+            .unwrap_or(codex::SignIn::Unknown)
+    });
+    Ok(CodexSetup {
+        program,
+        codex_home,
+        sign_in,
+    })
+}
+
+/// The locked-down `codex app-server` for `setup`: features this Codex has
+/// turned off, every MCP server in its config off.
+pub fn codex_server(setup: &CodexSetup, home: &Path, work: &Path) -> Result<Plan, String> {
+    use super::codex;
+    let run = |args: Vec<String>| {
+        run_once(
+            &codex_run(&setup.program, &setup.codex_home, home, work, args, &[]),
+            Duration::from_secs(15),
+        )
+    };
+    let (_, out, _) = run(vec!["features".into(), "list".into()])
+        .ok_or("could not list Codex's features, so Pilot cannot turn them off")?;
+    let flags = codex::disable_flags(&codex::features(&out))?;
+    let mut list: Vec<String> = flags.clone();
+    list.extend(["mcp".into(), "list".into(), "--json".into()]);
+    let names = run(list)
+        .filter(|(code, _, _)| *code == Some(0))
+        .and_then(|(_, out, _)| codex::mcp_names(out.trim()))
+        .ok_or("could not list Codex MCP servers, so Pilot cannot turn them off")?;
+    let args = codex::app_server_args(&flags, &names)?;
+    Ok(codex_run(
+        &setup.program,
+        &setup.codex_home,
+        home,
+        work,
+        args,
+        &[],
+    ))
+}
+
+fn codex_plan(_model: &str, env: &super::Env, home: &Path, work: PathBuf) -> Result<Plan, String> {
+    let setup = codex_setup(env, home, &work)?;
+    match setup.sign_in {
+        super::codex::SignIn::ChatGpt => codex_server(&setup, home, &work),
+        super::codex::SignIn::ApiKey => Err(format!(
+            "Codex is signed in with an API key, not a ChatGPT plan, so Pilot will not use it (it would bill the key). {}",
+            super::codex::SIGN_IN_HINT
+        )),
+        _ => Err(format!(
+            "Codex is not signed in with ChatGPT. {}",
+            super::codex::SIGN_IN_HINT
+        )),
+    }
 }
 
 /// One way to talk to agy: JSON-RPC messages, one per line.
@@ -478,14 +655,26 @@ impl Drop for Process {
 /// Starts agy under its sandbox, in `paths.work`, with the profile written
 /// there.
 fn start_sandboxed(plan: &Plan) -> Result<Child, String> {
+    let log = std::fs::File::create(plan.work.join("stderr.log"))
+        .map(Stdio::from)
+        .unwrap_or_else(|_| Stdio::null());
+    start_sandboxed_with(plan, log)
+}
+
+/// [`start_sandboxed`] with its stderr sent to `stderr`.
+fn start_sandboxed_with(plan: &Plan, stderr: Stdio) -> Result<Child, String> {
     std::fs::create_dir_all(plan.work.join("tmp"))
         .map_err(|e| format!("the harness's folder: {e}"))?;
     let profile = plan.work.join("harness.sb");
     std::fs::write(&profile, plan.sandbox.profile())
         .map_err(|e| format!("the harness's sandbox: {e}"))?;
     let args = plan.command(&profile);
-    Command::new(&args[0])
-        .args(&args[1..])
+    let mut cmd = Command::new(&args[0]);
+    if plan.clean_env {
+        cmd.env_clear()
+            .envs(std::env::vars().filter(|(k, _)| keep_env(k)));
+    }
+    cmd.args(&args[1..])
         .current_dir(&plan.work)
         .env("TMPDIR", plan.work.join("tmp"))
         // Atrium starts tools without Homebrew on PATH; a harness looks up
@@ -497,11 +686,7 @@ fn start_sandboxed(plan: &Plan) -> Result<Child, String> {
         .stdout(Stdio::piped())
         // What it prints to stderr stays in its folder (kept with
         // FREEFALL_HARNESS_KEEP=1) for a person to read.
-        .stderr(
-            std::fs::File::create(plan.work.join("stderr.log"))
-                .map(Stdio::from)
-                .unwrap_or_else(|_| Stdio::null()),
-        )
+        .stderr(stderr)
         .spawn()
         .map_err(|e| format!("could not start {}: {e}", plan.kind.vendor()))
 }
@@ -697,6 +882,163 @@ pub fn prompt(call: &ModelCall) -> Value {
     Value::Array(blocks)
 }
 
+/// A new working folder `pilot-agy-<pid>-<hex>` in the temp folder, after
+/// those of brains that stopped are swept.
+fn work_folder() -> Result<PathBuf, String> {
+    sweep(&std::env::temp_dir(), |pid| {
+        // SAFETY: signal 0 only asks whether the process exists.
+        unsafe { libc::kill(pid, 0) == 0 }
+    });
+    let work = std::env::temp_dir().join(format!(
+        "pilot-agy-{}-{}",
+        std::process::id(),
+        crate::session::random_hex()
+    ));
+    // Made now and resolved: the temp folder is reached through a link
+    // (/var -> /private/var), and the sandbox compares real paths.
+    std::fs::create_dir_all(work.join("tmp")).map_err(|e| format!("the harness's folder: {e}"))?;
+    work.canonicalize()
+        .map_err(|e| format!("the harness's folder: {e}"))
+}
+
+fn home_of(env: &super::Env) -> Result<PathBuf, String> {
+    let home = env
+        .get("HOME")
+        .map(PathBuf::from)
+        .ok_or("a harness needs HOME to find its sign-in")?;
+    Ok(home.canonicalize().unwrap_or(home))
+}
+
+/// `pilot-brain chatgpt status`, for the panel: whether Codex is installed
+/// and signed in with ChatGPT (`signIn`: missing, chatgpt, api-key,
+/// signed-out, unknown), which folder (`home`: codex or pilot), and, when
+/// it is signed in, the models it offers. No turn is started.
+pub fn chatgpt_status(env: &super::Env) -> Value {
+    let (Ok(home), Ok(work)) = (home_of(env), work_folder()) else {
+        return json!({"signIn": "unknown", "models": []});
+    };
+    let out = (|| {
+        let Ok(setup) = codex_setup(env, &home, &work) else {
+            return json!({"signIn": "missing", "models": []});
+        };
+        let which = if setup.codex_home == super::codex::own_home(&home, env) {
+            "pilot"
+        } else {
+            "codex"
+        };
+        let mut models = vec![];
+        if setup.sign_in == super::codex::SignIn::ChatGpt
+            && let Ok(plan) = codex_server(&setup, &home, &work)
+            && let Ok(link) = spawn(&plan)
+            && let Ok(mut c) =
+                super::codex::Codex::start(link, &super::codex::disabled_servers(&plan.args))
+        {
+            models = c.models().unwrap_or_default();
+        }
+        json!({"signIn": setup.sign_in.word(), "home": which, "models": models})
+    })();
+    let _ = std::fs::remove_dir_all(&work);
+    out
+}
+
+/// `pilot-brain chatgpt login`: `codex login` on the Codex folder Pilot
+/// plans with (its own unless the person's is on ChatGPT already), under
+/// the sandbox, which also lets it open the sign-in page in the browser.
+/// Codex saves its own sign-in; Pilot never sees it. Its output (the
+/// sign-in link among it) goes to stdout.
+pub fn chatgpt_login(env: &super::Env) -> Result<(), String> {
+    let home = home_of(env)?;
+    let work = work_folder()?;
+    let result = (|| {
+        let setup = codex_setup(env, &home, &work)?;
+        if setup.sign_in == super::codex::SignIn::ChatGpt {
+            println!("Codex is already signed in with ChatGPT.");
+            return Ok(());
+        }
+        std::fs::create_dir_all(&setup.codex_home)
+            .map_err(|e| format!("Pilot's Codex folder: {e}"))?;
+        let _ = std::fs::set_permissions(
+            &setup.codex_home,
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        );
+        let plan = codex_run(
+            &setup.program,
+            &setup.codex_home,
+            &home,
+            &work,
+            vec!["login".into()],
+            &["/usr/bin/open"],
+        );
+        // Its words (the sign-in link is on stderr) are passed on as they
+        // come, for the panel to offer the link if no browser opened.
+        let mut child = start_sandboxed_with(&plan, Stdio::piped())?;
+        drop(child.stdin.take());
+        let (tx, rx) = channel::<()>();
+        for stream in [
+            child
+                .stdout
+                .take()
+                .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
+            child
+                .stderr
+                .take()
+                .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                    println!("{line}");
+                    let _ = std::io::stdout().flush();
+                }
+                drop(tx);
+            });
+        }
+        drop(tx);
+        let deadline = Instant::now() + Duration::from_secs(300);
+        let code = loop {
+            if let Ok(Some(status)) = child.try_wait() {
+                break status.code();
+            }
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Codex sign-in did not finish in 5 minutes".into());
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        // Both streams read to their end.
+        let _ = rx.recv_timeout(Duration::from_secs(2));
+        let after = run_once(
+            &codex_run(
+                &setup.program,
+                &setup.codex_home,
+                &home,
+                &work,
+                vec!["login".into(), "status".into()],
+                &[],
+            ),
+            Duration::from_secs(15),
+        )
+        .map(|(c, o, e)| super::codex::login_kind(c, &format!("{o}\n{e}")))
+        .unwrap_or(super::codex::SignIn::Unknown);
+        match after {
+            super::codex::SignIn::ChatGpt => Ok(()),
+            super::codex::SignIn::ApiKey => Err(
+                "Codex signed in with an API key; pick Sign in with ChatGPT on the page.".into(),
+            ),
+            _ => Err(format!(
+                "Codex did not finish signing in with ChatGPT (exit {}).",
+                code.map(|c| c.to_string()).unwrap_or("none".into())
+            )),
+        }
+    })();
+    let _ = std::fs::remove_dir_all(&work);
+    result
+}
+
 /// One harness on one model, under its sandbox: an ACP harness is started
 /// on the first call and again after one fails, and its calls take turns;
 /// Claude Code is started for each call.
@@ -704,30 +1046,17 @@ pub struct Harness {
     pub model: String,
     plan: Plan,
     conn: Mutex<Option<Acp<Process>>>,
+    codex: Mutex<Option<super::codex::Codex<Process>>>,
 }
 
 impl Harness {
     pub fn new(kind: Kind, model: &str, env: &super::Env) -> Result<Harness, String> {
-        sweep(&std::env::temp_dir(), |pid| {
-            // SAFETY: signal 0 only asks whether the process exists.
-            unsafe { libc::kill(pid, 0) == 0 }
-        });
-        let work = std::env::temp_dir().join(format!(
-            "pilot-agy-{}-{}",
-            std::process::id(),
-            crate::session::random_hex()
-        ));
-        // Made now and resolved: the temp folder is reached through a link
-        // (/var -> /private/var), and the sandbox compares real paths.
-        std::fs::create_dir_all(work.join("tmp"))
-            .map_err(|e| format!("the harness's folder: {e}"))?;
-        let work = work
-            .canonicalize()
-            .map_err(|e| format!("the harness's folder: {e}"))?;
+        let work = work_folder()?;
         Ok(Harness {
             model: model.to_string(),
             plan: Plan::find(kind, model, env, work)?,
             conn: Mutex::new(None),
+            codex: Mutex::new(None),
         })
     }
 
@@ -738,6 +1067,9 @@ impl Harness {
     ) -> Result<(), String> {
         if self.plan.kind == Kind::ClaudeCode {
             return claude_turn(&self.plan, call, emit);
+        }
+        if self.plan.kind == Kind::Codex {
+            return self.codex_turn(call, emit);
         }
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         if conn.is_none() {
@@ -754,6 +1086,35 @@ impl Harness {
                 .turn(model, mode, &self.plan.work, call, emit);
         if result.is_err() {
             // A failed call may leave the harness mid-turn: the next starts afresh.
+            *conn = None;
+        }
+        result
+    }
+}
+
+impl Harness {
+    /// One ChatGPT-plan turn: the app-server is started on the first call
+    /// and again after one fails; "default" asks for no model (Codex picks
+    /// one the plan includes); reasoning effort is `FREEFALL_CODEX_EFFORT`
+    /// (Freefall's `codex_effort`, "low"; "" = the model's own).
+    fn codex_turn(
+        &self,
+        call: &ModelCall,
+        emit: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<(), String> {
+        let mut conn = self.codex.lock().unwrap_or_else(|e| e.into_inner());
+        if conn.is_none() {
+            let disabled = super::codex::disabled_servers(&self.plan.args);
+            *conn = Some(super::codex::Codex::start(spawn(&self.plan)?, &disabled)?);
+        }
+        let model =
+            (!self.model.is_empty() && self.model != "default").then_some(self.model.as_str());
+        let effort = std::env::var("FREEFALL_CODEX_EFFORT").unwrap_or_else(|_| "low".into());
+        let result =
+            conn.as_mut()
+                .expect("started above")
+                .turn(model, &effort, &self.plan.work, call, emit);
+        if result.is_err() {
             *conn = None;
         }
         result
@@ -1107,6 +1468,7 @@ mod tests {
             sandbox: Sandbox::default(),
             work: "/t/w".into(),
             env: vec![],
+            clean_env: false,
         };
         assert_eq!(
             plan.command(Path::new("/t/w/harness.sb")),
@@ -1222,6 +1584,76 @@ mod tests {
         assert_eq!(
             m["message"]["content"][1]["source"]["media_type"],
             "image/jpeg"
+        );
+    }
+
+    #[test]
+    fn codex_runs_its_own_program_on_its_own_folder_with_no_keys() {
+        for keep in [
+            "HOME",
+            "USER",
+            "LANG",
+            "LC_ALL",
+            "HTTPS_PROXY",
+            "SSL_CERT_FILE",
+        ] {
+            assert!(keep_env(keep), "{keep}");
+        }
+        for drop in [
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "CODEX_API_KEY",
+            "PATH",
+            "GH_TOKEN",
+            "TMPDIR",
+        ] {
+            assert!(!keep_env(drop), "{drop}");
+        }
+        let plan = codex_run(
+            Path::new("/p/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex"),
+            Path::new("/Users/x/.freefall/codex-home"),
+            Path::new("/Users/x"),
+            Path::new("/t/w"),
+            vec!["login".into()],
+            &["/usr/bin/open"],
+        );
+        assert!(plan.clean_env, "Codex never gets the brain's keys");
+        assert_eq!(plan.kind, Kind::Codex);
+        assert_eq!(
+            plan.env,
+            [(
+                "CODEX_HOME".to_string(),
+                "/Users/x/.freefall/codex-home".to_string()
+            )]
+        );
+        assert_eq!(
+            plan.sandbox.exec,
+            [
+                PathBuf::from(
+                    "/p/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex"
+                ),
+                PathBuf::from("/usr/bin/open")
+            ]
+        );
+        assert_eq!(
+            plan.sandbox.write,
+            [
+                PathBuf::from("/Users/x/.freefall/codex-home"),
+                PathBuf::from("/t/w")
+            ]
+        );
+        assert_eq!(
+            plan.sandbox.read,
+            [
+                PathBuf::from("/Users/x/Library/Keychains"),
+                PathBuf::from("/p/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin")
+            ]
+        );
+        let profile = plan.sandbox.profile();
+        assert!(profile.contains("(deny process-exec)"));
+        assert!(
+            !profile.contains("/Users/x/.codex"),
+            "the person's own Codex folder stays shut"
         );
     }
 

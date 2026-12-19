@@ -26,6 +26,8 @@ public enum ModelProvider: String, CaseIterable, Sendable {
     case ollama, omlx, agy
     case claudeCode = "claude-code"
     case copilot
+    /// The ChatGPT plan through the Codex CLI (`chatgpt:`).
+    case chatgpt
     case anthropic, openai, gemini, openrouter
     /// Anything else, typed as vendor:model.
     case other
@@ -37,6 +39,7 @@ public enum ModelProvider: String, CaseIterable, Sendable {
         case .agy: return "Antigravity (agy)"
         case .claudeCode: return "Claude Code"
         case .copilot: return "GitHub Copilot"
+        case .chatgpt: return "ChatGPT plan (Codex)"
         case .anthropic: return "Anthropic"
         case .openai: return "OpenAI"
         case .gemini: return "Gemini"
@@ -50,10 +53,10 @@ public enum ModelProvider: String, CaseIterable, Sendable {
 
     /// Read from this Mac while Pilot runs (its models, or whether it is
     /// installed), not a fixed list.
-    public var isLive: Bool { [.ollama, .omlx, .agy, .claudeCode, .copilot].contains(self) }
+    public var isLive: Bool { [.ollama, .omlx, .agy, .claudeCode, .copilot, .chatgpt].contains(self) }
 
     /// An agent harness on the person's own sign-in, run in a sandbox.
-    public var isHarness: Bool { [.agy, .claudeCode, .copilot].contains(self) }
+    public var isHarness: Bool { [.agy, .claudeCode, .copilot, .chatgpt].contains(self) }
 
     /// The provider a spec belongs to.
     public static func of(_ spec: String) -> ModelProvider {
@@ -132,7 +135,7 @@ public enum PilotModels {
         case .agy:
             let models = lists[provider.rawValue]?.models ?? []
             return models.contains(agyDefault) ? agyDefault : models.first
-        case .claudeCode, .copilot:
+        case .claudeCode, .copilot, .chatgpt:
             return lists[provider.rawValue]?.models.first
         case .omlx:
             return lists[provider.rawValue]?.models.first
@@ -177,16 +180,62 @@ public enum PilotModels {
         }
     }
 
+    /// `pilot-brain chatgpt status`: "default" (Codex picks a model the plan
+    /// includes) and the models Codex offers, once it is signed in with
+    /// ChatGPT; else why not.
+    public static func chatgptModels(_ status: Data) -> ProviderModels {
+        guard let json = try? JSONSerialization.jsonObject(with: status) as? [String: Any] else {
+            return ProviderModels(models: [], problem: "could not ask Codex")
+        }
+        switch json["signIn"] as? String {
+        case "chatgpt":
+            let listed = (json["models"] as? [String]) ?? []
+            return ProviderModels(models: ["default"] + listed.filter { $0 != "default" })
+        case "api-key":
+            return ProviderModels(models: [], problem: "Codex uses an API key; sign in with ChatGPT")
+        case "signed-out":
+            return ProviderModels(models: [], problem: "not signed in")
+        case "missing":
+            return ProviderModels(models: [], problem: "not installed")
+        default:
+            return ProviderModels(models: [], problem: "could not tell if Codex is signed in")
+        }
+    }
+
+    /// Whether the panel offers Sign in with ChatGPT: Codex is installed
+    /// and not on a ChatGPT sign-in (its status has been read).
+    public static func needsChatGPTSignIn(_ lists: [String: ProviderModels]) -> Bool {
+        guard let list = lists[ModelProvider.chatgpt.rawValue] else { return false }
+        return list.models.isEmpty && list.problem != "not installed"
+    }
+
+    /// The sign-in link in a line `codex login` printed, only when it is
+    /// OpenAI's own sign-in page over HTTPS (Freefall's `signInPage`).
+    public static func signInLink(in line: String) -> URL? {
+        for word in line.split(whereSeparator: { $0.isWhitespace || "\"'<>".contains($0) }) {
+            guard word.hasPrefix("https://"),
+                  let url = URL(string: String(word).trimmingCharacters(in: CharacterSet(charactersIn: ".,;)"))),
+                  url.scheme == "https", url.host?.lowercased() == "auth.openai.com", url.user == nil, url.port == nil
+            else { continue }
+            return url
+        }
+        return nil
+    }
+
     // MARK: - Reading the lists (this Mac)
 
     /// Reads every live provider's list (seconds; off the main thread) and
     /// hands them to `done`, keyed by provider.
-    public static func readAll(includeAgy: Bool = true, done: @escaping @Sendable ([String: ProviderModels]) -> Void) {
+    /// With `includeAgy`, also the slow ones: agy, and the ChatGPT plan
+    /// through `brain` (`bin/pilot-brain`).
+    public static func readAll(includeAgy: Bool = true, brain: String? = nil,
+                               done: @escaping @Sendable ([String: ProviderModels]) -> Void) {
         DispatchQueue.global(qos: .utility).async {
             var out: [String: ProviderModels] = [:]
             out[ModelProvider.ollama.rawValue] = readOllama()
             out[ModelProvider.omlx.rawValue] = readOMLX()
             if includeAgy { out[ModelProvider.agy.rawValue] = readAgy() }
+            if includeAgy, let brain { out[ModelProvider.chatgpt.rawValue] = readChatGPT(brain) }
             out[ModelProvider.claudeCode.rawValue] = installed(
                 ["/opt/homebrew/bin/claude", "/usr/local/bin/claude", NSHomeDirectory() + "/.local/bin/claude"],
                 models: claudeCodeModels)
@@ -256,6 +305,20 @@ public enum PilotModels {
         let cache = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".npm/_npx")
         let dirs = (try? FileManager.default.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)) ?? []
         return dirs.map { $0.appendingPathComponent("node_modules/@github/copilot-darwin-arm64/copilot").path }
+    }
+
+    static func readChatGPT(_ brain: String) -> ProviderModels {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: brain)
+        p.arguments = ["chatgpt", "status"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return ProviderModels(models: [], problem: "could not ask Codex") }
+        let deadline = Date().addingTimeInterval(30)
+        while p.isRunning, Date() < deadline { usleep(50_000) }
+        if p.isRunning { p.terminate() }
+        return chatgptModels(out.fileHandleForReading.readDataToEndOfFile())
     }
 
     static func readAgy() -> ProviderModels {
