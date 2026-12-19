@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.116.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.115.2...vitruvian-atrium-v3.116.0) (2026-12-19)
+
+
+### Features
+
+* **sdk:** allow up to 32 preferences per tool ([#7037](https://github.com/VitruvianSoftware/vitruvian-core/issues/7037)) ([fda40cd](https://github.com/VitruvianSoftware/vitruvian-core/commit/fda40cda3407ae5d2658d340b23293d765d2b337))
+
 ## [3.115.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.115.1...vitruvian-atrium-v3.115.2) (2026-12-18)
 
 
