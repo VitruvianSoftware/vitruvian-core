@@ -79,6 +79,9 @@ pub struct Options {
     /// Where the owner-only control channel (`control`) finds the sessions
     /// MCP clients reach. None: no control channel.
     pub hub: Option<Arc<crate::control::Hub>>,
+    /// Live mode: the brain's own provider (off unless set), its grounder
+    /// and where keys come from.
+    pub live: crate::live::LiveSettings,
 }
 
 /// The brain's `drive_allowed` setting from `FREEFALL_DRIVE_ALLOWED`, read
@@ -109,6 +112,7 @@ impl Default for Options {
             instant_languages: false,
             language: None,
             hub: None,
+            live: crate::live::LiveSettings::default(),
         }
     }
 }
@@ -259,7 +263,11 @@ async fn connection(
         }
     };
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    // Binary media to the client: the live agent's voice.
+    let (media_tx, mut media_rx) = mpsc::unbounded_channel::<Vec<u8>>();
     let session = Session::with_decider(planner, decider, spec, tx);
+    session.set_media_out(Some(media_tx));
+    session.set_live(options.live.clone());
     session.set_app_notes(options.notes);
     session.set_pointer(options.pointer);
     session.set_confirmations(options.confirmations);
@@ -278,9 +286,26 @@ async fn connection(
     let close_reason: Arc<std::sync::Mutex<Option<&'static str>>> = Arc::default();
     let reason = close_reason.clone();
     let writer = tokio::spawn(async move {
-        while let Some(text) = rx.recv().await {
-            if sink.send(Message::Text(text)).await.is_err() {
-                return;
+        let mut media_open = true;
+        loop {
+            tokio::select! {
+                biased;
+                text = rx.recv() => match text {
+                    Some(text) => {
+                        if sink.send(Message::Text(text)).await.is_err() {
+                            return;
+                        }
+                    }
+                    None => break,
+                },
+                media = media_rx.recv(), if media_open => match media {
+                    Some(bytes) => {
+                        if sink.send(Message::Binary(bytes)).await.is_err() {
+                            return;
+                        }
+                    }
+                    None => media_open = false,
+                },
             }
         }
         let close = reason.lock().unwrap().take().map(|r| CloseFrame {

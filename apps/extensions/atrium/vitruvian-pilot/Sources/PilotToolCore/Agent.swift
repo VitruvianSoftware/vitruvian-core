@@ -126,6 +126,12 @@ public struct AgentState: Equatable, Sendable {
     public var localPull: LocalPull = .idle
     /// The last steps' clock reports (`PilotTimings`).
     public var clocks: [ClockReport] = []
+    /// Freefall's Live mode, as the brain reports it, the Live model picked
+    /// in the settings (nil: off), whose it is and whether its key is saved.
+    public var live = LiveStatus()
+    public var liveSpec: String?
+    public var liveCompany: String?
+    public var hasLiveKey = false
 
     public init() {}
 
@@ -520,6 +526,20 @@ public enum PilotTimings {
         } else {
             FileManager.default.createFile(atPath: url.path, contents: line, attributes: [.posixPermissions: 0o600])
         }
+    }
+}
+
+/// Live mode: on, being started, why it stopped, what it last heard.
+public struct LiveStatus: Equatable, Sendable {
+    public var on = false
+    public var starting = false
+    public var error: String?
+    public var heard: String?
+    public init(on: Bool = false, starting: Bool = false, error: String? = nil, heard: String? = nil) {
+        self.on = on
+        self.starting = starting
+        self.error = error
+        self.heard = heard
     }
 }
 
