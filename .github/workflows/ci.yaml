@@ -98,11 +98,18 @@ jobs:
       contents: read
       actions: read
     outputs:
-      hit: ${{ steps.lookup.outputs.verdict == 'hit' }}
-      # 'true' only with verdict hit-cache-key: the queue passed this exact
-      # tree but the push moved a main-only cache key. The Linux jobs run (they
-      # save those caches); macos-build, which saves none, does not.
+      # hit-mac-cache-key is a hit for every Linux job: only macos-build has a
+      # main-only cache to save (see mac_cache below).
+      hit: ${{ steps.lookup.outputs.verdict == 'hit' || steps.lookup.outputs.verdict == 'hit-mac-cache-key' }}
+      # 'true' only with verdict hit-cache-key and no mac_cache: the queue
+      # passed this exact tree but the push moved a Linux main-only cache key.
+      # The Linux jobs run (they save those caches); macos-build does not.
       mac_skip: ${{ steps.lookup.outputs.skip_mac == 'true' }}
+      # 'true' when the queue passed this exact tree but macos-build's own
+      # main-only cache (vitruvian-speaker's SwiftPM build) needs saving: the
+      # push moved a file its key reads (MAC_CACHE_KEY_REGEX), or main holds
+      # no speaker-swiftpm cache yet. macos-build then runs on this push.
+      mac_cache: ${{ steps.lookup.outputs.mac_cache == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -130,6 +137,12 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
           FORCED_PUSH: ${{ github.event.forced }}
           QUEUE_FAST_PASS_BIN: ${{ steps.tool.outputs.path }}
+          # The files macos-build's speaker-swiftpm key hashes (see its
+          # "Cache vitruvian-speaker SwiftPM build" step); keep the two in step.
+          MAC_CACHE_KEY_REGEX: '^(\.xcode-version|apps/desktop/vitruvian-speaker/(Package\.swift|Sources/)|packages/(colab-gpu|macos-permissions|macos-test-support)/(Package\.swift|Sources/))'
+          # With no cache under this prefix on main yet, macos-build runs once
+          # to save the first one (actions: read lists the caches).
+          MAC_CACHE_SEED_PREFIX: speaker-swiftpm-v1-
         run: |
           "$QUEUE_FAST_PASS_BIN" queued | tee "$RUNNER_TEMP/queued.out"
           {
@@ -416,7 +429,9 @@ jobs:
 
   detect-macos:
     needs: queued
-    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' }}
+    # Also runs on a hit that still has macos-build's cache to save
+    # (queued's mac_cache), since macos-build needs this job to succeed.
+    if: ${{ !cancelled() && (needs.queued.outputs.hit != 'true' || needs.queued.outputs.mac_cache == 'true') }}
     # Routed to vitruvian-queue-light on merge_group/main: path-only filter
     # with no Bazel, kept off the heavy vitruvian-queue Bazel pool and off
     # contended GitHub-hosted runners.
@@ -543,9 +558,14 @@ jobs:
     # `skipped`, which build-macos treats as a pass. Not a required check itself.
     # A release-bot PR never builds here: the merge queue builds the exact
     # commit that lands (see build-test). Nor does a push to main whose exact
-    # tree the queue already passed when only a main-only cache key moved
-    # (queued's mac_skip): this job saves no Actions cache, and its BuildBuddy
-    # results are content-addressed and were uploaded by the queue run.
+    # tree the queue already passed when only a Linux main-only cache key
+    # moved (queued's mac_skip): its BuildBuddy results are content-addressed
+    # and were uploaded by the queue run. The one Actions cache this job saves
+    # is vitruvian-speaker's SwiftPM build, on main only. So on a push the
+    # queue already passed it still runs when that cache needs saving
+    # (queued's mac_cache: the push moved a file its key reads, or main holds
+    # none yet), even for a hit and even when detect-macos found nothing
+    # macOS-relevant, so the cache gets seeded.
     #
     # The explicit `needs.detect-macos.result == 'success'` is what the implicit
     # success() used to give. It has to be spelled out now that `queued` sits
@@ -554,8 +574,8 @@ jobs:
     # too, although detect-macos ran.
     needs: [queued, detect-macos]
     if: >-
-      ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.queued.outputs.mac_skip != 'true' && needs.detect-macos.result == 'success' && (
-      (github.event_name == 'push' && needs.detect-macos.outputs.relevant != 'false') ||
+      ${{ !cancelled() && (needs.queued.outputs.hit != 'true' || (github.event_name == 'push' && needs.queued.outputs.mac_cache == 'true')) && needs.queued.outputs.mac_skip != 'true' && needs.detect-macos.result == 'success' && (
+      (github.event_name == 'push' && (needs.detect-macos.outputs.relevant != 'false' || needs.queued.outputs.mac_cache == 'true')) ||
       (github.event_name == 'merge_group' && needs.detect-macos.outputs.macos != 'false') ||
       (github.event_name == 'pull_request' && needs.detect-macos.outputs.macos == 'true' &&
        !(startsWith(github.head_ref, 'release-please--') &&

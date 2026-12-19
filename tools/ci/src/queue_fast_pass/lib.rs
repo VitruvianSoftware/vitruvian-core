@@ -53,16 +53,28 @@
 //! saved by a queue run sits on the queue's temporary branch, where pull
 //! requests cannot read it. Only a run on main saves them where pull requests
 //! look, and only when the key moves, so the jobs that save them still run.
-//! macOS jobs save none, so `hit-cache-key` also prints `skip_mac=true` and
+//! macOS jobs save none of those, so `hit-cache-key` also prints `skip_mac=true` and
 //! the workflows skip their macOS jobs (#6734's queue starved behind them).
 //! Anything a workflow does not know reads as "not hit": it runs everything.
 //! CACHE_KEY_REGEX overrides the list.
 //!
+//! Some macOS jobs do save a main-only cache (ci.yaml macos-build saves
+//! vitruvian-speaker's SwiftPM build). A workflow names the files its key is
+//! read from in MAC_CACHE_KEY_REGEX, and may name the key's prefix in
+//! MAC_CACHE_SEED_PREFIX: when the queue passed this tree and either a push
+//! moved such a file or main holds no cache under that prefix yet, `queued`
+//! prints `mac_cache=true` and no `skip_mac`, so the macOS job runs on main
+//! and saves it. With a Linux key moved too the verdict stays
+//! `hit-cache-key`; without one it is `hit-mac-cache-key`, which a workflow
+//! reads as a hit for its Linux jobs. Both default to empty, which changes
+//! nothing, and any doubt about the cache listing reads as "not empty".
+//!
 //! Usage:
 //!   queue_fast_pass tree              print tree= and marker= for HEAD
 //!   queue_fast_pass lookup <check>    also print verdict=hit|miss, run=, reason=
-//!   queue_fast_pass queued            the same three (verdict=hit|hit-cache-key|miss,
-//!                                     and skip_mac=true with hit-cache-key), for a
+//!   queue_fast_pass queued            the same three (verdict=hit|hit-cache-key|
+//!                                     hit-mac-cache-key|miss, skip_mac=true with
+//!                                     hit-cache-key unless mac_cache=true), for a
 //!                                     push to main
 //!
 //! Every line printed to stdout is also appended to $GITHUB_OUTPUT when set.
@@ -70,7 +82,9 @@
 //! Env: GH_TOKEN (needs actions: read), GITHUB_REPOSITORY, WORKFLOW_PATH
 //! (optional for lookup, required for queued, e.g.
 //! .github/workflows/presubmit.yaml: the run must be of it). queued also reads
-//! PUSH_BEFORE (main's commit before the push) and FORCED_PUSH.
+//! PUSH_BEFORE (main's commit before the push) and FORCED_PUSH, and the
+//! optional MAC_CACHE_KEY_REGEX and MAC_CACHE_SEED_PREFIX (needs actions: read
+//! for the cache listing).
 
 use shell_compat::{capture, cat, env, env_or_empty, err, out, subst};
 use std::process::Command;
@@ -96,11 +110,21 @@ fn emit(line: &[u8]) {
 }
 
 fn finish(verdict: &[u8], reason: &[u8], run_id: &[u8]) -> i32 {
+    finish_with(verdict, reason, run_id, false)
+}
+
+/// `mac_cache` true: a macOS job must run on main to save its cache, so
+/// `mac_cache=true` is printed and `skip_mac` never is.
+fn finish_with(verdict: &[u8], reason: &[u8], run_id: &[u8], mac_cache: bool) -> i32 {
     emit(&cat(&[b"verdict=", verdict]));
-    // Only ever "true", and only with hit-cache-key: every other answer
-    // leaves it unset, and an unset or empty value runs the macOS jobs.
-    if verdict == HIT_CACHE_KEY {
+    // Only ever "true", and only with hit-cache-key when no macOS cache needs
+    // saving: every other answer leaves it unset, and an unset or empty value
+    // runs the macOS jobs.
+    if verdict == HIT_CACHE_KEY && !mac_cache {
         emit(b"skip_mac=true");
+    }
+    if mac_cache {
+        emit(b"mac_cache=true");
     }
     emit(&cat(&[b"run=", run_id]));
     emit(&cat(&[b"reason=", reason]));
@@ -411,7 +435,8 @@ fn do_lookup(repo: &[u8], marker: &[u8], check: &[u8], workflow_path: &[u8]) -> 
 /// - `go.work`, `go.work.sum` and every other `go.mod`/`go.sum` (Courier's
 ///   engine, Tesla MCP, the SDK and its samples): only
 ///   `bazel-gomod-1-<platform>-hashFiles(...)`, or no key at all.
-/// - `.bazelrc`, `.xcode-version`: no cache key reads either.
+/// - `.bazelrc`: no cache key reads it. `.xcode-version`: only macOS keys
+///   (ci.yaml's speaker-swiftpm), which MAC_CACHE_KEY_REGEX covers.
 ///
 /// CACHE_KEY_REGEX overrides the list (an extended regex, one path a line).
 pub const DEFAULT_CACHE_KEY_REGEX: &str = concat!(
@@ -427,6 +452,59 @@ pub const DEFAULT_CACHE_KEY_REGEX: &str = concat!(
 /// push moved a main-only cache key: the jobs that save those caches still
 /// run, macOS jobs (which save none) do not.
 pub const HIT_CACHE_KEY: &[u8] = b"hit-cache-key";
+
+/// What `queued` says when the merge queue passed this exact tree, no Linux
+/// main-only cache key moved, but a macOS job's main-only cache needs saving
+/// (MAC_CACHE_KEY_REGEX matched, or MAC_CACHE_SEED_PREFIX found no cache):
+/// the Linux jobs skip as on a hit, and only that macOS job runs.
+pub const HIT_MAC_CACHE_KEY: &[u8] = b"hit-mac-cache-key";
+
+/// A cache key prefix safe to put in a query string as it is.
+fn is_cache_prefix(s: &[u8]) -> bool {
+    !s.is_empty()
+        && s.len() <= 200
+        && s.iter()
+            .all(|&c| c.is_ascii_alphanumeric() || c == b'.' || c == b'_' || c == b'-')
+}
+
+/// True only when GitHub answers, cleanly, that no Actions cache key starts
+/// with `prefix`. Any error or odd reply is false: a GitHub hiccup must never
+/// claim a macOS runner.
+fn mac_cache_is_empty(repo: &[u8], prefix: &[u8]) -> bool {
+    if !is_cache_prefix(prefix) {
+        log(&cat(&[
+            b"MAC_CACHE_SEED_PREFIX '",
+            prefix,
+            b"' is not a plain key prefix; ignored",
+        ]));
+        return false;
+    }
+    let path = cat(&[
+        b"repos/",
+        repo,
+        b"/actions/caches?key=",
+        prefix,
+        b"&per_page=1",
+    ]);
+    let json = match gh_api(&path) {
+        Some(j) => j,
+        None => {
+            log(b"could not list the Actions caches; assuming the macOS cache exists");
+            return false;
+        }
+    };
+    match jq_raw_with_args(
+        &json,
+        &[],
+        "if (.total_count | type) == \"number\" then .total_count == 0 else error(\"no total_count\") end",
+    ) {
+        Some(v) => v == b"true",
+        None => {
+            log(b"could not read the Actions cache list; assuming the macOS cache exists");
+            false
+        }
+    }
+}
 
 fn do_queued(repo: &[u8], tree: &[u8]) -> i32 {
     let path = env_or_empty("WORKFLOW_PATH");
@@ -518,13 +596,41 @@ fn do_queued(repo: &[u8], tree: &[u8]) -> i32 {
     };
 
     // A main-only cache key moved: the jobs that save those caches run, so
-    // this is not a plain hit. macOS jobs save no Actions cache (setup-bazel
+    // this is not a plain hit. macOS jobs save none of these (setup-bazel
     // runs with cache-save: false; the LLVM cache is saved by Linux jobs
     // only) and their BuildBuddy results are content-addressed, already
-    // uploaded by the queue run on this tree, so they need not run again.
+    // uploaded by the queue run on this tree, so they need not run again,
+    // unless a macOS cache of their own needs saving (below).
     let keys = shell_compat::env_or("CACHE_KEY_REGEX", DEFAULT_CACHE_KEY_REGEX.as_bytes());
-    if let Some(hit_file) = grep_m1_e(&keys, &files) {
-        return finish(
+    let linux_hit = grep_m1_e(&keys, &files);
+
+    // A macOS job that does save a main-only cache (MAC_CACHE_KEY_REGEX names
+    // the files its key reads) runs when its key moved, or when main holds no
+    // such cache yet (MAC_CACHE_SEED_PREFIX), so the first save happens.
+    let mac_keys = env_or_empty("MAC_CACHE_KEY_REGEX");
+    let mac_hit_file = if !mac_keys.is_empty() {
+        grep_m1_e(&mac_keys, &files)
+    } else {
+        None
+    };
+    let seed_prefix = env_or_empty("MAC_CACHE_SEED_PREFIX");
+    let mac_cache_empty =
+        mac_hit_file.is_none() && !seed_prefix.is_empty() && mac_cache_is_empty(repo, &seed_prefix);
+    let mac_needs_cache = mac_hit_file.is_some() || mac_cache_empty;
+    let mac_why = match &mac_hit_file {
+        Some(f) => cat(&[
+            f,
+            b" changed, which moves a macOS cache key saved only on main, so that macOS job runs",
+        ]),
+        None => cat(&[
+            b"main holds no Actions cache starting ",
+            &seed_prefix,
+            b", so the macOS job that saves it runs",
+        ]),
+    };
+
+    match (linux_hit, mac_needs_cache) {
+        (Some(hit_file), false) => finish(
             HIT_CACHE_KEY,
             &cat(&[
                 &passed,
@@ -534,10 +640,28 @@ fn do_queued(repo: &[u8], tree: &[u8]) -> i32 {
                 b" so the jobs that save them run (macOS jobs save none and are skipped)",
             ]),
             &id,
-        );
+        ),
+        (Some(hit_file), true) => finish_with(
+            HIT_CACHE_KEY,
+            &cat(&[
+                &passed,
+                b"; ",
+                &hit_file,
+                b" changed, and caches keyed on it are saved only by a run on main,",
+                b" so the jobs that save them run; ",
+                &mac_why,
+            ]),
+            &id,
+            true,
+        ),
+        (None, true) => finish_with(
+            HIT_MAC_CACHE_KEY,
+            &cat(&[&passed, b"; ", &mac_why]),
+            &id,
+            true,
+        ),
+        (None, false) => finish(b"hit", &passed, &id),
     }
-
-    finish(b"hit", &passed, &id)
 }
 
 pub fn run(args: &[Vec<u8>]) -> i32 {
