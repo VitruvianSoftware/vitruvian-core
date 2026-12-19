@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.22](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.21...vitruvian-pilot-v0.1.22) (2026-12-19)
+
+
+### Features
+
+* **vitruvian-pilot:** Live mode, Gemini Live and OpenAI Realtime ([#7032](https://github.com/VitruvianSoftware/vitruvian-core/issues/7032)) ([419668c](https://github.com/VitruvianSoftware/vitruvian-core/commit/419668c1f4fa176aa31acc9af9179bd36d17db5d))
+
 ## [0.1.21](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.20...vitruvian-pilot-v0.1.21) (2026-12-19)
 
 

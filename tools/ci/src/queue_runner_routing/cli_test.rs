@@ -280,9 +280,12 @@ fn non_bazel_gate_and_lint_workflows_route_to_light_pool() {
         "detect-macos:",
         "build-macos:",
         "changes:",
+        // The seven small lint checks, run as steps of one job, and the gate
+        // job that reports each one's required check.
+        "lints:",
         "license-check:",
         "lint-naming:",
-        // The lint checks that moved here from their own workflows.
+        "dupcheck:",
         "gitops-validate:",
         "migration-safety:",
         "actionlint:",
