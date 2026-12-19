@@ -42,6 +42,7 @@
 //! The patterns are Python's, run with Python's `re` semantics
 //! (`freefall_pycompat::re`), on Python's string operations.
 
+pub mod i18n;
 mod tlds;
 
 use std::sync::OnceLock;

@@ -140,6 +140,9 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
     case let block? where AgentBlocks.routineButton(block) != nil:
         let (run, i) = AgentBlocks.routineButton(block)!
         withAgent { run ? $0.runRoutine(at: i) : $0.deleteRoutine(at: i) }
+    case AgentBlocks.localPull?:
+        guard !agentState.localPull.running, !dryRun else { return .keep }
+        pullLocalModel()
     case AgentBlocks.chatgptSignIn?:
         guard !agentState.chatgptLogin.running, !dryRun else { return .keep }
         signInWithChatGPT()
@@ -169,6 +172,7 @@ func loadPreferences(_ app: App) -> PilotPreferences {
 tool.onPreferencesChanged = { app, changed in
     guard changed.keys.contains(where: PilotPreferences.keys.contains) else { return }
     let prefs = loadPreferences(app)
+    DispatchQueue.main.async { voice?.language = prefs.transcriptionLanguage }
     withAgent { $0.setPreferences(prefs) }
 }
 
@@ -194,6 +198,69 @@ func refreshModels(includeAgy: Bool) {
             }
             show(app, island)
         }
+    }
+}
+
+/// Get a small local model: Ollama pulls `PilotModels.localStarter`
+/// (`/api/pull`, streamed), the panel shows how far it is, and Pilot plans
+/// with it when it is there.
+func pullLocalModel() {
+    agentState.localPull = .pulling(status: "starting", fraction: nil)
+    let waker = tool.waker
+    let model = PilotModels.localStarter
+    DispatchQueue.global(qos: .utility).async {
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/pull")!, timeoutInterval: 3600)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["model": model, "stream": true])
+        let reader = PullReader { status, fraction in
+            waker.later { app in
+                agentState.localPull = .pulling(status: status, fraction: fraction)
+                show(app, island)
+            }
+        }
+        let session = URLSession(configuration: .default, delegate: reader, delegateQueue: nil)
+        session.dataTask(with: req).resume()
+        reader.done.wait()
+        session.finishTasksAndInvalidate()
+        let failure = reader.failure
+        waker.later { app in
+            if let failure {
+                agentState.localPull = .failed("Ollama could not get \(model): \(failure)")
+            } else {
+                agentState.localPull = .idle
+                useModel(app, "ollama:\(model)")
+            }
+            show(app, island)
+            refreshModels(includeAgy: false)
+        }
+    }
+}
+
+/// Reads Ollama's pull stream line by line.
+final class PullReader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    let done = DispatchSemaphore(value: 0)
+    var failure: String?
+    private var buffer = Data()
+    private let update: (String, Double?) -> Void
+    init(update: @escaping (String, Double?) -> Void) { self.update = update }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        buffer.append(data)
+        while let nl = buffer.firstIndex(of: 0x0A) {
+            let line = buffer[buffer.startIndex..<nl]
+            buffer.removeSubrange(buffer.startIndex...nl)
+            guard let p = PilotModels.pullProgress(Data(line)) else { continue }
+            if let e = p.error { failure = e } else { update(p.status, p.fraction) }
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error, failure == nil { failure = error.localizedDescription }
+        if let http = task.response as? HTTPURLResponse, http.statusCode != 200, failure == nil {
+            failure = "HTTP \(http.statusCode)"
+        }
+        done.signal()
     }
 }
 
@@ -345,6 +412,7 @@ tool.onStart = { app in
     agentState.targetApp = saved.targetApp
     agentState.model = saved.model
     let prefs = loadPreferences(app)
+    DispatchQueue.main.async { voice?.language = prefs.transcriptionLanguage }
     let kept = PilotRoutines.decode(try? app.value(PilotRoutines.storageKey).stringValue)
     withAgent { runner in
         runner.setPreferences(prefs)
@@ -379,6 +447,7 @@ if dryRun {
                 next.modelLists = agentState.modelLists
                 next.providerPick = agentState.providerPick
                 next.chatgptLogin = agentState.chatgptLogin
+                next.localPull = agentState.localPull
                 agentState = next
                 noticeConfirm(app, snapshot.confirm)
                 show(app, island)
@@ -391,6 +460,7 @@ if dryRun {
             bundleRoot: folder.appendingPathComponent("voice", isDirectory: true))
         talker.changed = { phase, error in runner.setVoice(phase, error: error) }
         talker.heard = { text in runner.heardSpeech(text) }
+        talker.language = runner.preferences.transcriptionLanguage
         voice = talker
         let snapshot = runner.state
         waker.later { app in

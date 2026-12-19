@@ -68,6 +68,41 @@ fn note_markers() -> &'static PyRe {
 /// A note (or its app's name) as one plain line: no newlines, no marker
 /// sequences, so it can only read as the user's own words. Freefall's
 /// `plain_note`: markers are taken out until none is left.
+/// The languages Pilot's push-to-talk offers, by code (`language_name`).
+const LANGUAGE_NAMES: &[(&str, &str)] = &[
+    ("en", "English"),
+    ("es", "Spanish"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("it", "Italian"),
+    ("pt", "Portuguese"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("zh", "Chinese"),
+];
+
+/// `language_name`: a language code's English name, None for one Pilot
+/// does not offer.
+pub fn language_name(code: &str) -> Option<&'static str> {
+    LANGUAGE_NAMES
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, n)| *n)
+}
+
+/// `_language_hint` (`LANGUAGE_PROMPT`): added to the system prompt when the
+/// person said which language they speak.
+pub fn language_hint(code: &str) -> String {
+    match language_name(code) {
+        Some(name) => format!(
+            "\nLanguage: the user speaks {name}. Read the task and what they say in {name}. Command words stay in \
+English exactly as listed above; text you type follows the task as the user said it, and say, done and label text \
+is in {name}.\n"
+        ),
+        None => String::new(),
+    }
+}
+
 pub fn plain_note(text: &str) -> String {
     let mut out = text::squash(text);
     loop {

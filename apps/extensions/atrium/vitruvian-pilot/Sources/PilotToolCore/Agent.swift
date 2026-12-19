@@ -122,6 +122,10 @@ public struct AgentState: Equatable, Sendable {
     /// brain offers to keep as one.
     public var routines: [NamedRoutine] = []
     public var routineOffer: RoutineOffer?
+    /// Get a small local model (Ollama pulls it).
+    public var localPull: LocalPull = .idle
+    /// The last steps' clock reports (`PilotTimings`).
+    public var clocks: [ClockReport] = []
 
     public init() {}
 
@@ -477,6 +481,57 @@ public enum AgentModels {
         let parts = spec.split(separator: ":", maxSplits: 1)
         return parts.count == 2 && !parts[0].isEmpty && !parts[1].isEmpty && spec.count <= 200
             && !spec.contains(where: { $0.isWhitespace || $0.isNewline })
+    }
+}
+
+/// Freefall's six clocks per step (`freefall replay`): kept for the panel
+/// and written to a JSONL file.
+public enum PilotTimings {
+    public static let kept = 50
+    /// (title, field) in Freefall's order.
+    public static let clocks: [(String, KeyPath<ClockReport, Double?>)] = [
+        ("Seeing the screen", \.obs), ("Network", \.net), ("Model", \.inf), ("Line", \.line),
+        ("Dispatch", \.disp), ("App response", \.app), ("Feedback", \.fb),
+    ]
+
+    public static func keep(_ r: ClockReport, in list: [ClockReport]) -> [ClockReport] {
+        Array((list + [r]).suffix(kept))
+    }
+
+    /// Each clock's median over `list`, in milliseconds, for the clocks
+    /// any step reported.
+    public static func medians(_ list: [ClockReport]) -> [(String, Int)] {
+        clocks.compactMap { title, key in
+            let v = list.compactMap { $0[keyPath: key] }.filter(\.isFinite).sorted()
+            guard !v.isEmpty else { return nil }
+            let mid = v.count / 2
+            let m = v.count % 2 == 1 ? v[mid] : (v[mid - 1] + v[mid]) / 2
+            return (title, Int((m * 1000).rounded()))
+        }
+    }
+
+    public static func append(_ r: ClockReport, to url: URL) {
+        guard var line = try? JSONEncoder().encode(r) else { return }
+        line.append(0x0A)
+        if let h = try? FileHandle(forWritingTo: url) {
+            _ = try? h.seekToEnd()
+            try? h.write(contentsOf: line)
+            try? h.close()
+        } else {
+            FileManager.default.createFile(atPath: url.path, contents: line, attributes: [.posixPermissions: 0o600])
+        }
+    }
+}
+
+/// Where getting the one-click local model is.
+public enum LocalPull: Equatable, Sendable {
+    case idle
+    case pulling(status: String, fraction: Double?)
+    case failed(String)
+
+    public var running: Bool {
+        if case .pulling = self { return true }
+        return false
     }
 }
 

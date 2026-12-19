@@ -119,6 +119,22 @@ public enum PilotModels {
     /// TrustedRouter's router (it picks a model per request).
     public static let vercelDefault = "google/gemini-3.1-flash-lite"
     public static let trustedRouterDefault = "trustedrouter/auto"
+    /// OpenSky's one-click local model: small, reads screenshots, 1.9 GB.
+    public static let localStarter = "qwen3-vl:2b-instruct"
+    public static let localStarterSize = "1.9 GB"
+
+    /// One line of Ollama's `/api/pull` stream: its status and how far it is
+    /// (0...1, when it says), or its error.
+    public static func pullProgress(_ line: Data) -> (status: String, fraction: Double?, error: String?)? {
+        guard let j = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return nil }
+        if let e = j["error"] as? String { return (status: "", fraction: nil, error: e) }
+        let status = j["status"] as? String ?? ""
+        let done = (j["completed"] as? NSNumber)?.doubleValue
+        let total = (j["total"] as? NSNumber)?.doubleValue
+        let fraction = done.flatMap { d in total.flatMap { $0 > 0 ? min(1, d / $0) : nil } }
+        return (status: status, fraction: fraction, error: nil)
+    }
+
     /// Freefall's default computer-use model (`gemini_computer_use.py`).
     public static let geminiComputerUseDefault = "gemini-4-neon"
 

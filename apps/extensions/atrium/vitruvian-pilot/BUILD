@@ -119,10 +119,14 @@ swift_binary(
 )
 
 # What ships beside bin/tool: upstream's license and the client-brain wire
-# contract. Upstream's Swift sources are compiled in, not shipped.
+# contract, and the license of Opensky's phrases the brain holds. Upstream's
+# Swift sources are compiled in, not shipped.
 filegroup(
     name = "upstream_runtime_files",
-    srcs = ["upstream/LICENSE"] + glob(["upstream/protocol/**"]),
+    srcs = [
+        "brain/src/instant/OPENSKY_LICENSE",
+        "upstream/LICENSE",
+    ] + glob(["upstream/protocol/**"]),
 )
 
 vitruvian_pilot_folder(
@@ -416,6 +420,8 @@ rust_library(
         ["brain/src/**/*.rs"],
         exclude = ["brain/src/main.rs"],
     ),
+    # OpenSky's instant-command phrases (brain/src/instant/i18n.rs).
+    compile_data = ["brain/src/instant/opensky_phrases.json"],
     crate_name = "pilot_brain",
     crate_root = "brain/src/lib.rs",
     edition = FREEFALL_RUST_EDITION,
@@ -672,6 +678,25 @@ rust_test(
     name = "pilot_brain_server_test",
     size = "small",
     srcs = ["brain/tests/server.rs"],
+    edition = FREEFALL_RUST_EDITION,
+    deps = [
+        ":freefall_protocol",
+        ":pilot_brain",
+        "@crates//:futures-util",
+        "@crates//:image",
+        "@crates//:serde_json",
+        "@crates//:tokio",
+        "@crates//:tokio-tungstenite",
+    ],
+)
+
+# The owner-only control channel MCP clients reach the app's session
+# through (brain/src/control.rs, `pilot-brain mcp`): a real brain, an app
+# session over WebSocket, requests over the control socket.
+rust_test(
+    name = "pilot_brain_control_test",
+    size = "small",
+    srcs = ["brain/tests/control.rs"],
     edition = FREEFALL_RUST_EDITION,
     deps = [
         ":freefall_protocol",

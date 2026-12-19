@@ -33,6 +33,7 @@ public enum AgentBlocks {
     public static let modelPick = "modelPick"
     public static let chatgptSignIn = "chatgptSignIn"
     public static let routineName = "routineName"
+    public static let localPull = "localPull"
     public static let routineDismiss = "routineDismiss"
     public static func routineRun(_ i: Int) -> String { "routine.run.\(i)" }
     public static func routineDelete(_ i: Int) -> String { "routine.delete.\(i)" }
@@ -132,6 +133,13 @@ public extension AgentState {
                 UIListRow(id: "step\(i)", title: .plain(s), icon: s.hasPrefix("Would: ") ? "eye" : "checkmark")
             })
         }
+        let timings = PilotTimings.medians(clocks)
+        if !timings.isEmpty {
+            list("timings", timings.map { name, ms in
+                UIListRow(id: "clock.\(name.lowercased().replacingOccurrences(of: " ", with: "-"))", title: .plain(name),
+                          subtitle: .plain("\(ms) ms, median of the last \(clocks.count) steps"), icon: "timer")
+            })
+        }
         if !history.isEmpty {
             list("history", history.map { t in
                 UIListRow(id: t.id, title: .plain(t.title), subtitle: (t.note ?? t.state).isEmpty ? nil : .plain(t.note ?? t.state),
@@ -166,6 +174,24 @@ public extension AgentState {
             }
             if let hint = AgentState.providerHint(provider) {
                 text(.plain(hint), style: .secondary)
+            }
+            if provider == .ollama {
+                let list = modelLists[provider.rawValue]
+                switch localPull {
+                case let .pulling(status, fraction):
+                    progress(fraction, label: .plain("Getting \(PilotModels.localStarter): \(status)"))
+                case let .failed(why):
+                    text(.plain(why), style: .secondary)
+                    button(AgentBlocks.localPull, .plain("Try again: get \(PilotModels.localStarter)"), enabled: !busy)
+                case .idle:
+                    if list?.problem == "not running" {
+                        link("Get Ollama (runs models on this Mac)", url: "https://ollama.com/download")
+                    } else if let list, !list.models.contains(PilotModels.localStarter) {
+                        button(AgentBlocks.localPull,
+                               .plain("Get a small local model (\(PilotModels.localStarter), \(PilotModels.localStarterSize))"),
+                               enabled: !busy)
+                    }
+                }
             }
             if provider == .chatgpt {
                 switch chatgptLogin {

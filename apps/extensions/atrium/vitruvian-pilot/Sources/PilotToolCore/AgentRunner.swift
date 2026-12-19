@@ -58,6 +58,7 @@ public final class AgentRunner {
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
         logURL = logs.appendingPathComponent("brain.log")
         sessionLogURL = logs.appendingPathComponent("session.log")
+        clocksURL = logs.appendingPathComponent("clocks.jsonl")
         KeychainStore.service = AgentRunner.keychainService
         state.hasKey = AgentModels.keyName(for: state.model).map { KeychainStore.has(account: $0) } ?? false
     }
@@ -68,6 +69,10 @@ public final class AgentRunner {
     /// each brain. Never holds a key.
     public let sessionLogURL: URL
     private var sessionLog: FileHandle?
+    /// Freefall's six clocks for each step (observation, transport,
+    /// inference, line, dispatch, app response, feedback), one JSON line
+    /// each, in `clocks.jsonl` beside session.log; the panel shows medians.
+    public let clocksURL: URL
 
     func note(_ line: String) {
         let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current,
@@ -163,6 +168,7 @@ public final class AgentRunner {
         env.merge(AgentModels.brainEnv(for: model, omlxHome: omlxHome)) { _, new in new }
         env.removeValue(forKey: "FREEFALL_ASK_EVERY_ACTION")
         env.removeValue(forKey: "FREEFALL_NUMBERS")
+        env.removeValue(forKey: "FREEFALL_STT_LANGUAGE")
         env.merge(preferences.brainEnv) { _, new in new }
         env[BrainLaunch.ownerTokenEnv] = token
         env["FREEFALL_EXIT_WITH_APP"] = "1"
@@ -471,6 +477,12 @@ public final class AgentRunner {
                 self?.state.routineOffer = RoutineOffer(title: t.title, plan: plan)
             }
             self?.changed()
+        }
+        s.events.clock = { [weak self] report in
+            guard let self else { return }
+            self.state.clocks = PilotTimings.keep(report, in: self.state.clocks)
+            PilotTimings.append(report, to: self.clocksURL)
+            self.changed()
         }
         s.events.commandDone = { [weak self] cmd, out in
             self?.note("step \(cmd.cmd_id) via \(out.via) ok=\(out.ok): \(cmd.line)\(out.error.map { " | \($0)" } ?? "")")

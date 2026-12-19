@@ -154,7 +154,34 @@ panel and Pilot plans it with a model and acts:
   you; while it is set, the session's last six tasks are context for
   follow-ups too ("make it shorter"). Both reach only the planner prompt,
   fenced and labelled untrusted (`brain/src/memory.rs`); clearing Memory
-  forgets the earlier tasks.
+  forgets the earlier tasks. *The language I speak to Pilot* (Freefall's
+  `--stt-language`; Detect it): push-to-talk transcribes in it and the
+  model is told so (Freefall's language line), while commands stay English.
+  *Never show Pilot these apps*: names or bundle ids, comma-separated; the
+  whole-screen capture leaves their windows out (patch 006, Freefall's
+  `--exclude-app`).
+- **Instant commands in 67 languages** (OpenSky's): "Desplázate hacia
+  abajo", "مرر للأسفل", "向下滚动" and the like scroll, and "Abre la
+  calculadora" opens Calculator, with no model call
+  (`brain/src/instant/i18n.rs`, OpenSky's phrase list, MIT).
+- **A small local model in one click** (OpenSky's): with Ollama as the
+  provider, *Get a small local model* pulls `qwen3-vl:2b-instruct`
+  (1.9 GB) through Ollama and plans with it; without Ollama, a link to get
+  it.
+- **Timings** (Freefall's six clocks): each step's observation, network,
+  model, line, dispatch, app response and feedback times go to
+  `~/Library/Logs/Vitruvian Pilot/clocks.jsonl`, and the panel shows each
+  one's median over the last 50 steps.
+- **Use it from other agents (MCP)** (Freefall's `freefall mcp`):
+  `pilot-brain mcp` is an MCP server over stdio with Freefall's tools as
+  `pilot_observe`, `pilot_run_task`, `pilot_task_status`, `pilot_tasks`,
+  `pilot_act`, `pilot_point`, `pilot_decide`, `pilot_stop` and
+  `pilot_set_mode`. It reaches the brain Pilot is running through its
+  owner-only control socket (a 0600 socket in a 0700 folder of yours,
+  `brain/src/control.rs`), so everything goes through the same safety gate
+  and mode; a task an agent starts is the model's, never yours, and it never
+  drives without the app's consent. Add it to Claude Code with
+  `claude mcp add --scope user vitruvian-pilot -- "$HOME/Library/Application Support/com.vitruviansoftware.vitruvian/Tools/dev.vitruvian.pilot/bin/pilot-brain" mcp`.
 - **Session log.** `~/Library/Logs/Vitruvian Pilot/session.log` has each
   run line by line (labels, tasks, steps and how each ran, confirmations,
   errors); `brain.log` has what the brain printed.
@@ -623,8 +650,7 @@ answers.
   `chatgpt:`/`codex:`, the Vercel gateway and Gemini computer use are
   ported: see above.) No proxy is used.
   The TypeSafe Jev and Nemotron deciders (refused by name).
-- Not yet: voice, Live mode, and the owner-only control channel MCP
-  clients reach the app's brain through.
+- Not yet: Live mode.
 
 ```sh
 bazel run //apps/extensions/atrium/vitruvian-pilot:pilot-brain -- --port 8765

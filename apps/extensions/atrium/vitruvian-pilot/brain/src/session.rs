@@ -86,6 +86,9 @@ use freefall_lines::draw::{self as draw_lines, DrawBudget};
 use freefall_lines::elements::{ElementStore, ElementTable, MAX_ELEMENTS};
 
 /// What `session.created` calls this brain.
+// The owner-only control channel's operations (MCP clients).
+mod call;
+
 pub const BRAIN: &str = "vitruvian-pilot/rust";
 /// Python's `MUTATING` (`freefall/commands.py` 88): lines that change something.
 const MUTATING: &[&str] = &[
@@ -259,6 +262,9 @@ struct Inner {
     ask_every_action: bool,
     /// "show numbers" and "click N" (`Options::numbers`).
     numbers: bool,
+    /// OpenSky's instant commands in other languages; the language spoken.
+    instant_languages: bool,
+    language: Option<String>,
     /// This client proved the owner token of the app that started the
     /// brain (`Session.owner`): only it may loosen the brain's settings.
     owner: bool,
@@ -285,6 +291,16 @@ struct Inner {
     frames_held: Option<(String, f64)>,
     /// Confirmations the user has not answered yet, by confirm id.
     confirms: HashMap<String, oneshot::Sender<bool>>,
+    /// Tasks whose last run ended on a question for the user (`asked`):
+    /// MCP clients read them as needing input, not completed.
+    asked: BTreeSet<i64>,
+    /// Set by stop (`fresh_after`, session clock): the control channel's
+    /// observe, act and decide wait for a frame newer than this.
+    fresh_after: Option<f64>,
+    /// What MCP clients see a task id offset by (`call::task_base`): unique
+    /// per session and per brain process, so an id from an earlier session
+    /// or brain never names a newer task.
+    mcp_task_base: i64,
 }
 
 /// What the brain knows of a frame beyond its pixels (Python's
@@ -1015,6 +1031,8 @@ impl Session {
                 confirmations: true,
                 ask_every_action: false,
                 numbers: false,
+                instant_languages: false,
+                language: None,
                 owner: false,
                 owner_proof: None,
                 modes: vec!["dry-run".into()],
@@ -1026,6 +1044,9 @@ impl Session {
                 changes: 0,
                 frames_held: None,
                 confirms: HashMap::new(),
+                asked: BTreeSet::new(),
+                fresh_after: None,
+                mcp_task_base: call::task_base(),
             }),
             out,
             decider,
@@ -1068,6 +1089,12 @@ impl Session {
     }
 
     /// Choose a control by number, before session.create.
+    pub fn set_languages(&self, instant: bool, language: Option<String>) {
+        let mut s = self.inner.lock().unwrap();
+        s.instant_languages = instant;
+        s.language = language;
+    }
+
     pub fn set_numbers(&self, on: bool) {
         self.inner.lock().unwrap().numbers = on;
     }
@@ -1111,6 +1138,11 @@ impl Session {
 
     pub fn id(&self) -> String {
         self.inner.lock().unwrap().id.clone()
+    }
+
+    /// The client's session.create was taken: the session is live.
+    pub fn created(&self) -> bool {
+        self.inner.lock().unwrap().created
     }
 
     fn now(&self) -> f64 {
@@ -1589,8 +1621,11 @@ impl Session {
 
     /// `Session.stop`: cancel the task, mark it stopped (no note), Paused.
     fn stop(&self) {
+        let now = self.now();
         let job = {
             let mut s = self.inner.lock().unwrap();
+            // The control channel acts again only on a frame from after this.
+            s.fresh_after = Some(now);
             let job = s.job.take();
             // As Python: whatever runs is cancelled, and the current task,
             // if any, is stopped (not only when its job is still running).
@@ -1689,6 +1724,11 @@ impl Session {
             s.tasks.note_for(Some(task), &note);
             if failed {
                 s.stopped.insert(task);
+            }
+            if result.status == "asked" {
+                s.asked.insert(task);
+            } else {
+                s.asked.remove(&task);
             }
             s.tasks.done(task);
             s.current = None;
@@ -2645,6 +2685,10 @@ impl Session {
             guide: st.mode == "guide",
         }
         .text();
+        let system = match self.inner.lock().unwrap().language.as_deref() {
+            Some(code) => system + &crate::prompt::language_hint(code),
+            None => system,
+        };
         let user = Context {
             task: title,
             tasks_summary: &tasks_summary,
@@ -3951,8 +3995,12 @@ impl Session {
             }
             return Some(i);
         }
+        let english = s
+            .instant_languages
+            .then(|| instant::i18n::to_english(text))
+            .flatten();
         instant::match_intent(
-            text,
+            english.unwrap_or(text),
             &instant::Context {
                 last_scroll: s.last_scroll,
                 now: Some(now),

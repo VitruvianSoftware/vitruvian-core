@@ -83,30 +83,31 @@ impl Kind {
     }
 }
 
-/// `decide.base.Question`: one bounded judgment.
+/// `decide.base.Question`: one bounded judgment. The brain's own questions
+/// are constants; an MCP client's (`decide`) borrow its text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Question {
-    pub name: &'static str,
+pub struct Question<'a> {
+    pub name: &'a str,
     pub kind: Kind,
-    pub instructions: &'static str,
+    pub instructions: &'a str,
 }
 
 /// `decide.base.risk(5)`.
-pub const RISK_QUESTION: Question = Question {
+pub const RISK_QUESTION: Question<'static> = Question {
     name: RISK,
     kind: Kind::Score(LEVELS),
     instructions: RISK_INSTRUCTIONS,
 };
 
 /// `decide.base.step_done()`.
-pub const STEP_DONE: Question = Question {
+pub const STEP_DONE: Question<'static> = Question {
     name: "step_done",
     kind: Kind::Predicate,
     instructions: STEP_DONE_INSTRUCTIONS,
 };
 
 /// `decide.base.needs_replan()`: the replan watch's question.
-pub const NEEDS_REPLAN: Question = Question {
+pub const NEEDS_REPLAN: Question<'static> = Question {
     name: "needs_replan",
     kind: Kind::Predicate,
     instructions: "Given the latest screenshot and the plan in the text, is the plan stale \
@@ -203,7 +204,7 @@ impl Decider for Local {
 /// images (Python's `FakeDecider.calls`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asked {
-    pub question: &'static str,
+    pub question: String,
     pub text: String,
     pub images: usize,
 }
@@ -272,7 +273,7 @@ impl Decider for Fake {
         images: &[Frame],
     ) -> Result<Option<Value>, DecideError> {
         self.asked.lock().unwrap().push(Asked {
-            question: q.name,
+            question: q.name.to_string(),
             text: text.into(),
             images: images.len(),
         });

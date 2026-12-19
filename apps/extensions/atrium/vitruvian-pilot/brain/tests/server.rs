@@ -485,6 +485,69 @@ impl pilot_brain::planner::Planner for Listening {
     }
 }
 
+/// The prompts a Listening model got for `text`, and the first command the
+/// brain sent, in a brain with `options`.
+async fn first_turn(options: Options, text: &str) -> (Vec<String>, Value) {
+    let prompts = Arc::new(std::sync::Mutex::new(vec![]));
+    let listener = pilot_brain::server::bind(0).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(pilot_brain::server::serve_configured(
+        listener,
+        Arc::new(Listening {
+            prompts: prompts.clone(),
+        }),
+        Arc::new(pilot_brain::decide::Fake::default()),
+        "fake",
+        options,
+    ));
+    let url = format!("ws://{addr}{}", freefall_protocol::SESSION_PATH);
+    let (mut ws, _) = connect_async(&url).await.unwrap();
+    ws.send(Message::Text(create_with(json!({}))))
+        .await
+        .unwrap();
+    let created = next_text(&mut ws).await.unwrap();
+    let session = created["data"]["session"].as_str().unwrap().to_string();
+    ws.send(frame_message(17)).await.unwrap();
+    let task = json!({"type": "input.text.append", "id": "evt_t1", "session": session, "ts": 0.2, "data": {"text": text}});
+    ws.send(Message::Text(task.to_string())).await.unwrap();
+    let first = loop {
+        let ev = next_text(&mut ws).await.expect("the session ended");
+        if ev["type"] == "computer.commands" {
+            break ev["data"]["cmds"][0]["line"].clone();
+        }
+    };
+    let p = prompts.lock().unwrap().clone();
+    (p, first)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_languages_scroll_without_the_model_and_the_model_hears_the_language() {
+    let languages = Options {
+        instant_languages: true,
+        ..Options::default()
+    };
+    let (prompts, line) = first_turn(languages, "Desplázate hacia abajo").await;
+    assert!(prompts.is_empty(), "no model call: {prompts:?}");
+    assert!(line.as_str().unwrap().starts_with("scroll "), "{line}");
+    let (prompts, _) = first_turn(Options::default(), "Desplázate hacia abajo").await;
+    assert_eq!(prompts.len(), 1, "off (Freefall's own): the model reads it");
+    let spanish = Options {
+        language: Some("es".into()),
+        ..Options::default()
+    };
+    let (prompts, _) = first_turn(spanish, "abre el correo").await;
+    assert!(
+        prompts[0].contains("Language: the user speaks Spanish."),
+        "{}",
+        prompts[0]
+    );
+    let (prompts, _) = first_turn(Options::default(), "abre el correo").await;
+    assert!(
+        !prompts[0].contains("Language: the user speaks"),
+        "not said: nothing added"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn memory_and_earlier_tasks_reach_only_the_prompt() {
     let prompts = Arc::new(std::sync::Mutex::new(vec![]));

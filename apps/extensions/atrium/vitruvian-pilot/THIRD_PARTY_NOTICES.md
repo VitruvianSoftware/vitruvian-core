@@ -14,6 +14,18 @@ No Freefall logos, icons, artwork, trademarks or promotional assets are
 included or redistributed. Vitruvian Pilot is not affiliated with or endorsed
 by the Freefall project.
 
+## Opensky (`brain/src/instant/opensky_phrases.json`)
+
+- **Upstream project:** https://github.com/saadkamal/opensky
+- **License:** MIT License
+- **Copyright:** Copyright (c) 2026 Saad Kamal and Opensky contributors
+
+Vitruvian Pilot's brain includes the "scroll down", "scroll up", "open the
+calculator" and "open the browser" phrases from Opensky's `app/phrases.json`
+(commit 4c1b65e199a25457c8016cfb10d27100ceb5aba6), so those instant commands
+work in 67 languages; its license is beside them (`brain/src/instant/OPENSKY_LICENSE`, shipped as `upstream/OPENSKY_LICENSE`). No Opensky logos, artwork or trademarks are included.
+Vitruvian Pilot is not affiliated with or endorsed by the Opensky project.
+
 ## Handy (`voice/upstream/`), through Vitruvian Scribe
 
 - **Upstream project:** https://github.com/cjpais/handy

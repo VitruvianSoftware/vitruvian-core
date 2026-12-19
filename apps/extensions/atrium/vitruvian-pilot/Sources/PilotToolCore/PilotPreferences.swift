@@ -53,8 +53,13 @@ public struct PilotPreferences: Equatable, Sendable {
     public static let numbersKey = "numbers"
     public static let routinesKey = "keepRoutines"
     public static let memoryKey = "memory"
+    public static let languageKey = "speechLanguage"
+    public static let hideAppsKey = "hideApps"
     public static let keys = [confirmationsKey, askEveryActionKey, pointerKey, speakRepliesKey,
-                              drawingsVisibleKey, flyToTargetsKey, azureResourceKey, numbersKey, routinesKey, memoryKey]
+                              drawingsVisibleKey, flyToTargetsKey, azureResourceKey, numbersKey, routinesKey, memoryKey,
+                              languageKey, hideAppsKey]
+    /// The languages push-to-talk understands (Scribe's list).
+    public static let languages = ["auto", "en", "es", "fr", "de", "it", "pt", "ja", "ko", "zh"]
     /// Freefall's `MAX_MEMORY_CHARS`: the brain refuses longer.
     public static let maxMemory = 2000
 
@@ -80,6 +85,16 @@ public struct PilotPreferences: Equatable, Sendable {
     /// prompt sees it, as untrusted context; empty turns Memory off (and
     /// with it Pilot's memory of earlier tasks).
     public var memory = ""
+    /// The language you speak to Pilot ("auto": detected). Freefall's
+    /// `--stt-language`: speech becomes text in it, and the model is told so;
+    /// commands stay English.
+    public var speechLanguage = "auto"
+    /// Apps Pilot never sees on the whole screen (names or bundle ids,
+    /// comma-separated; patch 006).
+    public var hideApps = ""
+
+    /// The language for speech to text: nil when detected.
+    public var transcriptionLanguage: String? { speechLanguage == "auto" ? nil : speechLanguage }
 
     public init() {}
 
@@ -94,6 +109,8 @@ public struct PilotPreferences: Equatable, Sendable {
         if let v = bool(flyToTargetsKey) { p.flyToTargets = v }
         if let v = bool(numbersKey) { p.numbers = v }
         if let v = bool(routinesKey) { p.keepRoutines = v }
+        if let v = string(languageKey), languages.contains(v) { p.speechLanguage = v }
+        if let v = string(hideAppsKey) { p.hideApps = String(v.trimmingCharacters(in: .whitespaces).prefix(1000)) }
         if let v = string(memoryKey) {
             p.memory = String(v.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxMemory))
         }
@@ -123,15 +140,22 @@ public struct PilotPreferences: Equatable, Sendable {
 
     /// What the brain is started with for these options.
     public var brainEnv: [String: String] {
-        var env: [String: String] = [:]
+        // OpenSky's instant commands in 67 languages: always on in Pilot.
+        var env: [String: String] = ["FREEFALL_INSTANT_LANGUAGES": "1"]
         if askEveryAction { env["FREEFALL_ASK_EVERY_ACTION"] = "1" }
         if !azureResource.isEmpty { env["FREEFALL_AZURE_BASE_URL"] = azureResource }
         if numbers { env["FREEFALL_NUMBERS"] = "1" }
+        if let lang = transcriptionLanguage { env["FREEFALL_STT_LANGUAGE"] = lang }
         return env
     }
 
     /// Patch 004's and 005's switches, read when a session starts.
     public func applyProcessEnv() {
+        if hideApps.isEmpty {
+            unsetenv("FREEFALL_EXCLUDE_APPS")
+        } else {
+            setenv("FREEFALL_EXCLUDE_APPS", hideApps, 1)
+        }
         if keepRoutines {
             setenv("FREEFALL_ROUTINES", "1", 1)
         } else {
