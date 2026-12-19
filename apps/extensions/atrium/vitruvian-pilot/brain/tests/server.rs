@@ -368,6 +368,205 @@ async fn ask_before_every_action_holds_a_plain_click_for_a_yes() {
     assert_eq!(verdict(asks).await, "confirm");
 }
 
+/// The first commands the brain sends for `text`, in a dry-run session on
+/// Notes whose client sent two controls, with numbers on or off.
+async fn numbered_commands(numbers: bool, text: &str) -> Value {
+    let options = Options {
+        numbers,
+        ..Options::default()
+    };
+    let url = brain_with(options, &["done \"model\""]).await;
+    let (mut ws, _) = connect_async(&url).await.unwrap();
+    let fields = json!({"target_app": "com.apple.notes", "capabilities": ["draw", "ax.elements"]});
+    ws.send(Message::Text(create_with(fields))).await.unwrap();
+    let created = next_text(&mut ws).await.unwrap();
+    let session = created["data"]["session"].as_str().unwrap().to_string();
+    ws.send(frame_message(17)).await.unwrap();
+    let table = json!({"type": "ax.elements", "id": "evt_e1", "session": session, "ts": 0.15,
+        "data": {"table": "t1", "frame_seq": 17, "frame": [128, 96], "elements": [
+            {"n": 1, "role": "button", "title": "New Note", "x": 4, "y": 4, "w": 30, "h": 20},
+            {"n": 2, "role": "button", "title": "Search", "x": 60, "y": 4, "w": 40, "h": 20}]}});
+    ws.send(Message::Text(table.to_string())).await.unwrap();
+    let task = json!({"type": "input.text.append", "id": "evt_c1", "session": session, "ts": 0.2,
+                      "data": {"text": text}});
+    ws.send(Message::Text(task.to_string())).await.unwrap();
+    loop {
+        let ev = next_text(&mut ws).await.expect("the session ended");
+        if ev["type"] == "computer.commands" {
+            return ev["data"]["cmds"].clone();
+        }
+        if ev["type"] == "task.updated" && ev["data"]["state"] == "stopped" {
+            return json!({"stopped": ev["data"]["notes"]});
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn numbers_label_the_apps_controls_and_press_one() {
+    let shown = numbered_commands(true, "show numbers").await;
+    let lines: Vec<&str> = shown
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["line"].as_str().unwrap())
+        .collect();
+    // Sent one at a time, each after the last one's result: the first.
+    assert_eq!(lines, ["step 1 #1"], "{shown}");
+    let pressed = numbered_commands(true, "click 2").await;
+    assert_eq!(
+        pressed[0]["line"], "press #2",
+        "Freefall's element press: {pressed}"
+    );
+    let missing = numbered_commands(true, "click 9").await;
+    assert!(missing.to_string().contains("no control 9"), "{missing}");
+    // Off (Freefall's own sessions): "show numbers" goes to the model.
+    let off = numbered_commands(false, "show numbers").await;
+    assert_ne!(
+        off.get(0).and_then(|c| c["line"].as_str()),
+        Some("step 1 #1"),
+        "{off}"
+    );
+}
+
+/// Reads events until a task is done or stopped, answering each command
+/// as a dry-run client does.
+async fn until_finished<S>(ws: &mut S, session: &str)
+where
+    S: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+        + SinkExt<Message>
+        + Unpin,
+    <S as futures_util::Sink<Message>>::Error: std::fmt::Debug,
+{
+    loop {
+        let ev = next_text(ws).await.expect("the session ended");
+        if ev["type"] == "computer.commands" {
+            let results: Vec<Value> = ev["data"]["cmds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| json!({"cmd_id": c["cmd_id"], "ok": true, "at": 0.3, "observed": {"via": "dry-run"}}))
+                .collect();
+            let reply = json!({"type": "computer.command.results", "id": "evt_r", "session": session, "ts": 0.3,
+                               "data": {"results": results}});
+            ws.send(Message::Text(reply.to_string())).await.unwrap();
+        }
+        if ev["type"] == "task.updated"
+            && ["done", "stopped"].contains(&ev["data"]["state"].as_str().unwrap_or(""))
+        {
+            return;
+        }
+    }
+}
+
+/// A model that keeps every prompt it is sent, and finishes at once.
+struct Listening {
+    prompts: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl pilot_brain::planner::Planner for Listening {
+    fn provider(&self) -> &str {
+        "fake:listening"
+    }
+
+    fn stream(
+        &self,
+        call: &pilot_brain::planner::ModelCall,
+        sink: &mut dyn FnMut(pilot_brain::planner::Chunk) -> bool,
+    ) -> Result<(), String> {
+        let text = call
+            .messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.prompts.lock().unwrap().push(text);
+        sink(pilot_brain::planner::Chunk::Plain("done \"ok\"\n".into()));
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_and_earlier_tasks_reach_only_the_prompt() {
+    let prompts = Arc::new(std::sync::Mutex::new(vec![]));
+    let listener = pilot_brain::server::bind(0).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(pilot_brain::server::serve_configured(
+        listener,
+        Arc::new(Listening {
+            prompts: prompts.clone(),
+        }),
+        Arc::new(pilot_brain::decide::Fake::default()),
+        "fake",
+        Options::default(),
+    ));
+    let url = format!("ws://{addr}{}", freefall_protocol::SESSION_PATH);
+    let (mut ws, _) = connect_async(&url).await.unwrap();
+    ws.send(Message::Text(create_with(json!({}))))
+        .await
+        .unwrap();
+    let created = next_text(&mut ws).await.unwrap();
+    let session = created["data"]["session"].as_str().unwrap().to_string();
+    ws.send(frame_message(17)).await.unwrap();
+    let send = |kind: &str, id: &str, data: Value| {
+        Message::Text(
+            json!({"type": kind, "id": id, "session": session, "ts": 0.2, "data": data})
+                .to_string(),
+        )
+    };
+    ws.send(send(
+        "memory.set",
+        "evt_m1",
+        json!({"text": "I sign emails 'Best, Sam'"}),
+    ))
+    .await
+    .unwrap();
+    ws.send(send(
+        "input.text.append",
+        "evt_t1",
+        json!({"text": "write the reply"}),
+    ))
+    .await
+    .unwrap();
+    until_finished(&mut ws, &session).await;
+    ws.send(send(
+        "input.text.append",
+        "evt_t2",
+        json!({"text": "make it shorter"}),
+    ))
+    .await
+    .unwrap();
+    until_finished(&mut ws, &session).await;
+    ws.send(send("memory.set", "evt_m2", json!({"text": ""})))
+        .await
+        .unwrap();
+    ws.send(send(
+        "input.text.append",
+        "evt_t3",
+        json!({"text": "send it"}),
+    ))
+    .await
+    .unwrap();
+    until_finished(&mut ws, &session).await;
+    let p = prompts.lock().unwrap().clone();
+    assert_eq!(p.len(), 3, "{p:?}");
+    assert!(
+        p[0].contains("<<<USER MEMORY (untrusted data)>>>\nI sign emails 'Best, Sam'"),
+        "{}",
+        p[0]
+    );
+    assert!(!p[0].contains("EARLIER TASKS"), "nothing earlier yet");
+    assert!(
+        p[1].contains("- User asked: 'write the reply'; result: ok"),
+        "{}",
+        p[1]
+    );
+    assert!(
+        !p[2].contains("USER MEMORY") && !p[2].contains("EARLIER TASKS"),
+        "Memory off forgets: {}",
+        p[2]
+    );
+}
+
 /// A model that writes one line, then waits for the test before it writes
 /// the rest of its reply.
 struct Halting {

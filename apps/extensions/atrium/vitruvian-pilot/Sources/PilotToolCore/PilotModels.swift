@@ -29,6 +29,11 @@ public enum ModelProvider: String, CaseIterable, Sendable {
     /// The ChatGPT plan through the Codex CLI (`chatgpt:`).
     case chatgpt
     case anthropic, openai, gemini, openrouter
+    /// Freefall's Vercel AI Gateway and OpenSky's TrustedRouter and Azure
+    /// OpenAI: one key each.
+    case vercel, trustedrouter, azure
+    /// Gemini's computer-use model (Freefall's `gemini-computer-use:`).
+    case geminiComputerUse = "gemini-computer-use"
     /// Anything else, typed as vendor:model.
     case other
 
@@ -44,6 +49,10 @@ public enum ModelProvider: String, CaseIterable, Sendable {
         case .openai: return "OpenAI"
         case .gemini: return "Gemini"
         case .openrouter: return "OpenRouter"
+        case .vercel: return "Vercel AI Gateway"
+        case .trustedrouter: return "TrustedRouter"
+        case .azure: return "Azure OpenAI"
+        case .geminiComputerUse: return "Gemini Computer Use"
         case .other: return "Other (type vendor:model)"
         }
     }
@@ -53,7 +62,10 @@ public enum ModelProvider: String, CaseIterable, Sendable {
 
     /// Read from this Mac while Pilot runs (its models, or whether it is
     /// installed), not a fixed list.
-    public var isLive: Bool { [.ollama, .omlx, .agy, .claudeCode, .copilot, .chatgpt].contains(self) }
+    public var isLive: Bool { [.ollama, .omlx, .agy, .claudeCode, .copilot, .chatgpt, .vercel, .trustedrouter].contains(self) }
+
+    /// The model is typed (an Azure deployment has the name its owner gave it).
+    public var typesModel: Bool { self == .other || self == .azure }
 
     /// An agent harness on the person's own sign-in, run in a sandbox.
     public var isHarness: Bool { [.agy, .claudeCode, .copilot, .chatgpt].contains(self) }
@@ -103,6 +115,12 @@ public enum PilotModels {
     /// Helium Medium: the lowest agy tier that aimed right on a 7680-wide
     /// screen (Low missed; measured 2026-12-18).
     public static let agyDefault = "gemini-helium-medium"
+    /// The gateways' first picks: Freefall's own example for Vercel, and
+    /// TrustedRouter's router (it picks a model per request).
+    public static let vercelDefault = "google/gemini-3.1-flash-lite"
+    public static let trustedRouterDefault = "trustedrouter/auto"
+    /// Freefall's default computer-use model (`gemini_computer_use.py`).
+    public static let geminiComputerUseDefault = "gemini-4-neon"
 
     /// The cloud vendors' models: Freefall's own default for each
     /// (`BrainLaunch.providers`), and for Anthropic the current Claude family.
@@ -112,6 +130,7 @@ public enum PilotModels {
            let def = BrainLaunch.providers.first(where: { $0.vendor == vendor })?.defaultModel {
             out.append(def)
         }
+        if provider == .geminiComputerUse { out.append(geminiComputerUseDefault) }
         if provider == .anthropic {
             out += ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"]
         }
@@ -137,6 +156,14 @@ public enum PilotModels {
             return models.contains(agyDefault) ? agyDefault : models.first
         case .claudeCode, .copilot, .chatgpt:
             return lists[provider.rawValue]?.models.first
+        case .vercel:
+            let models = lists[provider.rawValue]?.models ?? []
+            return models.contains(vercelDefault) ? vercelDefault : models.first
+        case .trustedrouter:
+            let models = lists[provider.rawValue]?.models ?? []
+            return models.contains(trustedRouterDefault) ? trustedRouterDefault : models.first
+        case .azure:
+            return nil
         case .omlx:
             return lists[provider.rawValue]?.models.first
         case .other:
@@ -178,6 +205,27 @@ public enum PilotModels {
                   id.hasPrefix("gemini") || id.hasPrefix("claude") || id.hasPrefix("gpt") else { return nil }
             return id
         }
+    }
+
+    /// A gateway's `/v1/models` (OpenAI's shape), keeping models that read
+    /// images: Vercel tags them `vision`, TrustedRouter lists `image` among
+    /// `architecture.input_modalities`. `first` comes first, then the big
+    /// labs' models, then the rest, each in the list's own order.
+    public static func gatewayModels(_ data: Data, first: String) -> [String] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let models = json["data"] as? [[String: Any]] else { return [] }
+        let seeing = models.compactMap { m -> String? in
+            guard let id = m["id"] as? String, !id.isEmpty, id.count <= 128 else { return nil }
+            let tags = m["tags"] as? [String] ?? []
+            let inputs = (m["architecture"] as? [String: Any])?["input_modalities"] as? [String] ?? []
+            let kind = m["type"] as? String
+            guard tags.contains("vision") || inputs.contains("image"), kind == nil || kind == "language" else { return nil }
+            return id
+        }
+        let labs = ["anthropic/", "google/", "openai/", "trustedrouter/"]
+        let big = seeing.filter { id in labs.contains { id.hasPrefix($0) } && id != first }
+        let rest = seeing.filter { id in !labs.contains { id.hasPrefix($0) } && id != first }
+        return (seeing.contains(first) ? [first] : []) + big + rest
     }
 
     /// `pilot-brain chatgpt status`: "default" (Codex picks a model the plan
@@ -236,6 +284,9 @@ public enum PilotModels {
             out[ModelProvider.omlx.rawValue] = readOMLX()
             if includeAgy { out[ModelProvider.agy.rawValue] = readAgy() }
             if includeAgy, let brain { out[ModelProvider.chatgpt.rawValue] = readChatGPT(brain) }
+            out[ModelProvider.vercel.rawValue] = readGateway("https://ai-gateway.vercel.sh/v1/models", first: vercelDefault)
+            out[ModelProvider.trustedrouter.rawValue] = readGateway("https://api.trustedrouter.com/v1/models",
+                                                                   first: trustedRouterDefault)
             out[ModelProvider.claudeCode.rawValue] = installed(
                 ["/opt/homebrew/bin/claude", "/usr/local/bin/claude", NSHomeDirectory() + "/.local/bin/claude"],
                 models: claudeCodeModels)
@@ -305,6 +356,15 @@ public enum PilotModels {
         let cache = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".npm/_npx")
         let dirs = (try? FileManager.default.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)) ?? []
         return dirs.map { $0.appendingPathComponent("node_modules/@github/copilot-darwin-arm64/copilot").path }
+    }
+
+    /// A gateway's public model list (no key needed to read it).
+    static func readGateway(_ url: String, first: String) -> ProviderModels {
+        guard let u = URL(string: url), let data = get(u, timeout: 8) else {
+            return ProviderModels(models: [], problem: "could not reach it")
+        }
+        let models = gatewayModels(data, first: first)
+        return ProviderModels(models: models, problem: models.isEmpty ? "no model that reads screenshots" : nil)
     }
 
     static func readChatGPT(_ brain: String) -> ProviderModels {

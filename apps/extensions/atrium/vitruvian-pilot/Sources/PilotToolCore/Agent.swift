@@ -21,6 +21,7 @@
 import AppKit
 import CoreServices
 import Foundation
+import FreefallCore
 
 /// The modes Pilot offers, as Freefall names them on the wire.
 public enum AgentMode: String, CaseIterable, Sendable {
@@ -117,6 +118,10 @@ public struct AgentState: Equatable, Sendable {
     public var provider: ModelProvider { providerPick ?? ModelProvider.of(model) }
     /// Sign in with ChatGPT (`codex login` through the brain).
     public var chatgptLogin: ChatGPTLogin = .idle
+    /// The routines Pilot keeps (Atrium's storage), and a finished task the
+    /// brain offers to keep as one.
+    public var routines: [NamedRoutine] = []
+    public var routineOffer: RoutineOffer?
 
     public init() {}
 
@@ -158,7 +163,10 @@ public struct AgentState: Equatable, Sendable {
         case .claudeCode: return "Your Claude plan through Claude Code, no key. Runs in a sandbox with no tools."
         case .copilot: return "Your GitHub Copilot plan, no key. Runs in a sandbox; its tools are always refused."
         case .chatgpt: return "Your ChatGPT plan through the Codex CLI, no key. Runs in a sandbox with one tool: handing Pilot its commands. An API-key sign-in is never used."
-        case .anthropic, .openai, .gemini, .openrouter: return "Needs an API key; billed by the vendor per use."
+        case .anthropic, .openai, .gemini, .openrouter, .vercel, .trustedrouter, .geminiComputerUse:
+            return "Needs an API key; billed by the vendor per use."
+        case .azure:
+            return "Type azure:<deployment>. Needs your resource's address (Atrium's Settings, Pilot) and its key; billed by Azure."
         case .other: return nil
         }
     }
@@ -401,9 +409,12 @@ public enum AgentModels {
         switch vendor {
         case "openai": return "OPENAI_API_KEY"
         case "anthropic", "claude": return "ANTHROPIC_API_KEY"
-        case "gemini", "google": return "GEMINI_API_KEY"
+        case "gemini", "google", "gemini-computer-use": return "GEMINI_API_KEY"
         case "openrouter": return "OPENROUTER_API_KEY"
         case "deepseek": return "DEEPSEEK_API_KEY"
+        case "vercel": return "AI_GATEWAY_API_KEY"
+        case "trustedrouter": return "TRUSTEDROUTER_API_KEY"
+        case "azure": return "AZURE_OPENAI_API_KEY"
         default: return nil
         }
     }
@@ -466,6 +477,49 @@ public enum AgentModels {
         let parts = spec.split(separator: ":", maxSplits: 1)
         return parts.count == 2 && !parts[0].isEmpty && !parts[1].isEmpty && spec.count <= 200
             && !spec.contains(where: { $0.isWhitespace || $0.isNewline })
+    }
+}
+
+/// A finished task the brain says can be kept as a routine: its steps
+/// replay in the same app without the model.
+public struct RoutineOffer: Equatable, Sendable {
+    public var title: String
+    public var plan: RoutinePlan
+    public init(title: String, plan: RoutinePlan) {
+        self.title = title
+        self.plan = plan
+    }
+}
+
+/// Pilot's routines: kept in Atrium's storage as JSON, at most 32 (the
+/// brain takes 32), each name unique.
+public enum PilotRoutines {
+    public static let storageKey = "routines"
+    public static let max = 32
+
+    public static func decode(_ json: String?) -> [NamedRoutine] {
+        guard let data = json?.data(using: .utf8),
+              let list = try? JSONDecoder().decode([NamedRoutine].self, from: data) else { return [] }
+        return Array(list.prefix(max))
+    }
+
+    public static func encode(_ list: [NamedRoutine]) -> String {
+        (try? String(decoding: JSONEncoder().encode(Array(list.prefix(max))), as: UTF8.self)) ?? "[]"
+    }
+
+    /// The name a person typed, as a routine is called by ("run <name>"):
+    /// one line, at most 64 characters; nil when nothing is left.
+    public static func name(_ typed: String) -> String? {
+        let one = typed.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        return one.isEmpty ? nil : String(one.prefix(64))
+    }
+
+    /// `list` with `routine` added, replacing one of the same name.
+    public static func saving(_ routine: NamedRoutine, in list: [NamedRoutine]) -> [NamedRoutine] {
+        var out = list.filter { $0.name.lowercased() != routine.name.lowercased() }
+        out.append(routine)
+        return Array(out.suffix(max))
     }
 }
 

@@ -41,6 +41,7 @@
 //! whole before its lines run; Python runs each line as it arrives.
 
 pub mod codex;
+pub mod gemini_computer_use;
 pub mod harness;
 pub(crate) mod http;
 pub mod redact;
@@ -65,6 +66,8 @@ pub const KEY_ENVS: &[(&str, &[&str])] = &[
     ("openrouter", &["OPENROUTER_API_KEY"]),
     ("deepseek", &["DEEPSEEK_API_KEY"]),
     ("vercel", &["AI_GATEWAY_API_KEY"]),
+    ("trustedrouter", &["TRUSTEDROUTER_API_KEY"]),
+    ("azure", &["AZURE_OPENAI_API_KEY"]),
     ("openai-compatible", &["OPENAI_COMPATIBLE_API_KEY"]),
     ("deepgram", &["DEEPGRAM_API_KEY"]),
     ("typesafe", &["TYPESAFE_API_KEY"]),
@@ -80,6 +83,7 @@ const BASE_URLS: &[(&str, &str)] = &[
     ("openrouter", "https://openrouter.ai/api/v1"),
     ("deepseek", "https://api.deepseek.com"),
     ("vercel", "https://ai-gateway.vercel.sh/v1"),
+    ("trustedrouter", "https://api.trustedrouter.com/v1"),
     ("ollama", "http://localhost:11434/v1"),
     ("lmstudio", "http://localhost:1234/v1"),
     ("vllm", "http://localhost:8000/v1"),
@@ -109,6 +113,36 @@ const VENDORS: &[&str] = &[
     "vercel",
     "vllm",
 ];
+
+/// Vendors Pilot adds to Freefall's (from OpenSky): Chat Completions with a
+/// key. Not in `VENDORS`, so the unknown-vendor error stays Python's.
+const PILOT_VENDORS: &[&str] = &["trustedrouter", "azure"];
+
+/// An Azure OpenAI resource's address (`https://<name>.openai.azure.com`,
+/// as OpenSky takes it) as the base of its v1 API: `/openai/v1` added
+/// when it is not there. Anything else is not an Azure resource.
+pub fn azure_base(url: &str) -> Result<String, String> {
+    let url = url.trim().trim_end_matches('/');
+    let root = url.strip_suffix("/openai/v1").unwrap_or(url);
+    // A proxy or test server on this Mac is taken as it is.
+    if root
+        .strip_prefix("http://")
+        .and_then(|r| r.split(['/', ':']).next())
+        .is_some_and(is_loopback)
+    {
+        return Ok(format!("{root}/openai/v1"));
+    }
+    let name = root
+        .strip_prefix("https://")
+        .and_then(|r| r.strip_suffix(".openai.azure.com"))
+        .unwrap_or("");
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(
+            "set FREEFALL_AZURE_BASE_URL to your Azure OpenAI resource, like https://<name>.openai.azure.com".into(),
+        );
+    }
+    Ok(format!("{root}/openai/v1"))
+}
 
 /// `BrainConfig.max_tokens`.
 const MAX_TOKENS: u32 = 600;
@@ -311,6 +345,8 @@ enum Api {
     Chat(Map<String, Value>),
     /// The Antigravity CLI over ACP, under its sandbox (Pilot's own).
     Harness(harness::Harness),
+    /// Gemini's computer-use tool (`gemini_computer_use.py`).
+    GeminiComputerUse(gemini_computer_use::ComputerUse),
 }
 
 /// A model to plan with: Python's `Provider`.
@@ -373,7 +409,7 @@ impl Model {
                 http: Http::new(crate::session::BRAIN),
             });
         }
-        if !VENDORS.contains(&vendor.as_str()) {
+        if !VENDORS.contains(&vendor.as_str()) && !PILOT_VENDORS.contains(&vendor.as_str()) {
             return Err(format!(
                 "unknown provider vendor {}; known: {}",
                 freefall_pycompat::text::repr(&vendor),
@@ -449,6 +485,41 @@ impl Model {
                     model_space(&model),
                 )
             }
+            // Freefall's `vercel.py`: OpenAI Chat Completions at the gateway.
+            "vercel" | "trustedrouter" => make(
+                Api::Chat(Map::new()),
+                format!("{vendor}:{model}"),
+                &vendor,
+                env.api_key(&vendor),
+                env.base_url(&vendor)?,
+                model_space(&model),
+            ),
+            // OpenSky's Azure OpenAI: the resource's v1 Chat Completions.
+            "azure" => {
+                let base = env.base_url("azure")?;
+                make(
+                    Api::Chat(Map::new()),
+                    format!("azure:{model}"),
+                    "azure",
+                    env.api_key("azure"),
+                    azure_base(&base)?,
+                    model_space(&model),
+                )
+            }
+            "gemini-computer-use" => {
+                let cu = gemini_computer_use::ComputerUse::new(&model);
+                let model = cu.model().to_string();
+                let mut m = make(
+                    Api::GeminiComputerUse(cu),
+                    format!("gemini-computer-use:{model}"),
+                    "gemini",
+                    env.api_key("gemini"),
+                    env.base_url("gemini")?,
+                    "pixels",
+                );
+                m.model = model;
+                m
+            }
             "deepseek" => {
                 let mut extra = Map::new();
                 extra.insert("thinking".into(), json!({"type": "disabled"}));
@@ -487,9 +558,9 @@ impl Model {
             }
             other => {
                 return Err(format!(
-                    "provider {} is not available in Vitruvian Pilot yet; use anthropic, claude, \
-                     deepseek, gemini, google, lmstudio, ollama, openai, openai-compatible, \
-                     openai-responses, openrouter or vllm",
+                    "provider {} is not available in Vitruvian Pilot yet; use anthropic, azure, \
+                     chatgpt, claude, deepseek, gemini, gemini-computer-use, google, lmstudio, ollama, openai, \
+                     openai-compatible, openai-responses, openrouter, trustedrouter, vercel or vllm",
                     freefall_pycompat::text::repr(other)
                 ));
             }
@@ -550,6 +621,15 @@ impl Model {
             Api::Gemini(thinking) => self.gemini(call, thinking, max_tokens, emit),
             Api::Chat(extra) => self.chat(call, extra, max_tokens, emit),
             Api::Harness(h) => return h.stream(call, emit),
+            Api::GeminiComputerUse(cu) => cu.stream(
+                &self.http,
+                &self.base_url,
+                self.key.as_deref(),
+                call,
+                max_tokens,
+                &self.secrets,
+                emit,
+            ),
         };
         result.map_err(|e| error_line(&e, &self.secrets, 300))
     }
@@ -933,6 +1013,20 @@ impl Model {
                 return Err("no OpenRouter API key (set OPENROUTER_API_KEY)".into());
             }
             ("deepseek", None) => return Err("no DeepSeek API key (set DEEPSEEK_API_KEY)".into()),
+            ("vercel", None) => {
+                return Err("no Vercel AI Gateway key (set AI_GATEWAY_API_KEY)".into());
+            }
+            ("trustedrouter", None) => {
+                return Err("no TrustedRouter API key (set TRUSTEDROUTER_API_KEY)".into());
+            }
+            ("azure", None) => {
+                return Err("no Azure OpenAI API key (set AZURE_OPENAI_API_KEY)".into());
+            }
+            ("azure", Some(key)) => {
+                // Azure takes its key as api-key; OpenSky sends it as a bearer.
+                headers.push(("api-key", key.clone()));
+                headers.push(("authorization", format!("Bearer {key}")));
+            }
             (_, Some(key)) => headers.push(("authorization", format!("Bearer {key}"))),
             (_, None) => {}
         }
@@ -1091,6 +1185,29 @@ fn gemini_output_budget(max_tokens: u64, thinking: Option<&Value>) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn azure_takes_its_resource_address_only() {
+        use super::azure_base;
+        assert_eq!(
+            azure_base("https://acme.openai.azure.com").unwrap(),
+            "https://acme.openai.azure.com/openai/v1"
+        );
+        assert_eq!(
+            azure_base("https://acme-eu.openai.azure.com/openai/v1/").unwrap(),
+            "https://acme-eu.openai.azure.com/openai/v1"
+        );
+        for bad in [
+            "",
+            "http://acme.openai.azure.com",
+            "https://openai.azure.com",
+            "https://acme.openai.azure.com.evil.example",
+            "https://a.b.openai.azure.com",
+            "https://evil.example/acme.openai.azure.com",
+        ] {
+            assert!(azure_base(bad).is_err(), "{bad}");
+        }
+    }
+
     use super::*;
 
     #[test]

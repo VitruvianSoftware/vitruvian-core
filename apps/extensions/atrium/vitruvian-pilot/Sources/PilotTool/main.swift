@@ -120,8 +120,8 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
         withAgent { $0.answerConfirm(approved, id: id) }
     case AgentBlocks.provider?:
         guard let value = event.text, let picked = ModelProvider(rawValue: value) else { return .keep }
-        if picked == .other {
-            agentState.providerPick = .other
+        if picked.typesModel {
+            agentState.providerPick = ModelProvider.of(agentState.model) == picked ? nil : picked
         } else if ModelProvider.of(agentState.model) == picked {
             agentState.providerPick = nil
         } else if let model = PilotModels.defaultModel(picked, lists: agentState.modelLists), let vendor = picked.vendor {
@@ -131,6 +131,15 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
             agentState.providerPick = picked
         }
         if picked.isLive { refreshModels(includeAgy: picked == .agy || picked == .chatgpt) }
+    case AgentBlocks.routineName?:
+        guard event.kind == .submit else { return .keep }
+        let typed = event.text ?? ""
+        withAgent { $0.saveRoutine(named: typed) }
+    case AgentBlocks.routineDismiss?:
+        withAgent { $0.dismissRoutineOffer() }
+    case let block? where AgentBlocks.routineButton(block) != nil:
+        let (run, i) = AgentBlocks.routineButton(block)!
+        withAgent { run ? $0.runRoutine(at: i) : $0.deleteRoutine(at: i) }
     case AgentBlocks.chatgptSignIn?:
         guard !agentState.chatgptLogin.running, !dryRun else { return .keep }
         signInWithChatGPT()
@@ -336,8 +345,11 @@ tool.onStart = { app in
     agentState.targetApp = saved.targetApp
     agentState.model = saved.model
     let prefs = loadPreferences(app)
+    let kept = PilotRoutines.decode(try? app.value(PilotRoutines.storageKey).stringValue)
     withAgent { runner in
         runner.setPreferences(prefs)
+        runner.setRoutines(kept)
+        runner.routinesChanged = { list in remember(app, PilotRoutines.storageKey, PilotRoutines.encode(list)) }
         runner.setMode(saved.mode)
         runner.setTargetApp(saved.targetApp)
         runner.setModel(saved.model)

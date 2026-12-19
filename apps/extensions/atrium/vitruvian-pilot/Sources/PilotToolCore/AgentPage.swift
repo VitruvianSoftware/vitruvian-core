@@ -32,6 +32,17 @@ public enum AgentBlocks {
     public static let provider = "modelProvider"
     public static let modelPick = "modelPick"
     public static let chatgptSignIn = "chatgptSignIn"
+    public static let routineName = "routineName"
+    public static let routineDismiss = "routineDismiss"
+    public static func routineRun(_ i: Int) -> String { "routine.run.\(i)" }
+    public static func routineDelete(_ i: Int) -> String { "routine.delete.\(i)" }
+    /// (run?, index) for a routine button's id, or nil.
+    public static func routineButton(_ block: String) -> (Bool, Int)? {
+        for (prefix, run) in [("routine.run.", true), ("routine.delete.", false)] where block.hasPrefix(prefix) {
+            if let i = Int(block.dropFirst(prefix.count)) { return (run, i) }
+        }
+        return nil
+    }
     public static let key = "apiKey"
     /// `allow.<id>` / `deny.<id>`: answers that name the confirmation they
     /// answer, so a late click (a notification, an old page) never answers
@@ -103,6 +114,19 @@ public extension AgentState {
         if let error {
             text(.plain(error), style: .secondary)
         }
+        if let offer = routineOffer {
+            text(.plain("Keep “\(offer.title)” as a routine? It runs again in this app without the model."))
+            field(AgentBlocks.routineName, placeholder: .plain(offer.title), submitTitle: composer ? "Keep" : nil)
+            button(AgentBlocks.routineDismiss, "Not now")
+        }
+        if !routines.isEmpty {
+            heading("Routines", section: true)
+            for (i, r) in routines.enumerated() {
+                row(nil, .plain(r.name), subtitle: .plain("\(r.plan.target), \(r.plan.steps.count) steps"), icon: "repeat")
+                button(AgentBlocks.routineRun(i), .plain("Run \(r.name)"), enabled: !busy)
+                button(AgentBlocks.routineDelete(i), "Delete")
+            }
+        }
         if !steps.isEmpty {
             list("steps", steps.enumerated().map { i, s in
                 UIListRow(id: "step\(i)", title: .plain(s), icon: s.hasPrefix("Would: ") ? "eye" : "checkmark")
@@ -126,6 +150,10 @@ public extension AgentState {
                   submitTitle: composer ? "Use" : nil)
             text("vendor:model, for any model Pilot's brain knows (deepseek:, vllm:, openai-compatible: …).",
                  style: .secondary)
+        } else if provider == .azure {
+            field(AgentBlocks.model, title: "Deployment", value: ModelProvider.of(model) == .azure ? model : "",
+                  placeholder: "azure:my-deployment", submitTitle: composer ? "Use" : nil)
+            if let hint = AgentState.providerHint(provider) { text(.plain(hint), style: .secondary) }
         } else {
             let current = ModelProvider.of(model) == provider ? ModelProvider.model(model) : nil
             let options = PilotModels.options(provider, lists: modelLists, current: current)

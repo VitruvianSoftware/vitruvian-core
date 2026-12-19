@@ -230,6 +230,10 @@ struct Inner {
     /// Guide mode: (question, what was said and shown), oldest first
     /// (`guide_history`), for follow-up questions.
     guide_history: Vec<(String, String)>,
+    /// The person's Memory (`memory.set`), and while it is on the earlier
+    /// acting tasks (`_history`), for the planner prompt only.
+    memory: String,
+    task_history: Vec<crate::memory::Earlier>,
     /// Draw reports for the running task, not yet in its feedback.
     draw_feedback: Vec<String>,
     /// What the running task may still draw (`draw_budget`).
@@ -253,6 +257,8 @@ struct Inner {
     confirmations: bool,
     /// Ask before every acting line (`Options::ask_every_action`).
     ask_every_action: bool,
+    /// "show numbers" and "click N" (`Options::numbers`).
+    numbers: bool,
     /// This client proved the owner token of the app that started the
     /// brain (`Session.owner`): only it may loosen the brain's settings.
     owner: bool,
@@ -997,6 +1003,8 @@ impl Session {
                 planning: false,
                 draw_notes: vec![],
                 guide_history: vec![],
+                memory: String::new(),
+                task_history: vec![],
                 draw_feedback: vec![],
                 draw_budget: DrawBudget::default(),
                 last_scroll: None,
@@ -1006,6 +1014,7 @@ impl Session {
                 routines: Catalog::new(),
                 confirmations: true,
                 ask_every_action: false,
+                numbers: false,
                 owner: false,
                 owner_proof: None,
                 modes: vec!["dry-run".into()],
@@ -1056,6 +1065,11 @@ impl Session {
     /// Ask before every acting line, before session.create.
     pub fn set_ask_every_action(&self, on: bool) {
         self.inner.lock().unwrap().ask_every_action = on;
+    }
+
+    /// Choose a control by number, before session.create.
+    pub fn set_numbers(&self, on: bool) {
+        self.inner.lock().unwrap().numbers = on;
     }
 
     /// This client proved the owner token (`Hub.owner_proof`), before
@@ -1320,6 +1334,19 @@ impl Session {
                         "error",
                         json!({ "code": "bad_event", "message": "Invalid event or busy session" }),
                     );
+                }
+                Ok(())
+            }
+            ClientEvent::MemorySet(m) => {
+                if m.text.chars().count() > crate::memory::MAX_MEMORY_CHARS {
+                    self.bad_event();
+                    return Ok(());
+                }
+                let mut s = self.inner.lock().unwrap();
+                s.memory = m.text.trim().to_string();
+                if s.memory.is_empty() {
+                    // Memory turned off or cleared: the earlier tasks go too.
+                    s.task_history.clear();
                 }
                 Ok(())
             }
@@ -1851,6 +1878,16 @@ impl Session {
                     dumps(&state).chars().take(1024).collect::<String>()
                 ));
             }
+            if !s.memory.is_empty() {
+                hints.push(crate::memory::memory_hint(&s.memory));
+            }
+            if s.mode != "guide" {
+                let (on, mode, now) = (!s.memory.is_empty(), s.mode.clone(), self.now());
+                crate::memory::still_counting(&mut s.task_history, on, &mode, now);
+                if !s.task_history.is_empty() {
+                    hints.push(crate::memory::history_hint(&s.task_history));
+                }
+            }
             if s.mode == "guide" && !s.guide_history.is_empty() {
                 let earlier: Vec<String> = s.guide_history
                     [s.guide_history.len().saturating_sub(GUIDE_HISTORY)..]
@@ -2134,6 +2171,19 @@ impl Session {
                 .push((title.chars().take(300).collect(), shown));
             let extra = s.guide_history.len().saturating_sub(GUIDE_HISTORY);
             s.guide_history.drain(..extra);
+        } else {
+            let outcome = crate::memory::outcome(result.status, &result.summary, &st.said);
+            let now = self.now();
+            let mut s = self.inner.lock().unwrap();
+            let earlier = crate::memory::Earlier {
+                at: now,
+                mode: mode.clone(),
+                request: title.to_string(),
+                result: outcome,
+                from_user: s.current.is_some_and(|t| s.user_tasks.contains(&t)),
+            };
+            let on = !s.memory.is_empty();
+            crate::memory::remember(&mut s.task_history, on, earlier);
         }
         result.turns = turn;
         result.routine = st
@@ -3888,6 +3938,19 @@ impl Session {
             .and_then(Ordered::as_str)
             .map(str::to_string);
         let app = s.target_app.clone().or(front);
+        if s.numbers
+            && let Some(ask) = crate::numbers::match_ask(text)
+        {
+            let mut i = instant::Intent::named(match ask {
+                crate::numbers::Ask::Show => "numbers-show",
+                crate::numbers::Ask::Hide => "numbers-hide",
+                crate::numbers::Ask::Press(_) => "number-press",
+            });
+            if let crate::numbers::Ask::Press(n) = ask {
+                i.count = n;
+            }
+            return Some(i);
+        }
         instant::match_intent(
             text,
             &instant::Context {
@@ -4000,12 +4063,27 @@ impl Session {
             .first_frame()
             .await
             .ok_or("No screen frame yet: Freefall needs Screen Recording to act.")?;
-        let lines = instant::plan(intent, frame.width.into(), frame.height.into(), None)?;
+        let numbered = match intent.kind {
+            "numbers-show" => Some(crate::numbers::Ask::Show),
+            "numbers-hide" => Some(crate::numbers::Ask::Hide),
+            "number-press" => Some(crate::numbers::Ask::Press(intent.count)),
+            _ => None,
+        };
+        let lines = match &numbered {
+            Some(_) => vec![],
+            None => instant::plan(intent, frame.width.into(), frame.height.into(), None)?,
+        };
         self.publish_tasks();
         let table = self
             .table_for(frame.seq, frame.width, frame.height)
             .await
             .filter(|t| !t.is_empty());
+        let lines = match &numbered {
+            Some(ask) => {
+                crate::numbers::lines(ask, table.as_ref(), frame.width.into(), frame.height.into())?
+            }
+            None => lines,
+        };
         let platform = self.inner.lock().unwrap().platform;
         let mut parser = LineParser::new(
             Some(frame.width.into()),

@@ -1,0 +1,34 @@
+diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/FreefallClient/ClientSession.swift
+index 0000000..0000000 100644
+--- a/app/Sources/FreefallClient/ClientSession.swift
++++ b/app/Sources/FreefallClient/ClientSession.swift
+@@ -259,9 +259,15 @@ public final class ClientSession {
+         overlay?.drawing.store.clear(byUser: true)
+     }
+ 
++    /// Patch 005 (`FREEFALL_ROUTINES=1`): this client keeps routines, so the
++    /// brain offers a finished task as one and runs the ones it sends
++    /// (`setRoutines`). Unset, as upstream (the Mac app keeps none).
++    public var keepsRoutines: Bool = ProcessInfo.processInfo.environment["FREEFALL_ROUTINES"] == "1"
++
+     /// What this client tells the brain it can do.
+     var capabilities: [String] {
+         var c = Freefall.capabilities
++        if keepsRoutines { c.append("routines") }
+         if overlay != nil {
+             c.append("draw")
+             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
+@@ -595,6 +601,13 @@ public final class ClientSession {
+     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
+ 
+     /// Planner context from the local memory ("" clears it on the brain).
++    /// Patch 005: the routines this client keeps (`routines.set`), replacing
++    /// the brain's; an empty list clears them. Sent only when it keeps them.
++    public func setRoutines(_ routines: [NamedRoutine]) {
++        guard keepsRoutines else { return }
++        send(EventType.routinesSet, ["routines": routines])
++    }
++
+     public func setMemory(_ text: String) {
+         send(EventType.memorySet, ["text": text.prefixScalars(WireLimits.memoryChars)])  // the brain refuses longer
+     }
