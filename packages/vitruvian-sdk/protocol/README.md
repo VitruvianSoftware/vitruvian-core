@@ -124,7 +124,7 @@ the person as it is.
   The field was added
   after the first version 1, with no new version: an app from before it
   ignores it, and shows no setting.
-- **Limits**: the file 65,536 bytes, 32 commands, 16 preferences, a
+- **Limits**: the file 65,536 bytes, 32 commands, 32 preferences, a
   preference's title 60 characters in each language with no control
   character, and text saved with `storage/set` 4,096 characters. A
   character here is a Unicode code point, as JSON Schema counts.

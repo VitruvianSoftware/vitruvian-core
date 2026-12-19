@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.14.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-sdk-v1.13.0...vitruvian-sdk-v1.14.0) (2026-12-19)
+
+
+### Features
+
+* **sdk:** allow up to 32 preferences per tool ([#7037](https://github.com/VitruvianSoftware/vitruvian-core/issues/7037)) ([fda40cd](https://github.com/VitruvianSoftware/vitruvian-core/commit/fda40cda3407ae5d2658d340b23293d765d2b337))
+
 ## [1.13.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-sdk-v1.12.1...vitruvian-sdk-v1.13.0) (2026-12-17)
 
 

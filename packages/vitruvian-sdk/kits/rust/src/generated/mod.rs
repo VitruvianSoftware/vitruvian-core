@@ -1301,7 +1301,7 @@ pub struct Manifest {
     /// What the tool adds to the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contributes: Option<Contributes>,
-    /// The settings the tool keeps through the app. At most 16.
+    /// The settings the tool keeps through the app. At most 32.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferences: Option<Vec<Preference>>,
     /// When the app starts the tool. onCommand: the first time one of its

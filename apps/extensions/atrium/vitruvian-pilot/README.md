@@ -220,7 +220,10 @@ the overlay` shows Freefall's companion overlay for three seconds.
   - **Companion Studio & Settings panel:** Open **Companion** inside Pilot's
     island panel, run **Pilot: Customize Companion** from the Command Bar, or
     open **Vitruvian Atrium -> Settings -> Extensions -> Vitruvian Pilot** to
-    preview your current companion, describe a new one, pick an image engine,
+    preview your current companion, pick its on-screen **Companion size**
+    (`Small (42 pt)`, `Medium (64 pt)` default, `Large (96 pt)`, or
+    `Extra Large (128 pt)`, updating the live companion immediately while the
+    default droplet stays 28 pt), describe a new one, pick an image engine,
     upload your own PNG/JPEG/WebP/HEIC image (with on-device background
     removal on macOS 14+), run a 4-second **Test on screen** flight preview,
     or **Reset to default**.
@@ -259,9 +262,9 @@ the overlay` shows Freefall's companion overlay for three seconds.
   Accessibility) with links to their System Settings panes, the last result of
   each check, and a button for each.
 - **Settings panel `settings`:** Companion Studio inside **Vitruvian Atrium ->
-  Settings -> Extensions -> Vitruvian Pilot** for configuring the image
-  engine, model, custom base URL, API key, uploaded image, on-screen test, and
-  reset.
+  Settings -> Extensions -> Vitruvian Pilot** for configuring the companion
+  size, image engine, model, custom base URL, API key, uploaded image,
+  on-screen test, and reset.
 - **Commands:** `talk` ("Pilot: Talk"), `checkScreen` ("Pilot: Check Screen
   Capture"), `selfTest` ("Pilot: Self-Test"), `showOverlay` ("Pilot: Show the
   Overlay"), `stop` ("Pilot: Stop", also a shortcut), `reconnect` ("Pilot:

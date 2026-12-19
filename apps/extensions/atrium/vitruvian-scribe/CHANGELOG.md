@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.9](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-scribe-v0.1.8...vitruvian-scribe-v0.1.9) (2026-12-19)
+
+
+### Bug Fixes
+
+* **vitruvian-scribe:** wait for the whole Colab finish step in the offload test ([#7041](https://github.com/VitruvianSoftware/vitruvian-core/issues/7041)) ([286064e](https://github.com/VitruvianSoftware/vitruvian-core/commit/286064e271ddf7e64fa3ba17f7591cc1e69236e1))
+
 ## [0.1.8](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-scribe-v0.1.7...vitruvian-scribe-v0.1.8) (2026-12-18)
 
 

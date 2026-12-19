@@ -340,6 +340,14 @@ public struct CompanionStudioState: Equatable, Sendable {
         isOpen = true
     }
 
+    /// Updates the on-screen size for custom companions.
+    public mutating func selectSize(_ size: CompanionSize) {
+        settings.size = size
+        statusMessage = activeProfile.isDefault
+            ? "Companion size set to \(size.title) (applies to custom companions)."
+            : "Companion size set to \(size.title)."
+    }
+
     /// Switches the active image engine, setting a sensible default model for that engine.
     public mutating func selectEngine(_ engine: CompanionImageEngine, hasKey: Bool) {
         let resolvedEngine = (engine == .applePlayground && !imagePlaygroundAvailable) ? .living : engine

@@ -87,7 +87,7 @@ class ToolManifest:
     contributes: Optional[Contributes] = None
     """What the tool adds to the app."""
     preferences: Optional[List[Preference]] = None
-    """The settings the tool keeps through the app. At most 16."""
+    """The settings the tool keeps through the app. At most 32."""
     activation: Optional[List[Activation]] = None
     """When the app starts the tool. onCommand: the first time one of its commands runs. onLaunch: with the app. Left out, it is onCommand."""
 

@@ -26,7 +26,7 @@ public enum ManifestLimits {
     /// The largest manifest file, in bytes: 64 KB.
     public static let maxBytes = 65_536
     public static let maxCommands = 32
-    public static let maxPreferences = 16
+    public static let maxPreferences = 32
     /// The longest tool id, command id or preference id, in characters.
     public static let maxNameLength = 128
     /// The longest title of a preference, in each language, in characters
