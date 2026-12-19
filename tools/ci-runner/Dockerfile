@@ -100,8 +100,8 @@ RUN curl -fsSL -o /usr/local/bin/bazelisk \
 # version is the Bazel Rust toolchain's (rust.toolchain in MODULE.bazel), the
 # one //tools/ci:build_ci_tool_test proves every tool builds with. Only the
 # compiler and its x86_64 std, from the official standalone installer.
-ARG RUST_VERSION=1.75.0
-ARG RUST_SHA256=6bf166ddcad545aa26aa2d12a186454d7697133b52b7fbbd271ce3ee1ecfedc6
+ARG RUST_VERSION=1.98.1
+ARG RUST_SHA256=5326b36c53de11d148c8f8dab6553a3d1006c2cfd32123683073fad3c302605b
 RUN curl -fsSL -o /tmp/rust.tar.xz \
       "https://static.rust-lang.org/dist/rust-${RUST_VERSION}-x86_64-unknown-linux-gnu.tar.xz" \
  && echo "${RUST_SHA256}  /tmp/rust.tar.xz" | sha256sum -c - \
