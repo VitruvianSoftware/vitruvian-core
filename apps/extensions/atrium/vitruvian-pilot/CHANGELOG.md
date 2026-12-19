@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.14](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.13...vitruvian-pilot-v0.1.14) (2026-12-19)
+
+
+### Features
+
+* **vitruvian-pilot:** plan with agy (Antigravity) over ACP, inside a macOS sandbox ([#6993](https://github.com/VitruvianSoftware/vitruvian-core/issues/6993)) ([6d9d037](https://github.com/VitruvianSoftware/vitruvian-core/commit/6d9d037a5bb71ebefbbe55a421f6790341fb4e53))
+
 ## [0.1.13](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.12...vitruvian-pilot-v0.1.13) (2026-12-19)
 
 
