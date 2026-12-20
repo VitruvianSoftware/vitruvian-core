@@ -653,9 +653,6 @@ mod tests {
         super::summarize(tool, args).replace(['\u{2066}', '\u{2069}'], "")
     }
 
-    /// Final-wave deferred item 6a: a character that looks like a double
-    /// quote is shown escaped, so it cannot fake the end of one value and
-    /// the start of the next.
     /// Review of #7090: `reviewed_run_output` takes no arguments, so a
     /// caller's text never shows in its dialog.
     #[test]
@@ -666,6 +663,9 @@ mod tests {
         assert_eq!(summarize(t, &json!({})), t);
     }
 
+    /// Final-wave deferred item 6a: a character that looks like a double
+    /// quote is shown escaped, so it cannot fake the end of one value and
+    /// the start of the next.
     #[test]
     fn quote_look_alikes_are_escaped() {
         for c in [
