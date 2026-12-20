@@ -136,25 +136,44 @@ index 0000000..0000000 100644
                           pointer: Displays.pointer,
                           onDismiss: { [weak store] id in store?.dismiss(id: id) },
                           onCardFrame: { [weak store] id, r in store?.cardFrames[id] = r })
-@@ -480,6 +505,24 @@ final class BlockMenuItem: NSMenuItem {
+@@ -480,6 +505,43 @@ final class BlockMenuItem: NSMenuItem {
      @objc func run() { block() }
  }
  
 +/// Patch 008: the badges for "show numbers": one numbered step on each
-+/// control's left edge, as `step K #K` places it, for `life` seconds, and
-+/// none that would cover a password field.
++/// control, for `life` seconds, none over a password field and, where there
++/// is room, none over another badge: a badge sits on its control's left edge
++/// (as `step K #K` places it), else the first free spot of `spots`.
 +public enum NumberBadges {
 +    /// The most badges one table shows (a step number goes to 99).
 +    public static let max = DrawLimits.maxStep
++    /// Half a badge (`DrawMetrics.badge`, 26 points).
++    static let r: Double = 13
++
++    /// Where a badge may sit on control `el`, best first: its left edge, just
++    /// inside it, its middle, its right edge, just right of it, above it,
++    /// below it.
++    public static func spots(_ el: CGRect) -> [CGPoint] {
++        [CGPoint(x: el.minX - 4, y: el.midY), CGPoint(x: el.minX + r, y: el.midY), CGPoint(x: el.midX, y: el.midY),
++         CGPoint(x: el.maxX - r, y: el.midY), CGPoint(x: el.maxX + r + 2, y: el.midY),
++         CGPoint(x: el.midX, y: el.minY - r - 2), CGPoint(x: el.midX, y: el.maxY + r + 2)]
++    }
 +
 +    public static func items(_ controls: [(n: Int, frame: CGRect)], fields: [CGRect], start: Double,
 +                             life: Double) -> [DrawItem] {
-+        controls.filter { (1...max).contains($0.n) }.prefix(max).compactMap { c in
++        var taken: [CGRect] = []
++        var out: [DrawItem] = []
++        for c in controls.filter({ (1...max).contains($0.n) }).prefix(max) {
 +            let spec = DrawSpec(shape: .step, element: c.n, step: c.n)
-+            guard let place = DrawGeometry.place(spec, mapping: nil, element: c.frame),
-+                  !SecureFields.covers(place, shape: .step, fields: fields) else { return nil }
-+            return DrawItem(id: "badge-\(c.n)", spec: spec, place: place, start: start, life: life, drawTime: 0.2)
++            let places = spots(c.frame)
++                .map { DrawPlacement(rect: CGRect(x: $0.x - r, y: $0.y - r, width: 2 * r, height: 2 * r), anchor: $0) }
++                .filter { !SecureFields.covers($0, shape: .step, fields: fields) }
++            let free = places.first { p in !taken.contains { $0.intersects(p.rect.insetBy(dx: 1, dy: 1)) } }
++            guard let place = free ?? places.first else { continue }  // every spot is over a password field
++            taken.append(place.rect)
++            out.append(DrawItem(id: "badge-\(c.n)", spec: spec, place: place, start: start, life: life, drawTime: 0.2))
 +        }
++        return out
 +    }
 +}
 +

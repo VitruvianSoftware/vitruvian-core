@@ -117,8 +117,10 @@ does upstream.
   only 1 to 12 of them. With `FREEFALL_NUMBER_BADGES=1`, `ClientSession`
   (`app/Sources/FreefallClient/ClientSession.swift`) adds the
   `numbers.badges` capability and draws `ink.draw` shape `numbers` (an
-  element table and its numbers) as a badge on each control, all at once
-  and none over a password field, for 60 s or until the table changes.
+  element table and its numbers) as a badge on each control, all at once,
+  none over a password field and, where there is room, none over another
+  badge (a packed toolbar moves one beside, above or below its control),
+  for 60 s or until the table changes.
   `DrawingStore` and `NumberBadges`
   (`app/Sources/FreefallClient/UI/DrawOverlay.swift`) keep them on their own
   layer, apart from the board's limits; the protocol

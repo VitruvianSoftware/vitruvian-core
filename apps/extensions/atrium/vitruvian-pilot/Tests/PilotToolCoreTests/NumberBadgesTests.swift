@@ -47,12 +47,47 @@ final class NumberBadgesTests: XCTestCase {
         XCTAssertEqual(first.place.anchor.y, frame.midY, accuracy: 0.001)
     }
 
-    func testNoBadgeCoversAPasswordFieldAndNoneGoesPast99() {
+    func testBadgesOnAPackedToolbarDoNotHideEachOther() {
+        // Chrome's toolbar: small buttons side by side (20 points apart, less
+        // than a 26-point badge), and the address field with a button inside
+        // it on the same left edge. On each left edge, every badge after the
+        // first covered the one before.
+        var bar = (1...10).map { i in (n: i, frame: CGRect(x: 100 + Double(i) * 20, y: 40, width: 20, height: 28)) }
+        bar.append((11, CGRect(x: 400, y: 40, width: 600, height: 28)))
+        bar.append((12, CGRect(x: 400, y: 44, width: 20, height: 20)))
+        let items = NumberBadges.items(bar, fields: [], start: 0, life: 60)
+        XCTAssertEqual(items.count, 12)
+        for (i, a) in items.enumerated() {
+            for b in items[(i + 1)...] {
+                XCTAssertFalse(a.place.rect.insetBy(dx: 1, dy: 1).intersects(b.place.rect),
+                               "badge \(a.spec.step!) and \(b.spec.step!) overlap")
+            }
+        }
+        // Room to spare: the left edge, as `step K #K` places it.
+        let roomy = NumberBadges.items([(1, CGRect(x: 100, y: 100, width: 80, height: 20)),
+                                        (2, CGRect(x: 300, y: 100, width: 80, height: 20))], fields: [], start: 0, life: 60)
+        XCTAssertEqual(roomy.map(\.place.anchor.x), [96, 296])
+        // No free spot at all (the same control twice): it still shows.
+        let same = CGRect(x: 100, y: 100, width: 10, height: 10)
+        XCTAssertEqual(NumberBadges.items([(1, same), (2, same)], fields: [], start: 0, life: 60).count, 2)
+    }
+
+    func testNoBadgeCoversAPasswordFieldAndNoneGoesPast99() throws {
         let all = controls(12)
         let field = all[4].frame  // control 5 is a password field
         let items = NumberBadges.items(all, fields: [field], start: 0, life: 60)
-        XCTAssertFalse(items.contains { $0.spec.step == 5 }, "nothing is drawn over a password field")
-        XCTAssertEqual(items.count, 11)
+        XCTAssertEqual(items.count, 12)
+        for it in items {
+            XCTAssertFalse(SecureFields.covers(it.place, shape: .step, fields: [field]),
+                           "nothing is drawn over a password field: badge \(it.spec.step!)")
+        }
+        // The field's own badge sits beside it, so "click 5" can still focus it.
+        let five = try XCTUnwrap(items.first { $0.spec.step == 5 })
+        XCTAssertFalse(five.place.rect.intersects(field))
+        // A field with no free spot around it gets no badge.
+        let boxed = [CGRect(x: 0, y: 0, width: 400, height: 400)]
+        XCTAssertTrue(NumberBadges.items([(1, CGRect(x: 100, y: 100, width: 40, height: 20))], fields: boxed,
+                                         start: 0, life: 60).isEmpty)
         XCTAssertEqual(NumberBadges.items(controls(140), fields: [], start: 0, life: 60).count, 99)
         XCTAssertTrue(NumberBadges.items([(0, .zero), (100, .zero)], fields: [], start: 0, life: 60).isEmpty)
     }
