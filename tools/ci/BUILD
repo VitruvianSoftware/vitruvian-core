@@ -1858,7 +1858,10 @@ rust_test(
     name = "go_test_with_retry_test",
     size = "small",
     srcs = ["src/go_test_with_retry/tests.rs"],
-    data = [":go_test_with_retry"],
+    data = [
+        ":go_test_with_retry",
+        "//:workflow_files",
+    ],
     edition = "2021",
     env = {"BIN": "$(rootpath :go_test_with_retry)"},
     deps = [":ci_testkit"],

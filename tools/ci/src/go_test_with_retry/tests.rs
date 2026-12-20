@@ -596,3 +596,38 @@ fn sequential_leaves_go_defaults_and_prints_no_progress() {
     assert_eq!(t.go_envs(), vec!["unset|test ./..."]);
     assert!(progress_lines(&o.stderr).is_empty(), "{}", o.stderr);
 }
+
+/// The env block of ci.yaml's go-test-infra job: the lines indented under its
+/// job-level `env:`, up to the next job-level key.
+fn go_test_infra_env() -> Vec<String> {
+    let ci = std::fs::read_to_string(".github/workflows/ci.yaml").expect("ci.yaml");
+    let lines: Vec<&str> = ci.lines().collect();
+    let start = lines
+        .iter()
+        .position(|l| *l == "  go-test-infra:")
+        .expect("ci.yaml: no go-test-infra job");
+    let env = lines[start + 1..]
+        .iter()
+        .take_while(|l| l.is_empty() || l.starts_with("    "))
+        .position(|l| *l == "    env:")
+        .expect("go-test-infra: no job-level env");
+    lines[start + 1 + env + 1..]
+        .iter()
+        .take_while(|l| l.starts_with("      "))
+        .map(|l| l.trim().to_string())
+        .collect()
+}
+
+/// This tool runs two modules at once on a 16 GB runner, and several IaC
+/// modules each compile one package that needs ~7.6 GB with no limit: two of
+/// those together shut the runner down mid-step (#7018, three times). The job
+/// caps every Go process it starts with a soft memory limit, which holds that
+/// compile near 5.4 GB. Dropping or raising the cap brings the failure back.
+#[test]
+fn go_test_infra_caps_the_memory_of_every_go_process() {
+    let env = go_test_infra_env();
+    assert!(
+        env.iter().any(|l| l == "GOMEMLIMIT: 3GiB"),
+        "go-test-infra must set GOMEMLIMIT: 3GiB for the whole job, both test steps included; its env is {env:?}"
+    );
+}
