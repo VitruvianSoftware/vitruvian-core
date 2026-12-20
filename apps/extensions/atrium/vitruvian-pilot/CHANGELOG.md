@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.31](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.30...vitruvian-pilot-v0.1.31) (2026-12-20)
+
+
+### Features
+
+* **vitruvian-pilot:** add hybrid fast-lane chaining, Settings UI, point-and-speak, workflows, and telemetry ([#7093](https://github.com/VitruvianSoftware/vitruvian-core/issues/7093)) ([38fe70a](https://github.com/VitruvianSoftware/vitruvian-core/commit/38fe70a2adc4b560eb479b255d5950992314b5f7))
+
 ## [0.1.30](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.29...vitruvian-pilot-v0.1.30) (2026-12-20)
 
 
