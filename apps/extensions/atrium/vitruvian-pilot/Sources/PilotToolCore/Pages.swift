@@ -59,8 +59,11 @@ public extension PilotTool {
 
     /// The Settings panel page in Atrium Settings -> Extensions -> Vitruvian Pilot.
     func settingsPage(companion: CompanionStudioState = CompanionStudioState(),
+                      decider: PilotDeciderPanelState = PilotDeciderPanelState(),
                       composer: Bool = false) -> UITree {
         UITree {
+            decider.settingsBlocks(composer: composer)
+            divider()
             companion.studioBlocks(composer: composer, standalone: true)
         }
     }

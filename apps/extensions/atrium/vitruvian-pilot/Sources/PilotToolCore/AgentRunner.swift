@@ -33,6 +33,8 @@ public final class AgentRunner {
     public private(set) var state = AgentState()
     /// Atrium's Settings for Pilot; a change applies from the next task.
     public private(set) var preferences = PilotPreferences()
+    /// Fast Decider & Safety settings (Auto / Gemini Decision 2 / Match planner / OpenAI / Local).
+    public private(set) var deciderSettings = PilotDeciderSettings()
     /// Active companion profile (`FREEFALL_COMPANION_NAME`, `FREEFALL_COMPANION_TONE`).
     public private(set) var companion: CompanionProfile = .default
     /// Called on the main thread whenever `state` changed.
@@ -49,7 +51,7 @@ public final class AgentRunner {
     private var confirms: ConfirmBridge?
     private var celebratingOverlay: OverlayController?
     private var celebrateToken: UInt64 = 0
-    private var needsCompanionRestart = false
+    private var needsBrainRestart = false
     private let brainPath: String
     private let logURL: URL
 
@@ -106,10 +108,10 @@ public final class AgentRunner {
                 return
             }
         }
-        // If a companion update arrived while the previous task or Live session was active,
-        // apply it now once idle before the new task starts.
-        if needsCompanionRestart, !state.busy && !state.live.on && !state.live.starting {
-            needsCompanionRestart = false
+        // If a companion or decider update arrived while the previous task or Live session
+        // was active, apply it now once idle before the new task starts.
+        if needsBrainRestart, !state.busy && !state.live.on && !state.live.starting {
+            needsBrainRestart = false
             shutdown()
         }
         // Background acts inside one app while the person keeps the front
@@ -179,13 +181,16 @@ public final class AgentRunner {
     }
 
     /// The brain's environment: Pilot's own, the model vendor's key from the
-    /// Keychain, a model server on this Mac (oMLX: its address and key), the
-    /// active companion's name/tone, the owner token, and exit-with-app.
+    /// Keychain, the resolved decider's key (e.g. `GEMINI_API_KEY` for Gemini
+    /// Decision 2 on non-Gemini planners), a model server on this Mac (oMLX:
+    /// its address and key), the active companion's name/tone, the owner token,
+    /// and exit-with-app.
     public static func brainEnvironment(model: String, base: [String: String], token: String,
                                         key: (String) -> String?,
                                         omlxHome: URL = AgentModels.defaultOMLXHome,
                                         preferences: PilotPreferences = PilotPreferences(),
-                                        companion: CompanionProfile = .default) -> [String: String] {
+                                        companion: CompanionProfile = .default,
+                                        deciderSettings: PilotDeciderSettings = PilotDeciderSettings()) -> [String: String] {
         var env = base
         env.removeValue(forKey: BrainLaunch.ownerTokenEnv)
         if let name = AgentModels.keyName(for: model), let value = key(name) {
@@ -198,12 +203,21 @@ public final class AgentRunner {
         env.removeValue(forKey: "FREEFALL_COMPANION_NAME")
         env.removeValue(forKey: "FREEFALL_COMPANION_TONE")
         env.removeValue(forKey: "FREEFALL_LIVE")
+        env.removeValue(forKey: PilotDeciderSettings.promptInjectionGuardEnv)
         // Live's own key, when its company is not the model's.
         if let name = preferences.liveKeyName, env[name] == nil, let value = key(name) {
             env[name] = value
         }
+        // Decider's own key (e.g. GEMINI_API_KEY for Gemini Decision 2 when planning with Ollama/oMLX/Claude).
+        let deciderResolution = deciderSettings.resolve(for: model, hasKey: { key($0) != nil })
+        if let deciderKey = PilotDeciderSettings.requiredKeyName(forDeciderSpec: deciderResolution.spec),
+           env[deciderKey] == nil,
+           let value = key(deciderKey) {
+            env[deciderKey] = value
+        }
         env.merge(preferences.brainEnv) { _, new in new }
         env.merge(companion.brainEnv) { _, new in new }
+        env.merge(deciderSettings.brainEnv) { _, new in new }
         env[BrainLaunch.ownerTokenEnv] = token
         env["FREEFALL_EXIT_WITH_APP"] = "1"
         return env
@@ -326,19 +340,25 @@ public final class AgentRunner {
     }
 
     /// Re-reads `state.hasKey` / `state.hasLiveKey` when a shared Keychain account
-    /// (e.g. `GEMINI_API_KEY` or `OPENAI_API_KEY`) is saved from Companion Studio,
-    /// restarting an idle brain if the active model or Live mode uses it.
+    /// (e.g. `GEMINI_API_KEY` or `OPENAI_API_KEY`) is saved from Settings or Companion
+    /// Studio, restarting an idle brain if the active model, Live mode, or decider uses it.
     public func refreshKey(forAccount account: String) {
         let matchesModel = AgentModels.keyName(for: state.model) == account
         let matchesLive = preferences.liveKeyName == account
-        guard matchesModel || matchesLive else { return }
+        let matchesDecider = deciderSettings.caresAboutKey(account: account)
+        guard matchesModel || matchesLive || matchesDecider else { return }
         if matchesModel {
             state.hasKey = KeychainStore.has(account: account)
         }
         if matchesLive {
             state.hasLiveKey = hasLiveKey
         }
-        if !state.busy && !state.live.on && !state.live.starting, brain != nil || session != nil {
+        if state.busy || state.live.on || state.live.starting {
+            if matchesDecider {
+                needsBrainRestart = true
+            }
+        } else if brain != nil || session != nil {
+            needsBrainRestart = false
             shutdown()
         }
         changed()
@@ -428,6 +448,20 @@ public final class AgentRunner {
         changed()
     }
 
+    /// Updates Fast Decider & Safety settings (Auto / Gemini Decision 2 / Match planner / OpenAI / Local).
+    /// Restarts an idle running brain immediately; if a task or Live session is active, applies next time.
+    public func setDeciderSettings(_ settings: PilotDeciderSettings) {
+        guard settings != deciderSettings else { return }
+        deciderSettings = settings
+        if state.busy || state.live.on || state.live.starting {
+            needsBrainRestart = true
+        } else if brain != nil || session != nil {
+            needsBrainRestart = false
+            shutdown()
+        }
+        changed()
+    }
+
     /// Updates the active companion identity (`FREEFALL_COMPANION_NAME` / `FREEFALL_COMPANION_TONE`).
     /// Restarts an idle running brain immediately; if a task is active, applies on the next task.
     /// When `celebrateIfVisible` is true and the overlay is visible and idle, keeps the overlay up
@@ -446,9 +480,9 @@ public final class AgentRunner {
 
         if brainEnvChanged {
             if state.busy || state.live.on || state.live.starting {
-                needsCompanionRestart = true
+                needsBrainRestart = true
             } else if brain != nil || session != nil {
-                needsCompanionRestart = false
+                needsBrainRestart = false
                 if shouldCelebrate, let celebrated = liveOverlay {
                     // Detach the overlay before shutdown so the 1.5 s happy reaction renders
                     // while the idle session and brain tear down immediately.
@@ -540,16 +574,17 @@ public final class AgentRunner {
     private func start() {
         cancelCelebratingOverlay()
         state.phase = .starting
-        needsCompanionRestart = false
+        needsBrainRestart = false
         let token = BrainLaunch.newOwnerToken()
         let env = Self.brainEnvironment(model: state.model, base: ProcessInfo.processInfo.environment, token: token,
                                         key: { KeychainStore.read(account: $0) }, preferences: preferences,
-                                        companion: companion)
+                                        companion: companion, deciderSettings: deciderSettings)
+        let resolvedDecider = deciderSettings.resolve(for: state.model, hasKey: { KeychainStore.has(account: $0) }).spec
         let p = Process()
         p.executableURL = URL(fileURLWithPath: brainPath)
         // No provider: the brain plans with the scripted Demo model.
         p.arguments = ["--port", "0"] + (selfTest ? [] : ["--provider", AgentModels.brainSpec(for: state.model)])
-            + (selfTest ? [] : AgentModels.decider(for: state.model).map { ["--decider", $0] } ?? [])
+            + (selfTest ? [] : resolvedDecider.map { ["--decider", $0] } ?? [])
         p.environment = env
         let input = Pipe()
         let output = Pipe()

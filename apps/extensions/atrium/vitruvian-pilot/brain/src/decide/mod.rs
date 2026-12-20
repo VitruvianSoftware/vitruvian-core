@@ -27,11 +27,13 @@
 //! |---|---|
 //! | `local` (or `heuristic`, `none`) | the offline keyword check, `local.rs` |
 //! | `openai[:gpt-6-luna]` (or `openai-decisions`, `decisions`) | OpenAI's Decisions API |
+//! | `gemini-decision[:gemini-decision-2]` | Google's Gemini Decisions API (`gemini-decision-2` or `gemini-decision-1`) |
 //! | `structured:<provider spec>` | JSON answers from any model `providers` supports |
 //! | `fake` | Freefall's test decider: every score 0 |
 //!
 //! Not ported yet: TypeSafe Jev and Nemotron (refused by name).
 
+pub mod gemini;
 pub mod local;
 mod tables;
 
@@ -125,6 +127,30 @@ pub enum DecideError {
     Failed(String),
 }
 
+/// A single-select choice question over labeled options (e.g. numbered AX elements).
+#[derive(Debug, Clone)]
+pub struct ChoiceQuestion<'a> {
+    pub name: &'a str,
+    pub instructions: &'a str,
+    pub criteria: Vec<(String, String)>,
+    pub scope_instructions: Option<&'a str>,
+}
+
+/// Answer to a [`ChoiceQuestion`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChoiceAnswer {
+    pub choice: String,
+    pub confidence: f64,
+    pub scope_probability: Option<f64>,
+}
+
+/// Combined safety risk score and optional on-screen prompt-injection probability.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RiskVerdict {
+    pub score: Option<Value>,
+    pub prompt_injection: Option<f64>,
+}
+
 /// A decider: its answer to one question about `text` (and the
 /// screenshots), as the raw value it answered (a number, or anything else a
 /// broken backend sends), or None when its answers hold none.
@@ -140,6 +166,30 @@ pub trait Decider: Send + Sync {
     /// The safety gate's question: the risk score.
     fn risk(&self, text: &str, images: &[Frame]) -> Result<Option<Value>, DecideError> {
         self.answer(&RISK_QUESTION, text, images)
+    }
+
+    /// The safety gate's combined check: risk score plus optional batched
+    /// on-screen prompt-injection probability (0..=1).
+    fn risk_and_injection(
+        &self,
+        text: &str,
+        images: &[Frame],
+    ) -> Result<RiskVerdict, DecideError> {
+        Ok(RiskVerdict {
+            score: self.risk(text, images)?,
+            prompt_injection: None,
+        })
+    }
+
+    /// Evaluates a single-select choice question (e.g. picking an AX element).
+    /// Returns `Ok(None)` when this decider backend does not implement choice questions.
+    fn choose(
+        &self,
+        _q: &ChoiceQuestion,
+        _text: &str,
+        _images: &[Frame],
+    ) -> Result<Option<ChoiceAnswer>, DecideError> {
+        Ok(None)
     }
 }
 
@@ -218,6 +268,10 @@ pub struct Fake {
     pub done: Value,
     /// The replan watch's answer (0.5 by default, below its threshold).
     pub replan: Value,
+    /// Optional prompt-injection probability for safety tests.
+    pub prompt_injection: Option<f64>,
+    /// Optional choice answer for AX resolver tests.
+    pub choice: Option<ChoiceAnswer>,
     pub asked: std::sync::Mutex<Vec<Asked>>,
 }
 
@@ -256,6 +310,8 @@ impl Default for Fake {
             score: json!(0.0),
             done: json!(0.5),
             replan: json!(0.5),
+            prompt_injection: None,
+            choice: None,
             asked: std::sync::Mutex::new(vec![]),
         }
     }
@@ -282,6 +338,31 @@ impl Decider for Fake {
             Kind::Predicate if q.name == NEEDS_REPLAN.name => self.replan.clone(),
             Kind::Predicate => self.done.clone(),
         }))
+    }
+
+    fn risk_and_injection(
+        &self,
+        text: &str,
+        images: &[Frame],
+    ) -> Result<RiskVerdict, DecideError> {
+        Ok(RiskVerdict {
+            score: self.risk(text, images)?,
+            prompt_injection: self.prompt_injection,
+        })
+    }
+
+    fn choose(
+        &self,
+        q: &ChoiceQuestion,
+        text: &str,
+        images: &[Frame],
+    ) -> Result<Option<ChoiceAnswer>, DecideError> {
+        self.asked.lock().unwrap().push(Asked {
+            question: q.name.to_string(),
+            text: text.into(),
+            images: images.len(),
+        });
+        Ok(self.choice.clone())
     }
 }
 
@@ -535,15 +616,19 @@ pub fn from_spec(spec: &str, env: &Env) -> Result<Box<dyn Decider>, String> {
                 http: Http::new(crate::session::BRAIN),
             }))
         }
+        "gemini-decision" => Ok(Box::new(gemini::GeminiDecisions::from_env(&rest, env)?)),
+        "gemini" if gemini::SUPPORTED_MODELS.contains(&rest.as_str()) => {
+            Ok(Box::new(gemini::GeminiDecisions::from_env(&rest, env)?))
+        }
         "structured" => Ok(Box::new(Structured {
             model: Model::from_spec(&rest, env)?,
         })),
         "jev" | "typesafe" | "nemotron" => Err(format!(
-            "decider {} is not available in Vitruvian Pilot yet; use local, openai, structured:<provider> or fake",
+            "decider {} is not available in Vitruvian Pilot yet; use local, openai, gemini-decision, structured:<provider> or fake",
             freefall_pycompat::text::repr(&kind)
         )),
         _ => Err(format!(
-            "unknown decider {}; known: decisions, fake, heuristic, jev, local, nemotron, none, openai, \
+            "unknown decider {}; known: decisions, fake, gemini-decision, heuristic, jev, local, nemotron, none, openai, \
              openai-decisions, structured, typesafe",
             freefall_pycompat::text::repr(&kind)
         )),

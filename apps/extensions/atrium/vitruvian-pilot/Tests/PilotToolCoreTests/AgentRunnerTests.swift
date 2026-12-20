@@ -565,7 +565,8 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertEqual(env["FREEFALL_LIVE"], "gemini-live:gemini-live-1", "the setting, never an inherited one")
         XCTAssertEqual(env["GEMINI_API_KEY"], "g-key", "Live's key from the Keychain")
         let none = AgentRunner.brainEnvironment(model: "ollama:m", base: ["FREEFALL_LIVE": "fake:fixture"], token: "t",
-                                                key: { _ in "x" })
+                                                key: { _ in "x" },
+                                                deciderSettings: PilotDeciderSettings(mode: .matchPlanner))
         XCTAssertNil(none["FREEFALL_LIVE"])
         XCTAssertNil(none["GEMINI_API_KEY"], "no key handed over for a Live that is off")
 
