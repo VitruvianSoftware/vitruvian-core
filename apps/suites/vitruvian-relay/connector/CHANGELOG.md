@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.20](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.19...vitruvian-relay-connector-v0.1.20) (2026-12-20)
+
+
+### Features
+
+* **vitruvian-relay:** let the AI read back what a reviewed run returned ([#7090](https://github.com/VitruvianSoftware/vitruvian-core/issues/7090)) ([651e703](https://github.com/VitruvianSoftware/vitruvian-core/commit/651e703ed835247b5ba35582d290f7e0ea7b3e3f))
+
 ## [0.1.19](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.18...vitruvian-relay-connector-v0.1.19) (2026-12-19)
 
 
