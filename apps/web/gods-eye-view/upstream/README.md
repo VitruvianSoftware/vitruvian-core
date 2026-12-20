@@ -57,9 +57,12 @@ stands, and each sync's pull request lists what landed upstream.
   change. It comments when new ones land, and closes the issue when the copy is
   caught up.
 - **The weekly sync**, [`SYNC.md`](SYNC.md), is what an agent follows to merge
-  upstream and land it. A Claude Code routine runs it every Monday morning
-  (Pacific). The routine holds only the schedule and a pointer to that file, so
-  the steps change through pull requests like any other file here.
+  upstream and land it. Antigravity's scheduled automation (`Weekly Upstream
+  Projects Sync`, `weekly-atrium-extensions-sync`) runs it every Monday at
+  7:30 AM (`America/Los_Angeles`) alongside sibling projects in
+  `docs/guides/upstream-sync.md`. The automation holds only the schedule and
+  points to those runbooks on `origin/main`, so the steps change through pull
+  requests like any other file here.
 
 ## Local changes
 

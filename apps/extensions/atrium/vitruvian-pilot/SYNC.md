@@ -54,7 +54,7 @@ port or decide.
 
 ## Verification Gate & Opening the PR
 
-Run all Linux-safe checks locally (including in Ubuntu cloud routine sessions) before committing, confirming every exit status is `0`:
+Run Linux-safe checks locally before committing, confirming every exit status is `0`:
 
 ```sh
 bazel run //apps/extensions/atrium/vitruvian-pilot:track_upstream -- check
