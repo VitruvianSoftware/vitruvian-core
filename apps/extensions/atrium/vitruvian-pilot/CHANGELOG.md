@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.29](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.28...vitruvian-pilot-v0.1.29) (2026-12-20)
+
+
+### Features
+
+* **vitruvian-pilot:** add Gemini Live Duplex 1 and Vitruvian Speaker voice output ([#7078](https://github.com/VitruvianSoftware/vitruvian-core/issues/7078)) ([626951f](https://github.com/VitruvianSoftware/vitruvian-core/commit/626951f7aacb31fa84dc8077046e3034e2f24b63))
+
 ## [0.1.28](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.27...vitruvian-pilot-v0.1.28) (2026-12-20)
 
 
