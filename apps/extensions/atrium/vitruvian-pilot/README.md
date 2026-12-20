@@ -144,9 +144,12 @@ panel and Pilot plans it with a model and acts:
   aloud with this Mac's voice* (off). *Pilot sees its own drawings* and *the
   companion flies to each step* (both on). *Choose a control by number*
   (OpenSky's; on): "show numbers" puts a numbered badge on each control in
-  the app's accessibility table, "click 2" presses control 2, "hide
-  numbers" clears them; no model is called and the lines go through the
-  safety gate (`brain/src/numbers.rs`, `FREEFALL_NUMBERS=1`). *Offer to keep
+  the app's accessibility table (up to 99, all at once, for 60 s or until
+  the app's controls change; none over a password field), "click 2"
+  presses control 2, "hide numbers" clears them; no model is called and a
+  press goes through the safety gate (`brain/src/numbers.rs`,
+  `FREEFALL_NUMBERS=1`; the badges are patch 008's layer,
+  `FREEFALL_NUMBER_BADGES=1`). *Offer to keep
   a finished task as a routine* (on): a task that finished in one app comes
   back with the routine it can be kept as; the panel offers **Keep** (name
   it) and lists kept routines with **Run** and **Delete**. They are kept in

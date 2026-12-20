@@ -111,6 +111,21 @@ does upstream.
   preserving semantic amber (`waiting`/`paused`) and crimson (`error`) safety
   glows. When nothing is registered (`nil`), Freefall renders the exact
   unmodified upstream orange `DropShape`, sizing, glow, trail, and ripple.
+- **008, `patches/008-number-badges-env.patch`:** Pilot's "show numbers"
+  (OpenSky's choose by number) put one `step K #K` drawing on each control,
+  and Freefall's drawing limits (12 a turn, 24 on screen, 6 s each) showed
+  only 1 to 12 of them. With `FREEFALL_NUMBER_BADGES=1`, `ClientSession`
+  (`app/Sources/FreefallClient/ClientSession.swift`) adds the
+  `numbers.badges` capability and draws `ink.draw` shape `numbers` (an
+  element table and its numbers) as a badge on each control, all at once,
+  none over a password field and, where there is room, none over another
+  badge (a packed toolbar moves one beside, above or below its control),
+  for 60 s or until the table changes.
+  `DrawingStore` and `NumberBadges`
+  (`app/Sources/FreefallClient/UI/DrawOverlay.swift`) keep them on their own
+  layer, apart from the board's limits; the protocol
+  (`protocol/freefall-protocol.v1.json`) allows the `numbers` shape. Pilot
+  sets it while choose-by-number is on. Unset, as upstream.
 
 ### Branding
 

@@ -4544,6 +4544,36 @@ impl Session {
                 );
             }
         }
+        // A client with its own badge layer (patch 008) shows them all at
+        // once; one drawing per badge would meet the model's drawing limits.
+        let badge_layer = {
+            let s = self.inner.lock().unwrap();
+            s.capabilities.iter().any(|c| c == "numbers.badges")
+        };
+        match (&numbered, badge_layer) {
+            (Some(crate::numbers::Ask::Show), true) => {
+                let ns = crate::numbers::badge_numbers(table.as_ref())?;
+                let t = table.as_ref().expect("badge_numbers needs a table");
+                self.emit(
+                    "ink.draw",
+                    json!({
+                        "shape": "numbers",
+                        "params": { "table": t.table, "ns": ns },
+                        "ttl_ms": crate::numbers::BADGE_TTL_MS,
+                    }),
+                );
+                let shown = match (ns.first(), ns.last()) {
+                    (Some(a), Some(b)) => format!("numbers {a}-{b} shown ({} controls)", ns.len()),
+                    _ => "no numbers to show".to_string(),
+                };
+                return Ok((vec![shown], None, Some(true)));
+            }
+            (Some(crate::numbers::Ask::Hide), true) => {
+                self.emit("ink.draw", json!({ "shape": "numbers", "params": {} }));
+                return Ok((vec!["numbers hidden".to_string()], None, Some(true)));
+            }
+            _ => {}
+        }
         let lines = match &numbered {
             Some(ask) => {
                 crate::numbers::lines(ask, table.as_ref(), frame.width.into(), frame.height.into())?

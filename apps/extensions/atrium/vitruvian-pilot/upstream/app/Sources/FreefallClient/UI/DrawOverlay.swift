@@ -16,6 +16,12 @@ public final class DrawingStore: ObservableObject {
     var elements: [String: AXNode] = [:]
     /// What the brain should hear: cleared, dismissed, moved, paused.
     public var onEvent: ((DrawEvent) -> Void)?
+    /// Patch 008: numbered badges on the target app's controls (Pilot's
+    /// "show numbers"), on their own layer: not on the board, so they count
+    /// against none of its limits, and all of them show at once.
+    @Published public private(set) var badges: [DrawItem] = []
+    /// The element table the badges number.
+    public private(set) var badgeTable: String?
 
     public init() {}
 
@@ -53,8 +59,23 @@ public final class DrawingStore: ObservableObject {
         return gone.count
     }
 
+    /// Patch 008: show `items` as the badges for table `table`, in place of any before.
+    public func showBadges(_ items: [DrawItem], table: String) {
+        badges = items
+        badgeTable = items.isEmpty ? nil : table
+        now = BuddyModel.now
+    }
+
+    /// Patch 008: take every badge down (`hide numbers`, Esc, a new table).
+    public func clearBadges() {
+        guard !badges.isEmpty else { return }
+        badges = []
+        badgeTable = nil
+    }
+
     /// `clear` (the model) or Esc and the menu (the user, who the brain hears about).
     public func clear(byUser: Bool) {
+        clearBadges()
         let names = board.items.compactMap(\.name)
         guard board.clear() > 0 else { return }
         elements.removeAll()
@@ -122,6 +143,9 @@ public final class DrawingStore: ObservableObject {
     /// One frame: advance the clock, drop faded drawings.
     func tick(_ t: Double) {
         settleMoves(at: t)
+        if !badges.isEmpty {  // patch 008: badges fade together
+            if badges.allSatisfy({ $0.gone(at: t) }) { clearBadges() } else if board.items.isEmpty { now = t }
+        }
         guard !board.items.isEmpty else { return }
         let before = board.items.count
         board.expire(at: t)
@@ -451,7 +475,8 @@ struct DrawLayerView: View {
     weak var controller: DrawOverlayController?
 
     var body: some View {
-        DrawLayerContent(items: store.items.filter { touches($0) }, time: store.now, bounds: bounds, hover: store.hover,
+        DrawLayerContent(items: (store.items + store.badges).filter { touches($0) }, time: store.now, bounds: bounds,
+                         hover: store.hover,
                          pointer: Displays.pointer,
                          onDismiss: { [weak store] id in store?.dismiss(id: id) },
                          onCardFrame: { [weak store] id, r in store?.cardFrames[id] = r })
@@ -478,6 +503,43 @@ final class BlockMenuItem: NSMenuItem {
 
     required init(coder: NSCoder) { fatalError("not used") }
     @objc func run() { block() }
+}
+
+/// Patch 008: the badges for "show numbers": one numbered step on each
+/// control, for `life` seconds, none over a password field and, where there
+/// is room, none over another badge: a badge sits on its control's left edge
+/// (as `step K #K` places it), else the first free spot of `spots`.
+public enum NumberBadges {
+    /// The most badges one table shows (a step number goes to 99).
+    public static let max = DrawLimits.maxStep
+    /// Half a badge (`DrawMetrics.badge`, 26 points).
+    static let r: Double = 13
+
+    /// Where a badge may sit on control `el`, best first: its left edge, just
+    /// inside it, its middle, its right edge, just right of it, above it,
+    /// below it.
+    public static func spots(_ el: CGRect) -> [CGPoint] {
+        [CGPoint(x: el.minX - 4, y: el.midY), CGPoint(x: el.minX + r, y: el.midY), CGPoint(x: el.midX, y: el.midY),
+         CGPoint(x: el.maxX - r, y: el.midY), CGPoint(x: el.maxX + r + 2, y: el.midY),
+         CGPoint(x: el.midX, y: el.minY - r - 2), CGPoint(x: el.midX, y: el.maxY + r + 2)]
+    }
+
+    public static func items(_ controls: [(n: Int, frame: CGRect)], fields: [CGRect], start: Double,
+                             life: Double) -> [DrawItem] {
+        var taken: [CGRect] = []
+        var out: [DrawItem] = []
+        for c in controls.filter({ (1...max).contains($0.n) }).prefix(max) {
+            let spec = DrawSpec(shape: .step, element: c.n, step: c.n)
+            let places = spots(c.frame)
+                .map { DrawPlacement(rect: CGRect(x: $0.x - r, y: $0.y - r, width: 2 * r, height: 2 * r), anchor: $0) }
+                .filter { !SecureFields.covers($0, shape: .step, fields: fields) }
+            let free = places.first { p in !taken.contains { $0.intersects(p.rect.insetBy(dx: 1, dy: 1)) } }
+            guard let place = free ?? places.first else { continue }  // every spot is over a password field
+            taken.append(place.rect)
+            out.append(DrawItem(id: "badge-\(c.n)", spec: spec, place: place, start: start, life: life, drawTime: 0.2))
+        }
+        return out
+    }
 }
 
 /// Password fields of an app: their frames only (never their values), so

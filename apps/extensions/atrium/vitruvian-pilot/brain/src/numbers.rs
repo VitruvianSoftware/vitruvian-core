@@ -71,6 +71,25 @@ pub fn match_ask(text: &str) -> Option<Ask> {
         .map(Ask::Press)
 }
 
+/// How long badges drawn on their own layer stay (`ink.draw` shape
+/// `numbers`, a client with `numbers.badges`).
+pub const BADGE_TTL_MS: i64 = 60_000;
+
+/// The controls a client with `numbers.badges` numbers all at once: every
+/// one in the table a step badge can name (1 to 99), or what to tell the
+/// person.
+pub fn badge_numbers(table: Option<&ElementTable>) -> Result<Vec<i64>, String> {
+    let table = table
+        .filter(|t| !t.elements.is_empty())
+        .ok_or("Pick an app under App first: the numbers label that app's controls.")?;
+    Ok(table
+        .elements
+        .iter()
+        .map(|(n, _)| *n)
+        .filter(|n| (1..=99).contains(n))
+        .collect())
+}
+
 /// The lines for `ask` on `table` (the frame's accessibility elements) in a
 /// frame `width` x `height`, or what to tell the person.
 pub fn lines(

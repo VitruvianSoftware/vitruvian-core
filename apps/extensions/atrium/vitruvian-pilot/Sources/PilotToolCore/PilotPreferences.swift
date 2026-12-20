@@ -174,8 +174,14 @@ public struct PilotPreferences: Equatable, Sendable {
         return env
     }
 
-    /// Patch 004's and 005's switches, read when a session starts.
+    /// Patches 004, 005, 006 and 008's switches, read when a session starts.
     public func applyProcessEnv() {
+        // Patch 008: "show numbers" draws every badge at once, on its own layer.
+        if numbers {
+            setenv("FREEFALL_NUMBER_BADGES", "1", 1)
+        } else {
+            unsetenv("FREEFALL_NUMBER_BADGES")
+        }
         if hideApps.isEmpty {
             unsetenv("FREEFALL_EXCLUDE_APPS")
         } else {
