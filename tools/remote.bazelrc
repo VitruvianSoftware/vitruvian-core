@@ -14,6 +14,19 @@ common:remote --remote_timeout=10m
 common:remote --remote_cache_compression
 common:remote --jobs=50
 common:remote --remote_download_outputs=minimal
+# If remote execution fails for an action, run that action on this machine
+# instead of failing the build. On 2026-12-17, 02:21-02:31 UTC, BuildBuddy
+# refused uploads of action inputs with "UNAUTHENTICATED: User not found:
+# incorrect key signing method: HS256" while cache reads still worked; every
+# lane with one uncached action went red (Exit 34). Reproduced against a fake
+# executor (PR description): without this flag the build fails the same way;
+# with it the same build passes, for a refused upload, a refused Execute and an
+# unreachable endpoint alike. Only the action that failed runs locally; cache
+# hits stay cache hits. Bazel prints nothing when it falls back, so CI reports
+# it: .github/actions/remote-fallback-report reads the gRPC log that
+# .github/actions/setup-bazel turns on, and leaves a warning on the run.
+# tools/conformance (REMOTEFALLBACK) fails if this line goes.
+common:remote --remote_local_fallback
 # Default Linux execution platform/container for RBE actions. The image must ship
 # a modern glibc (>=2.28) for current Node/Python toolchains AND a modern git
 # (>=2.28) for tests/tools that use `git init -b`, `git switch`, etc. Ubuntu

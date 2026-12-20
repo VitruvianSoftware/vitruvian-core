@@ -753,7 +753,12 @@ pub fn render_presubmit_workflow(
         let targets_str = u.targets().join(" ");
         b.push_str("          bazel test ${test_flags[@]+\"${test_flags[@]}\"} ${extra_flags[@]+\"${extra_flags[@]}\"} ${cache_flags[@]+\"${cache_flags[@]}\"} ");
         b.push_str(&targets_str);
-        b.push_str(" || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+\"${extra_flags[@]}\"} ${cache_flags[@]+\"${cache_flags[@]}\"} ");
+        // Exit 4 ("built, but no test to run") rebuilds with `bazel build`,
+        // and Bazel rewrites the --remote_grpc_log file setup-bazel names on
+        // every build, which would erase the test run's record of refused
+        // remote calls before remote-fallback-report reads it. Move it aside
+        // first; the report reads every bazel-remote-grpc*.log.
+        b.push_str(" || { rc=$?; if [ $rc -eq 4 ]; then mv -f \"${RUNNER_TEMP}/bazel-remote-grpc.log\" \"${RUNNER_TEMP}/bazel-remote-grpc-test.log\" 2>/dev/null || true; bazel build ${extra_flags[@]+\"${extra_flags[@]}\"} ${cache_flags[@]+\"${cache_flags[@]}\"} ");
         b.push_str(&targets_str);
         b.push_str("; else exit $rc; fi; }\n");
 
@@ -811,6 +816,16 @@ pub fn render_presubmit_workflow(
                 b.push_str(&format!("          path: .pipeline-artifacts/{n}\n"));
                 b.push_str("          if-no-files-found: error\n\n");
             }
+        }
+
+        // Only :remote lanes write a remote gRPC log (setup-bazel scopes it to
+        // common:remote). Bazel's --remote_local_fallback is silent, so this
+        // is what tells the run that remote execution failed and actions ran
+        // here instead. always(): a red build is reported too.
+        if !is_mac_runner(&u.runner) && u.artifacts.is_empty() {
+            b.push_str("      - name: Report remote execution fallbacks\n");
+            b.push_str("        if: always()\n");
+            b.push_str("        uses: ./.github/actions/remote-fallback-report\n\n");
         }
 
         if !is_mac_runner(&u.runner) {

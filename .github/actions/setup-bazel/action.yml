@@ -318,6 +318,16 @@ runs:
       shell: bash
       run: printf '\ncommon --repository_cache=%s\n' "${{ steps.repo-cache.outputs.path }}" >> "${HOME}/.bazelrc"
 
+    # Record the remote gRPC calls of every --config=remote build, so
+    # .github/actions/remote-fallback-report can tell the run when remote
+    # execution failed and Bazel ran actions on the runner instead.
+    # tools/remote.bazelrc sets --remote_local_fallback, and Bazel says nothing
+    # when it falls back. Only :remote builds write the file.
+    # tools/conformance (REMOTEFALLBACK) fails if this goes.
+    - name: Log remote gRPC calls for the fallback report
+      shell: bash
+      run: printf '\ncommon:remote --remote_grpc_log=%s\n' "${RUNNER_TEMP}/bazel-remote-grpc.log" >> "${HOME}/.bazelrc"
+
     - name: Use the restored Go module cache
       if: ${{ runner.environment == 'github-hosted' }}
       shell: bash

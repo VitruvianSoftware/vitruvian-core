@@ -869,6 +869,10 @@ fn remote_bazelrc(endpoint: &str, bes_results: &str) -> String {
     l("common:remote --remote_cache_compression");
     l("common:remote --jobs=50");
     l("common:remote --remote_download_outputs=minimal");
+    l("# If remote execution fails for an action, run that action on this machine");
+    l("# instead of failing the build (a refused upload, a refused Execute, an");
+    l("# unreachable endpoint). Bazel does this silently.");
+    l("common:remote --remote_local_fallback");
     l("# Default Linux execution platform/container for RBE actions. The image must ship");
     l("# a modern glibc (>=2.28) for current Node/Python toolchains AND a modern git");
     l("# (>=2.28) for tests/tools that use `git init -b`, `git switch`, etc. Ubuntu");

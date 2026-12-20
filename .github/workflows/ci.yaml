@@ -409,6 +409,13 @@ jobs:
           PLAN_BIN: ${{ runner.temp }}/pipeline-plan
         run: ${{ runner.temp }}/affected-targets
 
+      # Remote execution may have failed and Bazel quietly run actions on
+      # this runner instead (--remote_local_fallback): say so on the run.
+      # See the remote-fallback-report composite.
+      - name: Report remote execution fallbacks
+        if: always()
+        uses: ./.github/actions/remote-fallback-report
+
   # macOS build, split so a premium macOS runner is claimed ONLY when a macOS-
   # relevant path actually changed (#821). Previously the whole build-macos job
   # ran on macos-latest and claimed a macOS runner on every PR/merge_group just
@@ -1834,6 +1841,13 @@ jobs:
             --skip_incompatible_explicit_targets \
             --remote_header=x-buildbuddy-api-key="${BUILDBUDDY_API_KEY}" \
             --target_pattern_file=/tmp/go-tests.txt
+
+      # Remote execution may have failed and Bazel quietly run actions on
+      # this runner instead (--remote_local_fallback): say so on the run.
+      # See the remote-fallback-report composite.
+      - name: Report remote execution fallbacks
+        if: always()
+        uses: ./.github/actions/remote-fallback-report
 
       # Tripwire -- see the llvm-cache-tripwire composite for the rationale
       # (hardened per review on #1304 after a placement-bug incident).

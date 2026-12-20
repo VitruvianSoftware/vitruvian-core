@@ -35,6 +35,7 @@ mod maven_pin;
 mod node_toolcache;
 mod quarantine;
 mod release_dequeue;
+mod remote_fallback;
 mod rust_test_env;
 mod rust_test_tmp;
 mod security;
@@ -73,6 +74,7 @@ pub fn run_all(ctx: &Context) {
     ci::check_cache_save(ctx);
     node_toolcache::check_node_toolcache(ctx);
     ci::check_goproxy_fallback(ctx);
+    remote_fallback::check_remote_fallback(ctx);
     ci::check_image_workflow_paths(ctx);
     ci::check_rustc_pycompat(ctx);
     release_dequeue::check_release_dequeue(ctx);

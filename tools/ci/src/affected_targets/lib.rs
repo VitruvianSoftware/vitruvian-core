@@ -246,6 +246,21 @@ fn run_full_sweep(reason: &[u8], class: &[u8], bb_key: &[u8]) -> ! {
         cmd.arg(verb)
             .arg(os(&remote_config))
             .arg(os(&remote_header));
+        // setup-bazel points every --config=remote build's gRPC log at
+        // $RUNNER_TEMP/bazel-remote-grpc.log, and Bazel rewrites that file on
+        // every build, so the test run below would erase what the build
+        // logged. Give the build its own file: .github/actions/
+        // remote-fallback-report reads every bazel-remote-grpc*.log and warns
+        // when remote execution failed and Bazel fell back to this runner.
+        if verb == "build" {
+            if let Some(dir) = shell_compat::env("RUNNER_TEMP").filter(|d| !d.is_empty()) {
+                cmd.arg(os(&cat(&[
+                    b"--remote_grpc_log=",
+                    &dir,
+                    b"/bazel-remote-grpc-sweep-build.log",
+                ])));
+            }
+        }
         if verb == "test" {
             cmd.arg(SKIP_GO_MODULE_CACHE);
             if let Some(retry) = queue_retry() {
