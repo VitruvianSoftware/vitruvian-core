@@ -335,6 +335,7 @@ async fn run(owner: Option<String>) {
             .filter(|l| pilot_brain::prompt::language_name(l).is_some()),
         hub: Some(hub),
         live,
+        fastlane: pilot_brain::fastlane::FastLaneConfig::from_env(&Env::from_process()),
     };
     if let Err(e) =
         pilot_brain::server::serve_configured(listener, planner, decider, &decider_spec, options)

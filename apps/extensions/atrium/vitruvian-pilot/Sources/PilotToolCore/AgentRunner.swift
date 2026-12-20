@@ -37,6 +37,10 @@ public final class AgentRunner {
     public private(set) var deciderSettings = PilotDeciderSettings()
     /// Spoken reply voice output settings (Auto / Vitruvian Speaker / Mac system voice).
     public private(set) var voiceSettings = PilotVoiceSettings()
+    /// Gated Fast-Lane settings (headless web research, allow-listed Shortcuts, MCP tools).
+    public private(set) var fastlaneSettings = PilotFastLaneSettings()
+    /// Path to `<ToolData>/fastlane/settings.json` passed to `pilot-brain`.
+    public private(set) var fastlaneConfigPath: String?
     /// Discovered Vitruvian Speaker executable path, if installed on this Mac.
     public private(set) var speakerExecutablePath: String?
     /// Out-of-process reply speaker routing non-Live replies through Vitruvian Speaker with Mac fallback.
@@ -203,7 +207,9 @@ public final class AgentRunner {
                                         omlxHome: URL = AgentModels.defaultOMLXHome,
                                         preferences: PilotPreferences = PilotPreferences(),
                                         companion: CompanionProfile = .default,
-                                        deciderSettings: PilotDeciderSettings = PilotDeciderSettings()) -> [String: String] {
+                                        deciderSettings: PilotDeciderSettings = PilotDeciderSettings(),
+                                        fastlaneSettings: PilotFastLaneSettings = PilotFastLaneSettings(),
+                                        fastlaneConfigPath: String? = nil) -> [String: String] {
         var env = base
         env.removeValue(forKey: BrainLaunch.ownerTokenEnv)
         if let name = AgentModels.keyName(for: model), let value = key(name) {
@@ -217,6 +223,9 @@ public final class AgentRunner {
         env.removeValue(forKey: "FREEFALL_COMPANION_TONE")
         env.removeValue(forKey: "FREEFALL_LIVE")
         env.removeValue(forKey: PilotDeciderSettings.promptInjectionGuardEnv)
+        for keyName in PilotFastLaneSettings.strippedBrainEnvs {
+            env.removeValue(forKey: keyName)
+        }
         // Live's own key, when its company is not the model's.
         if let name = preferences.liveKeyName, env[name] == nil, let value = key(name) {
             env[name] = value
@@ -228,9 +237,15 @@ public final class AgentRunner {
            let value = key(deciderKey) {
             env[deciderKey] = value
         }
+        // Optional Firecrawl API key for richer headless web scraping when fast-lane web research is enabled.
+        if fastlaneSettings.enabled && fastlaneSettings.webResearch,
+           let fcKey = key(PilotFastLaneSettings.firecrawlKeyAccount) {
+            env[PilotFastLaneSettings.firecrawlKeyAccount] = fcKey
+        }
         env.merge(preferences.brainEnv) { _, new in new }
         env.merge(companion.brainEnv) { _, new in new }
         env.merge(deciderSettings.brainEnv) { _, new in new }
+        env.merge(fastlaneSettings.brainEnv(configFilePath: fastlaneConfigPath)) { _, new in new }
         env[BrainLaunch.ownerTokenEnv] = token
         env["FREEFALL_EXIT_WITH_APP"] = "1"
         return env
@@ -360,7 +375,8 @@ public final class AgentRunner {
         let matchesModel = AgentModels.keyName(for: state.model) == account
         let matchesLive = preferences.liveKeyName == account
         let matchesDecider = deciderSettings.caresAboutKey(account: account)
-        guard matchesModel || matchesLive || matchesDecider else { return }
+        let matchesFastLane = account == PilotFastLaneSettings.firecrawlKeyAccount && fastlaneSettings.enabled && fastlaneSettings.webResearch
+        guard matchesModel || matchesLive || matchesDecider || matchesFastLane else { return }
         if matchesModel {
             state.hasKey = KeychainStore.has(account: account)
         }
@@ -368,7 +384,7 @@ public final class AgentRunner {
             state.hasLiveKey = hasLiveKey
         }
         if state.busy || state.live.on || state.live.starting {
-            if matchesDecider {
+            if matchesDecider || matchesFastLane {
                 needsBrainRestart = true
             }
         } else if brain != nil || session != nil {
@@ -468,6 +484,22 @@ public final class AgentRunner {
     public func setDeciderSettings(_ settings: PilotDeciderSettings) {
         guard settings != deciderSettings else { return }
         deciderSettings = settings
+        if state.busy || state.live.on || state.live.starting {
+            needsBrainRestart = true
+        } else if brain != nil || session != nil {
+            needsBrainRestart = false
+            shutdown()
+        }
+        changed()
+    }
+
+    /// Updates Fast-Lane Tools & Web Research settings and restarts an idle brain so new
+    /// toggles, allow-listed Shortcuts, or MCP servers take effect immediately.
+    public func setFastLaneSettings(_ settings: PilotFastLaneSettings, configPath: String? = nil) {
+        let nextPath = configPath ?? fastlaneConfigPath
+        guard settings != fastlaneSettings || nextPath != fastlaneConfigPath else { return }
+        fastlaneSettings = settings
+        fastlaneConfigPath = nextPath
         if state.busy || state.live.on || state.live.starting {
             needsBrainRestart = true
         } else if brain != nil || session != nil {
@@ -645,7 +677,8 @@ public final class AgentRunner {
         let token = BrainLaunch.newOwnerToken()
         let env = Self.brainEnvironment(model: state.model, base: ProcessInfo.processInfo.environment, token: token,
                                         key: { KeychainStore.read(account: $0) }, preferences: preferences,
-                                        companion: companion, deciderSettings: deciderSettings)
+                                        companion: companion, deciderSettings: deciderSettings,
+                                        fastlaneSettings: fastlaneSettings, fastlaneConfigPath: fastlaneConfigPath)
         let resolvedDecider = deciderSettings.resolve(for: state.model, hasKey: { KeychainStore.has(account: $0) }).spec
         let p = Process()
         p.executableURL = URL(fileURLWithPath: brainPath)

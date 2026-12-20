@@ -82,6 +82,8 @@ pub struct Options {
     /// Live mode: the brain's own provider (off unless set), its grounder
     /// and where keys come from.
     pub live: crate::live::LiveSettings,
+    /// Gated fast-lane (headless web research, allow-listed Shortcuts, MCP tools).
+    pub fastlane: crate::fastlane::FastLaneConfig,
 }
 
 /// The brain's `drive_allowed` setting from `FREEFALL_DRIVE_ALLOWED`, read
@@ -113,6 +115,7 @@ impl Default for Options {
             language: None,
             hub: None,
             live: crate::live::LiveSettings::default(),
+            fastlane: crate::fastlane::FastLaneConfig::default(),
         }
     }
 }
@@ -268,6 +271,7 @@ async fn connection(
     let session = Session::with_decider(planner, decider, spec, tx);
     session.set_media_out(Some(media_tx));
     session.set_live(options.live.clone());
+    session.set_fastlane(options.fastlane.clone());
     session.set_app_notes(options.notes);
     session.set_pointer(options.pointer);
     session.set_confirmations(options.confirmations);

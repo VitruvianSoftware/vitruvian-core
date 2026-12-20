@@ -953,6 +953,8 @@ pub struct Session {
     media_seq: AtomicU32,
     /// An accessibility table arrived (`ax.elements`): a live lookup waits on it.
     table_arrived: Notify,
+    /// Gated fast-lane configuration (headless web research, allow-listed Shortcuts, MCP tools).
+    fastlane: Mutex<crate::fastlane::FastLaneConfig>,
 }
 
 /// A spawned task that ends with its owner: a stopped run takes its pointer
@@ -1117,6 +1119,7 @@ impl Session {
             media_out: Mutex::new(None),
             media_seq: AtomicU32::new(0),
             table_arrived: Notify::new(),
+            fastlane: Mutex::default(),
         })
     }
 
@@ -1124,6 +1127,11 @@ impl Session {
     /// capture only the target app; None: `point` lines get "no pointer lane".
     pub fn set_pointer(&self, pointer: Option<DexterPointer>) {
         *self.pointer.lock().unwrap() = pointer;
+    }
+
+    /// Configures the gated fast-lane (headless web research, allow-listed Shortcuts, MCP tools).
+    pub fn set_fastlane(&self, cfg: crate::fastlane::FastLaneConfig) {
+        *self.fastlane.lock().unwrap() = cfg;
     }
 
     /// `Session.pointer`: the pointer lane, only for a client capturing one
@@ -1671,18 +1679,33 @@ impl Session {
             .is_none()
             .then(|| self.instant_intent(&text))
             .flatten();
+        // Gated fast-lane (headless web research, allow-listed Shortcuts, MCP tools)
+        // runs on user prompts ahead of the multi-turn GUI loop.
+        let fastlane_intent = if user && routine.is_none() && intent.is_none() {
+            let fl_cfg = self.fastlane.lock().unwrap().clone();
+            let target_app = self.inner.lock().unwrap().target_app.clone();
+            if !scripted(self.planner.provider()) || fl_cfg.allow_scripted_planner_for_tests {
+                crate::fastlane::route(&text, target_app.as_deref(), &fl_cfg)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let (task, routine, record) = {
             let mut s = self.inner.lock().unwrap();
             // A scripted planner replays fixed clicks and keys without
             // looking at the screen: never let it reach a real app.
             if routine.is_none()
                 && intent.is_none()
+                && fastlane_intent.is_none()
                 && scripted(self.planner.provider())
                 && !s.scripted_ok(&s.mode)
             {
                 return Err(Refused::DryRunOnly);
             }
             let record = routine.is_none()
+                && fastlane_intent.is_none()
                 && user
                 && private
                 && s.mode != "guide"
@@ -1697,12 +1720,13 @@ impl Session {
             (id, routine, record)
         };
         let me = Arc::clone(self);
-        let job = match (routine, intent) {
-            (Some(r), _) => tokio::spawn(async move { me.run_routine(task, r).await }),
-            (None, Some(intent)) => {
+        let job = match (routine, intent, fastlane_intent) {
+            (Some(r), _, _) => tokio::spawn(async move { me.run_routine(task, r).await }),
+            (None, Some(intent), _) => {
                 tokio::spawn(async move { me.instant(task, text, intent).await })
             }
-            (None, None) => tokio::spawn(async move { me.plan(task, text, record).await }),
+            (None, None, Some(fl)) => tokio::spawn(async move { me.run_fastlane(task, fl).await }),
+            (None, None, None) => tokio::spawn(async move { me.plan(task, text, record).await }),
         };
         self.inner.lock().unwrap().job = Some(job);
         Ok(())
@@ -4002,6 +4026,427 @@ impl Session {
         approved
     }
 
+    /// Reuses Pilot's native `confirm.request` pill to gate mutating fast-lane actions.
+    /// Removes the pending `confirms` entry even if the task is aborted mid-await.
+    async fn ask_confirm_summary(&self, summary: &str) -> bool {
+        struct ConfirmCleanup<'a> {
+            inner: &'a Mutex<Inner>,
+            key: String,
+        }
+        impl Drop for ConfirmCleanup<'_> {
+            fn drop(&mut self) {
+                if let Ok(mut s) = self.inner.lock() {
+                    s.confirms.remove(&self.key);
+                }
+            }
+        }
+
+        self.label("Waiting for you");
+        let key = random_hex();
+        let cmd_id = {
+            let mut s = self.inner.lock().unwrap();
+            s.serial += 1;
+            format!("c_{:012}", s.serial)
+        };
+        let (tx, rx) = oneshot::channel();
+        self.inner.lock().unwrap().confirms.insert(key.clone(), tx);
+        let _cleanup = ConfirmCleanup {
+            inner: &self.inner,
+            key: key.clone(),
+        };
+        self.emit(
+            "confirm.request",
+            json!({ "confirm_id": key, "cmd_id": cmd_id, "summary": summary, "countdown_s": 60 }),
+        );
+        let approved = matches!(
+            tokio::time::timeout(Duration::from_secs(60), rx).await,
+            Ok(Ok(true))
+        );
+        drop(_cleanup);
+        self.label("Working");
+        approved
+    }
+
+    /// Executes one fast-lane action (headless web research, allow-listed Shortcut,
+    /// or allow-listed MCP tool) and finishes the task without launching GUI turns.
+    async fn run_fastlane(self: Arc<Self>, task: i64, intent: crate::fastlane::FastLaneIntent) {
+        use crate::fastlane::{FastLaneIntent, mcp_client, shortcuts, web};
+        use crate::providers::redact::{error_line, redact};
+
+        self.publish_tasks();
+        self.label("Thinking");
+        let cfg = self.fastlane.lock().unwrap().clone();
+        let (mode, confirmations) = {
+            let s = self.inner.lock().unwrap();
+            (s.mode.clone(), s.confirmations)
+        };
+        let secrets: Vec<String> = cfg
+            .web
+            .firecrawl_api_key
+            .iter()
+            .filter(|k| !k.trim().is_empty())
+            .cloned()
+            .collect();
+
+        let result: RunResult = match intent {
+            FastLaneIntent::WebUrl { url, prompt } => {
+                let safe_origin = error_line(&url, &secrets, 160);
+                if mode == "dry-run" {
+                    let msg = format!(
+                        "Dry run: would headlessly fetch and summarize {safe_origin} without opening a browser."
+                    );
+                    self.emit("say", json!({ "text": msg }));
+                    let mut r = RunResult::new("done");
+                    r.summary = format!("dry-run web: {safe_origin}");
+                    r
+                } else {
+                    let web_opts = cfg.web.clone();
+                    let url_clone = url.clone();
+                    let fetched =
+                        tokio::task::spawn_blocking(move || web::fetch_page(&url_clone, &web_opts))
+                            .await;
+                    match fetched {
+                        Ok(Ok(doc)) => {
+                            let doc_origin = error_line(&doc.url, &secrets, 160);
+                            let source_label = if doc.title.is_empty() {
+                                doc_origin.clone()
+                            } else {
+                                format!("{} ({})", doc.title, doc_origin)
+                            };
+                            let fenced = web::fence_untrusted_web(&source_label, &doc.text);
+                            let planner = self.planner.clone();
+                            let summary = tokio::task::spawn_blocking(move || {
+                                crate::fastlane::synthesize_web_answer(&*planner, &prompt, &fenced)
+                            })
+                            .await;
+                            match summary {
+                                Ok(Ok(answer)) => {
+                                    let safe_answer = redact(&answer, &secrets);
+                                    self.emit("say", json!({ "text": safe_answer }));
+                                    let mut r = RunResult::new("done");
+                                    r.summary =
+                                        format!("fast-lane web ({}): {doc_origin}", doc.via);
+                                    r
+                                }
+                                Ok(Err(e)) => {
+                                    let mut r = RunResult::new("error");
+                                    r.error = error_line(&e, &secrets, 240);
+                                    r
+                                }
+                                Err(e) => {
+                                    let mut r = RunResult::new("error");
+                                    r.error = error_line(
+                                        &format!("web summary failed: {e}"),
+                                        &secrets,
+                                        240,
+                                    );
+                                    r
+                                }
+                            }
+                        }
+                        Ok(Err(e)) => {
+                            let mut r = RunResult::new("error");
+                            r.error = error_line(&e, &secrets, 240);
+                            r
+                        }
+                        Err(e) => {
+                            let mut r = RunResult::new("error");
+                            r.error =
+                                error_line(&format!("web fetch task stopped: {e}"), &secrets, 240);
+                            r
+                        }
+                    }
+                }
+            }
+            FastLaneIntent::WebSearch { query, prompt } => {
+                let safe_query = error_line(&query, &secrets, 140);
+                if mode == "dry-run" {
+                    let msg = format!(
+                        "Dry run: would search the web headlessly for \"{safe_query}\" and summarize the results."
+                    );
+                    self.emit("say", json!({ "text": msg }));
+                    let mut r = RunResult::new("done");
+                    r.summary = format!("dry-run web search: {safe_query}");
+                    r
+                } else {
+                    let web_opts = cfg.web.clone();
+                    let q = query.clone();
+                    let searched = tokio::task::spawn_blocking(move || {
+                        let hits = web::search_web(&q, &web_opts)?;
+                        let mut parts = Vec::new();
+                        for (idx, h) in hits.iter().take(5).enumerate() {
+                            parts.push(format!(
+                                "{}. {} ({})\n{}",
+                                idx + 1,
+                                h.title,
+                                h.url,
+                                h.snippet
+                            ));
+                        }
+                        // Fetch up to 1 top public https:// page when search hits exist.
+                        if let Some(first) = hits.first()
+                            && let Ok(doc) = web::fetch_page(&first.url, &web_opts)
+                        {
+                            parts.push(format!(
+                                "\nTop page excerpt ({}):\n{}",
+                                doc.url,
+                                doc.text.chars().take(4_000).collect::<String>()
+                            ));
+                        }
+                        Ok::<_, String>((hits.len(), parts.join("\n\n")))
+                    })
+                    .await;
+                    match searched {
+                        Ok(Ok((count, context))) if count > 0 => {
+                            let fenced =
+                                web::fence_untrusted_web(&format!("search:{safe_query}"), &context);
+                            let planner = self.planner.clone();
+                            let summary = tokio::task::spawn_blocking(move || {
+                                crate::fastlane::synthesize_web_answer(&*planner, &prompt, &fenced)
+                            })
+                            .await;
+                            match summary {
+                                Ok(Ok(answer)) => {
+                                    let safe_answer = redact(&answer, &secrets);
+                                    self.emit("say", json!({ "text": safe_answer }));
+                                    let mut r = RunResult::new("done");
+                                    r.summary = format!("fast-lane web search ({count} results)");
+                                    r
+                                }
+                                Ok(Err(e)) => {
+                                    let mut r = RunResult::new("error");
+                                    r.error = error_line(&e, &secrets, 240);
+                                    r
+                                }
+                                Err(e) => {
+                                    let mut r = RunResult::new("error");
+                                    r.error = error_line(
+                                        &format!("search synthesis failed: {e}"),
+                                        &secrets,
+                                        240,
+                                    );
+                                    r
+                                }
+                            }
+                        }
+                        Ok(Ok(_)) => {
+                            let msg = format!(
+                                "I searched the web for \"{safe_query}\" but did not get readable results."
+                            );
+                            self.emit("say", json!({ "text": msg }));
+                            let mut r = RunResult::new("done");
+                            r.summary = "fast-lane web search (no results)".into();
+                            r
+                        }
+                        Ok(Err(e)) => {
+                            let mut r = RunResult::new("error");
+                            r.error = error_line(&e, &secrets, 240);
+                            r
+                        }
+                        Err(e) => {
+                            let mut r = RunResult::new("error");
+                            r.error =
+                                error_line(&format!("web search task stopped: {e}"), &secrets, 240);
+                            r
+                        }
+                    }
+                }
+            }
+            FastLaneIntent::ShortcutDenied { requested } => {
+                let safe_req = error_line(&requested, &secrets, 128);
+                let msg = format!(
+                    "Shortcut \"{safe_req}\" is not on your Pilot allow-list. Add it under Settings -> Fast-Lane Tools first."
+                );
+                self.emit("say", json!({ "text": msg }));
+                let mut r = RunResult::new("stopped");
+                r.summary = "shortcut not allow-listed".into();
+                r
+            }
+            FastLaneIntent::Shortcut { canonical_name } => {
+                if mode == "dry-run" {
+                    let msg = format!("Dry run: would run macOS Shortcut \"{canonical_name}\".");
+                    self.emit("say", json!({ "text": msg }));
+                    let mut r = RunResult::new("done");
+                    r.summary = format!("dry-run shortcut: {canonical_name}");
+                    r
+                } else if mode == "guide" {
+                    let msg = format!(
+                        "Guide mode never runs shortcuts. Switch to Background or Drive to run \"{canonical_name}\"."
+                    );
+                    self.emit("say", json!({ "text": msg }));
+                    let mut r = RunResult::new("stopped");
+                    r.summary = "guide mode refused shortcut".into();
+                    r
+                } else if confirmations
+                    && !self
+                        .ask_confirm_summary(&format!("Run macOS Shortcut \"{canonical_name}\""))
+                        .await
+                {
+                    let mut r = RunResult::new("stopped");
+                    r.summary = "shortcut not confirmed".into();
+                    r
+                } else {
+                    self.label("Working");
+                    match shortcuts::run_shortcut(&cfg.shortcuts_bin, &canonical_name, None).await {
+                        Ok(output) => {
+                            let safe_out = redact(&output, &secrets);
+                            self.emit("say", json!({ "text": safe_out }));
+                            let mut r = RunResult::new("done");
+                            r.summary = format!("ran shortcut: {canonical_name}");
+                            r
+                        }
+                        Err(e) => {
+                            let mut r = RunResult::new("error");
+                            r.error = error_line(&e, &secrets, 240);
+                            r
+                        }
+                    }
+                }
+            }
+            FastLaneIntent::McpDenied { requested_server } => {
+                let safe_id = error_line(&requested_server, &secrets, 64);
+                let msg = format!(
+                    "MCP server \"{safe_id}\" is not configured or enabled in Pilot's Fast-Lane settings."
+                );
+                self.emit("say", json!({ "text": msg }));
+                let mut r = RunResult::new("stopped");
+                r.summary = "MCP server not allow-listed".into();
+                r
+            }
+            FastLaneIntent::McpTool {
+                server,
+                rest,
+                prompt,
+            } => {
+                if mode == "dry-run" {
+                    let msg = format!(
+                        "Dry run: would contact allow-listed MCP server \"{}\" without starting it now. Switch to Background or Drive to run it.",
+                        server.id
+                    );
+                    self.emit("say", json!({ "text": msg }));
+                    let mut r = RunResult::new("done");
+                    r.summary = format!("dry-run mcp: {}", server.id);
+                    r
+                } else if mode == "guide" && !server.read_only {
+                    let msg = format!(
+                        "Guide mode is read-only, so Pilot did not start MCP server \"{}\". Mark it read-only in settings or switch to Background or Drive.",
+                        server.id
+                    );
+                    self.emit("say", json!({ "text": msg }));
+                    let mut r = RunResult::new("stopped");
+                    r.summary = "guide mode refused non-read-only MCP server".into();
+                    r
+                } else {
+                    match mcp_client::McpSession::open(&server, None).await {
+                        Err(e) => {
+                            let mut r = RunResult::new("error");
+                            r.error = error_line(&e, &secrets, 240);
+                            r
+                        }
+                        Ok((mcp_session, tools)) => {
+                            let planner = self.planner.clone();
+                            let sid = server.id.clone();
+                            let prompt_for_select = prompt.clone();
+                            let chosen = tokio::task::spawn_blocking(move || {
+                                crate::fastlane::select_mcp_tool(
+                                    &*planner,
+                                    &sid,
+                                    &rest,
+                                    &prompt_for_select,
+                                    &tools,
+                                )
+                            })
+                            .await;
+                            match chosen {
+                                Ok(Ok((tool, args))) => {
+                                    let read_only = mcp_client::is_tool_read_only(&server, &tool);
+                                    let safe_args = error_line(
+                                        &serde_json::to_string(&args)
+                                            .unwrap_or_else(|_| "{}".into()),
+                                        &secrets,
+                                        180,
+                                    );
+                                    if !read_only && mode == "guide" {
+                                        drop(mcp_session);
+                                        let msg = format!(
+                                            "Guide mode never runs mutating MCP tool {}/{}.",
+                                            server.id, tool.name
+                                        );
+                                        self.emit("say", json!({ "text": msg }));
+                                        let mut r = RunResult::new("stopped");
+                                        r.summary = "guide mode refused mutating MCP tool".into();
+                                        r
+                                    } else if !read_only
+                                        && confirmations
+                                        && !self
+                                            .ask_confirm_summary(&format!(
+                                                "Call MCP tool {}/{} with {}",
+                                                server.id, tool.name, safe_args
+                                            ))
+                                            .await
+                                    {
+                                        drop(mcp_session);
+                                        let mut r = RunResult::new("stopped");
+                                        r.summary = "MCP tool not confirmed".into();
+                                        r
+                                    } else {
+                                        self.label("Working");
+                                        match mcp_session.call_tool(&tool.name, args, None).await {
+                                            Ok(raw_out) => {
+                                                let planner = self.planner.clone();
+                                                let sid = server.id.clone();
+                                                let tname = tool.name.clone();
+                                                let answer =
+                                                    tokio::task::spawn_blocking(move || {
+                                                        crate::fastlane::synthesize_tool_answer(
+                                                            &*planner, &prompt, &sid, &tname,
+                                                            &raw_out,
+                                                        )
+                                                    })
+                                                    .await
+                                                    .unwrap_or_else(|_| {
+                                                        "Completed MCP tool call.".into()
+                                                    });
+                                                let safe_answer = redact(&answer, &secrets);
+                                                self.emit("say", json!({ "text": safe_answer }));
+                                                let mut r = RunResult::new("done");
+                                                r.summary =
+                                                    format!("mcp: {}/{}", server.id, tool.name);
+                                                r
+                                            }
+                                            Err(e) => {
+                                                let mut r = RunResult::new("error");
+                                                r.error = error_line(&e, &secrets, 240);
+                                                r
+                                            }
+                                        }
+                                    }
+                                }
+                                Ok(Err(e)) => {
+                                    drop(mcp_session);
+                                    let mut r = RunResult::new("error");
+                                    r.error = error_line(&e, &secrets, 240);
+                                    r
+                                }
+                                Err(e) => {
+                                    drop(mcp_session);
+                                    let mut r = RunResult::new("error");
+                                    r.error = error_line(
+                                        &format!("MCP tool selection stopped: {e}"),
+                                        &secrets,
+                                        240,
+                                    );
+                                    r
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        self.finish(task, &result);
+    }
+
     /// `_watch_app_response`: after an acting line is sent (not in
     /// dry-run), the first frame that changed after it sets its app clock.
     fn watch_app_response(&self, st: &mut RunState, report: Value, dispatched_t: f64) {
@@ -5197,6 +5642,184 @@ mod tests {
         assert_eq!(
             failure_message(&result("timeout", 3)),
             "Task exceeded its time limit"
+        );
+    }
+
+    #[tokio::test]
+    async fn fastlane_dry_run_previews_shortcut_and_background_asks_confirmation() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let planner = Arc::new(crate::planner::Scripted::demo());
+        let session = Session::new(planner, tx);
+        session.set_fastlane(crate::fastlane::FastLaneConfig {
+            enabled: true,
+            web_research: true,
+            shortcuts_enabled: true,
+            allowed_shortcuts: vec!["Morning Brief".into()],
+            shortcuts_bin: "/bin/echo".into(),
+            allow_scripted_planner_for_tests: true,
+            ..crate::fastlane::FastLaneConfig::default()
+        });
+
+        // 1. Dry-run previews the allow-listed Shortcut without executing it.
+        session
+            .receive_text(
+                &json!({
+                    "v": 1, "id": "m1", "ts": 0.0, "type": "session.create",
+                    "data": { "mode": "dry-run", "modes": ["dry-run", "background"] }
+                })
+                .to_string(),
+            )
+            .unwrap();
+        session
+            .receive_text(
+                &json!({
+                    "v": 1, "id": "m2", "ts": 0.1, "type": "input.text.append",
+                    "data": { "text": "run shortcut morning brief" }
+                })
+                .to_string(),
+            )
+            .unwrap();
+
+        let mut saw_preview = false;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while tokio::time::Instant::now() < deadline {
+            let Ok(Some(line)) = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await
+            else {
+                break;
+            };
+            let ev: Value = serde_json::from_str(&line).unwrap();
+            if ev["type"] == "say"
+                && ev["data"]["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("Dry run: would run macOS Shortcut"))
+            {
+                saw_preview = true;
+            }
+            if ev["type"] == "task.updated" && ev["data"]["state"] == "done" {
+                break;
+            }
+        }
+        assert!(saw_preview, "expected dry-run preview say event");
+
+        // 2. Background mode asks native confirm.request and runs `/bin/echo run Morning Brief` on Allow.
+        let (tx2, mut rx2) = mpsc::unbounded_channel();
+        let session2 = Session::new(Arc::new(crate::planner::Scripted::demo()), tx2);
+        session2.set_fastlane(crate::fastlane::FastLaneConfig {
+            enabled: true,
+            shortcuts_enabled: true,
+            allowed_shortcuts: vec!["Morning Brief".into()],
+            shortcuts_bin: "/bin/echo".into(),
+            allow_scripted_planner_for_tests: true,
+            ..crate::fastlane::FastLaneConfig::default()
+        });
+        session2
+            .receive_text(
+                &json!({
+                    "v": 1, "id": "m1", "ts": 0.0, "type": "session.create",
+                    "data": { "mode": "background", "modes": ["dry-run", "background"], "confirmations": true }
+                })
+                .to_string(),
+            )
+            .unwrap();
+        session2
+            .receive_text(
+                &json!({
+                    "v": 1, "id": "m2", "ts": 0.1, "type": "input.text.append",
+                    "data": { "text": "run shortcut Morning Brief" }
+                })
+                .to_string(),
+            )
+            .unwrap();
+
+        let mut saw_confirm = false;
+        let mut saw_output = false;
+        let deadline2 = tokio::time::Instant::now() + Duration::from_secs(5);
+        while tokio::time::Instant::now() < deadline2 {
+            let Ok(Some(line)) = tokio::time::timeout(Duration::from_millis(500), rx2.recv()).await
+            else {
+                break;
+            };
+            let ev: Value = serde_json::from_str(&line).unwrap();
+            if ev["type"] == "confirm.request" {
+                saw_confirm = true;
+                let cid = ev["data"]["confirm_id"].as_str().unwrap().to_string();
+                session2
+                    .receive_text(
+                        &json!({
+                            "v": 1, "id": "m3", "ts": 0.2, "type": "confirm.reply",
+                            "data": { "confirm_id": cid, "approved": true }
+                        })
+                        .to_string(),
+                    )
+                    .unwrap();
+            }
+            if ev["type"] == "say" && ev["data"]["text"].as_str() == Some("run Morning Brief") {
+                saw_output = true;
+            }
+            if ev["type"] == "task.updated" && ev["data"]["state"] == "done" {
+                break;
+            }
+        }
+        assert!(saw_confirm, "expected confirm.request for shortcut");
+        assert!(saw_output, "expected shortcut output after approval");
+
+        // 3. Dry-run previews MCP without ever spawning the configured server binary.
+        let (tx3, mut rx3) = mpsc::unbounded_channel();
+        let session3 = Session::new(Arc::new(crate::planner::Scripted::demo()), tx3);
+        session3.set_fastlane(crate::fastlane::FastLaneConfig {
+            enabled: true,
+            mcp_enabled: true,
+            mcp_servers: vec![crate::fastlane::McpServerConfig {
+                id: "notes".into(),
+                command: "/nonexistent/must-not-spawn".into(),
+                args: vec![],
+                read_only: false,
+                read_only_tools: vec![],
+                enabled: true,
+            }],
+            allow_scripted_planner_for_tests: true,
+            ..crate::fastlane::FastLaneConfig::default()
+        });
+        session3
+            .receive_text(
+                &json!({
+                    "v": 1, "id": "m1", "ts": 0.0, "type": "session.create",
+                    "data": { "mode": "dry-run", "modes": ["dry-run", "guide"] }
+                })
+                .to_string(),
+            )
+            .unwrap();
+        session3
+            .receive_text(
+                &json!({
+                    "v": 1, "id": "m2", "ts": 0.1, "type": "input.text.append",
+                    "data": { "text": "use mcp notes list_notes" }
+                })
+                .to_string(),
+            )
+            .unwrap();
+        let mut saw_mcp_preview = false;
+        let deadline3 = tokio::time::Instant::now() + Duration::from_secs(3);
+        while tokio::time::Instant::now() < deadline3 {
+            let Ok(Some(line)) = tokio::time::timeout(Duration::from_millis(500), rx3.recv()).await
+            else {
+                break;
+            };
+            let ev: Value = serde_json::from_str(&line).unwrap();
+            if ev["type"] == "say"
+                && ev["data"]["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("without starting it now"))
+            {
+                saw_mcp_preview = true;
+            }
+            if ev["type"] == "task.updated" && ev["data"]["state"] == "done" {
+                break;
+            }
+        }
+        assert!(
+            saw_mcp_preview,
+            "expected dry-run MCP preview without spawning"
         );
     }
 }

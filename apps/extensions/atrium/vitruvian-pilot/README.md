@@ -200,6 +200,19 @@ panel and Pilot plans it with a model and acts:
   output, and falls back seamlessly to macOS speech synthesis when unavailable
   or if you choose **Mac system voice**. Settings persist at
   `<ToolData>/voice/settings.json`.
+- **Fast-Lane Tools & Web Research.** When a request asks to fetch/summarize a
+  URL, search the web, run an allow-listed macOS Shortcut (`run shortcut
+  "..."`), or call an allow-listed outbound stdio MCP server (`use mcp
+  <server> ...`), Pilot answers directly in the Rust brain (`brain/src/fastlane/`)
+  before opening a browser or running the multi-turn GUI screenshot/click loop.
+  Headless web research is **on by default** using SSRF-safe HTTPS fetches (blocking
+  private, loopback, link-local, metadata, and CGNAT addresses across DNS and
+  redirects) plus optional **Firecrawl** enrichment when you save a
+  `FIRECRAWL_API_KEY` in Keychain. macOS Shortcuts and outbound stdio MCP
+  servers are **off by default** and strictly opt-in via allow-lists stored in
+  `<ToolData>/fastlane/settings.json` (0600); mutating calls go through Pilot's
+  native `confirm.request` approval gate, are previewed without execution in
+  Dry run, and are blocked in Guide mode.
 - **Use it from other agents (MCP)** (Freefall's `freefall mcp`):
   `pilot-brain mcp` is an MCP server over stdio with Freefall's tools as
   `pilot_observe`, `pilot_run_task`, `pilot_task_status`, `pilot_tasks`,
@@ -280,7 +293,10 @@ the overlay` shows Freefall's companion overlay for three seconds.
 - **Settings panel `settings`:** **Fast Decider & Safety** (choosing Auto /
   Gemini Decision 2 / Match active planner / OpenAI Decisions / Local offline,
   toggling batched on-screen prompt-injection screening, and saving a shared
-  Gemini or OpenAI Keychain key) plus **Companion Studio** inside **Vitruvian
+  Gemini or OpenAI Keychain key), **Voice Output** (Auto / Vitruvian Speaker /
+  Mac system voice), **Fast-Lane Tools & Web Research** (headless web research,
+  optional Firecrawl Keychain key, allow-listed macOS Shortcuts, and opt-in
+  outbound stdio MCP servers), plus **Companion Studio** inside **Vitruvian
   Atrium -> Settings -> Extensions -> Vitruvian Pilot** for configuring the
   companion size, image engine, model, custom base URL, API key, uploaded image,
   on-screen test, and reset.
