@@ -5829,6 +5829,85 @@ async fn the_panel_tools_run_under_the_default_rules() {
     );
 }
 
+/// The Claude apps on Android and the web never pass the review panel's
+/// hand-off of a run's result to the model (2026-12-19): the AI reads it back
+/// with `reviewed_run_output`, which names the command, asks first as
+/// `read_process_output` does under the default rules, and never reaches
+/// desktop-commander. Its answer survives the run's code being spent.
+#[tokio::test(flavor = "multi_thread")]
+async fn reviewed_run_output_reads_back_what_the_last_reviewed_run_returned() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-reviewed-output");
+    let mut p = parts();
+    p.tools = FakeTools::with(&["read_process_output", "approve_reviewed_call"]);
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    let asker = p.asker.clone();
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::panel_tools::WithPanelTools::new(inner.clone()));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, hello) = relay.welcome().await;
+    let listed = hello
+        .tools
+        .iter()
+        .find(|t| t.name == "reviewed_run_output")
+        .expect("listed");
+    assert!(!listed.is_app_only());
+    // Before any run: nothing to read, and it says not to run the command.
+    c.call("o0", "reviewed_run_output", json!({}));
+    let r = c.result().await;
+    assert!(!r.is_error);
+    assert_eq!(text(&r), crate::panel_tools::NO_REVIEWED_RUN);
+    assert!(asker.summaries.lock().unwrap()[0].contains("nothing to read"));
+    // The panel runs `mount` once.
+    prepare_code(&mut c, &inner, "r0", &"g".repeat(43), "mount").await;
+    *inner.reply.lock().unwrap() = Some(("/dev/disk3s1 on / (apfs)".into(), false));
+    c.call(
+        "r1",
+        "approve_reviewed_call",
+        json!({"approval": "g".repeat(43)}),
+    );
+    assert!(!c.result().await.is_error);
+    *inner.reply.lock().unwrap() = None;
+    let before = inner.count();
+    // The AI reads it back, after a dialog that says what it reads.
+    c.call("o1", "reviewed_run_output", json!({}));
+    let r = c.result().await;
+    assert!(!r.is_error, "{r:?}");
+    let all: Vec<&str> = r
+        .content
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["text"].as_str())
+        .collect();
+    let all = all.join("\n");
+    // The command as the run's own dialog showed it.
+    let shown = crate::prompt::summarize(
+        "start_process",
+        &json!({"command": "mount", "shell": "/bin/zsh", "timeout_ms": 15000}),
+    );
+    assert!(all.contains(&shown), "{all}");
+    assert!(all.contains("/dev/disk3s1 on / (apfs)"), "{all}");
+    let summaries = asker.summaries.lock().unwrap().clone();
+    let last = summaries.last().unwrap();
+    assert!(
+        last.contains(&format!("Reads what this returned: {shown}")),
+        "{last}"
+    );
+    // Answered here: desktop-commander was not called.
+    assert_eq!(inner.count(), before);
+    // calls.log has the read, and no output (it never has any).
+    let lines = log_lines(&dir);
+    assert!(
+        lines.iter().any(|l| l["tool"] == "reviewed_run_output"),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|l| l.to_string().contains("/dev/disk3s1")),
+        "{lines:?}"
+    );
+}
+
 /// Denied at the dialog, `run_reviewed_call` does not reach
 /// desktop-commander: it is no easier to run than `approve_reviewed_call`.
 #[tokio::test(flavor = "multi_thread")]

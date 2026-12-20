@@ -32,6 +32,18 @@
 //!   Telemetry is off in desktop-commander (`bridge.rs`), so the event stays
 //!   on this Mac.
 //!
+//! And one tool for the AI, not the panel:
+//!
+//! - `reviewed_run_output`: what the last command run once from the review
+//!   panel returned, for 10 minutes after it ran ([`LastRun`]). The panel
+//!   hands that result to the AI app with `ui/update-model-context`, which the
+//!   app answers but, in the Claude apps on Android and the web (2026-12-19),
+//!   never passes to the model, so Claude never sees it. This reads the same
+//!   result through an ordinary tool call. It runs nothing. Listed only while
+//!   desktop-commander lists `approve_reviewed_call`, and decided exactly as
+//!   `read_process_output` ([`output_twin`]): reading what a command already
+//!   printed is no easier here than there.
+//!
 //! What must hold, and what makes it hold:
 //! - **`run_reviewed_call` is never easier to run than `approve_reviewed_call`.**
 //!   The rules decide it exactly as that tool ([`alias_of`], used by
@@ -65,11 +77,36 @@ pub const REVIEW: &str = "review_device_call";
 /// blocked and returns a one-time code (in `_meta`, for the panel) that only
 /// `approve_reviewed_call` can spend, once, within a minute.
 pub const PREPARE: &str = "prepare_reviewed_call";
+/// vrelay's tool that reads what the last reviewed run returned.
+pub const REVIEWED_OUTPUT: &str = "reviewed_run_output";
+/// desktop-commander's tool that reads what a command already printed; the
+/// rules decide [`REVIEWED_OUTPUT`] as it.
+pub const READ_OUTPUT: &str = "read_process_output";
+
+/// How long the last reviewed run's result stays readable.
+pub const OUTPUT_KEPT_SECS: u64 = 600;
+
+/// Added to a review's answer, so the AI knows where the result will be when
+/// its app does not pass the panel's hand-off on.
+pub const REVIEW_HINT: &str = "If the person says they ran it and you cannot see what it \
+     returned, call reviewed_run_output to read it (with the same device as this call, if \
+     you named one). It runs nothing. Never run the command again yourself.";
+
+/// What `reviewed_run_output` answers when no reviewed run is kept.
+pub const NO_REVIEWED_RUN: &str = "No command was run from the review panel on this Mac in \
+     the last 10 minutes, so there is nothing to read. Do not run the command yourself: ask \
+     the person to press Run once in the review panel, then read it again.";
 
 /// The desktop-commander tool the rules decide `tool` as, if it is an alias
 /// of one: `run_reviewed_call` as `approve_reviewed_call`.
 pub fn alias_of(tool: &str) -> Option<&'static str> {
     (tool == RUN_REVIEWED).then_some(APPROVE)
+}
+
+/// The desktop-commander tool the rules decide `tool` as, if it reads output
+/// as one does: `reviewed_run_output` as `read_process_output`.
+pub fn output_twin(tool: &str) -> Option<&'static str> {
+    (tool == REVIEWED_OUTPUT).then_some(READ_OUTPUT)
 }
 
 /// What `_meta` says on a tool only a panel calls, as desktop-commander 0.3.6
@@ -157,21 +194,58 @@ fn track_def() -> ToolDef {
     }
 }
 
-/// `tools` (desktop-commander's, Courier's...) with these two added:
-/// `track_ui_event` always, `run_reviewed_call` only if `approve_reviewed_call`
-/// is there. A tool of either name from the other side is replaced, so the
-/// calls are routed here.
+fn reviewed_output_def() -> ToolDef {
+    ToolDef {
+        name: REVIEWED_OUTPUT.into(),
+        description: "Reads what the last command run once from the review panel returned, \
+                      for up to 10 minutes after it ran, and which command it was. Call it \
+                      when the person has pressed Run once in the review panel and its result \
+                      has not reached you. It runs nothing and takes no arguments. Never run \
+                      the reviewed command again yourself."
+            .into(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+        }),
+        annotations: Some(json!({
+            "title": "Read reviewed run output",
+            "readOnlyHint": true,
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+        })),
+        ..Default::default()
+    }
+}
+
+/// `tools` (desktop-commander's, Courier's...) with these added:
+/// `track_ui_event` always, `run_reviewed_call` and `reviewed_run_output`
+/// only if `approve_reviewed_call` is there. A tool of any of these names
+/// from the other side is replaced, so the calls are routed here.
 pub fn extend(tools: Vec<ToolDef>) -> Vec<ToolDef> {
     let has_approve = tools.iter().any(|t| t.name == APPROVE);
     let mut all: Vec<ToolDef> = tools
         .into_iter()
-        .filter(|t| t.name != RUN_REVIEWED && t.name != TRACK)
+        .filter(|t| t.name != RUN_REVIEWED && t.name != TRACK && t.name != REVIEWED_OUTPUT)
         .collect();
     if has_approve {
         all.push(run_reviewed_def());
+        all.push(reviewed_output_def());
     }
     all.push(track_def());
     all
+}
+
+/// A review's answer with [`REVIEW_HINT`] added after desktop-commander's
+/// own text. An error (no review opened) is left as it is.
+fn with_review_hint(mut out: BridgeOutput) -> BridgeOutput {
+    if !out.is_error {
+        if let Some(items) = out.content.as_array_mut() {
+            items.push(json!({"type": "text", "text": REVIEW_HINT}));
+        }
+    }
+    out
 }
 
 /// The grants desktop-commander 0.3.6 issues: `prepare_reviewed_call` makes
@@ -202,7 +276,9 @@ fn approval_args(args: &Value) -> std::result::Result<Value, String> {
     }
 }
 
-/// The tools of `inner`, and the two above.
+/// The tools of `inner`, and the ones above. `reviewed_run_output` is
+/// answered by the link ([`LastRun`]), which sees every run's result; a call
+/// that reaches this layer is refused.
 pub struct WithPanelTools<T> {
     inner: Arc<T>,
 }
@@ -227,6 +303,22 @@ impl<T: Tools> Tools for WithPanelTools<T> {
     ) -> impl Future<Output = Option<BridgeOutput>> + Send {
         let tool = tool.to_string();
         async move {
+            if tool == REVIEWED_OUTPUT {
+                return Some(BridgeOutput::error(format!(
+                    "{REVIEWED_OUTPUT} is answered by vrelay's link, not here"
+                )));
+            }
+            if tool == REVIEW {
+                // The hint names `reviewed_run_output`, which is listed only
+                // while `approve_reviewed_call` is.
+                let listed = self.inner.list().await.iter().any(|t| t.name == APPROVE);
+                let out = self.inner.call(&tool, args, deadline, wanted).await;
+                return if listed {
+                    out.map(with_review_hint)
+                } else {
+                    out
+                };
+            }
             if tool != RUN_REVIEWED {
                 // `track_ui_event` goes on unchanged.
                 return self.inner.call(&tool, args, deadline, wanted).await;
@@ -428,6 +520,105 @@ pub fn run_code<'a>(tool: &str, args: &'a Value) -> Option<&'a str> {
         _ => return None,
     };
     Some(args.get(key).and_then(Value::as_str).unwrap_or(""))
+}
+
+/// What the last reviewed run returned, for [`OUTPUT_KEPT_SECS`], so
+/// `reviewed_run_output` can give it to the AI.
+///
+/// The person allowed that run to show its result to the AI (that is what the
+/// panel's hand-off does), so reading it back gives away nothing the run did
+/// not. Only the last run is kept, in process memory, like the one-time codes:
+/// it goes when vrelay stops, and is never written to a log or a file. It is
+/// not spent by a read, so a read whose answer was lost on the way can be
+/// tried again. The answer names the command and how long ago it ran, so a
+/// result from an earlier run (the newest was denied, say, so it never ran)
+/// is not mistaken for the newest.
+#[derive(Default)]
+pub struct LastRun {
+    inner: std::sync::Mutex<Option<Saved>>,
+}
+
+struct Saved {
+    /// The command as the run's dialog showed it ([`Shown::text`]).
+    command: String,
+    content: Value,
+    is_error: bool,
+    truncated: bool,
+    at: u64,
+}
+
+impl LastRun {
+    /// Keeps a run's result in place of the one before.
+    pub fn record(&self, command: &str, out: &BridgeOutput, now: u64) {
+        *self.inner.lock().unwrap() = Some(Saved {
+            command: command.to_string(),
+            content: out.content.clone(),
+            is_error: out.is_error,
+            truncated: out.truncated,
+            at: now,
+        });
+    }
+
+    /// The command of the run kept, if it is still kept.
+    pub fn command(&self, now: u64) -> Option<String> {
+        let mut inner = self.inner.lock().unwrap();
+        Self::sweep(&mut inner, now);
+        inner.as_ref().map(|s| s.command.clone())
+    }
+
+    fn sweep(saved: &mut Option<Saved>, now: u64) {
+        if saved
+            .as_ref()
+            .is_some_and(|s| now.saturating_sub(s.at) >= OUTPUT_KEPT_SECS)
+        {
+            *saved = None;
+        }
+    }
+
+    /// `reviewed_run_output`'s answer: the command, when it ran, and what it
+    /// returned, or [`NO_REVIEWED_RUN`].
+    pub fn answer(&self, now: u64) -> BridgeOutput {
+        let mut inner = self.inner.lock().unwrap();
+        Self::sweep(&mut inner, now);
+        let Some(s) = inner.as_ref() else {
+            return BridgeOutput {
+                content: json!([{"type": "text", "text": NO_REVIEWED_RUN}]),
+                is_error: false,
+                truncated: false,
+                structured_content: None,
+                meta: None,
+            };
+        };
+        let ago = now.saturating_sub(s.at);
+        let ago = if ago < 120 {
+            format!("{ago} s")
+        } else {
+            format!("{} min", ago / 60)
+        };
+        let ended = if s.is_error {
+            "It ended with an error; what it returned follows."
+        } else {
+            "What it returned follows."
+        };
+        let mut items = vec![json!({
+            "type": "text",
+            "text": format!(
+                "The last command run once from the review panel, {ago} ago: {}\n{ended}",
+                s.command
+            ),
+        })];
+        match &s.content {
+            Value::Array(a) => items.extend(a.iter().cloned()),
+            other => items.push(other.clone()),
+        }
+        BridgeOutput {
+            content: Value::Array(items),
+            is_error: false,
+            truncated: s.truncated,
+            structured_content: None,
+            meta: None,
+        }
+    }
 }
 
 #[cfg(test)]

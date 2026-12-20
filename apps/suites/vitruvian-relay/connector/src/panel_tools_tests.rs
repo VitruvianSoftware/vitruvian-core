@@ -436,3 +436,155 @@ fn run_code_reads_approval_or_grant() {
     assert_eq!(run_code(PREPARE, &g), None);
     assert_eq!(run_code("start_process", &g), None);
 }
+
+fn out(text: &str, is_error: bool) -> BridgeOutput {
+    BridgeOutput {
+        content: json!([{"type": "text", "text": text}]),
+        is_error,
+        truncated: false,
+        structured_content: None,
+        meta: None,
+    }
+}
+
+fn all_text(out: &BridgeOutput) -> String {
+    out.content
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The Claude apps on Android and the web never pass the panel's hand-off of
+/// a run's result to the model (2026-12-19), so the AI gets a tool that reads
+/// it: listed beside `run_reviewed_call`, and, unlike it, for the model.
+#[test]
+fn reviewed_run_output_is_listed_for_the_model_while_approve_reviewed_call_is() {
+    let (w, _) = with(&["read_file", APPROVE]);
+    let t = rt()
+        .block_on(w.list())
+        .into_iter()
+        .find(|t| t.name == REVIEWED_OUTPUT)
+        .expect("reviewed_run_output is listed");
+    assert!(!t.is_app_only(), "the model must be able to call it");
+    assert!(t.meta.is_none());
+    let a = t.annotations.unwrap();
+    assert_eq!(a["readOnlyHint"], true);
+    assert_eq!(a["destructiveHint"], false);
+    assert_eq!(t.input_schema["properties"], json!({}));
+    assert_eq!(t.input_schema["additionalProperties"], false);
+    assert!(t.description.contains("runs nothing"), "{}", t.description);
+    // No command review offered: nothing to read, so it is not listed.
+    let (w, _) = with(&["read_file", PREPARE]);
+    assert!(!names(&w).contains(&REVIEWED_OUTPUT.to_string()));
+    // One from the other side is replaced, not listed twice.
+    let (w, _) = with(&[APPROVE, REVIEWED_OUTPUT]);
+    assert_eq!(
+        names(&w).iter().filter(|n| *n == REVIEWED_OUTPUT).count(),
+        1
+    );
+}
+
+/// A call that reaches this layer is refused: the link answers it, and
+/// desktop-commander has no such tool.
+#[test]
+fn reviewed_run_output_never_reaches_desktop_commander() {
+    let (w, inner) = with(&[APPROVE]);
+    let o = call(&w, REVIEWED_OUTPUT, json!({})).unwrap();
+    assert!(o.is_error);
+    assert!(inner.calls.lock().unwrap().is_empty());
+}
+
+/// The review's answer tells the AI where the result will be, after
+/// desktop-commander's own words; an error is left alone.
+#[test]
+fn a_review_answer_names_reviewed_run_output() {
+    let (w, inner) = with(&[REVIEW, APPROVE]);
+    let o = call(&w, REVIEW, json!({"arguments": {"command": "mount"}})).unwrap();
+    let items = o.content.as_array().unwrap();
+    assert_eq!(
+        items[0]["text"], "inner",
+        "desktop-commander's text comes first"
+    );
+    assert_eq!(items.last().unwrap()["text"], REVIEW_HINT);
+    assert!(REVIEW_HINT.contains(REVIEWED_OUTPUT));
+    // Forwarded unchanged.
+    assert_eq!(
+        inner.calls.lock().unwrap().clone(),
+        vec![(
+            REVIEW.to_string(),
+            json!({"arguments": {"command": "mount"}})
+        )]
+    );
+    // Without approve_reviewed_call there is no reviewed_run_output to name.
+    let (w, _) = with(&[REVIEW]);
+    let o = call(&w, REVIEW, json!({})).unwrap();
+    assert_eq!(o.content.as_array().unwrap().len(), 1);
+    // An error answer gets no hint.
+    let e = with_review_hint(out("not eligible", true));
+    assert_eq!(e.content.as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn the_last_run_is_read_back_with_its_command_until_it_is_ten_minutes_old() {
+    let last = LastRun::default();
+    // Nothing kept: says so, and says not to run the command.
+    let none = last.answer(1_000);
+    assert!(!none.is_error);
+    assert_eq!(text(&none), NO_REVIEWED_RUN);
+    assert!(NO_REVIEWED_RUN.contains("Do not run the command yourself"));
+    assert_eq!(last.command(1_000), None);
+
+    last.record(
+        "start_process: command=mount",
+        &out("/dev/disk3s1 on /", false),
+        1_000,
+    );
+    let o = last.answer(1_030);
+    assert!(!o.is_error);
+    let t = all_text(&o);
+    assert!(t.contains("start_process: command=mount"), "{t}");
+    assert!(t.contains("30 s ago"), "{t}");
+    assert!(t.contains("/dev/disk3s1 on /"), "{t}");
+    // Read again: not spent by a read.
+    assert!(all_text(&last.answer(1_031)).contains("/dev/disk3s1"));
+    assert_eq!(
+        last.command(1_031).as_deref(),
+        Some("start_process: command=mount")
+    );
+    // Minutes past two.
+    assert!(all_text(&last.answer(1_000 + 300)).contains("5 min ago"));
+    // Gone at ten minutes.
+    assert!(all_text(&last.answer(1_000 + OUTPUT_KEPT_SECS - 1)).contains("/dev/disk3s1"));
+    assert_eq!(
+        text(&last.answer(1_000 + OUTPUT_KEPT_SECS)),
+        NO_REVIEWED_RUN
+    );
+    assert_eq!(last.command(1_000 + OUTPUT_KEPT_SECS), None);
+    assert_eq!(OUTPUT_KEPT_SECS, 600);
+}
+
+#[test]
+fn a_newer_run_replaces_the_older_and_an_error_says_so() {
+    let last = LastRun::default();
+    last.record("start_process: command=mount", &out("first", false), 10);
+    last.record(
+        "start_process: command=ls /nope",
+        &BridgeOutput {
+            truncated: true,
+            ..out("No such file", true)
+        },
+        20,
+    );
+    let o = last.answer(25);
+    let t = all_text(&o);
+    assert!(!t.contains("first"), "{t}");
+    assert!(t.contains("command=ls /nope"), "{t}");
+    assert!(t.contains("ended with an error"), "{t}");
+    assert!(t.contains("No such file"), "{t}");
+    // The read itself worked; the cut is passed on.
+    assert!(!o.is_error);
+    assert!(o.truncated);
+}
