@@ -1,6 +1,6 @@
 # Written by tools/sync-site-tools from catalog/tools.json. Do not edit:
 #   bazel run //tools/sync-site-tools:sync
-generated: "2026-12-19T10:12:41Z"
+generated: "2026-12-20T00:40:15Z"
 public_key: "ysvqcMifelrOyxEx01sOS4B5VN585nBLKkdaaT0xyWY="
 tools:
   - id: "dev.vitruvian.reference"
@@ -94,11 +94,11 @@ tools:
     name: "Vitruvian Hub"
     publisher: "VitruvianSoftware"
     summary: "Build touch dashboards and cast them to Google Nest Hub and Cast displays over your local network (powered by DashHub)."
-    version: "0.1.19"
+    version: "0.1.20"
     source: "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-hub"
-    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-hub-v0.1.19/VitruvianHub-0.1.19-tool.zip"
-    size: "8.2 MB"
-    sha256: "0d920ccad6973b8ee65f569adaa3d32a3deba329873f233d8b39f5e6fdefb064"
+    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-hub-v0.1.20/VitruvianHub-0.1.20-tool.zip"
+    size: "7.8 MB"
+    sha256: "1bc856431d6adce8c2292ab384c04e75e36d6b6398eec8c39f65b292d62e91d6"
     uses:
       - "Show messages and play the alert sound"
       - "Open links"
@@ -122,11 +122,11 @@ tools:
     name: "Vitruvian Pilot"
     publisher: "VitruvianSoftware"
     summary: "Preview of a screen agent for your Mac, built on the open-source Freefall project: type what to do and Pilot plans it with a model and acts through Vitruvian Atrium, in Dry run, Background or Drive."
-    version: "0.1.24"
+    version: "0.1.25"
     source: "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-pilot"
-    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.24/VitruvianPilot-0.1.24-tool.zip"
+    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.25/VitruvianPilot-0.1.25-tool.zip"
     size: "13.9 MB"
-    sha256: "a3d3c01ea16b1cba296c92f420d77d894c99dbb53beef9053f65a82e605edb05"
+    sha256: "97ca41fc8e34724676eba75a8d77d924ee7401956b97a9c3bef145c99a8717ac"
     uses:
       - "Show messages and play the alert sound"
       - "Open links"

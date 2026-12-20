@@ -46,6 +46,74 @@ import (
 // busy CI machine can take several seconds to get there.
 const setupWait = 30 * time.Second
 
+// warnLog keeps a test's engine warnings (a stream error, a failed world sync) and prints them only if the test fails,
+// so a failure the engine only logs says why. Kept in memory rather than written with t.Log: the engine's goroutines
+// can still log after the test has finished, where t.Log panics.
+type warnLog struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (l *warnLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+// fakeWebChannel answers /u/0/webchannel/events the way Google does, one session at a time. Each SID bind starts a
+// session with its own SID. A GET on that SID before the session's ping is the ack and is answered at once; a GET
+// after the ping is a long poll. Logging in opens the stream and some tests open it again, so two sessions can
+// overlap. With one "pinged" flag shared by both, the first session's ping turned the second session's ack into a
+// long poll that never answered, and the handshake waited out its 30s step timeout (seen on CI on 2026-12-13).
+type fakeWebChannel struct {
+	mu       sync.Mutex
+	sessions int
+	pinged   map[string]bool
+}
+
+// bindSID answers a SID bind with a new session's SID.
+func (f *fakeWebChannel) bindSID(w http.ResponseWriter, prefix string) {
+	f.mu.Lock()
+	f.sessions++
+	sid := fmt.Sprintf("%s_%d", prefix, f.sessions)
+	f.mu.Unlock()
+	w.Header().Set("X-HTTP-Initial-Response", fmt.Sprintf(`[[0,["c",%q,"",8,12]]]`, sid))
+	w.WriteHeader(http.StatusOK)
+}
+
+// markPinged records the ping POST for the request's session.
+func (f *fakeWebChannel) markPinged(r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pinged == nil {
+		f.pinged = make(map[string]bool)
+	}
+	f.pinged[r.URL.Query().Get("SID")] = true
+}
+
+// isPinged reports whether the request's session has sent its ping, so a GET on it is a long poll, not the ack.
+func (f *fakeWebChannel) isPinged(r *http.Request) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pinged[r.URL.Query().Get("SID")]
+}
+
+// newWarnLogger is a logger for host.Start that keeps warnings and errors, printed if t fails. Its cleanup is
+// registered before the host's, so it runs after the host has stopped and has everything the host logged.
+func newWarnLogger(t *testing.T) zerolog.Logger {
+	t.Helper()
+	l := &warnLog{}
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		t.Logf("engine warnings:\n%s", l.buf.String())
+	})
+	return zerolog.New(l).Level(zerolog.WarnLevel).With().Timestamp().Logger()
+}
+
 func buildSyntheticSelfUserStatusResponse(gaiaID string) []byte {
 	return pb.MustMarshal(&pb.GetSelfUserStatusResponse{
 		UserStatus: &pb.UserStatus{
@@ -269,7 +337,7 @@ func setupLoggedInGChatTestEnv(t *testing.T, apiHandler http.HandlerFunc) (*host
 	t.Cleanup(func() { _ = st.Close() })
 
 	conn := &Connector{baseURL: srv.URL}
-	h, err := host.Start(ctx, dir, NetworkID, st, &media.Store{Dir: filepath.Join(dir, "media")}, conn, zerolog.Nop())
+	h, err := host.Start(ctx, dir, NetworkID, st, &media.Store{Dir: filepath.Join(dir, "media")}, conn, newWarnLogger(t))
 	require.NoError(t, err)
 	t.Cleanup(h.Stop)
 
@@ -4163,6 +4231,20 @@ func startGChatRPCTestServer(t *testing.T, sockPath string, inviteeEmailFile str
 	require.NoError(t, conn.LoadUserLogin(ctx, ul))
 	client := ul.Client.(*Client)
 	client.sendBridgeState(status.BridgeState{StateEvent: status.StateConnected})
+	// The bridge saves login states on its own queue, and accounts.list lists the logins it has saved: wait until this
+	// CONNECTED is saved, or the first call can find the account with no login yet.
+	require.Eventually(t, func() bool {
+		states, err := st.LoginStates(ctx, NetworkID)
+		if err != nil {
+			return false
+		}
+		for _, l := range states {
+			if l.LoginID == string(ul.ID) && strings.Contains(string(l.State), `"CONNECTED"`) {
+				return true
+			}
+		}
+		return false
+	}, setupWait, 10*time.Millisecond, "the login's CONNECTED state must be saved")
 
 	st.SetNetworkNames(map[string]string{NetworkID: DisplayName})
 	act := actions.New(eng, st, m)
@@ -4733,7 +4815,7 @@ func TestInboundMediaDownloadDoesNotBlockLiveStreamDrainer(t *testing.T) {
 		})
 	}
 	t.Cleanup(releaseDownload)
-	var pingDone atomic.Bool
+	var webchannel fakeWebChannel
 
 	_, _, client := setupLoggedInGChatTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -4745,16 +4827,15 @@ func TestInboundMediaDownloadDoesNotBlockLiveStreamDrainer(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 		case "/u/0/webchannel/events":
 			if r.Method == http.MethodPost {
-				pingDone.Store(true)
+				webchannel.markPinged(r)
 				w.WriteHeader(http.StatusOK)
 				return
 			}
 			if r.URL.Query().Get("SID") == "null" {
-				w.Header().Set("X-HTTP-Initial-Response", `[[0,["c","sid_media","",8,12]]]`)
-				w.WriteHeader(http.StatusOK)
+				webchannel.bindSID(w, "sid_media")
 				return
 			}
-			if !pingDone.Load() {
+			if !webchannel.isPinged(r) {
 				w.WriteHeader(http.StatusOK)
 				return
 			}
@@ -5023,7 +5104,7 @@ func TestAttachmentEventFollowedByReactionPreservesOrderWithoutBlockingDrainer(t
 		})
 	}
 	t.Cleanup(releaseDownload)
-	var pingDone atomic.Bool
+	var webchannel fakeWebChannel
 
 	h, ul, client := setupLoggedInGChatTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -5035,16 +5116,15 @@ func TestAttachmentEventFollowedByReactionPreservesOrderWithoutBlockingDrainer(t
 			w.WriteHeader(http.StatusOK)
 		case "/u/0/webchannel/events":
 			if r.Method == http.MethodPost {
-				pingDone.Store(true)
+				webchannel.markPinged(r)
 				w.WriteHeader(http.StatusOK)
 				return
 			}
 			if r.URL.Query().Get("SID") == "null" {
-				w.Header().Set("X-HTTP-Initial-Response", `[[0,["c","sid_order","",8,12]]]`)
-				w.WriteHeader(http.StatusOK)
+				webchannel.bindSID(w, "sid_order")
 				return
 			}
-			if !pingDone.Load() {
+			if !webchannel.isPinged(r) {
 				w.WriteHeader(http.StatusOK)
 				return
 			}
@@ -5065,9 +5145,15 @@ func TestAttachmentEventFollowedByReactionPreservesOrderWithoutBlockingDrainer(t
 	t.Cleanup(client.Disconnect)
 	t.Cleanup(releaseDownload)
 
-	require.Eventually(t, func() bool {
-		return len(client.recordedChatResyncs()) >= 4
-	}, setupWait, 20*time.Millisecond, "initial world sync must complete")
+	// Logging in already opened a stream, and Connect above replaced it. This wait timed out on CI (2026-12-13)
+	// when the first stream had pinged but not finished syncing: see fakeWebChannel. If it fails again, the engine
+	// warnings printed with the failure and the state below say whether the stream never connected or the sync failed.
+	for deadline := time.Now().Add(setupWait); len(client.recordedChatResyncs()) < 4; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("initial world sync must complete: %d chats synced, last bridge state %+v",
+				len(client.recordedChatResyncs()), client.lastBridgeStateFull())
+		}
+	}
 
 	spaceGID := pb.SpaceGroupID("space_threaded")
 	dmGID := pb.DMGroupID("dm_alpha")

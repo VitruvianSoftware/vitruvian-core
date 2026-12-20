@@ -28,7 +28,10 @@ rust_test(
     name = "parity_lib_test",
     size = "small",
     crate = ":parity_lib",
-    data = ["Dockerfile"],
+    data = [
+        "Dockerfile",
+        "//:MODULE.bazel",
+    ],
     edition = "2021",
 )
 

@@ -3166,10 +3166,12 @@ weekly sync.
   lists the untriaged and pending commits. It comments when new upstream commits
   appear, and closes the issue when nothing is left.
 - **The weekly sync**, [`upstream/SYNC.md`](upstream/SYNC.md), is what an agent
-  follows to port everything pending and land it. A Claude Code routine runs it
-  every Monday morning (Pacific). The routine holds only the schedule and a
-  pointer to that file, so the steps change through pull requests like any
-  other file here.
+  follows to port everything pending and land it. Antigravity's scheduled
+  automation (`Weekly Upstream Projects Sync`, `weekly-atrium-extensions-sync`)
+  runs it every Monday at 7:30 AM (`America/Los_Angeles`) alongside sibling
+  projects in `docs/guides/upstream-sync.md`. The automation holds only the
+  schedule and points to those runbooks on `origin/main`, so the steps change
+  through pull requests like any other file here.
 
 Upstream rewrites its history now and then: the import's commit `aa6ddcb9` was
 replaced by `e80abdb1`, with the same tree, after the import. The tool follows

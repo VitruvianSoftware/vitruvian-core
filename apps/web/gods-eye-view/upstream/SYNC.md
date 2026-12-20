@@ -1,13 +1,17 @@
 # Weekly upstream sync
 
 The steps an agent follows to bring `apps/web/gods-eye-view` up to upstream's
-latest and land it on `main`. A scheduled Claude Code routine runs it every Monday
-morning, Pacific time, in a fresh cloud session that reads this file from `main`.
-Anyone can run it by hand the same way.
+latest and land it on `main`. Antigravity's scheduled automation (`Weekly Upstream
+Projects Sync`, sidecar `weekly-atrium-extensions-sync`) runs it every Monday
+at 7:30 AM (`America/Los_Angeles`) alongside sibling projects in
+[`docs/guides/upstream-sync.md`](../../../../docs/guides/upstream-sync.md),
+reading this file from `origin/main`. Anyone can run it by hand the same way.
 
-The routine itself lives in James's Claude account, not in this repository: it
-holds only the schedule and a pointer to this file. To change how the sync works,
-change this file in a pull request; the next run follows the version on `main`.
+The schedule and sidecar config live in James's Antigravity config, not in this
+repository: they hold the trigger and point to
+[`docs/guides/upstream-sync.md`](../../../../docs/guides/upstream-sync.md) and
+this file. To change how the sync works, change this file in a pull request;
+the next run follows the version on `main`.
 
 [`README.md`](README.md) is the authority on what this copy is, the list of local
 changes and the tool. Read it first, with the repository's
@@ -21,35 +25,30 @@ The copy is upstream's latest `main` plus only the changes
 
 ## Where the work happens
 
-agent-guard refuses raw git writes (`git add`, `commit`, `push`, `checkout -b`,
-...), and `//tools/git:commit` refuses in the main checkout. A routine session
-starts in the main checkout, on a branch the session assigned. The worktree tool
-cannot take that branch, since the main checkout already has it. So, on 2026-10-19,
-a sync that passed every check was never committed. Work like this instead:
+`agent-guard` refuses raw git writes (`git add`, `commit`, `push`, `checkout -b`,
+...), and `//tools/git:commit` refuses in the main checkout. Never modify,
+stash, check out, or commit files in the main checkout: work inside an
+isolated worktree instead:
 
 - **Your own branch in a worktree.** Run
-  `bazel run //tools/worktree -- <assigned branch>-sync` (it starts from
+  `bazel run //tools/worktree -- feat/gev-sync-<YYYYMMDD>` (it starts from
   `origin/main`), `cd` into the path it prints, and do every step below there.
-  `<assigned branch>` is the one the session put the main checkout on
-  (`git branch --show-current` there). Extend that name rather than inventing
-  one: a cloud session's git access is scoped to its assigned branch, and a name
-  that extends it is known to push. Outside a session, any `claude/gev-sync-<YYYYMMDD>`.
-  This branch is the one to commit to, push and open the pull request from.
-  This file is your permission to push it instead of the branch the session
-  assigned. Do not stop to ask. Driving an open sync pull request (step 1)
-  means working on its branch instead: `bazel run //tools/worktree -- <its branch>`.
+  In a keyless headless session whose checkout starts on a pre-assigned branch
+  `<assigned>`, extend that name (`bazel run //tools/worktree -- <assigned>-sync`)
+  so pushes stay within its branch grant. Do not stop to ask. Driving an open
+  sync pull request (step 1) means working on its branch instead:
+  `bazel run //tools/worktree -- <its branch>`.
 - **Commit and push through the targets**:
-  `bazel run //tools/git:commit -- -F <message file> --all` and
-  `bazel run //tools/git:push`. Run them from inside the worktree.
-- **Identity.** Where agent keys exist (`tools/sync-env-secrets/agent-keys/` in
-  the main checkout), pass `--agent <your name>` to commit and push, and use
+  `bazel run //tools/git:commit -- --agent wren -F <message file> --all` and
+  `bazel run //tools/git:push -- --agent wren`. Run them from inside the worktree.
+- **Identity.** Where agent keys exist (`~/.config/abrialcode/agent-keys/` or
+  `tools/sync-env-secrets/agent-keys/`), pass `--agent <your name>` (Antigravity's
+  automation uses `wren`) to commit and push, and use
   `bazel run //tools/agent-app -- pr-create --agent <your name>` and `pr-enqueue`
-  for the pull request. A cloud session has no keys: they come from Bitwarden,
-  which it cannot reach, and agent-app then refuses with
-  `no key at .../<name>.pem`. There, leave `--agent` off: the commit carries
-  the session's own git identity and the push uses the session's GitHub access.
-  Open the pull request, turn on auto-merge and read checks with the session's
-  GitHub tools. Never mint another agent's token, and never merge past the queue.
+  for the pull request. In a keyless headless session without agent keys, leave
+  `--agent` off, commit with `-F <message-file>`, push via `//tools/git:push`,
+  and monitor checks via `//tools/agent-app -- read ...`. Never mint another
+  agent's token, and never merge past the queue.
 - **JavaScript tooling through Bazel.** agent-guard refuses bare `pnpm`; re-lock
   with `bazel run -- @pnpm//:pnpm --dir "$PWD" install --lockfile-only` from the
   worktree root.
@@ -126,11 +125,11 @@ a sync that passed every check was never committed. Work like this instead:
 
 ## What earlier syncs learned
 
-- In a cloud session (no agent keys), `agent-pr-open.yaml` opens the pull
-  request and titles it with the branch's **oldest** commit's subject, and the
-  session cannot retitle it. On 2026-12-07 a step 3 list fix committed first
-  titled the sync `chore(...)`. Without keys, put step 3's fix in the sync
-  commit (say so in its message) rather than in a commit of its own.
+- In a keyless headless session (`agent-pr-open.yaml`), the PR takes its
+  title from the branch's **oldest** commit's subject, and the session cannot
+  retitle it afterwards. On 2026-12-07 a step 3 list fix committed first
+  titled the sync `chore(...)`. Without agent keys, put step 3's fix in the
+  sync commit (say so in its message) rather than in a commit of its own.
 - Upstream moves files often. A local change to a file upstream moved shows as
   "upstream deleted it, and this copy changes it": carry the change to the new
   path (`git diff -M` on the upstream clone finds it) and rename the row.
