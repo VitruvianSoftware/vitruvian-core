@@ -273,6 +273,44 @@ fn a_run_never_rewrites_this_repos_committed_remote_bazelrc() {
 }
 
 #[test]
+fn remote_execution_falls_back_to_local_in_both_the_template_and_the_committed_file() {
+    // On 2026-12-17 BuildBuddy refused action uploads for ten minutes and every
+    // lane with one uncached action went red, because nothing let Bazel run the
+    // action on the runner instead. Both the file a fresh setup writes and the
+    // file this repo commits must keep `--remote_local_fallback` on :remote.
+    let line = "common:remote --remote_local_fallback";
+    let r = scratch();
+    bb(&r, "TESTKEY", &[]);
+    let written = read(r.join("ws/tools/remote.bazelrc"));
+    assert!(
+        written.lines().any(|l| l.trim() == line),
+        "setup's template lost `{line}`:\n{written}"
+    );
+    let committed = read(abs("COMMITTED_REMOTE_BAZELRC"));
+    assert!(
+        committed.lines().any(|l| l.trim() == line),
+        "tools/remote.bazelrc lost `{line}`"
+    );
+    let turns_it_off = |l: &str| {
+        let l = l.trim();
+        let scoped = ["common:remote ", "build:remote ", "test:remote "]
+            .iter()
+            .any(|p| l.starts_with(p));
+        scoped
+            && (l.contains("--noremote_local_fallback")
+                || l.contains("--remote_local_fallback=false")
+                || l.contains("--remote_local_fallback=0")
+                || l.contains("--remote_local_fallback=no"))
+    };
+    for (name, text) in [("template", &written), ("committed", &committed)] {
+        assert!(
+            !text.lines().any(turns_it_off),
+            "the {name} remote.bazelrc turns the fallback back off"
+        );
+    }
+}
+
+#[test]
 fn the_key_comes_from_the_environment_when_not_given() {
     let r = scratch();
     let o = run(

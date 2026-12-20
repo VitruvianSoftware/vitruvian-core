@@ -339,6 +339,7 @@ impl Context {
             ("CACHESAVE", "Actions cache saves (only bazel-repo-cache.yaml saves the Bazel repository cache; setup-bazel and other workflows restore only; LLVM cache saves only on hosted main)"),
             ("NODETOOLCACHE", "Node toolcache (actions/setup-node preceded by node-toolcache, version == .nvmrc, main-only save, node-toolcache-v1)"),
             ("GOPROXY", "CI Go module fetches (#4187: GOPROXY falls through on a proxy.golang.org timeout)"),
+            ("REMOTEFALLBACK", "Remote execution fallback (2026-12-17: a refused remote call runs the action on the runner, and every --config=remote job reports it)"),
             ("IMGPATHS", "Container image triggers (*-image.yaml push/PR paths match and ignore BUILD/docs/charts)"),
             ("RUSTC_PYCOMPAT", "Bare rustc builds (#284: a workflow tool that uses vitruvian_pycompat or vitruvian_jq builds through rustc-build.sh)"),
             ("RELEASEDEQ", "Release PR dequeue (every release-please job takes a stale queued release PR out of the merge queue first, and puts it back after)"),

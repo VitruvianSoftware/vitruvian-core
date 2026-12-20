@@ -89,6 +89,7 @@ _BUILD_CI_TOOLS = [
     "release_hold",
     "release_pr_dequeue",
     "relevant_paths",
+    "remote_fallback_report",
     "resolve_deploy_base",
     "resolve_unit_bases",
     "secret_scan",
@@ -451,6 +452,48 @@ rust_test(
     edition = "2021",
     env = {"BIN": "$(rootpath :gate_evaluator)"},
     deps = [":ci_testkit"],
+)
+
+# remote-fallback-report: reads Bazel's --remote_grpc_log after a
+# --config=remote build and warns on the run when remote calls failed, because
+# Bazel's --remote_local_fallback then runs the action on the runner without a
+# word (.github/actions/remote-fallback-report).
+rust_library(
+    name = "remote_fallback_report_lib",
+    srcs = ["src/remote_fallback_report/lib.rs"],
+    crate_name = "remote_fallback_report",
+    crate_root = "src/remote_fallback_report/lib.rs",
+    edition = "2021",
+)
+
+rust_binary(
+    name = "remote_fallback_report",
+    srcs = ["src/remote_fallback_report/main.rs"],
+    edition = "2021",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":remote_fallback_report_lib",
+        "//tools/shell-compat:shell_compat",
+    ],
+)
+
+# Black-box: the REAL binary against real Bazel 9.3.2 gRPC logs (testdata/):
+# the 2026-12-17 refusal, an unreachable endpoint, and a healthy build that
+# must stay silent.
+rust_test(
+    name = "remote_fallback_report_test",
+    size = "small",
+    srcs = ["src/remote_fallback_report/tests.rs"],
+    data = [":remote_fallback_report"] + glob(["src/remote_fallback_report/testdata/*.grpclog"]),
+    edition = "2021",
+    env = {
+        "BIN": "$(rootpath :remote_fallback_report)",
+        "TESTDATA": "tools/ci/src/remote_fallback_report/testdata",
+    },
+    deps = [
+        ":ci_testkit",
+        ":remote_fallback_report_lib",
+    ],
 )
 
 # llvm-cache-key

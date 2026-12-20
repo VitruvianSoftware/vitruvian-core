@@ -108,6 +108,13 @@ jobs:
           git checkout -- MODULE.bazel.lock 2>/dev/null || true
           "$BISECT_CULPRIT"
 
+      # Remote execution may have failed and Bazel quietly run actions on
+      # this runner instead (--remote_local_fallback): say so on the run.
+      # See the remote-fallback-report composite.
+      - name: Report remote execution fallbacks
+        if: always()
+        uses: ./.github/actions/remote-fallback-report
+
       - name: Post the culprit onto the breakage issue
         if: ${{ always() && inputs.issue != '' }}
         env:

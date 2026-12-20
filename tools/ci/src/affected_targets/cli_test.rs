@@ -242,6 +242,39 @@ fn swept(r: &Ran) -> bool {
             .any(|l| l.ends_with("//..."))
 }
 
+#[test]
+fn a_full_sweep_gives_its_build_its_own_remote_grpc_log() {
+    // Bazel rewrites --remote_grpc_log on every build, so without its own file
+    // the sweep's `bazel test` would erase the `bazel build`'s record of
+    // refused remote calls before remote-fallback-report reads it.
+    let c = Case::new();
+    let temp = c.work.join("runner-temp");
+    std::fs::create_dir_all(&temp).unwrap();
+    let r = c.run(
+        r#"{"plan_source":"live-query","targets":[]}"#,
+        &[("RUNNER_TEMP", temp.to_str().unwrap())],
+        &[],
+    );
+    let build = r.lines_starting("build ");
+    let want = format!(
+        "--remote_grpc_log={}/bazel-remote-grpc-sweep-build.log",
+        temp.display()
+    );
+    assert!(
+        build
+            .iter()
+            .any(|l| l.contains(&want) && l.ends_with("//...")),
+        "{}",
+        r.calls
+    );
+    for l in r.lines_starting("test ") {
+        assert!(
+            !l.contains("--remote_grpc_log"),
+            "the test run keeps setup-bazel's file: {l}"
+        );
+    }
+}
+
 // --- dependency map handed to the planner -----------------------------------
 
 #[test]

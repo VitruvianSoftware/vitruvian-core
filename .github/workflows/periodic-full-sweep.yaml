@@ -105,6 +105,13 @@ jobs:
       - name: Build (full //...)
         run: bazel build --config=remote --remote_header=x-buildbuddy-api-key="$BUILDBUDDY_API_KEY" //...
 
+      # Remote execution may have failed and Bazel quietly run actions on
+      # this runner instead (--remote_local_fallback): say so on the run.
+      # See the remote-fallback-report composite.
+      - name: Report remote execution fallbacks
+        if: always()
+        uses: ./.github/actions/remote-fallback-report
+
       # //... includes every pulumi_go_test, which runs `go test` itself and
       # downloads Go modules outside Bazel. Restore the module cache
       # go-cache.yaml's warm-go-test-infra job saves on main (same go.sum set;
@@ -143,6 +150,13 @@ jobs:
       - name: Test (full //...)
         run: bazel test --config=remote --remote_header=x-buildbuddy-api-key="$BUILDBUDDY_API_KEY" //...
 
+      # Remote execution may have failed and Bazel quietly run actions on
+      # this runner instead (--remote_local_fallback): say so on the run.
+      # See the remote-fallback-report composite.
+      - name: Report remote execution fallbacks
+        if: always()
+        uses: ./.github/actions/remote-fallback-report
+
       # Quarantined tests (Bazel tag "quarantine": flaky, being fixed) are left
       # out of every other `bazel test`, the one above included (.bazelrc).
       # They run here, five times each and never from the cache
@@ -162,6 +176,13 @@ jobs:
           # quarantined. Anything else is a real problem with the run.
           if [ "$rc" = 3 ] || [ "$rc" = 4 ]; then rc=0; fi
           exit "$rc"
+
+      # Remote execution may have failed and Bazel quietly run actions on
+      # this runner instead (--remote_local_fallback): say so on the run.
+      # See the remote-fallback-report composite.
+      - name: Report remote execution fallbacks
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/remote-fallback-report
 
       # Built with the runner's rustc, like every tools/ci tool a workflow runs.
       - name: Build the flaky-test recorder

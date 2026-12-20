@@ -1,0 +1,88 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# Say so on the run when remote execution failed and Bazel ran actions on the
+# runner instead.
+#
+# tools/remote.bazelrc sets `common:remote --remote_local_fallback`: when
+# BuildBuddy refuses a call or cannot be reached, Bazel runs that action here
+# and the lane stays green (2026-12-17: ten minutes of "UNAUTHENTICATED ...
+# HS256" on input uploads turned every lane with an uncached action red). Bazel
+# prints nothing when it falls back, and the end-of-build summary cannot tell a
+# fallback from a healthy run ("local" and "processwrapper-sandbox" also appear
+# in healthy lanes), so a long outage would only show as slow green lanes.
+#
+# setup-bazel turns on `common:remote --remote_grpc_log=$RUNNER_TEMP/
+# bazel-remote-grpc.log`. Bazel rewrites that file on every build, so a job
+# that runs several --config=remote builds either reports after each one or
+# gives the earlier ones their own `$RUNNER_TEMP/bazel-remote-grpc-<name>.log`
+# (affected_targets does for its full sweep's `bazel build`). This reads every
+# `bazel-remote-grpc*.log` there with //tools/ci:remote_fallback_report and,
+# when any remote call failed, leaves a warning annotation on the run and a
+# table in the job summary. It renames what it read to `*.reported`, so a later
+# report step in the same job does not count it twice. It never fails the job:
+# the build's own result stands. With no log (no key, so no --config=remote
+# build) it does nothing.
+#
+# Callers put `if: always()` on the step that uses this, after the steps that
+# build with --config=remote, so a red build is reported too.
+# tools/conformance (REMOTEFALLBACK) fails if a job that builds with
+# --config=remote has no such step after it.
+name: Report remote execution fallbacks
+description: >-
+  Warn on the run when remote execution failed and Bazel ran actions on the
+  runner instead (--remote_local_fallback is silent).
+
+runs:
+  using: composite
+  steps:
+    - name: Look for remote gRPC logs
+      id: log
+      shell: bash
+      run: |
+        shopt -s nullglob
+        logs=("${RUNNER_TEMP}"/bazel-remote-grpc*.log)
+        if [ "${#logs[@]}" -eq 0 ]; then
+          echo "No ${RUNNER_TEMP}/bazel-remote-grpc*.log: no --config=remote build ran here, nothing to report."
+        else
+          echo "found=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    # An alarm, never a gate: if the tool cannot build or run, the step shows
+    # its error and the job goes on with the build's own result.
+    - name: Build the report tool
+      id: tool
+      if: steps.log.outputs.found == 'true'
+      continue-on-error: true
+      uses: ./.github/actions/build-ci-tool
+      with:
+        tool: remote_fallback_report
+
+    - name: Report remote execution fallbacks
+      if: steps.log.outputs.found == 'true' && steps.tool.outcome == 'success'
+      continue-on-error: true
+      shell: bash
+      env:
+        REPORT_BIN: ${{ steps.tool.outputs.path }}
+      run: |
+        shopt -s nullglob
+        logs=("${RUNNER_TEMP}"/bazel-remote-grpc*.log)
+        "$REPORT_BIN" "${logs[@]}"
+        for f in "${logs[@]}"; do mv -f "$f" "$f.reported"; done
