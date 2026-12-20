@@ -1719,6 +1719,16 @@ jobs:
     timeout-minutes: 40
     env:
       GOWORK: "off"
+      # A soft memory limit for every Go process the tests start, the compiler
+      # above all. Several IaC modules each compile one package of the Pulumi
+      # GCP SDK that needs ~7.6 GB with no limit (measured on 4 CPUs/16 GB, as
+      # this runner). go_test_with_retry runs two modules at once, so two such
+      # compiles could overlap: past 16 GB, and the runner was shut down mid-step
+      # ("The runner has received a shutdown signal", exit 143). PR #7018 hit
+      # that three times running, 218-225s into the IaC step, and passed on the
+      # fourth. With this limit the same compile peaks at ~5.4 GB, at the cost
+      # of more garbage collection (one heavy module: 104s -> 158s cold).
+      GOMEMLIMIT: 3GiB
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
