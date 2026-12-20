@@ -84,6 +84,10 @@ pub struct Options {
     pub live: crate::live::LiveSettings,
     /// Gated fast-lane (headless web research, allow-listed Shortcuts, MCP tools).
     pub fastlane: crate::fastlane::FastLaneConfig,
+    /// Parameterized multi-app workflows (`FREEFALL_PILOT_WORKFLOWS`).
+    pub workflows: crate::workflows::WorkflowCatalog,
+    /// Local metrics.jsonl + optional OTLP telemetry sink.
+    pub telemetry: crate::telemetry::TelemetryConfig,
 }
 
 /// The brain's `drive_allowed` setting from `FREEFALL_DRIVE_ALLOWED`, read
@@ -116,6 +120,8 @@ impl Default for Options {
             hub: None,
             live: crate::live::LiveSettings::default(),
             fastlane: crate::fastlane::FastLaneConfig::default(),
+            workflows: crate::workflows::WorkflowCatalog::default(),
+            telemetry: crate::telemetry::TelemetryConfig::default(),
         }
     }
 }
@@ -272,6 +278,8 @@ async fn connection(
     session.set_media_out(Some(media_tx));
     session.set_live(options.live.clone());
     session.set_fastlane(options.fastlane.clone());
+    session.set_workflows(options.workflows.clone());
+    session.set_telemetry(options.telemetry.clone());
     session.set_app_notes(options.notes);
     session.set_pointer(options.pointer);
     session.set_confirmations(options.confirmations);

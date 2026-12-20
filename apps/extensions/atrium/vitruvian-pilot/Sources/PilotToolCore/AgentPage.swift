@@ -68,7 +68,11 @@ public extension AgentState {
     /// `composer`: the app draws a field's own submit button (`ui.composer`);
     /// without it, Return submits.
     @UITreeBuilder
-    func blocks(ready: Bool, composer: Bool, companion: CompanionStudioState = CompanionStudioState()) -> [UIBlock] {
+    func blocks(ready: Bool,
+                composer: Bool,
+                companion: CompanionStudioState = CompanionStudioState(),
+                workflows: PilotWorkflowPanelState = PilotWorkflowPanelState(),
+                telemetry: PilotTelemetrySummary = PilotTelemetrySummary()) -> [UIBlock] {
         heading("Ask Pilot")
         choice(AgentBlocks.mode, title: "Mode", value: mode.rawValue,
                options: AgentMode.allCases.map { UIChoiceOption(value: $0.rawValue, title: .plain($0.title)) },
@@ -148,9 +152,11 @@ public extension AgentState {
             for (i, r) in routines.enumerated() {
                 row(nil, .plain(r.name), subtitle: .plain("\(r.plan.target), \(r.plan.steps.count) steps"), icon: "repeat")
                 button(AgentBlocks.routineRun(i), .plain("Run \(r.name)"), enabled: !busy)
+                button(WorkflowBlocks.promoteRoutine(i), "Make multi-app workflow")
                 button(AgentBlocks.routineDelete(i), "Delete")
             }
         }
+        workflows.islandBlocks(busy: busy, composer: composer)
         if !steps.isEmpty {
             list("steps", steps.enumerated().map { i, s in
                 UIListRow(id: "step\(i)", title: .plain(s), icon: s.hasPrefix("Would: ") ? "eye" : "checkmark")
@@ -162,6 +168,12 @@ public extension AgentState {
                 UIListRow(id: "clock.\(name.lowercased().replacingOccurrences(of: " ", with: "-"))", title: .plain(name),
                           subtitle: .plain("\(ms) ms, median of the last \(clocks.count) steps"), icon: "timer")
             })
+        }
+        if telemetry.totalTasks > 0 {
+            row(nil, "Usage & reliability", subtitle: .plain(telemetry.headline), icon: "chart.bar")
+            if let rLine = telemetry.routineHeadline {
+                row(nil, "Routine reliability", subtitle: .plain(rLine), icon: "repeat")
+            }
         }
         if !history.isEmpty {
             list("history", history.map { t in

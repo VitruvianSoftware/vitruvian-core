@@ -24,7 +24,9 @@
 // Scribe uses (Hugging Face's shared cache first). Press Talk to listen,
 // press it again to send what was said as the task.
 
+import CoreGraphics
 import Foundation
+import FreefallClient
 import PilotToolCore
 import ScribeToolCore
 
@@ -38,10 +40,12 @@ final class PilotVoice: @unchecked Sendable {
     private(set) var phase: AgentVoice = .idle
     /// Called on the main thread when the phase changes, with an error to show.
     var changed: (AgentVoice, String?) -> Void = { _, _ in }
-    /// Called on the main thread with what was said.
-    var heard: (String) -> Void = { _ in }
+    /// Called on the main thread with what was said and the pointer captured when Talk started.
+    var heard: (String, CGPoint?) -> Void = { _, _ in }
     /// The language you speak (Pilot's settings; nil: detect it).
     var language: String?
+    /// Global cursor position captured the moment Talk began listening (main thread only).
+    private var capturedPointer: CGPoint?
 
     private let capture = AVAudioEngineAudioCapture()
     private let resolver: ModelResolver
@@ -95,6 +99,9 @@ final class PilotVoice: @unchecked Sendable {
         } catch {
             return set(.idle, "Pilot could not start the microphone: \(error.localizedDescription)")
         }
+        // Snapshot the pointer at the exact moment Talk starts so spoken
+        // instant commands ("click", "scroll here") act where you were pointing.
+        capturedPointer = Displays.pointer
         set(.listening)
         // Warm the worker while you speak, so the answer comes sooner.
         let eng = engine
@@ -122,10 +129,12 @@ final class PilotVoice: @unchecked Sendable {
             }
             DispatchQueue.main.async {
                 guard let self else { return }
+                let pointer = self.capturedPointer
+                self.capturedPointer = nil
                 switch result {
                 case .success(let text) where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
                     self.set(.idle)
-                    self.heard(text)
+                    self.heard(text, pointer)
                 case .success:
                     self.set(.idle, "Pilot heard nothing.")
                 case .failure(let error):

@@ -89,6 +89,17 @@
         "surfaces": [
           "commandBar"
         ]
+      },
+      {
+        "id": "runRoutine",
+        "title": {
+          "en": "Pilot: Run Routine"
+        },
+        "icon": "repeat",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
       }
     ],
     "panels": [

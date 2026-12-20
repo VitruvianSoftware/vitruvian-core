@@ -410,6 +410,23 @@ pub trait Host: Send + Sync {
     fn stop(&self);
     /// The provider ended the session.
     fn ended(&self, agent: &Arc<LiveAgent>);
+    /// Optional fast-lane tool spec exposed when Fast-Lane is enabled.
+    fn fastlane_tool(&self) -> Option<ToolSpec> {
+        None
+    }
+    /// Optional fast-lane prompt line exposed when Fast-Lane is enabled.
+    fn fastlane_prompt(&self) -> Option<String> {
+        None
+    }
+    /// Executes a gated fast-lane background tool call (web_search, web_fetch, shortcut, mcp).
+    fn fastlane(
+        &self,
+        _kind: String,
+        _target: String,
+        _input: Option<String>,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(async { json!({"ok": false, "error": "fast-lane tools are off"}) })
+    }
 }
 
 /// Frame pacing (LiveKit-style) and crops.
@@ -708,8 +725,17 @@ impl LiveAgent {
 
     /// Connects the backend and starts the event, frame and audio pumps.
     pub async fn start(&self) -> Result<(), String> {
-        let tools = tools();
-        self.backend.connect(&prompt(self.windows), &tools).await?;
+        let mut tools = tools();
+        let mut p = prompt(self.windows);
+        if let Some(h) = self.host() {
+            if let Some(extra_tool) = h.fastlane_tool() {
+                tools.push(extra_tool);
+            }
+            if let Some(extra_prompt) = h.fastlane_prompt() {
+                p.push_str(&extra_prompt);
+            }
+        }
+        self.backend.connect(&p, &tools).await?;
         self.st.lock().unwrap().metrics.started_t = self.now();
         let me = self.arc();
         let rx = self.audio_rx.lock().unwrap().take();
@@ -1160,6 +1186,7 @@ impl LiveAgent {
             "check" => check_args(args, &["question"]),
             "say" => check_args(args, &["text"]),
             "task" => check_args(args, &["op", "text"]),
+            "fastlane" => check_args(args, &["kind", "target", "input"]),
             _ => return failed(format!("unknown tool {name}")),
         };
         if let Err(e) = checked {
@@ -1186,6 +1213,17 @@ impl LiveAgent {
                 Ok(t) => Ok(self.tool_say(&t)),
                 Err(e) => Err(e),
             },
+            "fastlane" => match (
+                str_arg(args, "kind", ""),
+                str_arg(args, "target", ""),
+                str_arg(args, "input", ""),
+            ) {
+                (Ok(kind), Ok(target), Ok(input)) => {
+                    let opt_input = (!input.trim().is_empty()).then_some(input);
+                    Ok(self.tool_fastlane(kind, target, opt_input).await)
+                }
+                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => Err(e),
+            },
             _ => match (str_arg(args, "op", "status"), str_arg(args, "text", "")) {
                 (Ok(op), Ok(text)) => Ok(self.tool_task(run, &op, &text)),
                 (Err(e), _) | (_, Err(e)) => Err(e),
@@ -1209,6 +1247,21 @@ impl LiveAgent {
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, f)| f.clone())
+    }
+
+    pub async fn tool_fastlane(
+        &self,
+        kind: String,
+        target: String,
+        input: Option<String>,
+    ) -> Value {
+        if self.st.lock().unwrap().heard_stop {
+            return failed(HEARD_STOP);
+        }
+        let Some(h) = self.host() else {
+            return failed("no session");
+        };
+        h.fastlane(kind, target, input).await
     }
 
     pub async fn tool_find(&self, target: &str) -> Value {

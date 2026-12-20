@@ -1,0 +1,46 @@
+diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/FreefallClient/ClientSession.swift
+index 0000000..0000000 100644
+--- a/app/Sources/FreefallClient/ClientSession.swift
++++ b/app/Sources/FreefallClient/ClientSession.swift
+@@ -521,6 +521,40 @@ public final class ClientSession {
+     public func sendText(_ text: String, replay: Bool = false) {
+         resumeInput()
+         send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
+     }
++
++    /// Patch 009 (`FREEFALL_SPOKEN_POINTER=1`): sends on-device push-to-talk
++    /// text with `spoken: true` and the pointer captured when Talk started, so
++    /// instant commands ("click", "scroll down") land where the user pointed.
++    /// Unset, sends as ordinary typed text (`sendText`).
++    public func sendSpokenText(_ text: String, pointer: CGPoint? = nil) {
++        guard ProcessInfo.processInfo.environment["FREEFALL_SPOKEN_POINTER"] == "1" else {
++            sendText(text)
++            return
++        }
++        resumeInput()
++        if let p = pointer, mayTalk {
++            let front = Apps.frontmost
++            let targetPID = config.targetApp.flatMap { t in capturer?.bound?.pid ?? ScreenCapturer.targetProcess(t)?.processIdentifier }
++            let frontName = Self.reportedFrontmost(name: front?.localizedName, pid: front?.processIdentifier,
++                                                   hasTarget: config.isPrivate, targetPID: targetPID)
++            let focus = lastFocus
++            var s = ClientState(held: executor.held.names, frontmostApp: frontName, pointerX: p.x.rounded(), pointerY: p.y.rounded(),
++                                axFocus: focus.map { ($0.role, $0.title) }, focusContext: focus?.context,
++                                focusAfterCmd: lastFocusAfter)
++            s.frontmost_bundle = Self.reportedBundle(
++                Self.reportedFrontmost(name: front?.bundleIdentifier, pid: front?.processIdentifier,
++                                       hasTarget: config.isPrivate, targetPID: targetPID),
++                frontPID: front?.processIdentifier, keysPID: executor.targetPID(at: nil))
++            s.frames_held = framesHeld?.why.rawValue
++            s.frames_held_since = framesHeld?.since
++            var data = (try? JSONValue.from(s)) ?? [:]
++            if case .object(var o) = data {
++                o["drive_consent"] = .bool(config.driveConsent)
++                data = .object(o)
++            }
++            connection.send(Envelope(type: EventType.clientState, session: sessionID, ts: clock.now(), data: data))
++        }
++        send(EventType.inputTextAppend, InputTextAppend(text: text, spoken: true))
++    }
+ 
+     public func sendAudio(_ chunk: Data, seq: UInt32) {
