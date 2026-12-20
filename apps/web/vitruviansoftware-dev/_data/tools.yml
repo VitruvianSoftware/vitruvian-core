@@ -1,6 +1,6 @@
 # Written by tools/sync-site-tools from catalog/tools.json. Do not edit:
 #   bazel run //tools/sync-site-tools:sync
-generated: "2026-12-20T07:02:03Z"
+generated: "2026-12-20T08:35:43Z"
 public_key: "ysvqcMifelrOyxEx01sOS4B5VN585nBLKkdaaT0xyWY="
 tools:
   - id: "dev.vitruvian.reference"
@@ -122,11 +122,11 @@ tools:
     name: "Vitruvian Pilot"
     publisher: "VitruvianSoftware"
     summary: "Preview of a screen agent for your Mac, built on the open-source Freefall project: type what to do and Pilot plans it with a model and acts through Vitruvian Atrium, in Dry run, Background or Drive."
-    version: "0.1.27"
+    version: "0.1.28"
     source: "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-pilot"
-    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.27/VitruvianPilot-0.1.27-tool.zip"
-    size: "13.9 MB"
-    sha256: "671fc4c84dd69454b38730be784b5b2df0a19a91b1c8808c6f99a574bd14b9b6"
+    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.28/VitruvianPilot-0.1.28-tool.zip"
+    size: "14.0 MB"
+    sha256: "670c3e3e5b395a2e24945d9b22a33b33e35b132b7ab08b6fbed3d8bd631c5655"
     uses:
       - "Show messages and play the alert sound"
       - "Open links"
