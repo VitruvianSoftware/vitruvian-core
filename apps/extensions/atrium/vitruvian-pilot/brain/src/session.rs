@@ -149,6 +149,12 @@ const HOLD_NEEDS_A_POINT: &str =
     "hold mouse needs a move or click first, so a refused release can let go safely";
 /// How long a task waits for the first frame (`ring.wait_first(timeout=5.0)`).
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long "show numbers" or "click 2" waits for a table of the app's
+/// controls when none has come yet. The client reads one after each frame,
+/// so the first task after it connects can come before the first read ends
+/// (`table_for` does not wait while none has ever come: Freefall's
+/// `wait_for`, right for the model, which only loses hints without one).
+const NUMBERS_TABLE_WAIT: Duration = Duration::from_secs(3);
 /// Client refusals the planner may work around (dispatch.py `RECOVERY_HINTS`),
 /// at most `MAX_RECOVERIES` in a row before the task stops.
 const RECOVERY_HINTS: &[(&str, &str)] = &[
@@ -1937,6 +1943,33 @@ impl Session {
                 }
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// A table of the target app's controls for a frame `width` x `height`,
+    /// waiting up to `wait` for one to arrive. None without a target app.
+    async fn table_within(&self, width: u32, height: u32, wait: Duration) -> Option<ElementTable> {
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let arrived = self.table_arrived.notified();
+            tokio::pin!(arrived);
+            // Registered before the look, so a table that lands between the
+            // look and the wait still wakes it.
+            arrived.as_mut().enable();
+            {
+                let s = self.inner.lock().unwrap();
+                s.target_app.as_ref()?;
+                let table = s
+                    .elements
+                    .for_frame(i64::from(width), i64::from(height))
+                    .filter(|t| !t.is_empty());
+                if let Some(t) = table {
+                    return Some(t.clone());
+                }
+            }
+            if tokio::time::timeout_at(deadline, arrived).await.is_err() {
+                return None;
+            }
         }
     }
 
@@ -4493,10 +4526,24 @@ impl Session {
             None => instant::plan(intent, frame.width.into(), frame.height.into(), None)?,
         };
         self.publish_tasks();
-        let table = self
+        let mut table = self
             .table_for(frame.seq, frame.width, frame.height)
             .await
             .filter(|t| !t.is_empty());
+        let needs_table = numbered
+            .as_ref()
+            .is_some_and(|a| *a != crate::numbers::Ask::Hide);
+        let has_app = self.inner.lock().unwrap().target_app.is_some();
+        if needs_table && table.is_none() && has_app {
+            table = self
+                .table_within(frame.width, frame.height, NUMBERS_TABLE_WAIT)
+                .await;
+            if table.is_none() {
+                return Err(
+                    "Pilot couldn't read the app's controls yet. Try again in a moment.".into(),
+                );
+            }
+        }
         let lines = match &numbered {
             Some(ask) => {
                 crate::numbers::lines(ask, table.as_ref(), frame.width.into(), frame.height.into())?
