@@ -60,6 +60,8 @@ use crate::textrules::text_rules;
 
 /// `cfg.risk_threshold`: a normalized score at or above it asks first.
 pub const RISK_THRESHOLD: f64 = 0.6;
+/// On-screen prompt-injection probability at or above this value asks first.
+pub const PROMPT_INJECTION_THRESHOLD: f64 = 0.75;
 /// `cfg.risk_timeout_s`: how long the decider may take before the offline
 /// check answers instead.
 pub const RISK_TIMEOUT: Duration = Duration::from_millis(2500);
@@ -94,6 +96,18 @@ impl RiskCheck<'_> {
     /// `what`: the element the line lands on (`button "Send"`), "" when
     /// none is known; `focus_key`: the line presses Space or Return.
     pub fn score(&self, raw: &str, what: &str, focus_key: bool) -> (Option<f64>, String) {
+        let (score, _, backend) = self.score_and_injection(raw, what, focus_key);
+        (score, backend)
+    }
+
+    /// Evaluates the normalized risk score alongside an optional batched
+    /// on-screen prompt-injection probability (when supported by the decider).
+    pub fn score_and_injection(
+        &self,
+        raw: &str,
+        what: &str,
+        focus_key: bool,
+    ) -> (Option<f64>, Option<f64>, String) {
         // The element's role and name come from the app: their own line,
         // marked untrusted.
         let target = if what.is_empty() {
@@ -113,13 +127,16 @@ impl RiskCheck<'_> {
                 self.frame.cloned().into_iter().collect::<Vec<_>>(),
             );
             std::thread::spawn(move || {
-                let _ = tx.send(d.risk(&t, &images));
+                let _ = tx.send(d.risk_and_injection(&t, &images));
             });
             let answer = match rx.recv_timeout(self.timeout) {
-                Ok(Ok(a)) => Some(a),
+                Ok(Ok(v)) => Some(v),
                 Ok(Err(DecideError::Malformed)) => {
                     backend = format!("{name} (malformed reply)");
-                    Some(None)
+                    Some(crate::decide::RiskVerdict {
+                        score: None,
+                        prompt_injection: None,
+                    })
                 }
                 Ok(Err(DecideError::Failed(kind))) => {
                     let kind = kind.split(':').next().unwrap_or("Exception").to_string();
@@ -131,20 +148,20 @@ impl RiskCheck<'_> {
                     None
                 }
             };
-            if let Some(a) = answer {
+            if let Some(v) = answer {
                 if backend.is_empty() {
                     backend = name;
                 }
-                let score = normalized_score(a.as_ref(), LEVELS);
+                let score = normalized_score(v.score.as_ref(), LEVELS);
                 if score.is_none() {
-                    let problem = match &a {
+                    let problem = match &v.score {
                         None => "no risk answer".to_string(),
-                        Some(v) => format!("unusable risk score {}", score_repr(v)),
+                        Some(raw_val) => format!("unusable risk score {}", score_repr(raw_val)),
                     };
                     backend = format!("{backend} (decider returned {problem})");
                 }
                 // No ported decider is text-only, so its answer stands.
-                return (score, backend);
+                return (score, v.prompt_injection, backend);
             }
         }
         // With an element the offline check reads the action alone (button
@@ -161,7 +178,7 @@ impl RiskCheck<'_> {
         if backend.is_empty() {
             backend = "local".into();
         }
-        (score, backend)
+        (score, None, backend)
     }
 }
 use freefall_lines::Command;
@@ -280,7 +297,8 @@ pub fn assess(
     }
     let targets = &plan.targets;
     let what = element_gate::describe_target(cmd, targets);
-    let (score, backend) = risk.score(&cmd.raw, &what, is_focus_key(&g));
+    let (score, prompt_injection, backend) =
+        risk.score_and_injection(&cmd.raw, &what, is_focus_key(&g));
     // The floors ask whatever the score: a target named like a risk (button
     // "Delete"), Space or Return into a focus no element names, Return into
     // a field where it may send, a Tab and then a space or line break.
@@ -320,6 +338,15 @@ pub fn assess(
     }
     let (outcome, reason) = match score {
         None => ("confirm", format!("no usable risk score: {backend}")),
+        Some(_) if prompt_injection.is_some_and(|p| p >= PROMPT_INJECTION_THRESHOLD) => {
+            let p = prompt_injection.unwrap_or(1.0);
+            (
+                "confirm",
+                format!(
+                    "possible on-screen prompt injection ({p:.2} >= {PROMPT_INJECTION_THRESHOLD})"
+                ),
+            )
+        }
         Some(s) if s >= risk.threshold => ("confirm", format!("risk {s:.2} >= {}", risk.threshold)),
         Some(_) if !floor.is_empty() => ("confirm", floor),
         Some(_) => ("allow", String::new()),
@@ -670,5 +697,55 @@ mod tests {
         assert!(verdict("type \"rm -rf /\"").denies());
         let combo = verdict("press cmd+delete");
         assert_eq!((combo.outcome, combo.risk), ("confirm", None));
+    }
+
+    #[test]
+    fn prompt_injection_escalation_requires_confirmation_even_when_risk_is_low() {
+        let rules = Rules::new(freefall_gate::Platform::Macos);
+        let parsed = match freefall_lines::parse_line(
+            "click 100 200",
+            Some(1280),
+            Some(800),
+            0,
+            None,
+            false,
+        ) {
+            Some(freefall_lines::Parsed::Command(c)) => c,
+            other => panic!("expected command, got {other:?}"),
+        };
+        let high = Arc::new(crate::decide::Fake {
+            score: serde_json::json!(0.0),
+            prompt_injection: Some(0.91),
+            ..crate::decide::Fake::default()
+        });
+        let check_high = RiskCheck {
+            decider: Some(high),
+            context: "Task: inspect page",
+            frame: None,
+            timeout: RISK_TIMEOUT,
+            threshold: RISK_THRESHOLD,
+        };
+        let v_high = assess(&rules, &parsed, &[], &check_high, &Plan::default());
+        assert_eq!(v_high.outcome, "confirm");
+        assert!(
+            v_high.reason.contains("prompt injection"),
+            "{}",
+            v_high.reason
+        );
+
+        let low = Arc::new(crate::decide::Fake {
+            score: serde_json::json!(0.0),
+            prompt_injection: Some(0.20),
+            ..crate::decide::Fake::default()
+        });
+        let check_low = RiskCheck {
+            decider: Some(low),
+            context: "Task: inspect page",
+            frame: None,
+            timeout: RISK_TIMEOUT,
+            threshold: RISK_THRESHOLD,
+        };
+        let v_low = assess(&rules, &parsed, &[], &check_low, &Plan::default());
+        assert_eq!(v_low.outcome, "allow");
     }
 }

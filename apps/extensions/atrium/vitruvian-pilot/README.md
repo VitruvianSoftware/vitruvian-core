@@ -266,9 +266,12 @@ the overlay` shows Freefall's companion overlay for three seconds.
   studio, the model and its key; then both permissions (Screen Recording,
   Accessibility) with links to their System Settings panes, the last result of
   each check, and a button for each.
-- **Settings panel `settings`:** Companion Studio inside **Vitruvian Atrium ->
-  Settings -> Extensions -> Vitruvian Pilot** for configuring the companion
-  size, image engine, model, custom base URL, API key, uploaded image,
+- **Settings panel `settings`:** **Fast Decider & Safety** (choosing Auto /
+  Gemini Decision 2 / Match active planner / OpenAI Decisions / Local offline,
+  toggling batched on-screen prompt-injection screening, and saving a shared
+  Gemini or OpenAI Keychain key) plus **Companion Studio** inside **Vitruvian
+  Atrium -> Settings -> Extensions -> Vitruvian Pilot** for configuring the
+  companion size, image engine, model, custom base URL, API key, uploaded image,
   on-screen test, and reset.
 - **Commands:** `talk` ("Pilot: Talk"), `checkScreen` ("Pilot: Check Screen
   Capture"), `selfTest` ("Pilot: Self-Test"), `showOverlay` ("Pilot: Show the
@@ -599,10 +602,17 @@ Freefall:
 
 | Spec | Decider |
 |---|---|
+| `gemini-decision[:gemini-decision-2]` (or `gemini:gemini-decision-2`) | Google's Gemini Decisions API (`POST /v1beta/decisions`, ~150 ms, zero output tokens), key from `GEMINI_API_KEY` / `GOOGLE_API_KEY`; also answers Live `ax_choice` picking over macOS Accessibility elements and batches on-screen prompt-injection screening (`FREEFALL_PROMPT_INJECTION_GUARD=1`) in the same risk pass |
 | `openai` (Freefall's default with a real model) | OpenAI's Decisions API, key from `OPENAI_API_KEY` |
 | `structured:<provider spec>` | any model `--provider` takes, answering in JSON (`structured:ollama:gemma4:26b` keeps it on this Mac) |
 | `local` | the offline keyword check |
 | `fake` (the default with the demo) | every score 0 |
+
+In Pilot's Settings panel, **Fast Decider & Safety** defaults to **Auto**: whenever
+`GEMINI_API_KEY` is saved in Pilot's Keychain (`dev.vitruvian.pilot`), Pilot uses
+`gemini-decision:gemini-decision-2` automatically even when your main planner is
+Ollama, oMLX, Antigravity, Claude Code, Copilot, or ChatGPT. You can override it
+anytime to Match active planner, OpenAI Decisions, or Local offline.
 
 A decider that fails, or takes longer than 2.5 seconds, is replaced by the
 offline keyword check. The check is deliberately cautious: it reads the

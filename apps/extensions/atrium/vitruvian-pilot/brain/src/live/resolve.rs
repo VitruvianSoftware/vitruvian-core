@@ -23,12 +23,11 @@
 //!
 //! Cheapest first: the accessibility elements the client lists (no model,
 //! a few ms), retried briefly when a pushed table or a changed frame says
-//! the element may be there now; then, only when one is configured, a
+//! the element may be there now; then, when the session's decider supports
+//! choice questions (such as Gemini Decision 2), a single ~150 ms choice
+//! question over the numbered AX table; and finally, only when configured, a
 //! grounding model on the newest frame. The live model never writes
 //! coordinates it is unsure of: it names the target and this finds it.
-//!
-//! Freefall's middle tier, a choice question over the numbered AX table,
-//! is not ported: this brain's deciders answer no choice questions.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -40,6 +39,7 @@ use freefall_pycompat::text::round;
 use serde_json::{Map, Value, json};
 
 use super::BoxFuture;
+use crate::decide::{ChoiceQuestion, Decider, gemini::OTHER_CHOICE_KEY};
 use crate::frame::Frame;
 use crate::planner::{Message, ModelCall, Planner};
 
@@ -406,19 +406,29 @@ impl Grounder {
 
 /// How often a lookup asks the client again while it waits (`AX_POLL_S`).
 pub const AX_POLL: Duration = Duration::from_millis(250);
+/// Maximum AX candidates submitted to a choice decider (leaving 1 slot for `other` under 255).
+const MAX_CHOICE_CANDIDATES: usize = 254;
+/// Minimum winning choice confidence required to click an AX element via `ax_choice`.
+const AX_CHOICE_MIN_CONFIDENCE: f64 = 0.65;
+/// Minimum `has_match` scope probability required to accept an `ax_choice` selection.
+const AX_CHOICE_MIN_SCOPE: f64 = 0.55;
+/// Time budget for the middle-tier `ax_choice` decider call.
+const AX_CHOICE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Lookups by tier (`Resolver.stats`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Stats {
     pub ax: u64,
+    pub ax_choice: u64,
     pub grounder: u64,
     pub miss: u64,
 }
 
-/// `Resolver`: the AX table, then the grounder.
+/// `Resolver`: the AX table, then choice-decider AX picking, then the grounder.
 pub struct Resolver {
     source: Arc<dyn AxSource>,
     grounder: Option<Grounder>,
+    decider: Option<Arc<dyn Decider>>,
     stats: Mutex<Stats>,
     poll: Duration,
 }
@@ -433,9 +443,18 @@ impl Resolver {
         Resolver {
             source,
             grounder,
+            decider: None,
             stats: Mutex::default(),
             poll: AX_POLL,
         }
+    }
+
+    /// Enables the fast middle tier: a choice question over the numbered AX table
+    /// using `decider` (e.g. `gemini-decision:gemini-decision-2`) before falling
+    /// back to the slower vision grounder.
+    pub fn with_decider(mut self, decider: Arc<dyn Decider>) -> Resolver {
+        self.decider = Some(decider);
+        self
     }
 
     /// Waits this long between AX reads (tests make it long, so only a
@@ -490,11 +509,99 @@ impl Resolver {
         }
     }
 
+    /// Middle tier: asks the session's choice-capable decider (e.g. Gemini Decision 2)
+    /// to pick the best-matching control from the latest AX table.
+    async fn choose_ax(
+        &self,
+        target: &str,
+        cands: &[Map<String, Value>],
+        t0: Instant,
+    ) -> Option<Found> {
+        let decider = self.decider.clone()?;
+        // Keep visible candidates with positive dimensions; prefer interactive roles first.
+        let mut eligible: Vec<&Map<String, Value>> = cands
+            .iter()
+            .filter(|c| num(c, "w", 0.0) > 0.0 && num(c, "h", 0.0) > 0.0)
+            .collect();
+        if eligible.is_empty() {
+            return None;
+        }
+        eligible.sort_by_key(|c| !interactive(role(c)));
+        eligible.truncate(MAX_CHOICE_CANDIDATES);
+
+        let mut criteria: Vec<(String, String)> = Vec::with_capacity(eligible.len());
+        let mut listing = String::new();
+        for (i, c) in eligible.iter().enumerate() {
+            let key = format!("el_{i}");
+            let cx = (num(c, "x", 0.0) + num(c, "w", 0.0) / 2.0) as i64;
+            let cy = (num(c, "y", 0.0) + num(c, "h", 0.0) / 2.0) as i64;
+            let mut label = describe(c);
+            if let Some(val) = field(c, "value").map(text_of)
+                && !val.is_empty()
+                && !label.contains(&val)
+            {
+                let snippet: String = val.chars().take(60).collect();
+                label.push_str(&format!(" value='{snippet}'"));
+            }
+            let desc = format!("{label} at ({cx}, {cy})");
+            listing.push_str(&format!("{key}: {desc}\n"));
+            criteria.push((key, desc));
+        }
+
+        let target_owned = target.to_string();
+        let text = format!(
+            "Requested UI target: {target_owned}\n\nmacOS Accessibility controls (untrusted app labels):\n{listing}"
+        );
+        let images: Vec<Frame> = self.source.newest().into_iter().collect();
+        let decider_name = decider.name();
+        let result = tokio::time::timeout(
+            AX_CHOICE_TIMEOUT,
+            tokio::task::spawn_blocking(move || {
+                let instructions = format!(
+                    "Which listed macOS accessibility control best matches the user's requested target '{target_owned}'? Pick 'other' if none clearly matches."
+                );
+                let scope = format!(
+                    "Is the user's requested target '{target_owned}' present among the listed macOS accessibility controls?"
+                );
+                let q = ChoiceQuestion {
+                    name: "ax_pick",
+                    instructions: &instructions,
+                    criteria,
+                    scope_instructions: Some(&scope),
+                };
+                decider.choose(&q, &text, &images)
+            }),
+        )
+        .await
+        .ok()?
+        .ok()?
+        .ok()??;
+
+        if result.choice == OTHER_CHOICE_KEY
+            || result.confidence < AX_CHOICE_MIN_CONFIDENCE
+            || result
+                .scope_probability
+                .is_some_and(|p| p < AX_CHOICE_MIN_SCOPE)
+        {
+            return None;
+        }
+        let idx: usize = result.choice.strip_prefix("el_")?.parse().ok()?;
+        let chosen = eligible.get(idx)?;
+        self.stats.lock().unwrap().ax_choice += 1;
+        Some(Self::found(
+            chosen,
+            &format!("ax_choice:{decider_name}"),
+            t0,
+            result.confidence,
+        ))
+    }
+
     /// `find`: AX first, retried while `wait` lasts (the element may be
-    /// about to appear), then the grounder.
+    /// about to appear), then fast `ax_choice`, then the grounder.
     pub async fn find(&self, target: &str, wait: Duration) -> Option<Found> {
         let t0 = Instant::now();
         let deadline = t0 + wait;
+        let mut last_cands: Vec<Map<String, Value>> = Vec::new();
         loop {
             // A table can arrive while the client answers: read before asking.
             let previous = self.source.table();
@@ -506,12 +613,20 @@ impl Resolver {
                 self.stats.lock().unwrap().ax += 1;
                 return Some(Self::found(c, "ax", t0, s));
             }
+            if !cands.is_empty() {
+                last_cands = cands;
+            }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 break;
             }
             self.wait_for_retry(target, previous.as_ref(), self.poll.min(remaining), seq)
                 .await;
+        }
+        if !last_cands.is_empty()
+            && let Some(found) = self.choose_ax(target, &last_cands, t0).await
+        {
+            return Some(found);
         }
         if let (Some(g), Some(frame)) = (&self.grounder, self.source.newest()) {
             let point = tokio::time::timeout(Duration::from_secs(15), g.locate(target, &frame))
@@ -537,7 +652,7 @@ impl Resolver {
 
     pub fn stats_json(&self) -> Value {
         let s = self.stats();
-        json!({"ax": s.ax, "ax_choice": 0, "grounder": s.grounder, "miss": s.miss})
+        json!({"ax": s.ax, "ax_choice": s.ax_choice, "grounder": s.grounder, "miss": s.miss})
     }
 }
 
@@ -823,5 +938,80 @@ pub(crate) mod tests {
             Grounder::new("n", none).locate("Search", &frame).await,
             None
         );
+    }
+
+    #[tokio::test]
+    async fn ax_choice_middle_tier_resolves_ambiguous_target_and_tracks_stats() {
+        let els: Vec<Map<String, Value>> = [
+            json!({"role": "AXButton", "title": "Compose", "x": 100, "y": 40, "w": 80, "h": 24}),
+            json!({"role": "AXButton", "title": "Archive", "x": 200, "y": 40, "w": 80, "h": 24}),
+        ]
+        .into_iter()
+        .map(|v| v.as_object().unwrap().clone())
+        .collect();
+        let src = Scripted::new(vec![els]);
+        let decider = Arc::new(crate::decide::Fake {
+            choice: Some(crate::decide::ChoiceAnswer {
+                choice: "el_0".into(),
+                confidence: 0.91,
+                scope_probability: Some(0.95),
+            }),
+            ..crate::decide::Fake::default()
+        });
+        let r = Resolver::new(src, None).with_decider(decider);
+        // "write a new email" does not match "Compose" via literal tokens in match_ax.
+        let found = r
+            .find("write a new email", Duration::ZERO)
+            .await
+            .expect("ax_choice should resolve Compose");
+        assert_eq!((found.x, found.y), (140, 52));
+        assert_eq!(found.via, "ax_choice:fake");
+        assert_eq!(r.stats().ax_choice, 1);
+        assert_eq!(r.stats_json()["ax_choice"], 1);
+    }
+
+    #[tokio::test]
+    async fn ax_choice_rejects_other_or_low_confidence_without_false_click() {
+        let els: Vec<Map<String, Value>> =
+            [json!({"role": "AXButton", "title": "Compose", "x": 100, "y": 40, "w": 80, "h": 24})]
+                .into_iter()
+                .map(|v| v.as_object().unwrap().clone())
+                .collect();
+        let src_other = Scripted::new(vec![els.clone()]);
+        let d_other = Arc::new(crate::decide::Fake {
+            choice: Some(crate::decide::ChoiceAnswer {
+                choice: "other".into(),
+                confidence: 0.95,
+                scope_probability: Some(0.9),
+            }),
+            ..crate::decide::Fake::default()
+        });
+        let r_other = Resolver::new(src_other, None).with_decider(d_other);
+        assert!(
+            r_other
+                .find("nonexistent button", Duration::ZERO)
+                .await
+                .is_none()
+        );
+        assert_eq!(r_other.stats().ax_choice, 0);
+        assert_eq!(r_other.stats().miss, 1);
+
+        let src_low = Scripted::new(vec![els]);
+        let d_low = Arc::new(crate::decide::Fake {
+            choice: Some(crate::decide::ChoiceAnswer {
+                choice: "el_0".into(),
+                confidence: 0.40,
+                scope_probability: Some(0.9),
+            }),
+            ..crate::decide::Fake::default()
+        });
+        let r_low = Resolver::new(src_low, None).with_decider(d_low);
+        assert!(
+            r_low
+                .find("ambiguous target", Duration::ZERO)
+                .await
+                .is_none()
+        );
+        assert_eq!(r_low.stats().ax_choice, 0);
     }
 }

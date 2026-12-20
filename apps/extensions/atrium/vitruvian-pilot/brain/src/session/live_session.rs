@@ -343,7 +343,7 @@ impl Session {
         LiveAgent::new(
             host,
             backend,
-            Resolver::new(source, grounder),
+            Resolver::new(source, grounder).with_decider(Arc::clone(&self.decider)),
             Some(Arc::clone(&self.decider)),
             speak,
             windows,

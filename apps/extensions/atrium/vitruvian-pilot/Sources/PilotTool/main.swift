@@ -62,11 +62,17 @@ var didStart = false
 /// Companion Studio state (toolkit thread only).
 var companionState = CompanionStudioState()
 
+/// Fast Decider & Safety panel state (toolkit thread only).
+var deciderState = PilotDeciderPanelState()
+
 /// Companion profile & settings persistence under `<ToolData>/companion/`.
 var companionStore = CompanionStore(
     toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 )
 var companionSettingsStore = CompanionSettingsStore(
+    toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+)
+var deciderSettingsStore = PilotDeciderSettingsStore(
     toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 )
 
@@ -104,6 +110,68 @@ func hasCompanionEngineKey(_ engine: CompanionImageEngine) -> Bool {
     return KeychainStore.has(account: keyName)
 }
 
+/// Syncs `deciderState`'s active planner model and shared Keychain key flags.
+func refreshDeciderPanelState() {
+    deciderState.activeModel = agentState.model
+    deciderState.hasGeminiKey = !dryRun && KeychainStore.has(account: "GEMINI_API_KEY")
+    deciderState.hasOpenAIKey = !dryRun && KeychainStore.has(account: "OPENAI_API_KEY")
+}
+
+/// Handles events targeting Fast Decider & Safety controls (`decider.*`).
+func handleDeciderEvent(_ event: PanelEvent) -> CompanionEventOutcome {
+    guard DeciderBlocks.owns(event.block), let block = event.block else {
+        return .notHandled
+    }
+    deciderState.statusMessage = nil
+    switch block {
+    case DeciderBlocks.mode:
+        guard let raw = event.text, let mode = PilotDeciderMode(rawValue: raw) else { return .keep }
+        deciderState.settings.mode = mode
+        _ = try? deciderSettingsStore.save(deciderState.settings)
+        let updated = deciderState.settings
+        withAgent { $0.setDeciderSettings(updated) }
+        deciderState.statusMessage = "Updated decider mode to \(mode.title)."
+        return .render
+    case DeciderBlocks.injectionGuard:
+        guard let isOn = event.isOn else { return .keep }
+        deciderState.settings.promptInjectionGuard = isOn
+        _ = try? deciderSettingsStore.save(deciderState.settings)
+        let updated = deciderState.settings
+        withAgent { $0.setDeciderSettings(updated) }
+        deciderState.statusMessage = isOn
+            ? "On-screen prompt-injection screening is on."
+            : "On-screen prompt-injection screening is off."
+        return .render
+    case DeciderBlocks.geminiKey, DeciderBlocks.openaiKey:
+        guard event.kind == .submit, let rawKey = event.text else { return .keep }
+        let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .keep }
+        let account = block == DeciderBlocks.geminiKey ? "GEMINI_API_KEY" : "OPENAI_API_KEY"
+        if !dryRun {
+            guard KeychainStore.save(trimmed, account: account) else {
+                deciderState.statusMessage = "The API key was not saved in the Keychain."
+                return .render
+            }
+        }
+        if account == "GEMINI_API_KEY" {
+            deciderState.hasGeminiKey = true
+        } else {
+            deciderState.hasOpenAIKey = true
+        }
+        if companionState.settings.engine.keyName == account {
+            companionState.hasEngineKey = true
+        }
+        if AgentModels.keyName(for: agentState.model) == account {
+            agentState.hasKey = true
+        }
+        deciderState.statusMessage = "\(account == "GEMINI_API_KEY" ? "Gemini" : "OpenAI") API key saved in your Keychain."
+        withAgent { $0.refreshKey(forAccount: account) }
+        return .render
+    default:
+        return .keep
+    }
+}
+
 /// Closes any open Apple Image Playground window on the main thread.
 func dismissImagePlaygroundIfOpen() {
     guard !dryRun else { return }
@@ -117,8 +185,9 @@ func dismissImagePlaygroundIfOpen() {
 /// Shows what Pilot knows now: the island page, Settings panel (if open), and the closed island's mark.
 func show(_ app: App, _ island: Panel) {
     let composer = app.supports(.composer)
+    deciderState.activeModel = agentState.model
     _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
-    _ = settingsPanel.render(pilot.settingsPage(companion: companionState, composer: composer))
+    _ = settingsPanel.render(pilot.settingsPage(companion: companionState, decider: deciderState, composer: composer))
     let status = pilot.islandStatus()
     // While a task runs, the closed island says what Pilot is doing.
     let activity: UIText? = agentState.busy ? .plain(agentState.label.isEmpty ? "Working" : agentState.label) : nil
@@ -600,6 +669,8 @@ func handleCompanionEvent(_ app: App, _ event: PanelEvent) -> CompanionEventOutc
         if AgentModels.keyName(for: agentState.model) == keyName {
             agentState.hasKey = true
         }
+        if keyName == "GEMINI_API_KEY" { deciderState.hasGeminiKey = true }
+        if keyName == "OPENAI_API_KEY" { deciderState.hasOpenAIKey = true }
         withAgent { $0.refreshKey(forAccount: keyName) }
         if companionState.settings.engine.supportsModelListing {
             refreshCompanionImageModels(for: companionState.settings.engine, baseURL: companionState.settings.baseURL)
@@ -769,9 +840,12 @@ let island: Panel = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
         guard event.kind == .submit, let key = event.text else { return .keep }
         withAgent { $0.saveLiveKey(key) }
         if let keyName = loadPreferences(app).liveKeyName,
-           keyName == companionState.settings.engine.keyName,
            !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            companionState.hasEngineKey = true
+            if keyName == companionState.settings.engine.keyName {
+                companionState.hasEngineKey = true
+            }
+            if keyName == "GEMINI_API_KEY" { deciderState.hasGeminiKey = true }
+            if keyName == "OPENAI_API_KEY" { deciderState.hasOpenAIKey = true }
         }
     case AgentBlocks.localPull?:
         guard !agentState.localPull.running, !dryRun else { return .keep }
@@ -791,9 +865,12 @@ let island: Panel = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
         guard event.kind == .submit, let key = event.text else { return .keep }
         withAgent { $0.saveKey(key) }
         if let keyName = AgentModels.keyName(for: agentState.model),
-           keyName == companionState.settings.engine.keyName,
            !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            companionState.hasEngineKey = true
+            if keyName == companionState.settings.engine.keyName {
+                companionState.hasEngineKey = true
+            }
+            if keyName == "GEMINI_API_KEY" { deciderState.hasGeminiKey = true }
+            if keyName == "OPENAI_API_KEY" { deciderState.hasOpenAIKey = true }
         }
     default: return .keep
     }
@@ -802,6 +879,7 @@ let island: Panel = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
 
 let settingsPanel: Panel = tool.panel(PilotTool.settingsPanel, onOpen: { app, _ in
     companionState.hasEngineKey = hasCompanionEngineKey(companionState.settings.engine)
+    refreshDeciderPanelState()
     if companionState.activePreviewDataURI == nil {
         let profile = companionState.activeProfile
         let avatar = companionStore.loadAvatarImage(for: profile)
@@ -810,13 +888,23 @@ let settingsPanel: Panel = tool.panel(PilotTool.settingsPanel, onOpen: { app, _ 
     if companionState.settings.engine.supportsModelListing {
         refreshCompanionImageModels(for: companionState.settings.engine, baseURL: companionState.settings.baseURL)
     }
-    return pilot.settingsPage(companion: companionState, composer: app.supports(.composer))
+    return pilot.settingsPage(companion: companionState, decider: deciderState, composer: app.supports(.composer))
 }, onEvent: { app, _, event in
+    switch handleDeciderEvent(event) {
+    case .render:
+        let composer = app.supports(.composer)
+        _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
+        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, composer: composer))
+    case .keep:
+        return .keep
+    case .notHandled:
+        break
+    }
     switch handleCompanionEvent(app, event) {
     case .render:
         let composer = app.supports(.composer)
         _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
-        return .page(pilot.settingsPage(companion: companionState, composer: composer))
+        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, composer: composer))
     case .keep, .notHandled:
         return .keep
     }
@@ -1081,17 +1169,20 @@ func remember(_ app: App, _ key: String, _ value: String) {
 
 tool.onStart = { app in
     didStart = true
-    // Load persisted companion profile & image engine settings from `<ToolData>/companion/`.
+    // Load persisted companion profile, image engine settings, and decider settings from `<ToolData>/`.
     companionStore = CompanionStore(toolDataDirectory: app.dataFolder)
     companionSettingsStore = CompanionSettingsStore(toolDataDirectory: app.dataFolder)
+    deciderSettingsStore = PilotDeciderSettingsStore(toolDataDirectory: app.dataFolder)
     let loadedProfile = companionStore.load()
     let loadedAvatar = companionStore.loadAvatarImage(for: loadedProfile)
     let loadedImageSettings = companionSettingsStore.load()
+    let loadedDeciderSettings = deciderSettingsStore.load()
 
     bindCompanionToOverlay(loadedProfile, avatarImage: loadedAvatar, size: loadedImageSettings.size)
     companionState.activeProfile = loadedProfile
     companionState.settings = loadedImageSettings
     companionState.hasEngineKey = hasCompanionEngineKey(loadedImageSettings.engine)
+    deciderState.settings = loadedDeciderSettings
     agentState.companionName = loadedProfile.effectiveBrandName
 
     if !dryRun {
@@ -1125,11 +1216,13 @@ tool.onStart = { app in
     agentState.mode = saved.mode
     agentState.targetApp = saved.targetApp
     agentState.model = saved.model
+    refreshDeciderPanelState()
     let prefs = loadPreferences(app)
     DispatchQueue.main.async { voice?.language = prefs.transcriptionLanguage }
     let kept = PilotRoutines.decode(try? app.value(PilotRoutines.storageKey).stringValue)
     withAgent { runner in
         runner.setCompanion(loadedProfile, celebrateIfVisible: false)
+        runner.setDeciderSettings(loadedDeciderSettings)
         runner.setPreferences(prefs)
         runner.setRoutines(kept)
         runner.routinesChanged = { list in remember(app, PilotRoutines.storageKey, PilotRoutines.encode(list)) }
