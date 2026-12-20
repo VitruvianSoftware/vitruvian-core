@@ -371,6 +371,20 @@ async fn ask_before_every_action_holds_a_plain_click_for_a_yes() {
 /// The first commands the brain sends for `text`, in a dry-run session on
 /// Notes whose client sent two controls, with numbers on or off.
 async fn numbered_commands(numbers: bool, text: &str) -> Value {
+    numbered_commands_when(numbers, text, TableAt::BeforeTask).await
+}
+
+/// When the client's table of Notes' controls reaches the brain.
+#[derive(Clone, Copy)]
+enum TableAt {
+    BeforeTask,
+    /// This long after the task, as when the task is the first one after
+    /// the client connected and its first read is still going.
+    AfterTask(Duration),
+    Never,
+}
+
+async fn numbered_commands_when(numbers: bool, text: &str, at: TableAt) -> Value {
     let options = Options {
         numbers,
         ..Options::default()
@@ -386,10 +400,16 @@ async fn numbered_commands(numbers: bool, text: &str) -> Value {
         "data": {"table": "t1", "frame_seq": 17, "frame": [128, 96], "elements": [
             {"n": 1, "role": "button", "title": "New Note", "x": 4, "y": 4, "w": 30, "h": 20},
             {"n": 2, "role": "button", "title": "Search", "x": 60, "y": 4, "w": 40, "h": 20}]}});
-    ws.send(Message::Text(table.to_string())).await.unwrap();
+    if matches!(at, TableAt::BeforeTask) {
+        ws.send(Message::Text(table.to_string())).await.unwrap();
+    }
     let task = json!({"type": "input.text.append", "id": "evt_c1", "session": session, "ts": 0.2,
                       "data": {"text": text}});
     ws.send(Message::Text(task.to_string())).await.unwrap();
+    if let TableAt::AfterTask(wait) = at {
+        tokio::time::sleep(wait).await;
+        ws.send(Message::Text(table.to_string())).await.unwrap();
+    }
     loop {
         let ev = next_text(&mut ws).await.expect("the session ended");
         if ev["type"] == "computer.commands" {
@@ -426,6 +446,22 @@ async fn numbers_label_the_apps_controls_and_press_one() {
         Some("step 1 #1"),
         "{off}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn numbers_wait_for_the_first_table_of_the_apps_controls() {
+    // The first task after the client connected: its first read of the
+    // app's controls is still going, and lands half a second later.
+    let late = TableAt::AfterTask(Duration::from_millis(500));
+    let shown = numbered_commands_when(true, "show numbers", late).await;
+    assert_eq!(shown[0]["line"], "step 1 #1", "{shown}");
+    let pressed = numbered_commands_when(true, "click 2", late).await;
+    assert_eq!(pressed[0]["line"], "press #2", "{pressed}");
+    // An app is picked but its controls never come: say so, not "pick an app".
+    let never = numbered_commands_when(true, "show numbers", TableAt::Never).await;
+    let said = never.to_string();
+    assert!(said.contains("couldn't read"), "{never}");
+    assert!(!said.contains("Pick an app"), "{never}");
 }
 
 /// Reads events until a task is done or stopped, answering each command
