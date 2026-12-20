@@ -347,6 +347,12 @@
           }
         },
         {
+          "value": "gemini-duplex:gemini-live-duplex-1",
+          "title": {
+            "en": "Gemini Live Duplex (Google, full-duplex, your Gemini key)"
+          }
+        },
+        {
           "value": "openai-realtime:gpt-realtime-2.1",
           "title": {
             "en": "OpenAI Realtime (your OpenAI key)"

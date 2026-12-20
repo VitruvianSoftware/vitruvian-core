@@ -60,7 +60,12 @@ public struct PilotPreferences: Equatable, Sendable {
                               drawingsVisibleKey, flyToTargetsKey, azureResourceKey, numbersKey, routinesKey, memoryKey,
                               languageKey, hideAppsKey, liveKey]
     /// Freefall's Live models (`live_provider`): off unless one is picked.
-    public static let liveModels = ["off", "gemini-live:gemini-live-1", "openai-realtime:gpt-realtime-2.1"]
+    public static let liveModels = [
+        "off",
+        "gemini-live:gemini-live-1",
+        "gemini-duplex:gemini-live-duplex-1",
+        "openai-realtime:gpt-realtime-2.1",
+    ]
     /// The languages push-to-talk understands (Scribe's list).
     public static let languages = ["auto", "en", "es", "fr", "de", "it", "pt", "ja", "ko", "zh"]
     /// Freefall's `MAX_MEMORY_CHARS`: the brain refuses longer.

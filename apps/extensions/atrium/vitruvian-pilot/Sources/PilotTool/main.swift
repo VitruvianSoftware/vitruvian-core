@@ -65,6 +65,9 @@ var companionState = CompanionStudioState()
 /// Fast Decider & Safety panel state (toolkit thread only).
 var deciderState = PilotDeciderPanelState()
 
+/// Voice Output panel state (toolkit thread only).
+var voiceState = PilotVoicePanelState(dryRun: dryRun)
+
 /// Companion profile & settings persistence under `<ToolData>/companion/`.
 var companionStore = CompanionStore(
     toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
@@ -73,6 +76,9 @@ var companionSettingsStore = CompanionSettingsStore(
     toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 )
 var deciderSettingsStore = PilotDeciderSettingsStore(
+    toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+)
+var voiceSettingsStore = PilotVoiceSettingsStore(
     toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 )
 
@@ -115,6 +121,51 @@ func refreshDeciderPanelState() {
     deciderState.activeModel = agentState.model
     deciderState.hasGeminiKey = !dryRun && KeychainStore.has(account: "GEMINI_API_KEY")
     deciderState.hasOpenAIKey = !dryRun && KeychainStore.has(account: "OPENAI_API_KEY")
+}
+
+/// Syncs `voiceState`'s detected Vitruvian Speaker executable path and `speakReplies` toggle.
+func refreshVoicePanelState(_ app: App) {
+    voiceState.dryRun = dryRun
+    voiceState.speakRepliesEnabled = loadPreferences(app).speakReplies
+    voiceState.speakerExecutablePath = dryRun
+        ? nil
+        : VitruvianSpeakerBridge.discoverExecutable(ownExecutablePath: CommandLine.arguments.first)
+}
+
+/// Handles events targeting Voice Output controls (`voice.*`).
+func handleVoiceEvent(_ app: App, _ event: PanelEvent) -> CompanionEventOutcome {
+    guard VoiceBlocks.owns(event.block), let block = event.block else {
+        return .notHandled
+    }
+    voiceState.statusMessage = nil
+    switch block {
+    case VoiceBlocks.output:
+        guard let raw = event.text, let output = PilotVoiceOutput(rawValue: raw) else { return .keep }
+        voiceState.settings.output = output
+        _ = try? voiceSettingsStore.save(voiceState.settings)
+        refreshVoicePanelState(app)
+        let updated = voiceState.settings
+        let speakerPath = voiceState.speakerExecutablePath
+        withAgent { $0.setVoiceSettings(updated, speakerExecutablePath: speakerPath) }
+        voiceState.statusMessage = "Voice output set to \(output.title)."
+        return .render
+    case VoiceBlocks.test:
+        guard !dryRun else {
+            voiceState.statusMessage = "Voice test is disabled in dry-run mode."
+            return .render
+        }
+        refreshVoicePanelState(app)
+        let updated = voiceState.settings
+        let speakerPath = voiceState.speakerExecutablePath
+        withAgent {
+            $0.setVoiceSettings(updated, speakerExecutablePath: speakerPath)
+            $0.speakSample("Vitruvian Pilot voice is ready.")
+        }
+        voiceState.statusMessage = "Playing sample via \(voiceState.resolution.summary)."
+        return .render
+    default:
+        return .keep
+    }
 }
 
 /// Handles events targeting Fast Decider & Safety controls (`decider.*`).
@@ -187,7 +238,7 @@ func show(_ app: App, _ island: Panel) {
     let composer = app.supports(.composer)
     deciderState.activeModel = agentState.model
     _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
-    _ = settingsPanel.render(pilot.settingsPage(companion: companionState, decider: deciderState, composer: composer))
+    _ = settingsPanel.render(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, composer: composer))
     let status = pilot.islandStatus()
     // While a task runs, the closed island says what Pilot is doing.
     let activity: UIText? = agentState.busy ? .plain(agentState.label.isEmpty ? "Working" : agentState.label) : nil
@@ -880,6 +931,7 @@ let island: Panel = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
 let settingsPanel: Panel = tool.panel(PilotTool.settingsPanel, onOpen: { app, _ in
     companionState.hasEngineKey = hasCompanionEngineKey(companionState.settings.engine)
     refreshDeciderPanelState()
+    refreshVoicePanelState(app)
     if companionState.activePreviewDataURI == nil {
         let profile = companionState.activeProfile
         let avatar = companionStore.loadAvatarImage(for: profile)
@@ -888,13 +940,23 @@ let settingsPanel: Panel = tool.panel(PilotTool.settingsPanel, onOpen: { app, _ 
     if companionState.settings.engine.supportsModelListing {
         refreshCompanionImageModels(for: companionState.settings.engine, baseURL: companionState.settings.baseURL)
     }
-    return pilot.settingsPage(companion: companionState, decider: deciderState, composer: app.supports(.composer))
+    return pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, composer: app.supports(.composer))
 }, onEvent: { app, _, event in
     switch handleDeciderEvent(event) {
     case .render:
         let composer = app.supports(.composer)
         _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
-        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, composer: composer))
+        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, composer: composer))
+    case .keep:
+        return .keep
+    case .notHandled:
+        break
+    }
+    switch handleVoiceEvent(app, event) {
+    case .render:
+        let composer = app.supports(.composer)
+        _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
+        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, composer: composer))
     case .keep:
         return .keep
     case .notHandled:
@@ -904,7 +966,7 @@ let settingsPanel: Panel = tool.panel(PilotTool.settingsPanel, onOpen: { app, _ 
     case .render:
         let composer = app.supports(.composer)
         _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
-        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, composer: composer))
+        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, composer: composer))
     case .keep, .notHandled:
         return .keep
     }
@@ -920,8 +982,10 @@ func loadPreferences(_ app: App) -> PilotPreferences {
 tool.onPreferencesChanged = { app, changed in
     guard changed.keys.contains(where: PilotPreferences.keys.contains) else { return }
     let prefs = loadPreferences(app)
+    voiceState.speakRepliesEnabled = prefs.speakReplies
     DispatchQueue.main.async { voice?.language = prefs.transcriptionLanguage }
     withAgent { $0.setPreferences(prefs) }
+    show(app, island)
 }
 
 /// Plans with `spec` from the next task on, and remembers it.
@@ -1169,20 +1233,24 @@ func remember(_ app: App, _ key: String, _ value: String) {
 
 tool.onStart = { app in
     didStart = true
-    // Load persisted companion profile, image engine settings, and decider settings from `<ToolData>/`.
+    // Load persisted companion profile, image engine settings, decider settings, and voice settings from `<ToolData>/`.
     companionStore = CompanionStore(toolDataDirectory: app.dataFolder)
     companionSettingsStore = CompanionSettingsStore(toolDataDirectory: app.dataFolder)
     deciderSettingsStore = PilotDeciderSettingsStore(toolDataDirectory: app.dataFolder)
+    voiceSettingsStore = PilotVoiceSettingsStore(toolDataDirectory: app.dataFolder)
     let loadedProfile = companionStore.load()
     let loadedAvatar = companionStore.loadAvatarImage(for: loadedProfile)
     let loadedImageSettings = companionSettingsStore.load()
     let loadedDeciderSettings = deciderSettingsStore.load()
+    let loadedVoiceSettings = voiceSettingsStore.load()
 
     bindCompanionToOverlay(loadedProfile, avatarImage: loadedAvatar, size: loadedImageSettings.size)
     companionState.activeProfile = loadedProfile
     companionState.settings = loadedImageSettings
     companionState.hasEngineKey = hasCompanionEngineKey(loadedImageSettings.engine)
     deciderState.settings = loadedDeciderSettings
+    voiceState.settings = loadedVoiceSettings
+    refreshVoicePanelState(app)
     agentState.companionName = loadedProfile.effectiveBrandName
 
     if !dryRun {
@@ -1220,9 +1288,11 @@ tool.onStart = { app in
     let prefs = loadPreferences(app)
     DispatchQueue.main.async { voice?.language = prefs.transcriptionLanguage }
     let kept = PilotRoutines.decode(try? app.value(PilotRoutines.storageKey).stringValue)
+    let detectedSpeaker = voiceState.speakerExecutablePath
     withAgent { runner in
         runner.setCompanion(loadedProfile, celebrateIfVisible: false)
         runner.setDeciderSettings(loadedDeciderSettings)
+        runner.setVoiceSettings(loadedVoiceSettings, speakerExecutablePath: detectedSpeaker)
         runner.setPreferences(prefs)
         runner.setRoutines(kept)
         runner.routinesChanged = { list in remember(app, PilotRoutines.storageKey, PilotRoutines.encode(list)) }

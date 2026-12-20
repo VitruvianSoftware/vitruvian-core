@@ -35,6 +35,12 @@ public final class AgentRunner {
     public private(set) var preferences = PilotPreferences()
     /// Fast Decider & Safety settings (Auto / Gemini Decision 2 / Match planner / OpenAI / Local).
     public private(set) var deciderSettings = PilotDeciderSettings()
+    /// Spoken reply voice output settings (Auto / Vitruvian Speaker / Mac system voice).
+    public private(set) var voiceSettings = PilotVoiceSettings()
+    /// Discovered Vitruvian Speaker executable path, if installed on this Mac.
+    public private(set) var speakerExecutablePath: String?
+    /// Out-of-process reply speaker routing non-Live replies through Vitruvian Speaker with Mac fallback.
+    public var replySpeaker: PilotReplySpeaker?
     /// Active companion profile (`FREEFALL_COMPANION_NAME`, `FREEFALL_COMPANION_TONE`).
     public private(set) var companion: CompanionProfile = .default
     /// Called on the main thread whenever `state` changed.
@@ -74,6 +80,13 @@ public final class AgentRunner {
             KeychainStore.service = AgentRunner.keychainService
         }
         state.hasKey = AgentModels.keyName(for: state.model).map { KeychainStore.has(account: $0) } ?? false
+        speakerExecutablePath = VitruvianSpeakerBridge.discoverExecutable(ownExecutablePath: CommandLine.arguments.first)
+    }
+
+    /// True when non-Live spoken replies are enabled and routed through Vitruvian Speaker
+    /// instead of upstream `ClientSession`'s built-in `AVSpeechSynthesizer`.
+    public var usesExternalSpeaker: Bool {
+        !selfTest && preferences.speakReplies && voiceSettings.resolve(speakerExecutablePath: speakerExecutablePath).usesVitruvianSpeaker
     }
 
     /// What each session did, one line per event (labels, tasks, steps,
@@ -263,6 +276,7 @@ public final class AgentRunner {
 
     /// Stops the running task (as Esc twice or the app's Stop do).
     public func stopTask() {
+        replySpeaker?.stop()
         session?.userStop()
         state.pending = nil
         changed()
@@ -394,6 +408,7 @@ public final class AgentRunner {
     /// with the microphone streaming to the brain.
     public func startLive() {
         guard preferences.liveSpec != nil else { return }
+        replySpeaker?.stop()
         liveWanted = true
         state.live = LiveStatus(on: false, starting: true, error: nil, heard: nil)
         switch state.phase {
@@ -460,6 +475,57 @@ public final class AgentRunner {
             shutdown()
         }
         changed()
+    }
+
+    /// Updates Voice Output settings (Auto / Vitruvian Speaker / Mac system voice).
+    /// Restarts an idle running session when toggling between external Vitruvian Speaker
+    /// and upstream macOS speech so they never speak over one another.
+    public func setVoiceSettings(_ settings: PilotVoiceSettings, speakerExecutablePath: String? = nil) {
+        let nextPath = speakerExecutablePath ?? self.speakerExecutablePath
+        let wasExternal = usesExternalSpeaker
+        voiceSettings = settings
+        self.speakerExecutablePath = nextPath
+        let resolved = voiceSettings.resolve(speakerExecutablePath: nextPath)
+        replySpeaker?.setExecutablePath(resolved.speakerExecutablePath)
+        let isExternal = usesExternalSpeaker
+        if wasExternal != isExternal {
+            if state.busy || state.live.on || state.live.starting {
+                needsBrainRestart = true
+            } else if brain != nil || session != nil {
+                needsBrainRestart = false
+                shutdown()
+            }
+        }
+        changed()
+    }
+
+    /// Speaks a short sample phrase through the currently resolved voice backend.
+    public func speakSample(_ text: String = "Vitruvian Pilot voice is ready.") {
+        guard !selfTest else { return }
+        let resolved = voiceSettings.resolve(speakerExecutablePath: speakerExecutablePath)
+        let speaker = ensureReplySpeaker(executablePath: resolved.speakerExecutablePath)
+        speaker.setExecutablePath(resolved.speakerExecutablePath)
+        speaker.speak(text)
+    }
+
+    private func ensureReplySpeaker(executablePath: String?) -> PilotReplySpeaker {
+        if let existing = replySpeaker {
+            existing.setExecutablePath(executablePath)
+            return existing
+        }
+        let created = PilotReplySpeaker(executablePath: executablePath)
+        created.onNote = { [weak self] line in
+            DispatchQueue.main.async { self?.note(line) }
+        }
+        replySpeaker = created
+        return created
+    }
+
+    private func speakReplyIfExternal(_ text: String) {
+        guard !state.live.on, usesExternalSpeaker else { return }
+        let resolved = voiceSettings.resolve(speakerExecutablePath: speakerExecutablePath)
+        let speaker = ensureReplySpeaker(executablePath: resolved.speakerExecutablePath)
+        speaker.speak(text)
     }
 
     /// Updates the active companion identity (`FREEFALL_COMPANION_NAME` / `FREEFALL_COMPANION_TONE`).
@@ -556,6 +622,7 @@ public final class AgentRunner {
     public func shutdown() {
         state.modelAfterTask = false
         cancelCelebratingOverlay()
+        replySpeaker?.stop()
         mic?.stop()
         mic = nil
         state.live = LiveStatus()
@@ -640,9 +707,17 @@ public final class AgentRunner {
     /// The session Freefall's client runs for a task in `mode`.
     public static func sessionConfig(_ url: URL, token: String, mode: AgentMode, selfTest: Bool,
                                      targetApp: String? = nil,
-                                     preferences: PilotPreferences = PilotPreferences()) -> SessionConfig {
+                                     preferences: PilotPreferences = PilotPreferences(),
+                                     usesExternalSpeaker: Bool = false) -> SessionConfig {
         var config = SessionConfig()
-        if !selfTest { preferences.apply(to: &config) }
+        if !selfTest {
+            preferences.apply(to: &config)
+            if usesExternalSpeaker {
+                // Vitruvian Speaker speaks non-Live replies out-of-process; disable
+                // upstream's AVSpeechSynthesizer so the two voices never overlap.
+                config.speech = SpeechSettings(enabled: false)
+            }
+        }
         config.brainURL = url
         // With an app picked, only its windows are captured (also behind
         // other windows, so Background sees what it typed) and clicks stay
@@ -670,7 +745,7 @@ public final class AgentRunner {
 
     private func connect(_ url: URL, token: String, mode: AgentMode, targetApp: String?) {
         let config = Self.sessionConfig(url, token: token, mode: mode, selfTest: selfTest, targetApp: targetApp,
-                                        preferences: preferences)
+                                        preferences: preferences, usesExternalSpeaker: usesExternalSpeaker)
         preferences.applyProcessEnv()
         try? sessionLog?.close()
         FileManager.default.createFile(atPath: sessionLogURL.path, contents: nil,
@@ -734,6 +809,7 @@ public final class AgentRunner {
         s.events.say = { [weak self] text in
             self?.note("say: \(text)")
             self?.state.said = text
+            self?.speakReplyIfExternal(text)
             self?.changed()
         }
         // Guide's written answer is drawn as a card on screen; the panel
@@ -742,6 +818,7 @@ public final class AgentRunner {
             guard mark.kind == "answer", let text = mark.label, !text.isEmpty else { return }
             self?.note("answer: \(text.count) characters")
             self?.state.said = text
+            self?.speakReplyIfExternal(text)
             self?.changed()
         }
         s.events.liveState = { [weak self] l in

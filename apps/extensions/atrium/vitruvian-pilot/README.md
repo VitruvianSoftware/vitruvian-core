@@ -178,17 +178,28 @@ panel and Pilot plans it with a model and acts:
   `~/Library/Logs/Vitruvian Pilot/clocks.jsonl`, and the panel shows each
   one's median over the last 50 steps.
 - **Live mode** (Freefall's; off unless picked in the settings): one
-  realtime model, Gemini Live (`gemini-live:gemini-live-1`, your Gemini key)
-  or OpenAI Realtime (`openai-realtime:gpt-realtime-2.1`, your OpenAI key),
-  hears you and watches the screen while it is on, answers in a voice, and
-  acts through Freefall's Live tools (act, find, check, say, draw, task)
-  and the same safety gate and mode (`brain/src/live/`, a port of
-  Freefall's `live/` and its Gemini Live and OpenAI Realtime providers).
+  realtime model, Gemini Live (`gemini-live:gemini-live-1`, your Gemini key),
+  Gemini Live Duplex (`gemini-duplex:gemini-live-duplex-1`, full-duplex over
+  Google's Live Interactions API WebSocket with continuous zero-PCM keepalive,
+  overlapping speech, smooth barge-in, and automatic reconnection, your Gemini
+  key), or OpenAI Realtime (`openai-realtime:gpt-realtime-2.1`, your OpenAI
+  key), hears you and watches the screen while it is on, answers in a voice,
+  and acts through Freefall's Live tools (act, find, check, say, draw, task)
+  and the same safety gate and mode (`brain/src/live/`).
   **Go live** in the panel starts it (Freefall's microphone streamer sends
   your voice; its player plays the answer) and **End live**, "stop" or Esc
   twice ends it. The panel says, every time, which company hears and sees
   you while it is on. Live costs what the vendor charges for realtime audio
   and video.
+- **Voice Output (Vitruvian Speaker integration).** When *Speak replies aloud*
+  is enabled for non-Live tasks, Pilot's **Voice Output** section in
+  **Vitruvian Atrium -> Settings -> Extensions -> Vitruvian Pilot** defaults to
+  **Auto**, routing spoken replies and Guide answer cards through **Vitruvian
+  Speaker** (`--no-history --say`) whenever installed so Pilot uses your
+  configured Qwen3-TTS local AI voice, Gemini TTS custom voice, or home/Mac
+  output, and falls back seamlessly to macOS speech synthesis when unavailable
+  or if you choose **Mac system voice**. Settings persist at
+  `<ToolData>/voice/settings.json`.
 - **Use it from other agents (MCP)** (Freefall's `freefall mcp`):
   `pilot-brain mcp` is an MCP server over stdio with Freefall's tools as
   `pilot_observe`, `pilot_run_task`, `pilot_task_status`, `pilot_tasks`,
