@@ -1213,6 +1213,9 @@ struct Shared<T, A> {
     /// The commands desktop-commander issued one-time codes for, so the
     /// run's dialog shows what it runs ([`crate::panel_tools::Prepared`]).
     prepared: crate::panel_tools::Prepared,
+    /// What the last reviewed run returned, for `reviewed_run_output`
+    /// ([`crate::panel_tools::LastRun`]).
+    last_run: crate::panel_tools::LastRun,
     awake: Arc<Awake>,
     calls: Mutex<Calls>,
     dir: PathBuf,
@@ -1991,6 +1994,14 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             if let Some(shown) = &runs_once {
                 summary.push_str(&format!("\n\nRuns once: {shown}"));
             }
+            // What a read of the last reviewed run gives the AI: that run's
+            // result. Shown as the run's own dialog showed the command.
+            if tool == crate::panel_tools::REVIEWED_OUTPUT {
+                match self.last_run.command((self.clock)()) {
+                    Some(c) => summary.push_str(&format!("\n\nReads what this returned: {c}")),
+                    None => summary.push_str("\n\nNo reviewed run is kept: nothing to read."),
+                }
+            }
             if let Some(key) = &session_key {
                 summary.push_str(&format!(
                     "\n\n{}: {} run without asking for {minutes} min.",
@@ -2243,6 +2254,15 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             g.reached.notify_one();
             g.go.notified().await;
         }
+        // The command a reviewed run runs, as its dialog showed it, kept now:
+        // its code's record goes a minute after it was issued, and the run
+        // can take longer than what is left of that. A code not issued here
+        // (or spent: a second press of Run) is not kept: it runs nothing
+        // vrelay can name, and must not hide the result of the run that did.
+        // The ticket is the run's place in start order.
+        let reviewed = crate::panel_tools::run_code(&tool, &args)
+            .and_then(|code| self.prepared.describe(code, (self.clock)()))
+            .map(|shown| (self.last_run.begin(), shown.text));
         // On disk before it starts, so a command cut off by a crash, a
         // SIGKILL or a power cut still has a line.
         let line = json!({
@@ -2296,6 +2316,9 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             // rules in use change in the same step.
             let called = if tool == crate::shutdown::TOOL {
                 self.shutdown(&call_id, wanted, &mut answering).await
+            } else if tool == crate::panel_tools::REVIEWED_OUTPUT {
+                // The link sees every reviewed run's result, so it answers.
+                wanted().then(|| self.last_run.answer((self.clock)()))
             } else {
                 self.tools
                     .call(&tool, args.clone(), deadline.at, wanted)
@@ -2309,6 +2332,12 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 return;
             }
         };
+        // A reviewed run's result, kept for `reviewed_run_output`: some AI
+        // apps never pass the panel's hand-off of it to the model.
+        if let Some((ticket, command)) = &reviewed {
+            self.last_run
+                .record(*ticket, command, &output, (self.clock)());
+        }
         let mut r = CallResult {
             call_id: call_id.clone(),
             content: output.content,
@@ -2318,6 +2347,19 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             meta: output.meta,
         };
         self.explain_blocked(&tool, &args, &mut r);
+        // A review that opened tells the AI where its result will be, when
+        // the relay was offered `reviewed_run_output` (not hidden).
+        if tool == crate::panel_tools::REVIEW
+            && !r.is_error
+            && self
+                .sent_tools
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|t| t.name == crate::panel_tools::REVIEWED_OUTPUT)
+        {
+            crate::panel_tools::add_review_hint(&mut r.content);
+        }
         // A reviewed command's code: remembered when issued, so the run's
         // dialog can show the command; gone once tried, as in
         // desktop-commander.
@@ -3149,6 +3191,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
         let permissions = Arc::new(Mutex::new(None));
         let shared = Arc::new(Shared {
             prepared: Default::default(),
+            last_run: Default::default(),
             tools: self.tools.clone(),
             asker: self.asker.clone(),
             rules: Mutex::new(self.rules.clone()),

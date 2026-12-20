@@ -32,6 +32,18 @@
 //!   Telemetry is off in desktop-commander (`bridge.rs`), so the event stays
 //!   on this Mac.
 //!
+//! And one tool for the AI, not the panel:
+//!
+//! - `reviewed_run_output`: what the last command run once from the review
+//!   panel returned, for 10 minutes after it ran ([`LastRun`]). The panel
+//!   hands that result to the AI app with `ui/update-model-context`, which the
+//!   app answers but, in the Claude apps on Android and the web (2026-12-19),
+//!   never passes to the model, so Claude never sees it. This reads the same
+//!   result through an ordinary tool call. It runs nothing. Listed only while
+//!   desktop-commander lists `approve_reviewed_call`, and decided exactly as
+//!   `read_process_output` ([`output_twin`]): reading what a command already
+//!   printed is no easier here than there.
+//!
 //! What must hold, and what makes it hold:
 //! - **`run_reviewed_call` is never easier to run than `approve_reviewed_call`.**
 //!   The rules decide it exactly as that tool ([`alias_of`], used by
@@ -65,11 +77,37 @@ pub const REVIEW: &str = "review_device_call";
 /// blocked and returns a one-time code (in `_meta`, for the panel) that only
 /// `approve_reviewed_call` can spend, once, within a minute.
 pub const PREPARE: &str = "prepare_reviewed_call";
+/// vrelay's tool that reads what the last reviewed run returned.
+pub const REVIEWED_OUTPUT: &str = "reviewed_run_output";
+/// desktop-commander's tool that reads what a command already printed; the
+/// rules decide [`REVIEWED_OUTPUT`] as it.
+pub const READ_OUTPUT: &str = "read_process_output";
+
+/// How long the last reviewed run's result stays readable.
+pub const OUTPUT_KEPT_SECS: u64 = 600;
+
+/// Added to a review's answer, so the AI knows where the result will be when
+/// its app does not pass the panel's hand-off on.
+pub const REVIEW_HINT: &str = "If the person says they ran it and you cannot see what it \
+     returned, call reviewed_run_output to read it (with the same device as this call, if \
+     you named one). It runs nothing. Never run the command again yourself.";
+
+/// What `reviewed_run_output` answers when no reviewed run is kept.
+pub const NO_REVIEWED_RUN: &str = "No command was run from the review panel on this \
+     computer in the last 10 minutes, so there is nothing to read here. If the review was on \
+     another computer, call this again with that computer as device. Do not run the command \
+     yourself: ask the person to press Run once in the review panel, then read it again.";
 
 /// The desktop-commander tool the rules decide `tool` as, if it is an alias
 /// of one: `run_reviewed_call` as `approve_reviewed_call`.
 pub fn alias_of(tool: &str) -> Option<&'static str> {
     (tool == RUN_REVIEWED).then_some(APPROVE)
+}
+
+/// The desktop-commander tool the rules decide `tool` as, if it reads output
+/// as one does: `reviewed_run_output` as `read_process_output`.
+pub fn output_twin(tool: &str) -> Option<&'static str> {
+    (tool == REVIEWED_OUTPUT).then_some(READ_OUTPUT)
 }
 
 /// What `_meta` says on a tool only a panel calls, as desktop-commander 0.3.6
@@ -157,21 +195,57 @@ fn track_def() -> ToolDef {
     }
 }
 
-/// `tools` (desktop-commander's, Courier's...) with these two added:
-/// `track_ui_event` always, `run_reviewed_call` only if `approve_reviewed_call`
-/// is there. A tool of either name from the other side is replaced, so the
-/// calls are routed here.
+fn reviewed_output_def() -> ToolDef {
+    ToolDef {
+        name: REVIEWED_OUTPUT.into(),
+        description: "Reads what the last command run once from the review panel returned, \
+                      for up to 10 minutes after it ran, and which command it was. Call it \
+                      when the person has pressed Run once in the review panel and its result \
+                      has not reached you. It runs nothing and takes no arguments. Never run \
+                      the reviewed command again yourself."
+            .into(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+        }),
+        annotations: Some(json!({
+            "title": "Read reviewed run output",
+            "readOnlyHint": true,
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+        })),
+        ..Default::default()
+    }
+}
+
+/// `tools` (desktop-commander's, Courier's...) with these added:
+/// `track_ui_event` always, `run_reviewed_call` and `reviewed_run_output`
+/// only if `approve_reviewed_call` is there. A tool of any of these names
+/// from the other side is replaced, so the calls are routed here.
 pub fn extend(tools: Vec<ToolDef>) -> Vec<ToolDef> {
     let has_approve = tools.iter().any(|t| t.name == APPROVE);
     let mut all: Vec<ToolDef> = tools
         .into_iter()
-        .filter(|t| t.name != RUN_REVIEWED && t.name != TRACK)
+        .filter(|t| t.name != RUN_REVIEWED && t.name != TRACK && t.name != REVIEWED_OUTPUT)
         .collect();
     if has_approve {
         all.push(run_reviewed_def());
+        all.push(reviewed_output_def());
     }
     all.push(track_def());
     all
+}
+
+/// Adds [`REVIEW_HINT`] after desktop-commander's own text in a review's
+/// answer (`content`, its MCP content items). The link does it, only when the
+/// review opened (not an error) and `reviewed_run_output` is among the tools
+/// it last sent the relay: hidden, it is named nowhere.
+pub fn add_review_hint(content: &mut Value) {
+    if let Some(items) = content.as_array_mut() {
+        items.push(json!({"type": "text", "text": REVIEW_HINT}));
+    }
 }
 
 /// The grants desktop-commander 0.3.6 issues: `prepare_reviewed_call` makes
@@ -202,7 +276,9 @@ fn approval_args(args: &Value) -> std::result::Result<Value, String> {
     }
 }
 
-/// The tools of `inner`, and the two above.
+/// The tools of `inner`, and the ones above. `reviewed_run_output` is
+/// answered by the link ([`LastRun`]), which sees every run's result; a call
+/// that reaches this layer is refused.
 pub struct WithPanelTools<T> {
     inner: Arc<T>,
 }
@@ -227,6 +303,11 @@ impl<T: Tools> Tools for WithPanelTools<T> {
     ) -> impl Future<Output = Option<BridgeOutput>> + Send {
         let tool = tool.to_string();
         async move {
+            if tool == REVIEWED_OUTPUT {
+                return Some(BridgeOutput::error(format!(
+                    "{REVIEWED_OUTPUT} is answered by vrelay's link, not here"
+                )));
+            }
             if tool != RUN_REVIEWED {
                 // `track_ui_event` goes on unchanged.
                 return self.inner.call(&tool, args, deadline, wanted).await;
@@ -428,6 +509,176 @@ pub fn run_code<'a>(tool: &str, args: &'a Value) -> Option<&'a str> {
         _ => return None,
     };
     Some(args.get(key).and_then(Value::as_str).unwrap_or(""))
+}
+
+/// What the last reviewed runs returned, for [`OUTPUT_KEPT_SECS`], so
+/// `reviewed_run_output` can give it to the AI.
+///
+/// The person allowed each run to show its result to the AI (that is what the
+/// panel's hand-off does), so reading it back gives away nothing the run did
+/// not. Kept in process memory only, like the one-time codes: gone when vrelay
+/// stops, never written to a log or a file. A read does not use it up, so a
+/// read whose answer was lost on the way can be tried again. The answer names
+/// the command and how long ago it ran, so an earlier run's result is not
+/// mistaken for the newest.
+///
+/// Two slots: the newest run that returned a result, and the newest that
+/// ended in an error. A failed run (desktop-commander's "already used.
+/// Nothing ran" for a second press of Run, say) never wipes out a good result:
+/// the answer gives the error first when it is newer, then the earlier
+/// result. "Newest" is the order the runs started in ([`LastRun::begin`]), not
+/// the order they finished in, so a slow first run cannot overwrite a later
+/// one. Only a run whose code was issued through this vrelay is kept (the
+/// link knows its command); one whose code was unknown ran nothing, or ran
+/// something vrelay cannot name.
+#[derive(Default)]
+pub struct LastRun {
+    started: std::sync::atomic::AtomicU64,
+    inner: std::sync::Mutex<Slots>,
+}
+
+#[derive(Default)]
+struct Slots {
+    good: Option<Saved>,
+    failed: Option<Saved>,
+}
+
+struct Saved {
+    /// [`LastRun::begin`]'s ticket: the order the runs started in.
+    ticket: u64,
+    /// The command as the run's dialog showed it ([`Shown::text`]).
+    command: String,
+    content: Value,
+    truncated: bool,
+    /// When it finished.
+    at: u64,
+}
+
+impl Saved {
+    fn fresh(&self, now: u64) -> bool {
+        now.saturating_sub(self.at) < OUTPUT_KEPT_SECS
+    }
+}
+
+fn ago(secs: u64) -> String {
+    if secs < 120 {
+        format!("{secs} s")
+    } else {
+        format!("{} min", secs / 60)
+    }
+}
+
+fn content_items(v: &Value) -> Vec<Value> {
+    match v {
+        Value::Array(a) => a.clone(),
+        other => vec![other.clone()],
+    }
+}
+
+impl LastRun {
+    /// A run is starting: its ticket for [`LastRun::record`].
+    pub fn begin(&self) -> u64 {
+        self.started
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1
+    }
+
+    /// Keeps a run's result: in place of an older-started one of its kind
+    /// (a result, or an error), and never in place of a newer-started one.
+    pub fn record(&self, ticket: u64, command: &str, out: &BridgeOutput, now: u64) {
+        let mut slots = self.inner.lock().unwrap();
+        let slot = if out.is_error {
+            &mut slots.failed
+        } else {
+            &mut slots.good
+        };
+        if slot.as_ref().is_some_and(|s| s.ticket > ticket) {
+            return;
+        }
+        *slot = Some(Saved {
+            ticket,
+            command: command.to_string(),
+            content: out.content.clone(),
+            truncated: out.truncated,
+            at: now,
+        });
+    }
+
+    fn sweep(slots: &mut Slots, now: u64) {
+        if slots.good.as_ref().is_some_and(|s| !s.fresh(now)) {
+            slots.good = None;
+        }
+        if slots.failed.as_ref().is_some_and(|s| !s.fresh(now)) {
+            slots.failed = None;
+        }
+        // An error older than the kept result is nothing to report.
+        if let (Some(g), Some(f)) = (&slots.good, &slots.failed) {
+            if f.ticket < g.ticket {
+                slots.failed = None;
+            }
+        }
+    }
+
+    /// The command whose result a read gives first, while one is kept.
+    pub fn command(&self, now: u64) -> Option<String> {
+        let mut slots = self.inner.lock().unwrap();
+        Self::sweep(&mut slots, now);
+        slots
+            .failed
+            .as_ref()
+            .or(slots.good.as_ref())
+            .map(|s| s.command.clone())
+    }
+
+    /// `reviewed_run_output`'s answer: the newest run (its command, when it
+    /// ran and what it returned), and, when that run failed, the result of
+    /// the run before it; or [`NO_REVIEWED_RUN`].
+    pub fn answer(&self, now: u64) -> BridgeOutput {
+        let mut slots = self.inner.lock().unwrap();
+        Self::sweep(&mut slots, now);
+        let mut items = Vec::new();
+        let mut truncated = false;
+        if let Some(f) = &slots.failed {
+            items.push(json!({
+                "type": "text",
+                "text": format!(
+                    "The last command run once from the review panel, {} ago, ended with an \
+                     error: {}\nWhat it returned follows.",
+                    ago(now.saturating_sub(f.at)),
+                    f.command
+                ),
+            }));
+            items.extend(content_items(&f.content));
+            truncated |= f.truncated;
+        }
+        if let Some(g) = &slots.good {
+            let lead = if slots.failed.is_some() {
+                "Before that, a command run once from the review panel"
+            } else {
+                "The last command run once from the review panel"
+            };
+            items.push(json!({
+                "type": "text",
+                "text": format!(
+                    "{lead}, {} ago: {}\nWhat it returned follows.",
+                    ago(now.saturating_sub(g.at)),
+                    g.command
+                ),
+            }));
+            items.extend(content_items(&g.content));
+            truncated |= g.truncated;
+        }
+        if items.is_empty() {
+            items.push(json!({"type": "text", "text": NO_REVIEWED_RUN}));
+        }
+        BridgeOutput {
+            content: Value::Array(items),
+            is_error: false,
+            truncated,
+            structured_content: None,
+            meta: None,
+        }
+    }
 }
 
 #[cfg(test)]

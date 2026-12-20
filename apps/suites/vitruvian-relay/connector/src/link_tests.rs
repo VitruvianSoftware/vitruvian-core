@@ -5829,6 +5829,309 @@ async fn the_panel_tools_run_under_the_default_rules() {
     );
 }
 
+/// The Claude apps on Android and the web never pass the review panel's
+/// hand-off of a run's result to the model (2026-12-19): the AI reads it back
+/// with `reviewed_run_output`, which names the command, asks first as
+/// `read_process_output` does under the default rules, and never reaches
+/// desktop-commander. Its answer survives the run's code being spent.
+#[tokio::test(flavor = "multi_thread")]
+async fn reviewed_run_output_reads_back_what_the_last_reviewed_run_returned() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-reviewed-output");
+    let mut p = parts();
+    p.tools = FakeTools::with(&["read_process_output", "approve_reviewed_call"]);
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    let asker = p.asker.clone();
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::panel_tools::WithPanelTools::new(inner.clone()));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, hello) = relay.welcome().await;
+    let listed = hello
+        .tools
+        .iter()
+        .find(|t| t.name == "reviewed_run_output")
+        .expect("listed");
+    assert!(!listed.is_app_only());
+    // Before any run: nothing to read, and it says not to run the command.
+    c.call("o0", "reviewed_run_output", json!({}));
+    let r = c.result().await;
+    assert!(!r.is_error);
+    assert_eq!(text(&r), crate::panel_tools::NO_REVIEWED_RUN);
+    assert!(asker.summaries.lock().unwrap()[0].contains("nothing to read"));
+    // The panel runs `mount` once.
+    prepare_code(&mut c, &inner, "r0", &"g".repeat(43), "mount").await;
+    *inner.reply.lock().unwrap() = Some(("/dev/disk3s1 on / (apfs)".into(), false));
+    c.call(
+        "r1",
+        "approve_reviewed_call",
+        json!({"approval": "g".repeat(43)}),
+    );
+    assert!(!c.result().await.is_error);
+    *inner.reply.lock().unwrap() = None;
+    let before = inner.count();
+    // The AI reads it back, after a dialog that says what it reads.
+    c.call("o1", "reviewed_run_output", json!({}));
+    let r = c.result().await;
+    assert!(!r.is_error, "{r:?}");
+    let all: Vec<&str> = r
+        .content
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["text"].as_str())
+        .collect();
+    let all = all.join("\n");
+    // The command as the run's own dialog showed it.
+    let shown = crate::prompt::summarize(
+        "start_process",
+        &json!({"command": "mount", "shell": "/bin/zsh", "timeout_ms": 15000}),
+    );
+    assert!(all.contains(&shown), "{all}");
+    assert!(all.contains("/dev/disk3s1 on / (apfs)"), "{all}");
+    let summaries = asker.summaries.lock().unwrap().clone();
+    let last = summaries.last().unwrap();
+    assert!(
+        last.contains(&format!("Reads what this returned: {shown}")),
+        "{last}"
+    );
+    // Answered here: desktop-commander was not called.
+    assert_eq!(inner.count(), before);
+    // A run the person denies never ran: the earlier result stays.
+    prepare_code(&mut c, &inner, "r2", &"h".repeat(43), "whoami").await;
+    asker.set(Waited::Deny);
+    c.call(
+        "r3",
+        "approve_reviewed_call",
+        json!({"approval": "h".repeat(43)}),
+    );
+    assert!(c.result().await.is_error);
+    asker.set(Waited::Allow);
+    c.call("o2", "reviewed_run_output", json!({}));
+    let r = c.result().await;
+    let all = all_texts(&r);
+    assert!(all.contains("/dev/disk3s1 on / (apfs)"), "{all}");
+    assert!(!all.contains("whoami"), "{all}");
+    // calls.log has the read, and no output (it never has any).
+    let lines = log_lines(&dir);
+    assert!(
+        lines.iter().any(|l| l["tool"] == "reviewed_run_output"),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|l| l.to_string().contains("/dev/disk3s1")),
+        "{lines:?}"
+    );
+}
+
+/// Every text item of a result, joined.
+fn all_texts(r: &CallResult) -> String {
+    r.content
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// How a prepared command shows in its run's dialog (see `prepare_code`).
+fn shown(command: &str) -> String {
+    crate::prompt::summarize(
+        "start_process",
+        &json!({"command": command, "shell": "/bin/zsh", "timeout_ms": 15000}),
+    )
+}
+
+/// Review of #7090, with prompts off (no dialog checks the code first): the
+/// `run_reviewed_call` alias is kept; a second press of Run with the spent
+/// code, which desktop-commander refuses, does not hide the result; a run
+/// that fails is reported first and the earlier result after it; a cancelled
+/// run (the command still ran) is kept; and all of it goes after 10 minutes
+/// by the link's clock. A review's answer names the tool.
+#[tokio::test(flavor = "multi_thread")]
+async fn reviewed_run_output_keeps_the_right_result_through_presses_failures_and_time() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-reviewed-output-cases");
+    let clock = Arc::new(TestClock::default());
+    let mut p = parts();
+    p.clock = clock.clock();
+    p.tools = FakeTools::with(&[
+        "read_process_output",
+        "review_device_call",
+        "prepare_reviewed_call",
+        "approve_reviewed_call",
+    ]);
+    let mut rules: Rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    rules.prompts = crate::rules::Prompts::Off;
+    p.rules = rules;
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::panel_tools::WithPanelTools::new(inner.clone()));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, _) = relay.welcome().await;
+
+    // The review's answer: desktop-commander's text, then the hint.
+    c.call(
+        "v1",
+        "review_device_call",
+        json!({"arguments": {"command": "mount"}}),
+    );
+    let r = c.result().await;
+    let items = r.content.as_array().unwrap();
+    assert_eq!(items.len(), 2, "{r:?}");
+    assert_eq!(items[1]["text"], crate::panel_tools::REVIEW_HINT);
+
+    // Run once through the alias.
+    let g1 = "a".repeat(43);
+    prepare_code(&mut c, &inner, "p1", &g1, "mount").await;
+    *inner.reply.lock().unwrap() = Some(("/dev/disk3s1 on /".into(), false));
+    c.call("r1", "run_reviewed_call", json!({"grant": g1}));
+    assert!(!c.result().await.is_error);
+    c.call("o1", "reviewed_run_output", json!({}));
+    let a = all_texts(&c.result().await);
+    assert!(
+        a.contains(&shown("mount")) && a.contains("/dev/disk3s1 on /"),
+        "{a}"
+    );
+
+    // A second press with the spent code: desktop-commander refuses it, and
+    // that refusal does not replace the result.
+    *inner.reply.lock().unwrap() = Some((
+        "This approval expired or was already used. Open the review again. Nothing ran.".into(),
+        true,
+    ));
+    c.call("r2", "run_reviewed_call", json!({"grant": g1}));
+    assert!(c.result().await.is_error);
+    c.call("o2", "reviewed_run_output", json!({}));
+    let a = all_texts(&c.result().await);
+    assert!(!a.contains("already used"), "{a}");
+    assert!(a.contains("/dev/disk3s1 on /"), "{a}");
+
+    // A run of a known code that fails: the error first, then the result
+    // of the run before it.
+    let g2 = "b".repeat(43);
+    *inner.reply.lock().unwrap() = None;
+    prepare_code(&mut c, &inner, "p2", &g2, "ls /nope").await;
+    *inner.reply.lock().unwrap() = Some((
+        "Your blocked commands changed since the review opened. Nothing ran.".into(),
+        true,
+    ));
+    c.call("r3", "approve_reviewed_call", json!({"approval": g2}));
+    assert!(c.result().await.is_error);
+    c.call("o3", "reviewed_run_output", json!({}));
+    let r = c.result().await;
+    assert!(!r.is_error);
+    let a = all_texts(&r);
+    let err = a
+        .find("blocked commands changed")
+        .expect("the error is there");
+    let good = a.find("/dev/disk3s1").expect("the earlier result is there");
+    assert!(err < good, "{a}");
+    assert!(a.contains(&shown("ls /nope")), "{a}");
+
+    // A cancelled run: its answer is dropped, but the command ran, so its
+    // result is kept.
+    let g3 = "c".repeat(43);
+    *inner.reply.lock().unwrap() = None;
+    prepare_code(&mut c, &inner, "p3", &g3, "date").await;
+    *inner.reply.lock().unwrap() = Some(("Sun Dec 20".into(), false));
+    let before = inner.count();
+    c.call(
+        "r4",
+        "approve_reviewed_call",
+        json!({"approval": g3, "sleep_ms": 300}),
+    );
+    until("the run to start", || inner.count() == before + 1).await;
+    c.send(ToConnector::Cancel {
+        call_id: "r4".into(),
+    });
+    let end = Instant::now() + WAIT;
+    let mut n = 0;
+    let a = loop {
+        // A new call id each time: a repeated one gets the first answer.
+        n += 1;
+        c.call(&format!("o4-{n}"), "reviewed_run_output", json!({}));
+        let a = all_texts(&c.result().await);
+        if a.contains("Sun Dec 20") || Instant::now() > end {
+            break a;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(
+        a.contains("Sun Dec 20") && a.contains(&shown("date")),
+        "{a}"
+    );
+    // Never in calls.log.
+    let lines = log_lines(&dir);
+    for secret in ["/dev/disk3s1", "Sun Dec 20", g1.as_str(), g3.as_str()] {
+        assert!(
+            !lines.iter().any(|l| l.to_string().contains(secret)),
+            "{secret} in calls.log"
+        );
+    }
+
+    // Ten minutes on, by the link's clock: nothing is kept.
+    clock.advance(crate::panel_tools::OUTPUT_KEPT_SECS);
+    c.call("o5", "reviewed_run_output", json!({}));
+    assert_eq!(text(&c.result().await), crate::panel_tools::NO_REVIEWED_RUN);
+}
+
+/// Hidden with `read_process_output` (or paused), `reviewed_run_output` is
+/// neither listed nor callable, and a review's answer does not name it.
+#[tokio::test(flavor = "multi_thread")]
+async fn reviewed_run_output_follows_hidden_and_paused() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-reviewed-output-hidden");
+    let mut p = parts();
+    p.tools = FakeTools::with(&[
+        "read_process_output",
+        "review_device_call",
+        "approve_reviewed_call",
+    ]);
+    let mut rules: Rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    rules.hidden = vec!["read_process_output".into()];
+    rules.prompts = crate::rules::Prompts::Off;
+    p.rules = rules;
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::panel_tools::WithPanelTools::new(inner.clone()));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, hello) = relay.welcome().await;
+    assert!(
+        !hello.tools.iter().any(|t| t.name == "reviewed_run_output"),
+        "listed while hidden"
+    );
+    c.call("o1", "reviewed_run_output", json!({}));
+    let r = c.result().await;
+    assert!(r.is_error, "{r:?}");
+    assert!(text(&r).contains("not available"), "{r:?}");
+    c.call(
+        "v1",
+        "review_device_call",
+        json!({"arguments": {"command": "mount"}}),
+    );
+    let r = c.result().await;
+    assert_eq!(
+        r.content.as_array().unwrap().len(),
+        1,
+        "a hint for a hidden tool"
+    );
+    // Paused: refused too.
+    let dir2 = registered("l-reviewed-output-paused");
+    let mut p = parts();
+    p.tools = FakeTools::with(&["read_process_output", "approve_reviewed_call"]);
+    let mut rules: Rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    rules.paused = true;
+    p.rules = rules;
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::panel_tools::WithPanelTools::new(inner.clone()));
+    let mut relay2 = FakeRelay::start().await;
+    let _run2 = start_with(&dir2, &relay2.url(), p, tools);
+    let (mut c2, _) = relay2.welcome().await;
+    c2.call("o2", "reviewed_run_output", json!({}));
+    let r = c2.result().await;
+    assert!(r.is_error && text(&r).contains("paused"), "{r:?}");
+    assert_eq!(inner.count(), 0);
+}
+
 /// Denied at the dialog, `run_reviewed_call` does not reach
 /// desktop-commander: it is no easier to run than `approve_reviewed_call`.
 #[tokio::test(flavor = "multi_thread")]

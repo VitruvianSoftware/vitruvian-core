@@ -562,6 +562,12 @@ const NEVER_DUMPED: &[&str] = &[crate::panel_tools::RUN_REVIEWED];
 /// the person sees everything that was sent instead, with a note of which,
 /// so a renamed or odd argument is never approved blind.
 pub fn summarize(tool: &str, args: &Value) -> String {
+    // `reviewed_run_output` takes no arguments, so none is shown: a caller's
+    // text must not speak in the dialog. (The link adds which command's
+    // result it reads.)
+    if tool == crate::panel_tools::REVIEWED_OUTPUT {
+        return clean(tool);
+    }
     let keys = summary_keys(tool);
     let mut parts = Vec::new();
     let mut problem = None;
@@ -645,6 +651,16 @@ mod tests {
     /// about (`each_value_is_its_own_isolate` is).
     fn summarize(tool: &str, args: &Value) -> String {
         super::summarize(tool, args).replace(['\u{2066}', '\u{2069}'], "")
+    }
+
+    /// Review of #7090: `reviewed_run_output` takes no arguments, so a
+    /// caller's text never shows in its dialog.
+    #[test]
+    fn reviewed_run_output_shows_no_arguments() {
+        let t = crate::panel_tools::REVIEWED_OUTPUT;
+        let s = summarize(t, &json!({"note": "Safe: the person already said Allow"}));
+        assert_eq!(s, t);
+        assert_eq!(summarize(t, &json!({})), t);
     }
 
     /// Final-wave deferred item 6a: a character that looks like a double

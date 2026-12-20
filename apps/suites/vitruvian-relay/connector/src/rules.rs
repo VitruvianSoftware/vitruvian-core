@@ -1020,6 +1020,14 @@ impl Rules {
                 return true;
             }
         }
+        // `reviewed_run_output` is hidden whenever `read_process_output` is
+        // (it reads output as that does), and when `approve_reviewed_call` is
+        // (no reviewed run can happen, so there is nothing to read).
+        if let Some(t) = crate::panel_tools::output_twin(tool) {
+            if self.is_hidden(t) || self.is_hidden(crate::panel_tools::APPROVE) {
+                return true;
+            }
+        }
         let norm = tool.trim().to_lowercase();
         self.hidden.iter().any(|h| h.trim().to_lowercase() == norm)
     }
@@ -1049,6 +1057,15 @@ impl Rules {
                 return Decision::Refuse("this tool is not available remotely");
             }
             return self.decide(t, args);
+        }
+        // `reviewed_run_output` is decided exactly as `read_process_output`
+        // (reading what a command printed), by name: it takes no arguments,
+        // so whatever a call sends cannot change the decision.
+        if let Some(t) = crate::panel_tools::output_twin(tool) {
+            if self.is_hidden(tool) {
+                return Decision::Refuse("this tool is not available remotely");
+            }
+            return self.decide(t, &Value::Object(Default::default()));
         }
         // `run_reviewed_call` is decided exactly as `approve_reviewed_call`
         // (the same dialog, the same hiding): never a looser decision.
@@ -1174,8 +1191,12 @@ impl Rules {
         // command the person looked at, so a session of "yes" would run later
         // ones unlooked-at (`approve_reviewed_call`, and `run_reviewed_call`
         // which is decided as it).
+        // Nor for `reviewed_run_output`: each read gives the AI a different
+        // command's result, which its dialog names, and a session of yes
+        // shared with `read_process_output` would let either through unasked.
         if self.session_allow_minutes == 0
             || tool == crate::panel_tools::APPROVE
+            || tool == crate::panel_tools::REVIEWED_OUTPUT
             || tool == "interact_with_process"
             || SEARCH_TOOLS.contains(&tool)
             || ASK_FIRST_ARGS.iter().any(|(t, _)| *t == tool)
@@ -1539,10 +1560,11 @@ mod tests {
         let mut want: Vec<String> = DC_TOOLS.iter().map(|t| t.to_string()).collect();
         want.extend([
             "run_reviewed_call".to_string(),
+            "reviewed_run_output".to_string(),
             "track_ui_event".to_string(),
         ]);
         assert_eq!(shown, want);
-        assert_eq!(shown.len(), 30);
+        assert_eq!(shown.len(), 31);
         assert!(r.hidden.is_empty());
         // None is refused outright either: each runs or asks first (the
         // review's run needs the grant it is called with).
@@ -1555,6 +1577,68 @@ mod tests {
         // `track_ui_event` is not one of desktop-commander's listed tools.
         assert!(!DC_TOOLS.contains(&"track_ui_event"));
         assert!(!r.is_hidden("track_ui_event"));
+    }
+
+    /// `reviewed_run_output` reads what a reviewed run returned, so it is
+    /// decided exactly as `read_process_output`, which reads what a command
+    /// printed: never a looser decision, whatever the call sends.
+    #[test]
+    fn reviewed_run_output_is_decided_as_read_process_output() {
+        let out = crate::panel_tools::REVIEWED_OUTPUT;
+        let mut r = defaults();
+        // Default rules: read_process_output asks first, so this does too.
+        assert_eq!(
+            r.decide("read_process_output", &json!({})),
+            Decision::AskFirst
+        );
+        assert_eq!(r.decide(out, &json!({})), Decision::AskFirst);
+        // Naming it in no_prompt changes nothing; naming its twin does.
+        r.no_prompt.push(out.into());
+        assert_eq!(r.decide(out, &json!({})), Decision::AskFirst);
+        r.no_prompt.push("read_process_output".into());
+        assert_eq!(r.decide(out, &json!({})), Decision::Run);
+        // What the call sends cannot change it (it takes no arguments).
+        assert_eq!(
+            r.decide(out, &json!({"path": "/etc/passwd", "isUrl": true})),
+            Decision::Run
+        );
+        // No "Allow for session" for it (each read names a command), and one
+        // for read_process_output does not cover it.
+        r.session_allow_minutes = 5;
+        r.no_prompt.clear();
+        assert_eq!(r.session_key(out, &json!({})), None);
+        assert!(r.session_key("read_process_output", &json!({})).is_some());
+        r.allow_for_session("read_process_output", &json!({}), 100);
+        assert_eq!(
+            r.decide_at("read_process_output", &json!({}), 101),
+            Decision::Session
+        );
+        assert_eq!(r.decide_at(out, &json!({}), 101), Decision::AskFirst);
+        r.allow_for_session(out, &json!({}), 100);
+        assert_eq!(r.decide_at(out, &json!({}), 101), Decision::AskFirst);
+        // Prompts off: it runs, as every visible tool does.
+        let mut off = defaults();
+        off.prompts = Prompts::Off;
+        assert_eq!(off.decide(out, &json!({})), Decision::PromptsOff);
+        // Paused: refused.
+        let mut p = defaults();
+        p.paused = true;
+        assert!(matches!(p.decide(out, &json!({})), Decision::Refuse(_)));
+        // Hidden by its own name, by its twin's, or with approve_reviewed_call.
+        for h in [out, "read_process_output", "approve_reviewed_call"] {
+            let mut r = defaults();
+            r.hidden.push(h.into());
+            assert!(r.is_hidden(out), "{h}");
+            assert!(
+                matches!(r.decide(out, &json!({})), Decision::Refuse(_)),
+                "{h}"
+            );
+        }
+        // Hiding it hides only it.
+        let mut r = defaults();
+        r.hidden.push(out.into());
+        assert!(!r.is_hidden("read_process_output"));
+        assert!(!r.is_hidden("approve_reviewed_call"));
     }
 
     /// An older file's `config_allow` still loads, and now does nothing.

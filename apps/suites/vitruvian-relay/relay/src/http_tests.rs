@@ -6457,6 +6457,9 @@ async fn a_panels_follow_up_calls_go_to_the_computer_it_came_from() {
             },
             app_only("approve_reviewed_call"),
             tool("read_file"),
+            // vrelay's read of a reviewed run's result: for the model, so
+            // it goes where the AI sends it, not after the panel.
+            tool("reviewed_run_output"),
         ]
     };
     let mut devices = Vec::new();
@@ -6613,6 +6616,25 @@ async fn a_panels_follow_up_calls_go_to_the_computer_it_came_from() {
             7,
             "approve_reviewed_call",
             json!({"t": 4})
+        ),
+        "laptop"
+    );
+    // The AI's `reviewed_run_output` (not app-only) does not follow the
+    // panel: without `device` it reads the endpoint's own computer (whose
+    // answer then says to name the other computer), and with the review's
+    // `device` it reads the one the run was on.
+    assert_eq!(
+        on!(&desk, ALICE, &alice, 8, "reviewed_run_output", json!({})),
+        "desk"
+    );
+    assert_eq!(
+        on!(
+            &desk,
+            ALICE,
+            &alice,
+            9,
+            "reviewed_run_output",
+            json!({"device": "Laptop"})
         ),
         "laptop"
     );
