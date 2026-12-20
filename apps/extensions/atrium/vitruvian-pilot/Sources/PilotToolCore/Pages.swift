@@ -61,11 +61,14 @@ public extension PilotTool {
     func settingsPage(companion: CompanionStudioState = CompanionStudioState(),
                       decider: PilotDeciderPanelState = PilotDeciderPanelState(),
                       voice: PilotVoicePanelState = PilotVoicePanelState(),
+                      fastlane: PilotFastLanePanelState = PilotFastLanePanelState(),
                       composer: Bool = false) -> UITree {
         UITree {
             decider.settingsBlocks(composer: composer)
             divider()
             voice.settingsBlocks()
+            divider()
+            fastlane.settingsBlocks(composer: composer)
             divider()
             companion.studioBlocks(composer: composer, standalone: true)
         }

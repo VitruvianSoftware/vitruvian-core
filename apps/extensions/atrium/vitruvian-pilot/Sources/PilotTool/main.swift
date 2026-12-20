@@ -68,6 +68,9 @@ var deciderState = PilotDeciderPanelState()
 /// Voice Output panel state (toolkit thread only).
 var voiceState = PilotVoicePanelState(dryRun: dryRun)
 
+/// Fast-Lane Tools & Web Research panel state (toolkit thread only).
+var fastlaneState = PilotFastLanePanelState()
+
 /// Companion profile & settings persistence under `<ToolData>/companion/`.
 var companionStore = CompanionStore(
     toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
@@ -79,6 +82,9 @@ var deciderSettingsStore = PilotDeciderSettingsStore(
     toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 )
 var voiceSettingsStore = PilotVoiceSettingsStore(
+    toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+)
+var fastlaneSettingsStore = PilotFastLaneSettingsStore(
     toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 )
 
@@ -168,6 +174,91 @@ func handleVoiceEvent(_ app: App, _ event: PanelEvent) -> CompanionEventOutcome 
     }
 }
 
+/// Syncs `fastlaneState` from `<ToolData>/fastlane/settings.json` and Keychain.
+func refreshFastLanePanelState() {
+    fastlaneState.settings = fastlaneSettingsStore.load()
+    fastlaneState.configPath = fastlaneSettingsStore.fileURL.path
+    fastlaneState.hasFirecrawlKey = !dryRun && KeychainStore.has(account: PilotFastLaneSettings.firecrawlKeyAccount)
+}
+
+/// Saves a mutated copy of fast-lane settings while preserving any hand-edited
+/// `mcpServers` entries on disk. On failure, reports the error and leaves runtime
+/// state untouched so UI, agent, and disk never drift.
+func updateFastLaneSettings(
+    successMessage: String,
+    mutate: (inout PilotFastLaneSettings) -> Void
+) -> CompanionEventOutcome {
+    var next = fastlaneState.settings
+    if let disk = try? fastlaneSettingsStore.loadStrict() {
+        next.mcpServers = disk.mcpServers
+    }
+    mutate(&next)
+    do {
+        let savedURL = try fastlaneSettingsStore.save(next)
+        fastlaneState.settings = next
+        fastlaneState.configPath = savedURL.path
+        withAgent { $0.setFastLaneSettings(next, configPath: savedURL.path) }
+        fastlaneState.statusMessage = successMessage
+    } catch {
+        fastlaneState.statusMessage = "Could not save Fast-Lane settings: \(error.localizedDescription)"
+    }
+    return .render
+}
+
+/// Handles events targeting Fast-Lane Tools & Web Research controls (`fastlane.*`).
+func handleFastLaneEvent(_ event: PanelEvent) -> CompanionEventOutcome {
+    guard FastLaneBlocks.owns(event.block), let block = event.block else {
+        return .notHandled
+    }
+    fastlaneState.statusMessage = nil
+    switch block {
+    case FastLaneBlocks.enabled:
+        guard let isOn = event.isOn else { return .keep }
+        return updateFastLaneSettings(
+            successMessage: isOn ? "Fast-Lane tools enabled." : "Fast-Lane tools turned off."
+        ) { $0.enabled = isOn }
+    case FastLaneBlocks.webResearch:
+        guard let isOn = event.isOn else { return .keep }
+        return updateFastLaneSettings(
+            successMessage: isOn ? "Headless web research is on." : "Headless web research is off."
+        ) { $0.webResearch = isOn }
+    case FastLaneBlocks.shortcutsEnabled:
+        guard let isOn = event.isOn else { return .keep }
+        return updateFastLaneSettings(
+            successMessage: isOn
+                ? "Allow-listed macOS Shortcuts enabled (confirmations apply in Background/Drive)."
+                : "macOS Shortcuts fast-lane turned off."
+        ) { $0.shortcutsEnabled = isOn }
+    case FastLaneBlocks.allowedShortcuts:
+        guard event.kind == .submit || event.kind == .change, let raw = event.text else { return .keep }
+        let parsed = PilotFastLaneSettings.parseShortcutsCSV(raw)
+        return updateFastLaneSettings(
+            successMessage: "Saved \(parsed.count) allow-listed Shortcut(s)."
+        ) { $0.allowedShortcuts = parsed }
+    case FastLaneBlocks.mcpEnabled:
+        guard let isOn = event.isOn else { return .keep }
+        return updateFastLaneSettings(
+            successMessage: isOn ? "Allow-listed local MCP servers enabled." : "Local MCP servers turned off."
+        ) { $0.mcpEnabled = isOn }
+    case FastLaneBlocks.firecrawlKey:
+        guard event.kind == .submit, let rawKey = event.text else { return .keep }
+        let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .keep }
+        if !dryRun {
+            guard KeychainStore.save(trimmed, account: PilotFastLaneSettings.firecrawlKeyAccount) else {
+                fastlaneState.statusMessage = "The Firecrawl API key was not saved in the Keychain."
+                return .render
+            }
+        }
+        fastlaneState.hasFirecrawlKey = true
+        fastlaneState.statusMessage = "Firecrawl API key saved in your Keychain."
+        withAgent { $0.refreshKey(forAccount: PilotFastLaneSettings.firecrawlKeyAccount) }
+        return .render
+    default:
+        return .keep
+    }
+}
+
 /// Handles events targeting Fast Decider & Safety controls (`decider.*`).
 func handleDeciderEvent(_ event: PanelEvent) -> CompanionEventOutcome {
     guard DeciderBlocks.owns(event.block), let block = event.block else {
@@ -238,7 +329,7 @@ func show(_ app: App, _ island: Panel) {
     let composer = app.supports(.composer)
     deciderState.activeModel = agentState.model
     _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
-    _ = settingsPanel.render(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, composer: composer))
+    _ = settingsPanel.render(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, fastlane: fastlaneState, composer: composer))
     let status = pilot.islandStatus()
     // While a task runs, the closed island says what Pilot is doing.
     let activity: UIText? = agentState.busy ? .plain(agentState.label.isEmpty ? "Working" : agentState.label) : nil
@@ -932,6 +1023,7 @@ let settingsPanel: Panel = tool.panel(PilotTool.settingsPanel, onOpen: { app, _ 
     companionState.hasEngineKey = hasCompanionEngineKey(companionState.settings.engine)
     refreshDeciderPanelState()
     refreshVoicePanelState(app)
+    refreshFastLanePanelState()
     if companionState.activePreviewDataURI == nil {
         let profile = companionState.activeProfile
         let avatar = companionStore.loadAvatarImage(for: profile)
@@ -940,13 +1032,13 @@ let settingsPanel: Panel = tool.panel(PilotTool.settingsPanel, onOpen: { app, _ 
     if companionState.settings.engine.supportsModelListing {
         refreshCompanionImageModels(for: companionState.settings.engine, baseURL: companionState.settings.baseURL)
     }
-    return pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, composer: app.supports(.composer))
+    return pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, fastlane: fastlaneState, composer: app.supports(.composer))
 }, onEvent: { app, _, event in
     switch handleDeciderEvent(event) {
     case .render:
         let composer = app.supports(.composer)
         _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
-        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, composer: composer))
+        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, fastlane: fastlaneState, composer: composer))
     case .keep:
         return .keep
     case .notHandled:
@@ -956,7 +1048,17 @@ let settingsPanel: Panel = tool.panel(PilotTool.settingsPanel, onOpen: { app, _ 
     case .render:
         let composer = app.supports(.composer)
         _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
-        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, composer: composer))
+        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, fastlane: fastlaneState, composer: composer))
+    case .keep:
+        return .keep
+    case .notHandled:
+        break
+    }
+    switch handleFastLaneEvent(event) {
+    case .render:
+        let composer = app.supports(.composer)
+        _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
+        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, fastlane: fastlaneState, composer: composer))
     case .keep:
         return .keep
     case .notHandled:
@@ -966,7 +1068,7 @@ let settingsPanel: Panel = tool.panel(PilotTool.settingsPanel, onOpen: { app, _ 
     case .render:
         let composer = app.supports(.composer)
         _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
-        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, composer: composer))
+        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, fastlane: fastlaneState, composer: composer))
     case .keep, .notHandled:
         return .keep
     }
@@ -1233,16 +1335,27 @@ func remember(_ app: App, _ key: String, _ value: String) {
 
 tool.onStart = { app in
     didStart = true
-    // Load persisted companion profile, image engine settings, decider settings, and voice settings from `<ToolData>/`.
+    // Load persisted companion profile, image engine settings, decider settings, voice settings, and fast-lane settings from `<ToolData>/`.
     companionStore = CompanionStore(toolDataDirectory: app.dataFolder)
     companionSettingsStore = CompanionSettingsStore(toolDataDirectory: app.dataFolder)
     deciderSettingsStore = PilotDeciderSettingsStore(toolDataDirectory: app.dataFolder)
     voiceSettingsStore = PilotVoiceSettingsStore(toolDataDirectory: app.dataFolder)
+    fastlaneSettingsStore = PilotFastLaneSettingsStore(toolDataDirectory: app.dataFolder)
     let loadedProfile = companionStore.load()
     let loadedAvatar = companionStore.loadAvatarImage(for: loadedProfile)
     let loadedImageSettings = companionSettingsStore.load()
     let loadedDeciderSettings = deciderSettingsStore.load()
     let loadedVoiceSettings = voiceSettingsStore.load()
+    var loadedFastLaneSettings = fastlaneSettingsStore.load()
+    // Ensure `<ToolData>/fastlane/settings.json` exists with 0700/0600 permissions so `pilot-brain` reads a canonical file.
+    if !FileManager.default.fileExists(atPath: fastlaneSettingsStore.fileURL.path) {
+        do {
+            _ = try fastlaneSettingsStore.save(loadedFastLaneSettings)
+        } catch {
+            loadedFastLaneSettings = .failClosed
+            fastlaneState.statusMessage = "Could not initialize Fast-Lane settings: \(error.localizedDescription)"
+        }
+    }
 
     bindCompanionToOverlay(loadedProfile, avatarImage: loadedAvatar, size: loadedImageSettings.size)
     companionState.activeProfile = loadedProfile
@@ -1250,6 +1363,9 @@ tool.onStart = { app in
     companionState.hasEngineKey = hasCompanionEngineKey(loadedImageSettings.engine)
     deciderState.settings = loadedDeciderSettings
     voiceState.settings = loadedVoiceSettings
+    fastlaneState.settings = loadedFastLaneSettings
+    fastlaneState.configPath = fastlaneSettingsStore.fileURL.path
+    fastlaneState.hasFirecrawlKey = !dryRun && KeychainStore.has(account: PilotFastLaneSettings.firecrawlKeyAccount)
     refreshVoicePanelState(app)
     agentState.companionName = loadedProfile.effectiveBrandName
 
@@ -1289,10 +1405,12 @@ tool.onStart = { app in
     DispatchQueue.main.async { voice?.language = prefs.transcriptionLanguage }
     let kept = PilotRoutines.decode(try? app.value(PilotRoutines.storageKey).stringValue)
     let detectedSpeaker = voiceState.speakerExecutablePath
+    let fastlaneConfigPath = fastlaneSettingsStore.fileURL.path
     withAgent { runner in
         runner.setCompanion(loadedProfile, celebrateIfVisible: false)
         runner.setDeciderSettings(loadedDeciderSettings)
         runner.setVoiceSettings(loadedVoiceSettings, speakerExecutablePath: detectedSpeaker)
+        runner.setFastLaneSettings(loadedFastLaneSettings, configPath: fastlaneConfigPath)
         runner.setPreferences(prefs)
         runner.setRoutines(kept)
         runner.routinesChanged = { list in remember(app, PilotRoutines.storageKey, PilotRoutines.encode(list)) }

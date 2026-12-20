@@ -34,6 +34,7 @@ pub mod decide;
 pub mod drawing;
 pub mod egress;
 pub mod element_gate;
+pub mod fastlane;
 pub mod frame;
 pub mod image_gen;
 pub mod instant;
