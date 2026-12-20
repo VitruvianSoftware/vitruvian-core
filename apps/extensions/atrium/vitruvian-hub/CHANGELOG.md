@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.20](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.19...vitruvian-hub-v0.1.20) (2026-12-20)
+
+
+### Performance Improvements
+
+* **vitruvian-hub:** cache SSLContext instances and bypass macOS _scproxy ([#6839](https://github.com/VitruvianSoftware/vitruvian-core/issues/6839)) ([abe6159](https://github.com/VitruvianSoftware/vitruvian-core/commit/abe6159749821bdf290a3f2bc84134a39abf25bd))
+
 ## [0.1.19](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.18...vitruvian-hub-v0.1.19) (2026-12-14)
 
 
