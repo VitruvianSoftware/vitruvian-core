@@ -1183,18 +1183,20 @@ impl Rules {
     /// each grant names one command the person looked at.
     pub fn session_key(&self, tool: &str, args: &Value) -> Option<String> {
         // A job tool shares its twin's key: one "Allow for session" covers
-        // `git` run either way, as one decision does. So does
-        // `reviewed_run_output` with `read_process_output`.
+        // `git` run either way, as one decision does.
         let tool = crate::jobs::twin(tool)
             .or_else(|| crate::panel_tools::alias_of(tool))
-            .or_else(|| crate::panel_tools::output_twin(tool))
             .unwrap_or(tool);
         // Not for a reviewed command's one-time grant: each grant names one
         // command the person looked at, so a session of "yes" would run later
         // ones unlooked-at (`approve_reviewed_call`, and `run_reviewed_call`
         // which is decided as it).
+        // Nor for `reviewed_run_output`: each read gives the AI a different
+        // command's result, which its dialog names, and a session of yes
+        // shared with `read_process_output` would let either through unasked.
         if self.session_allow_minutes == 0
             || tool == crate::panel_tools::APPROVE
+            || tool == crate::panel_tools::REVIEWED_OUTPUT
             || tool == "interact_with_process"
             || SEARCH_TOOLS.contains(&tool)
             || ASK_FIRST_ARGS.iter().any(|(t, _)| *t == tool)
@@ -1600,12 +1602,20 @@ mod tests {
             r.decide(out, &json!({"path": "/etc/passwd", "isUrl": true})),
             Decision::Run
         );
-        // One "Allow for session" covers both.
+        // No "Allow for session" for it (each read names a command), and one
+        // for read_process_output does not cover it.
         r.session_allow_minutes = 5;
+        r.no_prompt.clear();
+        assert_eq!(r.session_key(out, &json!({})), None);
+        assert!(r.session_key("read_process_output", &json!({})).is_some());
+        r.allow_for_session("read_process_output", &json!({}), 100);
         assert_eq!(
-            r.session_key(out, &json!({})),
-            r.session_key("read_process_output", &json!({}))
+            r.decide_at("read_process_output", &json!({}), 101),
+            Decision::Session
         );
+        assert_eq!(r.decide_at(out, &json!({}), 101), Decision::AskFirst);
+        r.allow_for_session(out, &json!({}), 100);
+        assert_eq!(r.decide_at(out, &json!({}), 101), Decision::AskFirst);
         // Prompts off: it runs, as every visible tool does.
         let mut off = defaults();
         off.prompts = Prompts::Off;

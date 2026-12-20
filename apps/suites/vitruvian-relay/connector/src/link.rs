@@ -2256,13 +2256,13 @@ impl<T: Tools, A: Asker> Shared<T, A> {
         }
         // The command a reviewed run runs, as its dialog showed it, kept now:
         // its code's record goes a minute after it was issued, and the run
-        // can take longer than what is left of that.
-        let reviewed_command = crate::panel_tools::run_code(&tool, &args).map(|code| {
-            self.prepared.describe(code, (self.clock)()).map_or_else(
-                || "(the command is no longer known)".to_string(),
-                |s| s.text,
-            )
-        });
+        // can take longer than what is left of that. A code not issued here
+        // (or spent: a second press of Run) is not kept: it runs nothing
+        // vrelay can name, and must not hide the result of the run that did.
+        // The ticket is the run's place in start order.
+        let reviewed = crate::panel_tools::run_code(&tool, &args)
+            .and_then(|code| self.prepared.describe(code, (self.clock)()))
+            .map(|shown| (self.last_run.begin(), shown.text));
         // On disk before it starts, so a command cut off by a crash, a
         // SIGKILL or a power cut still has a line.
         let line = json!({
@@ -2334,8 +2334,9 @@ impl<T: Tools, A: Asker> Shared<T, A> {
         };
         // A reviewed run's result, kept for `reviewed_run_output`: some AI
         // apps never pass the panel's hand-off of it to the model.
-        if let Some(command) = &reviewed_command {
-            self.last_run.record(command, &output, (self.clock)());
+        if let Some((ticket, command)) = &reviewed {
+            self.last_run
+                .record(*ticket, command, &output, (self.clock)());
         }
         let mut r = CallResult {
             call_id: call_id.clone(),
@@ -2346,6 +2347,19 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             meta: output.meta,
         };
         self.explain_blocked(&tool, &args, &mut r);
+        // A review that opened tells the AI where its result will be, when
+        // the relay was offered `reviewed_run_output` (not hidden).
+        if tool == crate::panel_tools::REVIEW
+            && !r.is_error
+            && self
+                .sent_tools
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|t| t.name == crate::panel_tools::REVIEWED_OUTPUT)
+        {
+            crate::panel_tools::add_review_hint(&mut r.content);
+        }
         // A reviewed command's code: remembered when issued, so the run's
         // dialog can show the command; gone once tried, as in
         // desktop-commander.
