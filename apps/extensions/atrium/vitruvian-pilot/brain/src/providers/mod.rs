@@ -160,7 +160,7 @@ impl Env {
     }
 
     /// A set, non-empty variable.
-    fn get(&self, name: &str) -> Option<&str> {
+    pub(crate) fn get(&self, name: &str) -> Option<&str> {
         self.0
             .get(name)
             .map(String::as_str)

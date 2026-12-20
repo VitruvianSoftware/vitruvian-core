@@ -104,8 +104,10 @@ public extension AgentState {
             } else {
                 button(AgentBlocks.live, "Go live", enabled: !busy)
             }
-            text(.plain("Live (\(spec)) streams your microphone and screen to \(company) while it is on. Say stop, or press Esc twice, to end what it is doing."),
-                 style: .secondary)
+            let liveNote = spec.hasPrefix("gemini-duplex:")
+                ? "Full-duplex Live (\(spec)) streams your microphone and screen to \(company) while it is on. Talk naturally or interrupt anytime; say stop, or press Esc twice, to end what it is doing."
+                : "Live (\(spec)) streams your microphone and screen to \(company) while it is on. Say stop, or press Esc twice, to end what it is doing."
+            text(.plain(liveNote), style: .secondary)
             if let why = live.error { text(.plain("Live: \(why)"), style: .secondary) }
             if let heard = live.heard, live.on { text(.plain("Live heard: \(heard)"), style: .secondary) }
         }

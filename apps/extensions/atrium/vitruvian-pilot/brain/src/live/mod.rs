@@ -41,13 +41,14 @@
 //!
 //! Ported: the fake backend (offline, scripted), Gemini Live
 //! (`gemini-live:<model>`, BidiGenerateContent over a WebSocket, with
-//! context compression and session resumption), OpenAI Realtime
-//! (`openai-realtime:<model>`) and Qwen Omni (`qwen:<model>`, experimental
-//! as in Freefall). Not ported: the Gemini duplex "interactions" backend
-//! (`gemini-duplex:`), which is refused by name, and the AX choice question
-//! (this brain's deciders answer no choice questions).
+//! context compression and session resumption), Gemini Live Duplex
+//! (`gemini-duplex:<model>`, full-duplex Live Interactions API over a
+//! WebSocket with continuous zero-PCM keepalive and reconnection), OpenAI
+//! Realtime (`openai-realtime:<model>`) and Qwen Omni (`qwen:<model>`,
+//! experimental as in Freefall).
 
 pub mod agent;
+pub mod duplex;
 pub mod fake;
 pub mod gemini;
 pub mod openai;
@@ -199,9 +200,19 @@ pub fn make_backend(
             &env.base_url("dashscope")?,
             options,
         )?)),
+        "interactions" => Ok(Arc::new(duplex::GeminiDuplexBackend::new(
+            if model.is_empty() {
+                duplex::DEFAULT_MODEL
+            } else {
+                &model
+            },
+            env.api_key("gemini"),
+            &env.base_url("gemini")?,
+            env.get("FREEFALL_DUPLEX_VOICE"),
+            env.get("FREEFALL_DUPLEX_THINKING_LEVEL"),
+        )?)),
         _ => Err(format!(
-            "live provider {} (Gemini's duplex model) is not available in Vitruvian Pilot's brain yet; \
-             use gemini-live or openai-realtime",
+            "unknown live provider {}",
             freefall_pycompat::text::repr(&vendor)
         )),
     }
@@ -493,7 +504,7 @@ mod tests {
         )
         .err()
         .unwrap();
-        assert!(err.contains("not available"), "{err}");
+        assert!(err.contains("GEMINI_API_KEY"), "{err}");
     }
 
     #[test]
@@ -527,6 +538,11 @@ mod tests {
         let g = make_backend("gemini-live:", &env, BackendOptions::default()).unwrap();
         assert_eq!(g.name(), "gemini-live:gemini-live-1");
         assert_eq!((g.max_fps(), g.audio_rate()), (1.0, 16_000));
+        assert!(!g.full_duplex());
+        let d = make_backend("gemini-duplex:", &env, BackendOptions::default()).unwrap();
+        assert_eq!(d.name(), "gemini-duplex:gemini-live-duplex-1");
+        assert_eq!((d.max_fps(), d.audio_rate()), (1.0, 16_000));
+        assert!(d.full_duplex());
         let o = make_backend("openai-realtime:", &env, BackendOptions::default()).unwrap();
         assert_eq!(o.name(), "openai-realtime:gpt-realtime-2.1");
         assert!(o.max_fps() <= 1.0 && o.audio_rate() == 24_000);
