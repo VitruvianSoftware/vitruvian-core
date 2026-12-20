@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.26](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.25...vitruvian-pilot-v0.1.26) (2026-12-20)
+
+
+### Bug Fixes
+
+* **vitruvian-pilot:** "show numbers" waits for the app's controls on the first task ([#7065](https://github.com/VitruvianSoftware/vitruvian-core/issues/7065)) ([096fc7d](https://github.com/VitruvianSoftware/vitruvian-core/commit/096fc7df686f2d1fee86e1fd6fcc5418bf112f2a))
+
 ## [0.1.25](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.24...vitruvian-pilot-v0.1.25) (2026-12-19)
 
 
