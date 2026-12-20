@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.30](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.29...vitruvian-pilot-v0.1.30) (2026-12-20)
+
+
+### Features
+
+* **vitruvian-pilot:** add gated web research, Shortcuts, and MCP fast-lane ([#7083](https://github.com/VitruvianSoftware/vitruvian-core/issues/7083)) ([80ba038](https://github.com/VitruvianSoftware/vitruvian-core/commit/80ba03855087f0b6e016945ba321b94c313d769b))
+
 ## [0.1.29](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.28...vitruvian-pilot-v0.1.29) (2026-12-20)
 
 
