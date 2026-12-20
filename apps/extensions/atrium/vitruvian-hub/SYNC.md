@@ -21,11 +21,8 @@ keeping `local-changes.tsv`, `upstream/web/dist/`, and
 
 Follow the shared worktree, shallow-clone, identity, and disk-recovery rules in [`../SYNC.md`](../SYNC.md):
 
-1. Start from the latest `origin/main` in a dedicated worktree (extend the session-assigned branch in a cloud routine so push permissions apply):
+1. Start from the latest `origin/main` in a dedicated worktree (`feat/vitruvian-hub-sync-YYYYMMDD`, or `<assigned>-hub` in a keyless headless session):
    ```sh
-   # In a cloud session (main checkout on <assigned>):
-   bazel run //tools/worktree -- <assigned>-hub
-   # Or locally:
    bazel run //tools/worktree -- feat/vitruvian-hub-sync-YYYYMMDD
    ```
    (Run `git fetch --unshallow origin` in the main checkout first if shallow.)
@@ -117,7 +114,7 @@ If the sync report flags changes to `server/requirements.txt`:
 
 ### 5. Verify before committing
 
-Run all Linux-safe checks locally (including in Ubuntu cloud routine sessions), and confirm every exit status is `0`:
+Run Linux-safe checks locally (or on Linux CI), and confirm every exit status is `0`:
 
 ```sh
 # 1. Upstream ledger parity (offline structural check + live check against cache)

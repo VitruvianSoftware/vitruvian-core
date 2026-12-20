@@ -1,13 +1,17 @@
 # Weekly upstream sync
 
 The steps an agent follows to port everything upstream published since the last
-sync and land it on `main`. A scheduled Claude Code routine runs it every Monday
-morning, Pacific time, in a fresh cloud session that reads this file from
-`main`. Anyone can run it by hand the same way.
+sync and land it on `main`. Antigravity's scheduled automation (`Weekly Upstream
+Projects Sync`, sidecar `weekly-atrium-extensions-sync`) runs this every Monday
+at 7:30 AM (`America/Los_Angeles`) alongside sibling projects in
+[`docs/guides/upstream-sync.md`](../../../../docs/guides/upstream-sync.md),
+reading this file from `origin/main`. Anyone can run it by hand the same way.
 
-The routine itself lives in James's Claude account, not in this repository: it
-holds only the schedule and a pointer to this file. To change how the sync works,
-change this file in a pull request; the next run follows the version on `main`.
+The schedule and sidecar config live in James's Antigravity config, not in this
+repository: they hold the trigger and point to
+[`docs/guides/upstream-sync.md`](../../../../docs/guides/upstream-sync.md) and
+this file. To change how the sync works, change this file in a pull request;
+the next run follows the version on `main`.
 
 The process it carries out is the one in [`UPSTREAM.md`](../UPSTREAM.md),
 "Tracking and porting upstream", which stays the authority: the ledger, the
@@ -23,37 +27,30 @@ Every upstream commit is in the ledger, none is `pending`, and every port is on
 
 ## Where the work happens
 
-agent-guard refuses raw git writes (`git add`, `commit`, `push`, `checkout -b`,
-...), and `//tools/git:commit` refuses in the main checkout. A routine session
-starts in the main checkout, on a branch the session assigned, and the worktree
-tool cannot take that branch, since the main checkout already has it. So on
-2026-11-02 and 2026-11-09 the sync stopped before porting anything, and 123
-upstream commits piled up. Work like this instead:
+`agent-guard` refuses raw git writes (`git add`, `commit`, `push`, `checkout -b`,
+...), and `//tools/git:commit` refuses in the main checkout. Never modify,
+stash, check out, or commit files in the main checkout: work inside an
+isolated worktree instead:
 
 - **Your own branch in a worktree.** Run
-  `bazel run //tools/worktree -- <assigned branch>-sync` (it starts from
+  `bazel run //tools/worktree -- feat/atrium-sync-<YYYYMMDD>` (it starts from
   `origin/main`), `cd` into the path it prints, and do every step below there.
-  `<assigned branch>` is the one the session put the main checkout on
-  (`git branch --show-current` there). Extend that name rather than inventing
-  one: a cloud session's git access is scoped to its assigned branch, and a name
-  that extends it is known to push. Outside a session, any
-  `claude/atrium-sync-<YYYYMMDD>`. This branch is the one to commit to, push and
-  open the pull request from, and this file is your permission to push it
-  instead of the branch the session assigned. Do not stop to ask. Driving an
-  open batch pull request (step 1) means working on its branch instead:
+  In a keyless headless session whose checkout starts on a pre-assigned branch
+  `<assigned>`, extend that name (`bazel run //tools/worktree -- <assigned>-sync`)
+  so pushes stay within the session's branch grant. Do not stop to ask. Driving
+  an open batch pull request (step 1) means working on its branch instead:
   `bazel run //tools/worktree -- <its branch>`.
 - **Commit and push through the targets**:
-  `bazel run //tools/git:commit -- -F <message file> --all` and
-  `bazel run //tools/git:push`, from inside the worktree.
-- **Identity.** Where agent keys exist (`tools/sync-env-secrets/agent-keys/` in
-  the main checkout), pass `--agent <your name>` to commit and push, and use
+  `bazel run //tools/git:commit -- --agent wren -m "..."` (or `-F <message file> --all`)
+  and `bazel run //tools/git:push -- --agent wren`, from inside the worktree.
+- **Identity.** Where agent keys exist (`~/.config/abrialcode/agent-keys/` or
+  `tools/sync-env-secrets/agent-keys/`), pass `--agent <your name>` (Antigravity's
+  automation uses `wren`) to commit and push, and use
   `bazel run //tools/agent-app -- pr-create --agent <your name>` and `pr-enqueue`
-  for the pull request. A cloud session has no keys and no `GH_TOKEN`, and
-  agent-app then refuses. There, leave `--agent` off: the commit carries the
-  session's own git identity and the push uses the session's GitHub access.
-  Open the pull request, turn on auto-merge and read checks and job logs with
-  the session's GitHub tools. Never mint another agent's token, and never merge
-  past the merge queue.
+  for the pull request. In a keyless headless session without agent keys, leave
+  `--agent` off so the push uses the session's own GitHub access, then open the PR
+  and monitor checks with `//tools/agent-app -- read ...`. Never mint another
+  agent's token, and never merge past the merge queue.
 - **Disk.** The worktree builds in an output root of its own, a few GB on top of
   the main checkout's. If a build fails with "No space left on device", run
   `bazel run //tools/bazel-cache:gc -- --execute` (without `--execute` it only
@@ -63,9 +60,9 @@ upstream commits piled up. Work like this instead:
 
 1. Start from the latest `origin/main`. If an open pull request already ports an
    upstream batch (its title contains "port upstream batch"), drive that one to
-   merged before starting another. A cloud session's checkout holds only recent
-   history, and `track_upstream` needs all of it to find where this copy left
-   upstream, so in a fresh session run `git fetch --unshallow origin` first
+   merged before starting another. If a shallow clone lacks full history,
+   `track_upstream` cannot find where this copy left upstream, so fetch full
+   history in the main checkout (`git fetch --unshallow origin`) first
    (the 2026-11-16 sync needed it).
 2. Run `bazel run //apps/desktop/vitruvian-atrium:track_upstream -- status`. If nothing
    is untriaged or pending, stop and report "caught up at" the upstream commit.
@@ -74,12 +71,10 @@ upstream commits piled up. Work like this instead:
    and description as its message:
    `feat(vitruvian-atrium): port upstream batch <n>, <summary>`, numbered after
    the last merged batch, then a body saying how many commits were triaged and
-   listing the commits this batch ports. In a cloud session
-   `agent-pr-open.yaml` titles the pull request after the branch's **oldest**
-   commit, and the session cannot edit it afterwards. On 2026-12-07 a
-   `chore(...): triage ...` first commit titled batch 48 (#5983) `chore`. The
-   squash would then have left all 13 fixes out of the release notes. Push
-   nothing until this commit is first on the branch.
+   listing the commits this batch ports. (In keyless headless checkouts where
+   `agent-pr-open.yaml` opens the PR automatically, the PR takes its title
+   from the branch's **oldest** commit, so put this commit first on the branch.)
+   Push nothing until this commit is first on the branch.
 4. Port the pending commits oldest first, one commit in this fork per upstream
    commit. Keep a pull request to about 15 ports, and land them one at a time.
    That limit is per pull request, not per run: a run keeps porting batches
@@ -94,35 +89,30 @@ upstream commits piled up. Work like this instead:
    `bazel test //apps/desktop/vitruvian-atrium:source_lints_test //apps/desktop/vitruvian-atrium:sources_in_sync_test //apps/desktop/vitruvian-atrium:upstream_test`
    and check its exit status. Piping it through `tail` hides a failure. Linux has
    no Swift compiler, so read the diff again against the rules below.
-6. Open the pull request. Where agent keys exist, use `pr-create` with the
-   step 3 title and a body holding a table of each upstream commit, what changes
-   for Vitruvian Atrium and how it was ported, then a test plan. A cloud session
-   pushes instead, and `agent-pr-open.yaml` opens the pull request from the
-   commits. Then push a commit that sets the ported ledger rows to `ported`
-   with the pull request's number (`check-ledger` must pass). Auto-merge is
-   armed by `pr-enqueue`, or in a cloud session by `agent-pr-automerge.yaml`.
-   **Then subscribe to the pull request's activity** (in Claude Code, the
-   `subscribe_pr_activity` tool), so that CI results wake the session. Opening
-   the pull request is the middle of the run, not its end.
-7. Drive it to green and merged. The Linux checks in step 5 compile no Swift,
-   so passing them is not evidence that the port builds. The first job that
-   compiles it is **`vitruvian-atrium-macos`** (Presubmit); CI's `macos-build`
-   and `build-macos` compile it too. Until one has passed on your latest commit,
-   the port is unverified, and the run is not done.
+6. Open the pull request. Pass `--agent <you>` (`wren` for Antigravity's
+   automation) to `pr-create` with the step 3 title and a body holding a table
+   of each upstream commit, what changes for Vitruvian Atrium and how it was
+   ported, then a test plan, and arm auto-merge with `pr-enqueue`. Next, run
+   `bazel run //tools/watch-pr -- <pr#>` to wait for CI checks and merge queue
+   completion (never leave a PR unmonitored after opening it).
+7. Drive it to green and merged. On macOS (including Antigravity's workstation
+   automation), run `bazel build --config=macos-app //apps/desktop/vitruvian-atrium:Vitruvian`
+   directly as well; on Linux, the checks in step 5 compile no Swift, so the
+   first job that compiles it is **`vitruvian-atrium-macos`** (Presubmit);
+   CI's `macos-build` and `build-macos` compile it too. Until one has passed
+   on your latest commit, the port is unverified, and the run is not done.
    - **Failed:** read the job's log with
      `bazel run //tools/agent-app -- read api repos/VitruvianSoftware/vitruvian-core/actions/jobs/<job id>/logs`
-     (this works in a cloud session). Find the lines matching
-     `\.swift:[0-9]+:[0-9]+: error`, `FAILED` or `failed to build`, fix them, run
-     the Linux checks again, push, and wait for the next result. Swift reports
-     only the first module that fails, so a fix can reveal errors in the
-     modules after it: expect more than one round.
+     and inspect lines matching `\.swift:[0-9]+:[0-9]+: error`, `FAILED` or
+     `failed to build`, fix them, run checks again, push, and keep watching.
+     Swift reports only the first module that fails, so expect more than one
+     round when fixing cross-module breaks.
    - **Cancelled with no steps run** (the job waited for an `xcode-27` runner
      and never got one, as on 2026-12-07): this is neither a pass nor a failure
-     of the port. Re-run it with `run-rerun <run id> --failed`. A cloud session
-     cannot, because that command needs wren's token and the session's proxy
-     refuses it. Notify the maintainer at once, naming the run, and keep the
-     subscription: the re-run's result wakes the session, and the work goes on
-     from there. Never push an empty or cosmetic commit to restart CI.
+     of the port. Re-run it with `bazel run //tools/agent-app -- run-rerun <run id> --failed`
+     (runs as `wren`). If a keyless session cannot re-run because the proxy
+     refuses wren's token, notify the maintainer naming the run and keep
+     watching. Never push an empty or cosmetic commit to restart CI.
    - **Cancelled because your own push replaced the commit:** not a failure.
    - Never skip or disable a test. If a port cannot be made green after a few
      honest attempts, revert that port's commit (its ledger row back to
