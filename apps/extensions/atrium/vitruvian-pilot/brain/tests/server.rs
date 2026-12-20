@@ -464,6 +464,81 @@ async fn numbers_wait_for_the_first_table_of_the_apps_controls() {
     assert!(!said.contains("Pick an app"), "{never}");
 }
 
+/// The badge events and commands the brain sends for `text` to a client
+/// with its own badge layer (`numbers.badges`), on a table of `controls`
+/// controls, until the task ends.
+async fn badge_events(text: &str, controls: i64) -> (Vec<Value>, Vec<Value>, Value) {
+    let options = Options {
+        numbers: true,
+        ..Options::default()
+    };
+    let url = brain_with(options, &["done \"model\""]).await;
+    let (mut ws, _) = connect_async(&url).await.unwrap();
+    let fields = json!({"target_app": "com.google.Chrome",
+                        "capabilities": ["draw", "ax.elements", "numbers.badges"]});
+    ws.send(Message::Text(create_with(fields))).await.unwrap();
+    let created = next_text(&mut ws).await.unwrap();
+    let session = created["data"]["session"].as_str().unwrap().to_string();
+    ws.send(frame_message(17)).await.unwrap();
+    let elements: Vec<Value> = (1..=controls)
+        .map(|n| {
+            json!({"n": n, "role": "button", "title": format!("Control {n}"),
+                        "x": (n % 10) * 12, "y": (n / 10) * 9, "w": 10, "h": 8})
+        })
+        .collect();
+    let table = json!({"type": "ax.elements", "id": "evt_e1", "session": session, "ts": 0.15,
+        "data": {"table": "t1", "frame_seq": 17, "frame": [128, 96], "elements": elements}});
+    ws.send(Message::Text(table.to_string())).await.unwrap();
+    let task = json!({"type": "input.text.append", "id": "evt_c1", "session": session, "ts": 0.2,
+                      "data": {"text": text}});
+    ws.send(Message::Text(task.to_string())).await.unwrap();
+    let (mut badges, mut commands) = (vec![], vec![]);
+    loop {
+        let ev = next_text(&mut ws).await.expect("the session ended");
+        if ev["type"] == "ink.draw" && ev["data"]["shape"] == "numbers" {
+            badges.push(ev["data"].clone());
+        }
+        if ev["type"] == "computer.commands" {
+            // Not answered: the first one is what this asks about.
+            commands.push(ev["data"].clone());
+            return (badges, commands, Value::Null);
+        }
+        let state = &ev["data"]["state"];
+        if ev["type"] == "task.updated" && (state == "done" || state == "stopped") {
+            return (badges, commands, ev["data"].clone());
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn numbers_show_every_badge_at_once_on_a_badge_layer() {
+    // Freefall's drawing budget lets one turn draw 12: a page of 60
+    // controls drew 1-12. A client with its own badge layer gets them all
+    // in one event, and no drawing commands.
+    let (badges, commands, task) = badge_events("show numbers", 60).await;
+    assert_eq!(badges.len(), 1, "{badges:?}");
+    let ns: Vec<i64> = badges[0]["params"]["ns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_i64().unwrap())
+        .collect();
+    assert_eq!(ns, (1..=60).collect::<Vec<_>>());
+    assert_eq!(badges[0]["params"]["table"], "t1");
+    assert_eq!(badges[0]["ttl_ms"], 60_000);
+    assert!(commands.is_empty(), "{commands:?}");
+    assert_eq!(task["state"], "done", "{task}");
+    // A badge names 1 to 99: a bigger table numbers the first 99.
+    let (badges, _, _) = badge_events("show numbers", 140).await;
+    assert_eq!(badges[0]["params"]["ns"].as_array().unwrap().len(), 99);
+    // "hide numbers" takes them down; "click 40" presses a control past 12.
+    let (badges, commands, _) = badge_events("hide numbers", 60).await;
+    assert_eq!(badges, [json!({"shape": "numbers", "params": {}})]);
+    assert!(commands.is_empty(), "{commands:?}");
+    let (_, commands, _) = badge_events("click 40", 60).await;
+    assert_eq!(commands[0]["cmds"][0]["line"], "press #40", "{commands:?}");
+}
+
 /// Reads events until a task is done or stopped, answering each command
 /// as a dry-run client does.
 async fn until_finished<S>(ws: &mut S, session: &str)

@@ -264,12 +264,18 @@ public final class ClientSession {
     /// (`setRoutines`). Unset, as upstream (the Mac app keeps none).
     public var keepsRoutines: Bool = ProcessInfo.processInfo.environment["FREEFALL_ROUTINES"] == "1"
 
+    /// Patch 008 (`FREEFALL_NUMBER_BADGES=1`): this client draws the brain's
+    /// numbered badges on the target app's controls all at once, on their own
+    /// layer (`ink.draw` shape `numbers`, `numberBadges`). Unset, as upstream.
+    public var drawsNumberBadges: Bool = ProcessInfo.processInfo.environment["FREEFALL_NUMBER_BADGES"] == "1"
+
     /// What this client tells the brain it can do.
     var capabilities: [String] {
         var c = Freefall.capabilities
         if keepsRoutines { c.append("routines") }
         if overlay != nil {
             c.append("draw")
+            if drawsNumberBadges { c.append("numbers.badges") }
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
         }
         return c
@@ -780,6 +786,7 @@ public final class ClientSession {
         }
         let id = tables.add(entries)
         lastTable = (id, entries, size)
+        if let o = overlay, o.drawing.store.badgeTable != nil { o.drawing.store.clearBadges() }  // patch 008
         send(EventType.axElements, AXElements(table: id, frameSeq: seq, frame: size, elements: entries.map(\.info),
                                               truncated: truncated ? true : nil))
     }
@@ -1041,6 +1048,7 @@ public final class ClientSession {
     }
 
     func ink(_ i: InkDraw) {
+        if i.shape == "numbers", drawsNumberBadges { numberBadges(i); return }
         guard let o = overlay, let m = latest else { return }
         let x = i.params["x"]?.double ?? 0, y = i.params["y"]?.double ?? 0
         let w = i.params["w"]?.double ?? i.params["r"].map { ($0.double ?? 10) * 2 } ?? 40
@@ -1050,6 +1058,37 @@ public final class ClientSession {
         o.model.draw(.init(shape: i.shape, rect: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y), color: color,
                            until: BuddyModel.now + Double(i.ttl_ms ?? 1200) / 1000, text: i.params["text"]?.string,
                            clip: inkClip(m)))
+    }
+
+    /// Patch 008: `ink.draw` shape `numbers`, params `table` and `ns`: a badge
+    /// on each of those controls in that element table, every one at once and
+    /// none over a password field, for `ttl_ms` (default 60 s). No `ns` takes
+    /// them down. A new table (the controls changed) takes them down too
+    /// (`publishTable`): its numbers would no longer match.
+    func numberBadges(_ i: InkDraw) {
+        guard let o = overlay else { return }
+        let store = o.drawing.store
+        let ns = i.params["ns"]?.array?.compactMap(\.int) ?? []
+        guard let table = i.params["table"]?.string, !ns.isEmpty, lastTable?.id == table, !store.paused else {
+            store.clearBadges()
+            return
+        }
+        let controls: [(n: Int, frame: CGRect, pid: Int32)] = ns.compactMap { n in
+            guard let f = tables.lookup(table: table, n: n)?.snapshot, f.frame.count == 4 else { return nil }
+            return (n, CGRect(x: f.frame[0], y: f.frame[1], width: f.frame[2], height: f.frame[3]), f.pid)
+        }
+        let life = Double(max(1000, i.ttl_ms ?? 60_000)) / 1000
+        let ticket = generation
+        axWork.async { [weak self] in
+            // One read of the app's password fields for all of them.
+            let fields = Set(controls.map(\.pid)).flatMap { SecureFields.rects(pid: $0) }
+            DispatchQueue.main.async {
+                guard let self, self.generation == ticket, self.lastTable?.id == table else { return }
+                let items = NumberBadges.items(controls.map { ($0.n, $0.frame) }, fields: fields,
+                                               start: BuddyModel.now, life: life)
+                store.showBadges(items, table: table)
+            }
+        }
     }
 
     /// A `say` line: the bubble, and the voice unless Live is talking itself.
