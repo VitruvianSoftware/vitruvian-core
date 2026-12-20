@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.28](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.27...vitruvian-pilot-v0.1.28) (2026-12-20)
+
+
+### Features
+
+* **vitruvian-pilot:** add Google Gemini Decision 2 fast decider and safety guard ([#7074](https://github.com/VitruvianSoftware/vitruvian-core/issues/7074)) ([feb0f88](https://github.com/VitruvianSoftware/vitruvian-core/commit/feb0f88129d316bde9a7f36089cdf6f3aa7ff465))
+
 ## [0.1.27](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.26...vitruvian-pilot-v0.1.27) (2026-12-20)
 
 
