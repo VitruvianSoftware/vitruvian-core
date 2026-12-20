@@ -133,11 +133,7 @@ impl GeminiDecisions {
             })
             .take(64)
             .collect();
-        if clean.is_empty() {
-            "q".into()
-        } else {
-            clean
-        }
+        if clean.is_empty() { "q".into() } else { clean }
     }
 
     /// Encodes text and frames into Interactions API content blocks (`input`).
@@ -177,14 +173,15 @@ impl GeminiDecisions {
                 "instructions": q.instructions,
             }),
             Kind::Score(levels) => {
-                let criteria: Vec<String> = if q.name == RISK && levels as usize == RISK_CRITERIA.len() {
-                    RISK_CRITERIA.iter().map(|s| (*s).to_string()).collect()
-                } else {
-                    let count = levels.max(2);
-                    (0..count)
-                        .map(|i| format!("Level {i} on a scale from 0 to {}", count - 1))
-                        .collect()
-                };
+                let criteria: Vec<String> =
+                    if q.name == RISK && levels as usize == RISK_CRITERIA.len() {
+                        RISK_CRITERIA.iter().map(|s| (*s).to_string()).collect()
+                    } else {
+                        let count = levels.max(2);
+                        (0..count)
+                            .map(|i| format!("Level {i} on a scale from 0 to {}", count - 1))
+                            .collect()
+                    };
                 json!({
                     "type": "score",
                     "instructions": q.instructions,
@@ -411,11 +408,7 @@ impl Decider for GeminiDecisions {
         Ok(Some(value))
     }
 
-    fn risk_and_injection(
-        &self,
-        text: &str,
-        images: &[Frame],
-    ) -> Result<RiskVerdict, DecideError> {
+    fn risk_and_injection(&self, text: &str, images: &[Frame]) -> Result<RiskVerdict, DecideError> {
         let payload = self.risk_and_injection_body(text, images);
         let answers = self.post_answers(&payload)?;
         let risk_row = answers
@@ -646,12 +639,12 @@ mod tests {
                 }
             }),
         );
-        let d = GeminiDecisions::from_env(
-            "",
-            &test_env(&base, &[(PROMPT_INJECTION_GUARD_ENV, "0")]),
-        )
-        .unwrap();
-        let verdict = d.risk_and_injection("Proposed action: click 10 20", &[]).unwrap();
+        let d =
+            GeminiDecisions::from_env("", &test_env(&base, &[(PROMPT_INJECTION_GUARD_ENV, "0")]))
+                .unwrap();
+        let verdict = d
+            .risk_and_injection("Proposed action: click 10 20", &[])
+            .unwrap();
         assert_eq!(verdict.score, Some(json!(1.0)));
         assert_eq!(verdict.prompt_injection, None);
         let reqs = seen.lock().unwrap();
@@ -684,7 +677,10 @@ mod tests {
             ],
             scope_instructions: Some("Is the requested target among the listed controls?"),
         };
-        let ans = d.choose(&q, "Target: Submit button", &[sample_frame()]).unwrap().unwrap();
+        let ans = d
+            .choose(&q, "Target: Submit button", &[sample_frame()])
+            .unwrap()
+            .unwrap();
         assert_eq!(ans.choice, "el_1");
         assert_eq!(ans.confidence, 0.95);
         assert_eq!(ans.scope_probability, Some(0.96));

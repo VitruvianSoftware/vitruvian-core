@@ -342,7 +342,9 @@ pub fn assess(
             let p = prompt_injection.unwrap_or(1.0);
             (
                 "confirm",
-                format!("possible on-screen prompt injection ({p:.2} >= {PROMPT_INJECTION_THRESHOLD})"),
+                format!(
+                    "possible on-screen prompt injection ({p:.2} >= {PROMPT_INJECTION_THRESHOLD})"
+                ),
             )
         }
         Some(s) if s >= risk.threshold => ("confirm", format!("risk {s:.2} >= {}", risk.threshold)),
@@ -700,7 +702,14 @@ mod tests {
     #[test]
     fn prompt_injection_escalation_requires_confirmation_even_when_risk_is_low() {
         let rules = Rules::new(freefall_gate::Platform::Macos);
-        let parsed = match freefall_lines::parse_line("click 100 200", Some(1280), Some(800), 0, None, false) {
+        let parsed = match freefall_lines::parse_line(
+            "click 100 200",
+            Some(1280),
+            Some(800),
+            0,
+            None,
+            false,
+        ) {
             Some(freefall_lines::Parsed::Command(c)) => c,
             other => panic!("expected command, got {other:?}"),
         };
@@ -718,7 +727,11 @@ mod tests {
         };
         let v_high = assess(&rules, &parsed, &[], &check_high, &Plan::default());
         assert_eq!(v_high.outcome, "confirm");
-        assert!(v_high.reason.contains("prompt injection"), "{}", v_high.reason);
+        assert!(
+            v_high.reason.contains("prompt injection"),
+            "{}",
+            v_high.reason
+        );
 
         let low = Arc::new(crate::decide::Fake {
             score: serde_json::json!(0.0),

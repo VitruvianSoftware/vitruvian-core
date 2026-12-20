@@ -170,11 +170,7 @@ pub trait Decider: Send + Sync {
 
     /// The safety gate's combined check: risk score plus optional batched
     /// on-screen prompt-injection probability (0..=1).
-    fn risk_and_injection(
-        &self,
-        text: &str,
-        images: &[Frame],
-    ) -> Result<RiskVerdict, DecideError> {
+    fn risk_and_injection(&self, text: &str, images: &[Frame]) -> Result<RiskVerdict, DecideError> {
         Ok(RiskVerdict {
             score: self.risk(text, images)?,
             prompt_injection: None,
@@ -340,11 +336,7 @@ impl Decider for Fake {
         }))
     }
 
-    fn risk_and_injection(
-        &self,
-        text: &str,
-        images: &[Frame],
-    ) -> Result<RiskVerdict, DecideError> {
+    fn risk_and_injection(&self, text: &str, images: &[Frame]) -> Result<RiskVerdict, DecideError> {
         Ok(RiskVerdict {
             score: self.risk(text, images)?,
             prompt_injection: self.prompt_injection,

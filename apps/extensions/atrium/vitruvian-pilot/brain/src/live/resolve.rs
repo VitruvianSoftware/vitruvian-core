@@ -972,12 +972,11 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn ax_choice_rejects_other_or_low_confidence_without_false_click() {
-        let els: Vec<Map<String, Value>> = [
-            json!({"role": "AXButton", "title": "Compose", "x": 100, "y": 40, "w": 80, "h": 24}),
-        ]
-        .into_iter()
-        .map(|v| v.as_object().unwrap().clone())
-        .collect();
+        let els: Vec<Map<String, Value>> =
+            [json!({"role": "AXButton", "title": "Compose", "x": 100, "y": 40, "w": 80, "h": 24})]
+                .into_iter()
+                .map(|v| v.as_object().unwrap().clone())
+                .collect();
         let src_other = Scripted::new(vec![els.clone()]);
         let d_other = Arc::new(crate::decide::Fake {
             choice: Some(crate::decide::ChoiceAnswer {
@@ -988,7 +987,12 @@ pub(crate) mod tests {
             ..crate::decide::Fake::default()
         });
         let r_other = Resolver::new(src_other, None).with_decider(d_other);
-        assert!(r_other.find("nonexistent button", Duration::ZERO).await.is_none());
+        assert!(
+            r_other
+                .find("nonexistent button", Duration::ZERO)
+                .await
+                .is_none()
+        );
         assert_eq!(r_other.stats().ax_choice, 0);
         assert_eq!(r_other.stats().miss, 1);
 
@@ -1002,7 +1006,12 @@ pub(crate) mod tests {
             ..crate::decide::Fake::default()
         });
         let r_low = Resolver::new(src_low, None).with_decider(d_low);
-        assert!(r_low.find("ambiguous target", Duration::ZERO).await.is_none());
+        assert!(
+            r_low
+                .find("ambiguous target", Duration::ZERO)
+                .await
+                .is_none()
+        );
         assert_eq!(r_low.stats().ax_choice, 0);
     }
 }
