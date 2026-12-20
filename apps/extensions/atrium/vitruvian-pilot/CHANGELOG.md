@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.27](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.26...vitruvian-pilot-v0.1.27) (2026-12-20)
+
+
+### Bug Fixes
+
+* **vitruvian-pilot:** "show numbers" shows every badge at once ([#7067](https://github.com/VitruvianSoftware/vitruvian-core/issues/7067)) ([049cb0a](https://github.com/VitruvianSoftware/vitruvian-core/commit/049cb0a0a0bb472097ba3df91d49573faa445926))
+
 ## [0.1.26](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.25...vitruvian-pilot-v0.1.26) (2026-12-20)
 
 
