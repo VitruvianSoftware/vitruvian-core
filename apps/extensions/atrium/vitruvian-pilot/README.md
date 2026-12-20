@@ -213,6 +213,35 @@ panel and Pilot plans it with a model and acts:
   `<ToolData>/fastlane/settings.json` (0600); mutating calls go through Pilot's
   native `confirm.request` approval gate, are previewed without execution in
   Dry run, and are blocked in Guide mode.
+  **Hybrid GUI + Fast-Lane chaining:** when a compound request mixes research
+  with desktop actions (for example, *"research Rust 2024 features and paste it
+  into Slack"*), the GUI planner and Live mode (`fastlane` tool) can invoke
+  `web_search`, `web_fetch`, `shortcut`, or `mcp` mid-task (capped at 2 calls
+  per task, under the same SSRF, allow-list, dry-run, and confirmation gates)
+  and feed the fenced result straight into the next GUI turn.
+- **Point-and-Speak Push-to-Talk.** When you trigger **Talk** / **Pilot: Talk**,
+  Pilot snapshots your current pointer coordinates at the moment you start
+  speaking and forwards them with the spoken task (`FREEFALL_SPOKEN_POINTER=1`,
+  patch 009) so spoken instant commands like *"click"* or *"scroll down"* act
+  where you pointed instead of defaulting to the screen center.
+- **Multi-App Parameterized Workflows.** In addition to single-app recorded
+  routines, Pilot supports multi-app workflows with `{{variable}}` placeholders
+  stored in `<ToolData>/routines/workflows.json` (`FREEFALL_PILOT_WORKFLOWS`).
+  Promote any recorded routine to a workflow or create one in Pilot's Island or
+  Settings panel, run it from **Pilot: Run Routine** (`runRoutine`, command bar
+  or shortcut) or by saying `"run <workflow> with <value>"`, and Pilot steps
+  across `open_app`, `plan`, and `fast_lane` steps under the same safety gate.
+- **Per-App Notes & Precision Pointer Lane (Dexter) Settings.** Manage
+  `~/.freefall/app-notes.json` directly from Pilot's Settings panel (backed by
+  `pilot-brain notes --json`) and configure a Dexter pointing server (`wss://`
+  or loopback `ws://`, optional Keychain `FREEFALL_DEXTER_KEY`, and guard box)
+  without editing environment variables.
+- **Usage, Cost & Reliability Telemetry.** Pilot tracks per-task outcomes,
+  latency, turn count, token usage across OpenAI, Anthropic, Gemini, and Chat
+  Completions providers, and estimated USD cost in
+  `<ToolData>/telemetry/metrics.jsonl` (`FREEFALL_METRICS_LOG`), displays a live
+  summary in the Island and Settings panels, and optionally exports non-blocking
+  OTLP/HTTP JSON metrics (`FREEFALL_OTLP_ENDPOINT`).
 - **Use it from other agents (MCP)** (Freefall's `freefall mcp`):
   `pilot-brain mcp` is an MCP server over stdio with Freefall's tools as
   `pilot_observe`, `pilot_run_task`, `pilot_task_status`, `pilot_tasks`,
@@ -296,11 +325,14 @@ the overlay` shows Freefall's companion overlay for three seconds.
   Gemini or OpenAI Keychain key), **Voice Output** (Auto / Vitruvian Speaker /
   Mac system voice), **Fast-Lane Tools & Web Research** (headless web research,
   optional Firecrawl Keychain key, allow-listed macOS Shortcuts, and opt-in
-  outbound stdio MCP servers), plus **Companion Studio** inside **Vitruvian
+  outbound stdio MCP servers), **Per-App Notes**, **Precision Pointer Lane (Dexter)**,
+  **Multi-App Workflows**, **Usage & Cost Telemetry** (local `metrics.jsonl`
+  summary and optional OTLP endpoint), plus **Companion Studio** inside **Vitruvian
   Atrium -> Settings -> Extensions -> Vitruvian Pilot** for configuring the
   companion size, image engine, model, custom base URL, API key, uploaded image,
   on-screen test, and reset.
-- **Commands:** `talk` ("Pilot: Talk"), `checkScreen` ("Pilot: Check Screen
+- **Commands:** `talk` ("Pilot: Talk"), `runRoutine` ("Pilot: Run Routine", also
+  a shortcut), `checkScreen` ("Pilot: Check Screen
   Capture"), `selfTest` ("Pilot: Self-Test"), `showOverlay` ("Pilot: Show the
   Overlay"), `stop` ("Pilot: Stop", also a shortcut), `reconnect` ("Pilot:
   Reconnect Brain": ends the brain; the next task starts a fresh one), and

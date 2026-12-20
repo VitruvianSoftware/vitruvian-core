@@ -362,6 +362,8 @@ pub struct Model {
     /// Values scrubbed from every error (`configured_secrets`).
     secrets: Vec<String>,
     http: Http,
+    /// Cumulative token usage parsed from SSE responses since last `take_usage()`.
+    usage: Mutex<crate::telemetry::TokenUsage>,
 }
 
 /// `split_spec`: "openrouter:google/gemini" -> ("openrouter", "google/gemini").
@@ -407,6 +409,7 @@ impl Model {
                 base_url: String::new(),
                 secrets: vec![],
                 http: Http::new(crate::session::BRAIN),
+                usage: Mutex::default(),
             });
         }
         if !VENDORS.contains(&vendor.as_str()) && !PILOT_VENDORS.contains(&vendor.as_str()) {
@@ -433,6 +436,7 @@ impl Model {
             space,
             secrets: secrets.clone(),
             http: Http::new(crate::session::BRAIN),
+            usage: Mutex::default(),
         };
         Ok(match vendor.as_str() {
             "openai" | "openai-responses" => {
@@ -711,7 +715,16 @@ impl Model {
                         return Ok(());
                     }
                 }
-                "response.completed" => return Ok(()),
+                "response.completed" => {
+                    if let Some(u) = event.get("response").and_then(|r| r.get("usage")) {
+                        let inp = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+                        let out = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+                        if inp > 0 || out > 0 {
+                            self.record_usage(inp, out);
+                        }
+                    }
+                    return Ok(());
+                }
                 "error" | "response.failed" | "response.incomplete" | "response.refusal.done" => {
                     return Err(format!(
                         "OpenAI Responses: {kind}{}",
@@ -834,6 +847,24 @@ impl Model {
                     );
                     return Err(format!("Anthropic error: {kind}"));
                 }
+                Some("message_start") => {
+                    if let Some(u) = ev.get("message").and_then(|m| m.get("usage")) {
+                        let inp = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+                        let out = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+                        if inp > 0 || out > 0 {
+                            self.record_usage(inp, out);
+                        }
+                    }
+                }
+                Some("message_delta") => {
+                    if let Some(u) = ev.get("usage") {
+                        let inp = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+                        let out = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+                        if inp > 0 || out > 0 {
+                            self.record_usage(inp, out);
+                        }
+                    }
+                }
                 Some("message_stop") => {
                     stopped = true;
                     return Ok(false);
@@ -939,6 +970,19 @@ impl Model {
                             } else {
                                 format!("Gemini error: {status}: {detail}")
                             });
+                        }
+                        if let Some(u) = ev.get("usageMetadata") {
+                            let inp = u
+                                .get("promptTokenCount")
+                                .and_then(Value::as_u64)
+                                .unwrap_or(0);
+                            let out = u
+                                .get("candidatesTokenCount")
+                                .and_then(Value::as_u64)
+                                .unwrap_or(0);
+                            if inp > 0 || out > 0 {
+                                self.set_turn_usage_max(inp, out);
+                            }
                         }
                         for cand in ev
                             .get("candidates")
@@ -1083,6 +1127,16 @@ impl Model {
                     .collect();
                 return Err(format!("{} error: {msg}", self.vendor));
             }
+            if let Some(u) = ev.get("usage") {
+                let inp = u.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0);
+                let out = u
+                    .get("completion_tokens")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                if inp > 0 || out > 0 {
+                    self.record_usage(inp, out);
+                }
+            }
             for choice in ev
                 .get("choices")
                 .and_then(Value::as_array)
@@ -1102,6 +1156,23 @@ impl Model {
             Ok(true)
         })
     }
+    fn record_usage(&self, input: u64, output: u64) {
+        let mut u = self.usage.lock().unwrap();
+        u.input_tokens = u.input_tokens.saturating_add(input);
+        u.output_tokens = u.output_tokens.saturating_add(output);
+    }
+
+    /// Gemini repeats cumulative `usageMetadata` on multiple SSE chunks; keep
+    /// the highest observed count for the turn rather than double-counting.
+    fn set_turn_usage_max(&self, input: u64, output: u64) {
+        let mut u = self.usage.lock().unwrap();
+        if input > u.input_tokens {
+            u.input_tokens = input;
+        }
+        if output > u.output_tokens {
+            u.output_tokens = output;
+        }
+    }
 }
 
 impl Planner for Model {
@@ -1115,6 +1186,13 @@ impl Planner for Model {
 
     fn stream(&self, call: &ModelCall, sink: &mut dyn FnMut(Chunk) -> bool) -> Result<(), String> {
         self.stream_with(call, MAX_TOKENS, &mut |t| sink(Chunk::Plain(t.into())))
+    }
+
+    fn take_usage(&self) -> Option<crate::telemetry::TokenUsage> {
+        let mut u = self.usage.lock().unwrap();
+        let out = *u;
+        *u = crate::telemetry::TokenUsage::default();
+        (out.total() > 0).then_some(out)
     }
 }
 

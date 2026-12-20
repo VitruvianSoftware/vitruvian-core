@@ -336,6 +336,8 @@ async fn run(owner: Option<String>) {
         hub: Some(hub),
         live,
         fastlane: pilot_brain::fastlane::FastLaneConfig::from_env(&Env::from_process()),
+        workflows: pilot_brain::workflows::WorkflowCatalog::from_env(&Env::from_process()),
+        telemetry: pilot_brain::telemetry::TelemetryConfig::from_env(&Env::from_process()),
     };
     if let Err(e) =
         pilot_brain::server::serve_configured(listener, planner, decider, &decider_spec, options)

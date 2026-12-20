@@ -66,6 +66,12 @@ pub trait Planner: Send + Sync {
     /// Python's `error_text`.
     fn stream(&self, call: &ModelCall, sink: &mut dyn FnMut(Chunk) -> bool) -> Result<(), String>;
 
+    /// Token usage accumulated since the last call to `take_usage`, when
+    /// reported by the model API. Returns `None` for scripted or unmeasured planners.
+    fn take_usage(&self) -> Option<crate::telemetry::TokenUsage> {
+        None
+    }
+
     /// The whole reply, each part of it once (through a [`StreamGuard`]).
     fn plan(&self, call: &ModelCall) -> Result<String, String> {
         let mut guard = StreamGuard::new();

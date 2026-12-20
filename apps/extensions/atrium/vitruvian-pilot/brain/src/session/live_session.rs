@@ -706,6 +706,45 @@ impl Host for Session {
         let agent = Arc::clone(agent);
         tokio::spawn(async move { me.live_stop(Some(&agent), true, true).await });
     }
+
+    fn fastlane_tool(&self) -> Option<crate::live::ToolSpec> {
+        let cfg = self.fastlane.lock().unwrap().clone();
+        crate::fastlane::live_tool_spec(&cfg)
+    }
+
+    fn fastlane_prompt(&self) -> Option<String> {
+        let cfg = self.fastlane.lock().unwrap().clone();
+        crate::fastlane::live_prompt_line(&cfg)
+    }
+
+    fn fastlane(
+        &self,
+        kind: String,
+        target: String,
+        input: Option<String>,
+    ) -> BoxFuture<'_, Value> {
+        Box::pin(async move {
+            let cmd = match kind.as_str() {
+                "web_search" => crate::fastlane::PlannerFastLaneCmd::WebSearch { query: target },
+                "web_fetch" => crate::fastlane::PlannerFastLaneCmd::WebFetch { url: target },
+                "shortcut" => crate::fastlane::PlannerFastLaneCmd::Shortcut {
+                    name: target,
+                    input,
+                },
+                "mcp" => crate::fastlane::PlannerFastLaneCmd::Mcp {
+                    server_id: target,
+                    request: input.unwrap_or_default(),
+                },
+                other => {
+                    return json!({"ok": false, "error": format!("unknown fast-lane kind '{other}'")});
+                }
+            };
+            match self.execute_inline_fastlane(&cmd).await {
+                Ok(output) => json!({"ok": true, "output": output}),
+                Err(why) => json!({"ok": false, "error": why}),
+            }
+        })
+    }
 }
 
 /// The session as the resolver reads it.

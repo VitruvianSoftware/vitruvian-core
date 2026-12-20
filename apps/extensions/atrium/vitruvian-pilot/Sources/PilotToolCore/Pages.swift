@@ -34,6 +34,8 @@ public extension PilotTool {
     /// The island page: what to ask Pilot, Companion Studio, model settings, then permissions and checks.
     func islandPage(agent: AgentState = AgentState(),
                     companion: CompanionStudioState = CompanionStudioState(),
+                    workflows: PilotWorkflowPanelState = PilotWorkflowPanelState(),
+                    telemetry: PilotTelemetrySummary = PilotTelemetrySummary(),
                     composer: Bool = false) -> UITree {
         let r = readiness
         let c = checks
@@ -41,7 +43,7 @@ public extension PilotTool {
             heading("Vitruvian Pilot")
             text("Preview. Pilot plans with a model and acts on your Mac through Vitruvian Atrium. Start in Dry run: it shows what it would do and sends nothing.",
                  style: .secondary)
-            agent.blocks(ready: r.ready, composer: composer, companion: companion)
+            agent.blocks(ready: r.ready, composer: composer, companion: companion, workflows: workflows, telemetry: telemetry)
             divider()
             row(nil, "Screen Recording", subtitle: .plain(Self.permissionWords(r.screenRecording)),
                 icon: r.screenRecording ? "checkmark.circle" : "exclamationmark.triangle")
@@ -62,6 +64,10 @@ public extension PilotTool {
                       decider: PilotDeciderPanelState = PilotDeciderPanelState(),
                       voice: PilotVoicePanelState = PilotVoicePanelState(),
                       fastlane: PilotFastLanePanelState = PilotFastLanePanelState(),
+                      appNotes: PilotAppNotesPanelState = PilotAppNotesPanelState(),
+                      pointer: PilotPointerPanelState = PilotPointerPanelState(),
+                      workflows: PilotWorkflowPanelState = PilotWorkflowPanelState(),
+                      telemetry: PilotTelemetryPanelState = PilotTelemetryPanelState(),
                       composer: Bool = false) -> UITree {
         UITree {
             decider.settingsBlocks(composer: composer)
@@ -69,6 +75,14 @@ public extension PilotTool {
             voice.settingsBlocks()
             divider()
             fastlane.settingsBlocks(composer: composer)
+            divider()
+            appNotes.settingsBlocks(composer: composer)
+            divider()
+            pointer.settingsBlocks(composer: composer)
+            divider()
+            workflows.settingsBlocks(composer: composer)
+            divider()
+            telemetry.settingsBlocks(composer: composer)
             divider()
             companion.studioBlocks(composer: composer, standalone: true)
         }

@@ -41,6 +41,14 @@ public final class AgentRunner {
     public private(set) var fastlaneSettings = PilotFastLaneSettings()
     /// Path to `<ToolData>/fastlane/settings.json` passed to `pilot-brain`.
     public private(set) var fastlaneConfigPath: String?
+    /// Per-App Notes toggle (`FREEFALL_APP_NOTES`).
+    public private(set) var appNotesSettings = PilotAppNotesSettings()
+    /// Precision Pointer Lane (Dexter) settings (`FREEFALL_POINTER`, `FREEFALL_DEXTER_*`).
+    public private(set) var pointerSettings = PilotPointerSettings()
+    /// Path to `<ToolData>/routines/workflows.json` passed to `pilot-brain`.
+    public private(set) var workflowConfigPath: String?
+    /// Telemetry & OTLP export settings (`FREEFALL_METRICS_LOG`, `FREEFALL_OTLP_ENDPOINT`).
+    public private(set) var telemetrySettings = PilotTelemetrySettings()
     /// Discovered Vitruvian Speaker executable path, if installed on this Mac.
     public private(set) var speakerExecutablePath: String?
     /// Out-of-process reply speaker routing non-Live replies through Vitruvian Speaker with Mac fallback.
@@ -62,6 +70,9 @@ public final class AgentRunner {
     private var celebratingOverlay: OverlayController?
     private var celebrateToken: UInt64 = 0
     private var needsBrainRestart = false
+    /// Spoken pointer captured when push-to-talk started, waiting for the brain to connect.
+    private var pendingSpokenPointer: CGPoint?
+    private var pendingIsSpoken = false
     private let brainPath: String
     private let logURL: URL
 
@@ -80,6 +91,7 @@ public final class AgentRunner {
         logURL = logs.appendingPathComponent("brain.log")
         sessionLogURL = logs.appendingPathComponent("session.log")
         clocksURL = logs.appendingPathComponent("clocks.jsonl")
+        metricsURL = logs.appendingPathComponent("metrics.jsonl")
         if KeychainStore.service != AgentRunner.keychainService {
             KeychainStore.service = AgentRunner.keychainService
         }
@@ -103,6 +115,8 @@ public final class AgentRunner {
     /// inference, line, dispatch, app response, feedback), one JSON line
     /// each, in `clocks.jsonl` beside session.log; the panel shows medians.
     public let clocksURL: URL
+    /// Per-task token, cost, and reliability metrics written by `pilot-brain`.
+    public let metricsURL: URL
 
     func note(_ line: String) {
         let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current,
@@ -187,7 +201,14 @@ public final class AgentRunner {
         state.steps = []
         switch state.phase {
         case .ready:
-            session?.sendText(task)
+            if pendingIsSpoken {
+                let p = pendingSpokenPointer
+                pendingIsSpoken = false
+                pendingSpokenPointer = nil
+                session?.sendSpokenText(task, pointer: p)
+            } else {
+                session?.sendText(task)
+            }
         case .starting:
             state.pending = task
         case .idle, .failed:
@@ -209,7 +230,12 @@ public final class AgentRunner {
                                         companion: CompanionProfile = .default,
                                         deciderSettings: PilotDeciderSettings = PilotDeciderSettings(),
                                         fastlaneSettings: PilotFastLaneSettings = PilotFastLaneSettings(),
-                                        fastlaneConfigPath: String? = nil) -> [String: String] {
+                                        fastlaneConfigPath: String? = nil,
+                                        appNotesSettings: PilotAppNotesSettings = PilotAppNotesSettings(),
+                                        pointerSettings: PilotPointerSettings = PilotPointerSettings(),
+                                        workflowConfigPath: String? = nil,
+                                        telemetrySettings: PilotTelemetrySettings = PilotTelemetrySettings(),
+                                        metricsLogPath: String? = nil) -> [String: String] {
         var env = base
         env.removeValue(forKey: BrainLaunch.ownerTokenEnv)
         if let name = AgentModels.keyName(for: model), let value = key(name) {
@@ -224,6 +250,16 @@ public final class AgentRunner {
         env.removeValue(forKey: "FREEFALL_LIVE")
         env.removeValue(forKey: PilotDeciderSettings.promptInjectionGuardEnv)
         for keyName in PilotFastLaneSettings.strippedBrainEnvs {
+            env.removeValue(forKey: keyName)
+        }
+        for keyName in PilotAppNotesSettings.strippedBrainEnvs {
+            env.removeValue(forKey: keyName)
+        }
+        for keyName in PilotPointerSettings.strippedBrainEnvs {
+            env.removeValue(forKey: keyName)
+        }
+        env.removeValue(forKey: PilotWorkflowStore.envKey)
+        for keyName in PilotTelemetrySettings.strippedBrainEnvs {
             env.removeValue(forKey: keyName)
         }
         // Live's own key, when its company is not the model's.
@@ -242,10 +278,21 @@ public final class AgentRunner {
            let fcKey = key(PilotFastLaneSettings.firecrawlKeyAccount) {
             env[PilotFastLaneSettings.firecrawlKeyAccount] = fcKey
         }
+        // Optional Dexter API key from Keychain when Precision Pointer Lane is enabled.
+        if pointerSettings.enabled,
+           let dexterKey = key(PilotPointerSettings.dexterKeyAccount) {
+            env[PilotPointerSettings.dexterKeyAccount] = dexterKey
+        }
         env.merge(preferences.brainEnv) { _, new in new }
         env.merge(companion.brainEnv) { _, new in new }
         env.merge(deciderSettings.brainEnv) { _, new in new }
         env.merge(fastlaneSettings.brainEnv(configFilePath: fastlaneConfigPath)) { _, new in new }
+        env.merge(appNotesSettings.brainEnv) { _, new in new }
+        env.merge(pointerSettings.brainEnv) { _, new in new }
+        if let wfPath = workflowConfigPath, !wfPath.isEmpty {
+            env[PilotWorkflowStore.envKey] = wfPath
+        }
+        env.merge(telemetrySettings.brainEnv(metricsLogPath: metricsLogPath)) { _, new in new }
         env[BrainLaunch.ownerTokenEnv] = token
         env["FREEFALL_EXIT_WITH_APP"] = "1"
         return env
@@ -262,10 +309,14 @@ public final class AgentRunner {
         changed()
     }
 
-    /// Push-to-talk heard `text`: it runs as the task, as if typed.
-    public func heardSpeech(_ text: String) {
+    /// Push-to-talk heard `text` (with the cursor snapshot captured when Talk
+    /// started, if available): runs as a spoken task so instant commands like
+    /// "click" and "scroll" land where the user pointed.
+    public func heardSpeech(_ text: String, pointer: CGPoint? = nil) {
         state.heard = text
         note("heard: \(text)")
+        pendingIsSpoken = true
+        pendingSpokenPointer = pointer
         run(text)
     }
 
@@ -484,12 +535,7 @@ public final class AgentRunner {
     public func setDeciderSettings(_ settings: PilotDeciderSettings) {
         guard settings != deciderSettings else { return }
         deciderSettings = settings
-        if state.busy || state.live.on || state.live.starting {
-            needsBrainRestart = true
-        } else if brain != nil || session != nil {
-            needsBrainRestart = false
-            shutdown()
-        }
+        restartBrainWhenIdle()
         changed()
     }
 
@@ -500,13 +546,49 @@ public final class AgentRunner {
         guard settings != fastlaneSettings || nextPath != fastlaneConfigPath else { return }
         fastlaneSettings = settings
         fastlaneConfigPath = nextPath
+        restartBrainWhenIdle()
+        changed()
+    }
+
+    /// Updates Per-App Notes toggle and restarts an idle brain so prompt injection reflects it.
+    public func setAppNotesSettings(_ settings: PilotAppNotesSettings) {
+        guard settings != appNotesSettings else { return }
+        appNotesSettings = settings
+        restartBrainWhenIdle()
+        changed()
+    }
+
+    /// Updates Dexter Precision Pointer Lane settings and restarts an idle brain.
+    public func setPointerSettings(_ settings: PilotPointerSettings) {
+        guard settings != pointerSettings else { return }
+        pointerSettings = settings
+        restartBrainWhenIdle()
+        changed()
+    }
+
+    /// Updates the Multi-App Workflows file path and restarts an idle brain so `pilot-brain` reloads it.
+    public func setWorkflowConfigPath(_ path: String?, forceReload: Bool = false) {
+        guard forceReload || path != workflowConfigPath else { return }
+        workflowConfigPath = path
+        restartBrainWhenIdle()
+        changed()
+    }
+
+    /// Updates Telemetry & OTLP export settings and restarts an idle brain.
+    public func setTelemetrySettings(_ settings: PilotTelemetrySettings) {
+        guard settings != telemetrySettings else { return }
+        telemetrySettings = settings
+        restartBrainWhenIdle()
+        changed()
+    }
+
+    private func restartBrainWhenIdle() {
         if state.busy || state.live.on || state.live.starting {
             needsBrainRestart = true
         } else if brain != nil || session != nil {
             needsBrainRestart = false
             shutdown()
         }
-        changed()
     }
 
     /// Updates Voice Output settings (Auto / Vitruvian Speaker / Mac system voice).
@@ -678,7 +760,10 @@ public final class AgentRunner {
         let env = Self.brainEnvironment(model: state.model, base: ProcessInfo.processInfo.environment, token: token,
                                         key: { KeychainStore.read(account: $0) }, preferences: preferences,
                                         companion: companion, deciderSettings: deciderSettings,
-                                        fastlaneSettings: fastlaneSettings, fastlaneConfigPath: fastlaneConfigPath)
+                                        fastlaneSettings: fastlaneSettings, fastlaneConfigPath: fastlaneConfigPath,
+                                        appNotesSettings: appNotesSettings, pointerSettings: pointerSettings,
+                                        workflowConfigPath: workflowConfigPath, telemetrySettings: telemetrySettings,
+                                        metricsLogPath: selfTest ? nil : metricsURL.path)
         let resolvedDecider = deciderSettings.resolve(for: state.model, hasKey: { KeychainStore.has(account: $0) }).spec
         let p = Process()
         p.executableURL = URL(fileURLWithPath: brainPath)
@@ -809,7 +894,14 @@ public final class AgentRunner {
             if !self.preferences.memory.isEmpty { self.session?.setMemory(self.preferences.memory) }
             if let task = self.state.pending {
                 self.state.pending = nil
-                self.session?.sendText(task)
+                if self.pendingIsSpoken {
+                    let p = self.pendingSpokenPointer
+                    self.pendingIsSpoken = false
+                    self.pendingSpokenPointer = nil
+                    self.session?.sendSpokenText(task, pointer: p)
+                } else {
+                    self.session?.sendText(task)
+                }
             }
             self.changed()
         }

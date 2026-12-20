@@ -126,6 +126,14 @@ does upstream.
   layer, apart from the board's limits; the protocol
   (`protocol/freefall-protocol.v1.json`) allows the `numbers` shape. Pilot
   sets it while choose-by-number is on. Unset, as upstream.
+- **009, `patches/009-spoken-pointer-env.patch`:** Pilot's push-to-talk
+  transcribes speech on the Mac through Scribe instead of streaming audio to
+  the brain, so `sendText` previously sent `spoken: nil` with no cursor
+  snapshot. With `FREEFALL_SPOKEN_POINTER=1`, `ClientSession.sendSpokenText`
+  (`app/Sources/FreefallClient/ClientSession.swift`) publishes the cursor
+  position captured when Talk started and sends `input.text.append` with
+  `spoken: true`, so spoken instant commands ("click", "scroll here") act
+  where the user pointed. Unset, behaves identically to `sendText`.
 
 ### Branding
 

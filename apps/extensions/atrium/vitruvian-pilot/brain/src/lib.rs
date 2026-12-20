@@ -56,4 +56,6 @@ pub mod server;
 pub mod session;
 pub mod stream_guard;
 pub mod tasks;
+pub mod telemetry;
 pub mod textrules;
+pub mod workflows;

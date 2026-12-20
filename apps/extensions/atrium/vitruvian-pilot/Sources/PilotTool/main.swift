@@ -36,6 +36,8 @@ import VitruvianToolProtocol
 // Freefall's client names itself in what a person sees or hears through
 // Brand.name (patch 001): Pilot's own name, set before anything reads it.
 setenv("FREEFALL_BRAND_NAME", "Vitruvian Pilot", 1)
+// Point-and-speak push-to-talk (patch 009): carry cursor snapshot with spoken text.
+setenv("FREEFALL_SPOKEN_POINTER", "1", 1)
 // Screenshots keep enough detail on a wide screen (patch 002).
 PilotCapture.apply()
 // Drive clicks land even when another app is in front (patch 003).
@@ -71,6 +73,18 @@ var voiceState = PilotVoicePanelState(dryRun: dryRun)
 /// Fast-Lane Tools & Web Research panel state (toolkit thread only).
 var fastlaneState = PilotFastLanePanelState()
 
+/// Per-App Notes panel state (toolkit thread only).
+var appNotesState = PilotAppNotesPanelState()
+
+/// Precision Pointer Lane (Dexter) panel state (toolkit thread only).
+var pointerState = PilotPointerPanelState()
+
+/// Multi-App Parameterized Workflows panel state (toolkit thread only).
+var workflowState = PilotWorkflowPanelState()
+
+/// Usage, Cost & Telemetry panel state (toolkit thread only).
+var telemetryState = PilotTelemetryPanelState()
+
 /// Companion profile & settings persistence under `<ToolData>/companion/`.
 var companionStore = CompanionStore(
     toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
@@ -87,6 +101,20 @@ var voiceSettingsStore = PilotVoiceSettingsStore(
 var fastlaneSettingsStore = PilotFastLaneSettingsStore(
     toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
 )
+var appNotesStore = PilotAppNotesStore(
+    toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+)
+var pointerSettingsStore = PilotPointerSettingsStore(
+    toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+)
+var workflowStore = PilotWorkflowStore(
+    toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+)
+var telemetrySettingsStore = PilotTelemetrySettingsStore(
+    toolDataDirectory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+)
+let defaultMetricsURL: URL = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("Logs/Vitruvian Pilot/metrics.jsonl")
 
 /// Monotonic token cancelling stale in-flight draft previews on Cancel / Try again / Reset.
 var companionDraftGenID: UInt64 = 0
@@ -259,6 +287,344 @@ func handleFastLaneEvent(_ event: PanelEvent) -> CompanionEventOutcome {
     }
 }
 
+/// Refreshes per-app notes from `pilot-brain notes --json list` (skipped in dry-run).
+func refreshAppNotesPanelState() {
+    appNotesState.settings = appNotesStore.loadSettings()
+    guard !dryRun else { return }
+    let runner = PilotAppNotesStore.defaultRunner(brainPath: brainPath)
+    if case .success(let entries) = PilotAppNotesStore.list(runner: runner) {
+        appNotesState.entries = entries
+    }
+}
+
+/// Handles events targeting Per-App Notes controls (`appnotes.*`).
+func handleAppNotesEvent(_ event: PanelEvent) -> CompanionEventOutcome {
+    guard AppNotesBlocks.owns(event.block), let block = event.block else {
+        return .notHandled
+    }
+    appNotesState.statusMessage = nil
+    switch block {
+    case AppNotesBlocks.enabled:
+        guard let isOn = event.isOn else { return .keep }
+        appNotesState.settings.enabled = isOn
+        _ = try? appNotesStore.saveSettings(appNotesState.settings)
+        let updated = appNotesState.settings
+        withAgent { $0.setAppNotesSettings(updated) }
+        appNotesState.statusMessage = isOn ? "Per-app notes enabled." : "Per-app notes turned off."
+        return .render
+    case AppNotesBlocks.app:
+        guard event.kind == .submit || event.kind == .change, let raw = event.text else { return .keep }
+        appNotesState.draftApp = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .render
+    case AppNotesBlocks.note:
+        guard event.kind == .submit, let raw = event.text else { return .keep }
+        let noteText = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let appName = appNotesState.draftApp.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !appName.isEmpty else {
+            appNotesState.statusMessage = "Enter an app name first (for example, Mail or Slack)."
+            return .render
+        }
+        guard !noteText.isEmpty else { return .keep }
+        if dryRun {
+            if let idx = appNotesState.entries.firstIndex(where: { $0.app.caseInsensitiveCompare(appName) == .orderedSame }) {
+                appNotesState.entries[idx].notes.append(noteText)
+            } else {
+                appNotesState.entries.append(PilotAppNotesEntry(app: appName, notes: [noteText]))
+            }
+            appNotesState.statusMessage = "Saved note for \(appName)."
+            return .render
+        }
+        let runner = PilotAppNotesStore.defaultRunner(brainPath: brainPath)
+        switch PilotAppNotesStore.add(app: appName, text: noteText, runner: runner) {
+        case .success(let resp):
+            appNotesState.entries = resp.entries
+            appNotesState.statusMessage = resp.hint ?? "Saved note for \(appName)."
+        case .failure(let err):
+            appNotesState.statusMessage = err.message
+        }
+        return .render
+    case AppNotesBlocks.clearAll:
+        if dryRun {
+            appNotesState.entries = []
+            appNotesState.statusMessage = "Cleared all per-app notes."
+            return .render
+        }
+        let runner = PilotAppNotesStore.defaultRunner(brainPath: brainPath)
+        switch PilotAppNotesStore.clear(runner: runner) {
+        case .success(let resp):
+            appNotesState.entries = resp.entries
+            appNotesState.statusMessage = "Cleared all per-app notes."
+        case .failure(let err):
+            appNotesState.statusMessage = err.message
+        }
+        return .render
+    default:
+        if let idx = AppNotesBlocks.removeIndex(block) {
+            let rows = appNotesState.flatRows
+            guard rows.indices.contains(idx) else { return .keep }
+            let target = rows[idx]
+            if dryRun {
+                if let eIdx = appNotesState.entries.firstIndex(where: { $0.app == target.app }) {
+                    let removeAt = target.lineIndex - 1
+                    if appNotesState.entries[eIdx].notes.indices.contains(removeAt) {
+                        appNotesState.entries[eIdx].notes.remove(at: removeAt)
+                        if appNotesState.entries[eIdx].notes.isEmpty {
+                            appNotesState.entries.remove(at: eIdx)
+                        }
+                    }
+                }
+                appNotesState.statusMessage = "Removed note from \(target.app)."
+                return .render
+            }
+            let runner = PilotAppNotesStore.defaultRunner(brainPath: brainPath)
+            switch PilotAppNotesStore.remove(app: target.app, index: target.lineIndex, runner: runner) {
+            case .success(let resp):
+                appNotesState.entries = resp.entries
+                appNotesState.statusMessage = "Removed note from \(target.app)."
+            case .failure(let err):
+                appNotesState.statusMessage = err.message
+            }
+            return .render
+        }
+        return .keep
+    }
+}
+
+/// Refreshes Dexter Pointer Lane panel state from disk and Keychain.
+func refreshPointerPanelState() {
+    pointerState.settings = pointerSettingsStore.load()
+    pointerState.hasKey = !dryRun && KeychainStore.has(account: PilotPointerSettings.dexterKeyAccount)
+}
+
+/// Handles events targeting Precision Pointer Lane controls (`pointer.*`).
+func handlePointerEvent(_ event: PanelEvent) -> CompanionEventOutcome {
+    guard PointerBlocks.owns(event.block), let block = event.block else {
+        return .notHandled
+    }
+    pointerState.statusMessage = nil
+    switch block {
+    case PointerBlocks.enabled:
+        guard let isOn = event.isOn else { return .keep }
+        pointerState.settings.enabled = isOn
+        _ = try? pointerSettingsStore.save(pointerState.settings)
+        let updated = pointerState.settings
+        withAgent { $0.setPointerSettings(updated) }
+        pointerState.statusMessage = isOn ? "Dexter pointer lane enabled." : "Dexter pointer lane turned off."
+        return .render
+    case PointerBlocks.dexterURL:
+        guard event.kind == .submit || event.kind == .change, let raw = event.text else { return .keep }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        pointerState.settings.dexterURL = trimmed
+        _ = try? pointerSettingsStore.save(pointerState.settings)
+        let updated = pointerState.settings
+        withAgent { $0.setPointerSettings(updated) }
+        if let err = updated.validationError {
+            pointerState.statusMessage = err.localizedDescription
+        } else {
+            pointerState.statusMessage = "Saved Dexter server URL."
+        }
+        return .render
+    case PointerBlocks.allowCleartext:
+        guard let isOn = event.isOn else { return .keep }
+        pointerState.settings.allowCleartext = isOn
+        _ = try? pointerSettingsStore.save(pointerState.settings)
+        let updated = pointerState.settings
+        withAgent { $0.setPointerSettings(updated) }
+        pointerState.statusMessage = isOn ? "Cleartext LAN ws:// allowed." : "Restricted remote Dexter connections to wss://."
+        return .render
+    case PointerBlocks.dexterKey:
+        guard event.kind == .submit, let rawKey = event.text else { return .keep }
+        let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .keep }
+        if !dryRun {
+            guard KeychainStore.save(trimmed, account: PilotPointerSettings.dexterKeyAccount) else {
+                pointerState.statusMessage = "The Dexter API key was not saved in the Keychain."
+                return .render
+            }
+        }
+        pointerState.hasKey = true
+        pointerState.statusMessage = "Dexter API key saved in your Keychain."
+        let updated = pointerState.settings
+        withAgent { $0.setPointerSettings(updated) }
+        return .render
+    default:
+        return .keep
+    }
+}
+
+/// Refreshes Multi-App Workflows from `<ToolData>/routines/workflows.json`.
+func refreshWorkflowPanelState() {
+    workflowState.workflows = workflowStore.load()
+}
+
+/// Handles events targeting Multi-App Workflows (`workflow.*`) from Island or Settings.
+func handleWorkflowEvent(_ event: PanelEvent) -> CompanionEventOutcome {
+    guard WorkflowBlocks.owns(event.block), let block = event.block else {
+        return .notHandled
+    }
+    workflowState.statusMessage = nil
+    switch block {
+    case WorkflowBlocks.draftName:
+        guard event.kind == .submit || event.kind == .change, let raw = event.text else { return .keep }
+        workflowState.draftName = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .render
+    case WorkflowBlocks.draftSteps:
+        guard event.kind == .submit || event.kind == .change, let raw = event.text else { return .keep }
+        workflowState.draftSteps = raw
+        if event.kind == .submit {
+            return saveDraftWorkflow()
+        }
+        return .render
+    case WorkflowBlocks.save:
+        return saveDraftWorkflow()
+    default:
+        if let i = WorkflowBlocks.index(for: block, prefix: "workflow.arg.") {
+            guard workflowState.workflows.indices.contains(i), let raw = event.text else { return .keep }
+            let wf = workflowState.workflows[i]
+            workflowState.argValues[wf.name] = raw
+            if event.kind == .submit {
+                let cmd = wf.invocation(arguments: raw)
+                if !dryRun { withAgent { $0.run(cmd) } }
+            }
+            return .render
+        }
+        if let i = WorkflowBlocks.index(for: block, prefix: "workflow.run.") {
+            guard workflowState.workflows.indices.contains(i) else { return .keep }
+            let wf = workflowState.workflows[i]
+            let cmd = wf.invocation(arguments: workflowState.argValues[wf.name] ?? "")
+            if !dryRun { withAgent { $0.run(cmd) } }
+            return .render
+        }
+        if let i = WorkflowBlocks.index(for: block, prefix: "workflow.delete.") {
+            guard workflowState.workflows.indices.contains(i) else { return .keep }
+            let removed = workflowState.workflows.remove(at: i)
+            if let saved = try? workflowStore.save(workflowState.workflows) {
+                withAgent { $0.setWorkflowConfigPath(saved.path, forceReload: true) }
+            }
+            workflowState.statusMessage = "Deleted workflow \"\(removed.name)\"."
+            return .render
+        }
+        if let i = WorkflowBlocks.index(for: block, prefix: "workflow.promote.") {
+            guard agentState.routines.indices.contains(i) else { return .keep }
+            let r = agentState.routines[i]
+            let wf = PilotWorkflow(
+                name: r.name,
+                description: "Promoted from \(r.plan.target) routine",
+                steps: [
+                    .openApp(app: r.plan.target),
+                    .plan(prompt: r.plan.request, app: r.plan.target),
+                ]
+            )
+            workflowState.workflows.removeAll { $0.name.caseInsensitiveCompare(wf.name) == .orderedSame }
+            workflowState.workflows.append(wf)
+            if let saved = try? workflowStore.save(workflowState.workflows) {
+                withAgent { $0.setWorkflowConfigPath(saved.path, forceReload: true) }
+            }
+            workflowState.statusMessage = "Promoted \"\(r.name)\" to a multi-app workflow."
+            return .render
+        }
+        return .keep
+    }
+}
+
+func saveDraftWorkflow() -> CompanionEventOutcome {
+    let name = workflowState.draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty else {
+        workflowState.statusMessage = "Enter a workflow name first."
+        return .render
+    }
+    let normalized = workflowState.draftSteps.replacingOccurrences(of: " | ", with: "\n")
+    let steps = PilotWorkflow.parseStepLines(normalized)
+    guard !steps.isEmpty else {
+        workflowState.statusMessage = "Enter at least one step (for example: Mail: Find receipt from {{vendor}})."
+        return .render
+    }
+    let wf = PilotWorkflow(name: name, steps: steps)
+    workflowState.workflows.removeAll { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+    workflowState.workflows.append(wf)
+    do {
+        let saved = try workflowStore.save(workflowState.workflows)
+        workflowState.draftName = ""
+        workflowState.draftSteps = ""
+        workflowState.statusMessage = "Saved workflow \"\(wf.name)\" (\(wf.steps.count) steps)."
+        withAgent { $0.setWorkflowConfigPath(saved.path, forceReload: true) }
+    } catch {
+        workflowState.statusMessage = "Could not save workflow: \(error.localizedDescription)"
+    }
+    return .render
+}
+
+/// Refreshes Telemetry settings and recent `metrics.jsonl` summary.
+func refreshTelemetryPanelState() {
+    telemetryState.settings = telemetrySettingsStore.load()
+    telemetryState.summary = dryRun ? PilotTelemetrySummary() : PilotTelemetrySummary.load(from: defaultMetricsURL)
+}
+
+/// Handles events targeting Usage, Cost & Telemetry controls (`telemetry.*`).
+func handleTelemetryEvent(_ event: PanelEvent) -> CompanionEventOutcome {
+    guard TelemetryBlocks.owns(event.block), let block = event.block else {
+        return .notHandled
+    }
+    telemetryState.statusMessage = nil
+    switch block {
+    case TelemetryBlocks.localMetrics:
+        guard let isOn = event.isOn else { return .keep }
+        telemetryState.settings.localMetricsEnabled = isOn
+        _ = try? telemetrySettingsStore.save(telemetryState.settings)
+        let updated = telemetryState.settings
+        withAgent { $0.setTelemetrySettings(updated) }
+        telemetryState.statusMessage = isOn ? "Local usage & cost history enabled." : "Local usage history turned off."
+        return .render
+    case TelemetryBlocks.otlpExport:
+        guard let isOn = event.isOn else { return .keep }
+        telemetryState.settings.otlpExportEnabled = isOn
+        _ = try? telemetrySettingsStore.save(telemetryState.settings)
+        let updated = telemetryState.settings
+        withAgent { $0.setTelemetrySettings(updated) }
+        telemetryState.statusMessage = isOn ? "OTLP telemetry export enabled." : "OTLP telemetry export turned off."
+        return .render
+    case TelemetryBlocks.otlpEndpoint:
+        guard event.kind == .submit || event.kind == .change, let raw = event.text else { return .keep }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard PilotTelemetrySettings.isValidEndpoint(trimmed) else {
+            telemetryState.statusMessage = "Use an https:// URL or loopback http:// URL with no credentials."
+            return .render
+        }
+        telemetryState.settings.otlpEndpoint = trimmed
+        _ = try? telemetrySettingsStore.save(telemetryState.settings)
+        let updated = telemetryState.settings
+        withAgent { $0.setTelemetrySettings(updated) }
+        telemetryState.statusMessage = "Saved OTLP collector endpoint."
+        return .render
+    default:
+        return .keep
+    }
+}
+
+func currentIslandPage(composer: Bool) -> UITree {
+    pilot.islandPage(
+        agent: agentState,
+        companion: companionState,
+        workflows: workflowState,
+        telemetry: telemetryState.summary,
+        composer: composer
+    )
+}
+
+func currentSettingsPage(composer: Bool) -> UITree {
+    pilot.settingsPage(
+        companion: companionState,
+        decider: deciderState,
+        voice: voiceState,
+        fastlane: fastlaneState,
+        appNotes: appNotesState,
+        pointer: pointerState,
+        workflows: workflowState,
+        telemetry: telemetryState,
+        composer: composer
+    )
+}
+
 /// Handles events targeting Fast Decider & Safety controls (`decider.*`).
 func handleDeciderEvent(_ event: PanelEvent) -> CompanionEventOutcome {
     guard DeciderBlocks.owns(event.block), let block = event.block else {
@@ -328,8 +694,11 @@ func dismissImagePlaygroundIfOpen() {
 func show(_ app: App, _ island: Panel) {
     let composer = app.supports(.composer)
     deciderState.activeModel = agentState.model
-    _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
-    _ = settingsPanel.render(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, fastlane: fastlaneState, composer: composer))
+    if !dryRun && !agentState.busy {
+        telemetryState.summary = PilotTelemetrySummary.load(from: defaultMetricsURL)
+    }
+    _ = island.render(currentIslandPage(composer: composer))
+    _ = settingsPanel.render(currentSettingsPage(composer: composer))
     let status = pilot.islandStatus()
     // While a task runs, the closed island says what Pilot is doing.
     let activity: UIText? = agentState.busy ? .plain(agentState.label.isEmpty ? "Working" : agentState.label) : nil
@@ -901,13 +1270,23 @@ let island: Panel = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
     if companionState.isOpen && companionState.settings.engine.supportsModelListing {
         refreshCompanionImageModels(for: companionState.settings.engine, baseURL: companionState.settings.baseURL)
     }
-    return pilot.islandPage(agent: agentState, companion: companionState, composer: app.supports(.composer))
+    return currentIslandPage(composer: app.supports(.composer))
 }, onEvent: { app, panel, event in
     switch handleCompanionEvent(app, event) {
     case .render:
         let composer = app.supports(.composer)
-        _ = settingsPanel.render(pilot.settingsPage(companion: companionState, composer: composer))
-        return .page(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
+        _ = settingsPanel.render(currentSettingsPage(composer: composer))
+        return .page(currentIslandPage(composer: composer))
+    case .keep:
+        return .keep
+    case .notHandled:
+        break
+    }
+    switch handleWorkflowEvent(event) {
+    case .render:
+        let composer = app.supports(.composer)
+        _ = settingsPanel.render(currentSettingsPage(composer: composer))
+        return .page(currentIslandPage(composer: composer))
     case .keep:
         return .keep
     case .notHandled:
@@ -1016,7 +1395,7 @@ let island: Panel = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
         }
     default: return .keep
     }
-    return .page(pilot.islandPage(agent: agentState, companion: companionState, composer: app.supports(.composer)))
+    return .page(currentIslandPage(composer: app.supports(.composer)))
 })
 
 let settingsPanel: Panel = tool.panel(PilotTool.settingsPanel, onOpen: { app, _ in
@@ -1024,6 +1403,10 @@ let settingsPanel: Panel = tool.panel(PilotTool.settingsPanel, onOpen: { app, _ 
     refreshDeciderPanelState()
     refreshVoicePanelState(app)
     refreshFastLanePanelState()
+    refreshAppNotesPanelState()
+    refreshPointerPanelState()
+    refreshWorkflowPanelState()
+    refreshTelemetryPanelState()
     if companionState.activePreviewDataURI == nil {
         let profile = companionState.activeProfile
         let avatar = companionStore.loadAvatarImage(for: profile)
@@ -1032,46 +1415,30 @@ let settingsPanel: Panel = tool.panel(PilotTool.settingsPanel, onOpen: { app, _ 
     if companionState.settings.engine.supportsModelListing {
         refreshCompanionImageModels(for: companionState.settings.engine, baseURL: companionState.settings.baseURL)
     }
-    return pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, fastlane: fastlaneState, composer: app.supports(.composer))
+    return currentSettingsPage(composer: app.supports(.composer))
 }, onEvent: { app, _, event in
-    switch handleDeciderEvent(event) {
-    case .render:
-        let composer = app.supports(.composer)
-        _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
-        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, fastlane: fastlaneState, composer: composer))
-    case .keep:
-        return .keep
-    case .notHandled:
-        break
+    for outcome in [
+        handleDeciderEvent(event),
+        handleVoiceEvent(app, event),
+        handleFastLaneEvent(event),
+        handleAppNotesEvent(event),
+        handlePointerEvent(event),
+        handleWorkflowEvent(event),
+        handleTelemetryEvent(event),
+        handleCompanionEvent(app, event),
+    ] {
+        switch outcome {
+        case .render:
+            let composer = app.supports(.composer)
+            _ = island.render(currentIslandPage(composer: composer))
+            return .page(currentSettingsPage(composer: composer))
+        case .keep:
+            return .keep
+        case .notHandled:
+            continue
+        }
     }
-    switch handleVoiceEvent(app, event) {
-    case .render:
-        let composer = app.supports(.composer)
-        _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
-        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, fastlane: fastlaneState, composer: composer))
-    case .keep:
-        return .keep
-    case .notHandled:
-        break
-    }
-    switch handleFastLaneEvent(event) {
-    case .render:
-        let composer = app.supports(.composer)
-        _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
-        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, fastlane: fastlaneState, composer: composer))
-    case .keep:
-        return .keep
-    case .notHandled:
-        break
-    }
-    switch handleCompanionEvent(app, event) {
-    case .render:
-        let composer = app.supports(.composer)
-        _ = island.render(pilot.islandPage(agent: agentState, companion: companionState, composer: composer))
-        return .page(pilot.settingsPage(companion: companionState, decider: deciderState, voice: voiceState, fastlane: fastlaneState, composer: composer))
-    case .keep, .notHandled:
-        return .keep
-    }
+    return .keep
 })
 
 /// Pilot's options in Atrium's Settings, as saved.
@@ -1279,6 +1646,24 @@ tool.command("customizeCompanion") { app in
     show(app, island)
     try? app.showMessage("Companion Studio opened in the Pilot island panel.", icon: "sparkles")
 }
+/// Opens Pilot's island panel to trigger saved routines or multi-app workflows (also bindable as a global shortcut).
+tool.command("runRoutine") { app in
+    refreshWorkflowPanelState()
+    show(app, island)
+    let total = agentState.routines.count + workflowState.workflows.count
+    if total == 0 {
+        try? app.showMessage("No saved routines or workflows yet. Finish a task or add a workflow in Pilot Settings.", icon: "repeat")
+    } else if workflowState.workflows.count == 1,
+              agentState.routines.isEmpty,
+              let only = workflowState.workflows.first,
+              only.parameters.isEmpty,
+              !dryRun {
+        withAgent { $0.run(only.invocation(arguments: "")) }
+        try? app.showMessage("Running workflow \"\(only.name)\".", icon: "repeat")
+    } else {
+        try? app.showMessage("Pick any of your \(total) routine(s)/workflow(s) in the Pilot island panel.", icon: "repeat")
+    }
+}
 
 /// Freefall's self-test: the scripted Demo model in dry-run on blank frames,
 /// through the real brain and session, with no permission needed.
@@ -1341,12 +1726,23 @@ tool.onStart = { app in
     deciderSettingsStore = PilotDeciderSettingsStore(toolDataDirectory: app.dataFolder)
     voiceSettingsStore = PilotVoiceSettingsStore(toolDataDirectory: app.dataFolder)
     fastlaneSettingsStore = PilotFastLaneSettingsStore(toolDataDirectory: app.dataFolder)
+    appNotesStore = PilotAppNotesStore(toolDataDirectory: app.dataFolder)
+    pointerSettingsStore = PilotPointerSettingsStore(toolDataDirectory: app.dataFolder)
+    workflowStore = PilotWorkflowStore(toolDataDirectory: app.dataFolder)
+    telemetrySettingsStore = PilotTelemetrySettingsStore(toolDataDirectory: app.dataFolder)
     let loadedProfile = companionStore.load()
     let loadedAvatar = companionStore.loadAvatarImage(for: loadedProfile)
     let loadedImageSettings = companionSettingsStore.load()
     let loadedDeciderSettings = deciderSettingsStore.load()
     let loadedVoiceSettings = voiceSettingsStore.load()
     var loadedFastLaneSettings = fastlaneSettingsStore.load()
+    let loadedAppNotesSettings = appNotesStore.loadSettings()
+    let loadedPointerSettings = pointerSettingsStore.load()
+    let loadedWorkflows = workflowStore.load()
+    let loadedTelemetrySettings = telemetrySettingsStore.load()
+    if !FileManager.default.fileExists(atPath: workflowStore.fileURL.path) {
+        _ = try? workflowStore.save(loadedWorkflows)
+    }
     // Ensure `<ToolData>/fastlane/settings.json` exists with 0700/0600 permissions so `pilot-brain` reads a canonical file.
     if !FileManager.default.fileExists(atPath: fastlaneSettingsStore.fileURL.path) {
         do {
@@ -1366,6 +1762,13 @@ tool.onStart = { app in
     fastlaneState.settings = loadedFastLaneSettings
     fastlaneState.configPath = fastlaneSettingsStore.fileURL.path
     fastlaneState.hasFirecrawlKey = !dryRun && KeychainStore.has(account: PilotFastLaneSettings.firecrawlKeyAccount)
+    appNotesState.settings = loadedAppNotesSettings
+    refreshAppNotesPanelState()
+    pointerState.settings = loadedPointerSettings
+    pointerState.hasKey = !dryRun && KeychainStore.has(account: PilotPointerSettings.dexterKeyAccount)
+    workflowState.workflows = loadedWorkflows
+    telemetryState.settings = loadedTelemetrySettings
+    refreshTelemetryPanelState()
     refreshVoicePanelState(app)
     agentState.companionName = loadedProfile.effectiveBrandName
 
@@ -1406,11 +1809,16 @@ tool.onStart = { app in
     let kept = PilotRoutines.decode(try? app.value(PilotRoutines.storageKey).stringValue)
     let detectedSpeaker = voiceState.speakerExecutablePath
     let fastlaneConfigPath = fastlaneSettingsStore.fileURL.path
+    let workflowConfigPath = workflowStore.fileURL.path
     withAgent { runner in
         runner.setCompanion(loadedProfile, celebrateIfVisible: false)
         runner.setDeciderSettings(loadedDeciderSettings)
         runner.setVoiceSettings(loadedVoiceSettings, speakerExecutablePath: detectedSpeaker)
         runner.setFastLaneSettings(loadedFastLaneSettings, configPath: fastlaneConfigPath)
+        runner.setAppNotesSettings(loadedAppNotesSettings)
+        runner.setPointerSettings(loadedPointerSettings)
+        runner.setWorkflowConfigPath(workflowConfigPath)
+        runner.setTelemetrySettings(loadedTelemetrySettings)
         runner.setPreferences(prefs)
         runner.setRoutines(kept)
         runner.routinesChanged = { list in remember(app, PilotRoutines.storageKey, PilotRoutines.encode(list)) }
@@ -1472,7 +1880,7 @@ if dryRun {
             dataFolder: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true),
             bundleRoot: folder.appendingPathComponent("voice", isDirectory: true))
         talker.changed = { phase, error in runner.setVoice(phase, error: error) }
-        talker.heard = { text in runner.heardSpeech(text) }
+        talker.heard = { text, pointer in runner.heardSpeech(text, pointer: pointer) }
         talker.language = runner.preferences.transcriptionLanguage
         voice = talker
         let snapshot = runner.state
