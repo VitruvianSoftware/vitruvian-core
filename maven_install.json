@@ -5,9 +5,9 @@
     "androidx.a2ui.compose:compose-ui": -1700199207,
     "androidx.a2ui:a2ui-engine": -2140418896,
     "androidx.a2ui:a2ui-model": 442848643,
-    "androidx.activity:activity": 1139713679,
-    "androidx.activity:activity-compose": -904569836,
-    "androidx.activity:activity-ktx": 1717915121,
+    "androidx.activity:activity": -667740784,
+    "androidx.activity:activity-compose": 1582942997,
+    "androidx.activity:activity-ktx": -89539342,
     "androidx.annotation:annotation": 201902925,
     "androidx.annotation:annotation-experimental": -1700598704,
     "androidx.appcompat:appcompat": 537377949,
@@ -29,14 +29,14 @@
     "androidx.compose.ui:ui-unit": -1767777918,
     "androidx.compose:compose-bom": 1924350155,
     "androidx.concurrent:concurrent-futures": 102279467,
-    "androidx.core:core": 1784970134,
-    "androidx.core:core-ktx": 1328847864,
+    "androidx.core:core": -1580766933,
+    "androidx.core:core-ktx": -2036889203,
     "androidx.customview:customview": 862153709,
     "androidx.customview:customview-poolingcontainer": -2087812314,
     "androidx.drawerlayout:drawerlayout": 1883970765,
     "androidx.emoji2:emoji2": -526779534,
     "androidx.emoji2:emoji2-views-helper": 1512737318,
-    "androidx.fragment:fragment": -1867696523,
+    "androidx.fragment:fragment": 619816310,
     "androidx.graphics:graphics-shapes": 1342423737,
     "androidx.lifecycle:lifecycle-common": 606442459,
     "androidx.lifecycle:lifecycle-common-java8": -1800406094,
@@ -105,8 +105,8 @@
     "io.opencensus:opencensus-api": 2042364617,
     "io.opencensus:opencensus-contrib-grpc-metrics": 317094357,
     "io.perfmark:perfmark-api": 1019157794,
-    "io.sentry:sentry": -1321999483,
-    "io.sentry:sentry-android-core": 658657435,
+    "io.sentry:sentry": 1176016454,
+    "io.sentry:sentry-android-core": -1138293924,
     "junit:junit": -744267592,
     "org.checkerframework:checker-qual": -819031361,
     "org.codehaus.mojo:animal-sniffer-annotations": -1634689353,
@@ -119,71 +119,71 @@
     "repositories": 1670674627
   },
   "__RESOLVED_ARTIFACTS_HASH": {
-    "androidx.a2ui.compose:compose-runtime:aar": 2113177707,
-    "androidx.a2ui.compose:compose-ui:aar": 141908479,
-    "androidx.a2ui:a2ui-engine:aar": 377002008,
-    "androidx.a2ui:a2ui-model:aar": 2040799613,
-    "androidx.activity:activity-compose:aar": -745661131,
-    "androidx.activity:activity-ktx:aar": 790779772,
-    "androidx.activity:activity:aar": 2047003944,
+    "androidx.a2ui.compose:compose-runtime:aar": -815243529,
+    "androidx.a2ui.compose:compose-ui:aar": -1775433832,
+    "androidx.a2ui:a2ui-engine:aar": -1315899995,
+    "androidx.a2ui:a2ui-model:aar": 201540149,
+    "androidx.activity:activity-compose:aar": -664751959,
+    "androidx.activity:activity-ktx:aar": -804179217,
+    "androidx.activity:activity:aar": -46487161,
     "androidx.annotation:annotation": -1845205,
     "androidx.annotation:annotation-experimental:aar": -882585131,
     "androidx.annotation:annotation-jvm": 1917496373,
-    "androidx.appcompat:appcompat-resources:aar": -1079729397,
-    "androidx.appcompat:appcompat:aar": -1634834489,
+    "androidx.appcompat:appcompat-resources:aar": 331967588,
+    "androidx.appcompat:appcompat:aar": 1680542088,
     "androidx.arch.core:core-common": 1902147849,
     "androidx.arch.core:core-runtime:aar": -1308627646,
-    "androidx.autofill:autofill:aar": -1058538098,
+    "androidx.autofill:autofill:aar": 1389642713,
     "androidx.collection:collection": -1956932905,
     "androidx.collection:collection-jvm": -1298862855,
     "androidx.collection:collection-ktx": -757294184,
-    "androidx.compose.animation:animation-android:aar": -1360088638,
-    "androidx.compose.animation:animation-core-android:aar": 2067277956,
-    "androidx.compose.animation:animation-core:aar": -1512922208,
-    "androidx.compose.animation:animation:aar": 603079676,
-    "androidx.compose.foundation:foundation-android:aar": 1401209994,
-    "androidx.compose.foundation:foundation-layout-android:aar": -1331686417,
-    "androidx.compose.foundation:foundation-layout:aar": -1106117665,
-    "androidx.compose.foundation:foundation:aar": -1255341203,
+    "androidx.compose.animation:animation-android:aar": 1787460,
+    "androidx.compose.animation:animation-core-android:aar": 838663653,
+    "androidx.compose.animation:animation-core:aar": 194371841,
+    "androidx.compose.animation:animation:aar": 1715725407,
+    "androidx.compose.foundation:foundation-android:aar": -1767636065,
+    "androidx.compose.foundation:foundation-layout-android:aar": 1700031074,
+    "androidx.compose.foundation:foundation-layout:aar": -811681246,
+    "androidx.compose.foundation:foundation:aar": -298170488,
     "androidx.compose.runtime:runtime-android:aar": -149078431,
     "androidx.compose.runtime:runtime-annotation": -1470274356,
     "androidx.compose.runtime:runtime-annotation-android:aar": -1905097963,
     "androidx.compose.runtime:runtime-annotation-jvm": 1629517013,
     "androidx.compose.runtime:runtime-retain-android:aar": -761516173,
     "androidx.compose.runtime:runtime-retain:aar": -900373454,
-    "androidx.compose.runtime:runtime-saveable-android:aar": -551213399,
-    "androidx.compose.runtime:runtime-saveable:aar": 885247816,
+    "androidx.compose.runtime:runtime-saveable-android:aar": 1530378182,
+    "androidx.compose.runtime:runtime-saveable:aar": 1006557432,
     "androidx.compose.runtime:runtime:aar": -1636179881,
-    "androidx.compose.ui:ui-android:aar": 778892757,
+    "androidx.compose.ui:ui-android:aar": -2003120411,
     "androidx.compose.ui:ui-geometry-android:aar": 1330825246,
     "androidx.compose.ui:ui-geometry:aar": -66592660,
-    "androidx.compose.ui:ui-graphics-android:aar": -713680754,
-    "androidx.compose.ui:ui-graphics:aar": -2128172986,
-    "androidx.compose.ui:ui-text-android:aar": 439147688,
-    "androidx.compose.ui:ui-text:aar": 1521430560,
+    "androidx.compose.ui:ui-graphics-android:aar": -1648833947,
+    "androidx.compose.ui:ui-graphics:aar": 884929724,
+    "androidx.compose.ui:ui-text-android:aar": 1308270300,
+    "androidx.compose.ui:ui-text:aar": -1973389902,
     "androidx.compose.ui:ui-tooling-preview-android:aar": 1886447965,
     "androidx.compose.ui:ui-tooling-preview:aar": 1565518069,
     "androidx.compose.ui:ui-unit-android:aar": 1939218608,
     "androidx.compose.ui:ui-unit:aar": 1159145201,
     "androidx.compose.ui:ui-util-android:aar": -1465225172,
     "androidx.compose.ui:ui-util:aar": -35035642,
-    "androidx.compose.ui:ui:aar": 1410655247,
+    "androidx.compose.ui:ui:aar": -751454182,
     "androidx.concurrent:concurrent-futures": -366284487,
     "androidx.core:core-i18n:aar": 1083766152,
-    "androidx.core:core-ktx:aar": -1295842169,
+    "androidx.core:core-ktx:aar": -956345866,
     "androidx.core:core-viewtree:aar": -1861117591,
-    "androidx.core:core:aar": 1804544206,
+    "androidx.core:core:aar": -1057431805,
     "androidx.cursoradapter:cursoradapter:aar": 1938991989,
-    "androidx.customview:customview-poolingcontainer:aar": 461755920,
-    "androidx.customview:customview:aar": 858310264,
-    "androidx.drawerlayout:drawerlayout:aar": -369359830,
-    "androidx.emoji2:emoji2-views-helper:aar": 753350504,
-    "androidx.emoji2:emoji2:aar": 591877402,
+    "androidx.customview:customview-poolingcontainer:aar": -2114320479,
+    "androidx.customview:customview:aar": -1095990335,
+    "androidx.drawerlayout:drawerlayout:aar": -708650021,
+    "androidx.emoji2:emoji2-views-helper:aar": -578154523,
+    "androidx.emoji2:emoji2:aar": -1373777661,
     "androidx.exifinterface:exifinterface:aar": 559442631,
-    "androidx.fragment:fragment:aar": 132349803,
-    "androidx.graphics:graphics-path:aar": -493980796,
-    "androidx.graphics:graphics-shapes-android:aar": 1045201895,
-    "androidx.graphics:graphics-shapes:aar": 2131996859,
+    "androidx.fragment:fragment:aar": 1177898988,
+    "androidx.graphics:graphics-path:aar": -1399655681,
+    "androidx.graphics:graphics-shapes-android:aar": 1229636330,
+    "androidx.graphics:graphics-shapes:aar": 1322789725,
     "androidx.interpolator:interpolator:aar": -1504839355,
     "androidx.lifecycle:lifecycle-common": -1871846257,
     "androidx.lifecycle:lifecycle-common-java8": 1625249628,
@@ -200,39 +200,39 @@
     "androidx.lifecycle:lifecycle-runtime:aar": 54753053,
     "androidx.lifecycle:lifecycle-viewmodel-android:aar": -1005866950,
     "androidx.lifecycle:lifecycle-viewmodel-ktx:aar": 831158979,
-    "androidx.lifecycle:lifecycle-viewmodel-savedstate-android:aar": -288600217,
-    "androidx.lifecycle:lifecycle-viewmodel-savedstate:aar": -412435528,
+    "androidx.lifecycle:lifecycle-viewmodel-savedstate-android:aar": 1964418608,
+    "androidx.lifecycle:lifecycle-viewmodel-savedstate:aar": -421997532,
     "androidx.lifecycle:lifecycle-viewmodel:aar": 1202647252,
-    "androidx.loader:loader:aar": 1800353352,
+    "androidx.loader:loader:aar": -679638631,
     "androidx.navigationevent:navigationevent-android:aar": 559580529,
-    "androidx.navigationevent:navigationevent-compose-android:aar": -1284977247,
-    "androidx.navigationevent:navigationevent-compose:aar": 1494699928,
+    "androidx.navigationevent:navigationevent-compose-android:aar": 1815334414,
+    "androidx.navigationevent:navigationevent-compose:aar": 499547202,
     "androidx.navigationevent:navigationevent:aar": -377670438,
     "androidx.profileinstaller:profileinstaller:aar": -535263117,
     "androidx.resourceinspection:resourceinspection-annotation": 713993360,
-    "androidx.savedstate:savedstate-android:aar": -1861359580,
-    "androidx.savedstate:savedstate-compose-android:aar": -598642548,
-    "androidx.savedstate:savedstate-compose:aar": 763436244,
-    "androidx.savedstate:savedstate-ktx:aar": 1098528126,
-    "androidx.savedstate:savedstate:aar": 1578019923,
+    "androidx.savedstate:savedstate-android:aar": -1543261819,
+    "androidx.savedstate:savedstate-compose-android:aar": -1866445275,
+    "androidx.savedstate:savedstate-compose:aar": -740787765,
+    "androidx.savedstate:savedstate-ktx:aar": -1633279040,
+    "androidx.savedstate:savedstate:aar": -2020687243,
     "androidx.startup:startup-runtime:aar": -796591863,
     "androidx.tracing:tracing-android:aar": -1635070912,
     "androidx.tracing:tracing:aar": 1611933065,
-    "androidx.vectordrawable:vectordrawable-animated:aar": -1464034071,
-    "androidx.vectordrawable:vectordrawable:aar": -629157671,
+    "androidx.vectordrawable:vectordrawable-animated:aar": 726278610,
+    "androidx.vectordrawable:vectordrawable:aar": 1815534062,
     "androidx.versionedparcelable:versionedparcelable:aar": 501504434,
-    "androidx.viewpager:viewpager:aar": 1969660066,
+    "androidx.viewpager:viewpager:aar": -516338589,
     "androidx.window:window-core": 537528951,
     "androidx.window:window-core-jvm": 1662086554,
-    "androidx.window:window:aar": -739844745,
+    "androidx.window:window:aar": -650488292,
     "com.abovevacant:epitaph": -1024790986,
     "com.google.android.datatransport:transport-api:aar": -1693294887,
     "com.google.android.datatransport:transport-backend-cct:aar": -1106123274,
     "com.google.android.datatransport:transport-runtime:aar": 490864323,
-    "com.google.android.gms:play-services-base:aar": -2131723522,
-    "com.google.android.gms:play-services-basement:aar": -502979744,
-    "com.google.android.gms:play-services-code-scanner:aar": -1432546847,
-    "com.google.android.gms:play-services-tasks:aar": 1869491166,
+    "com.google.android.gms:play-services-base:aar": -649884931,
+    "com.google.android.gms:play-services-basement:aar": -506342800,
+    "com.google.android.gms:play-services-code-scanner:aar": -912196432,
+    "com.google.android.gms:play-services-tasks:aar": -1499434099,
     "com.google.android.odml:image:aar": 319708500,
     "com.google.android:annotations": 2096496032,
     "com.google.api.grpc:proto-google-common-protos": -1200954238,
@@ -254,11 +254,11 @@
     "com.google.http-client:google-http-client": 1680190664,
     "com.google.http-client:google-http-client-gson": 148472718,
     "com.google.j2objc:j2objc-annotations": 248818742,
-    "com.google.mlkit:barcode-scanning-common:aar": -2042305015,
-    "com.google.mlkit:common:aar": -2019452737,
-    "com.google.mlkit:genai-common:aar": -772921520,
-    "com.google.mlkit:genai-text-to-speech:aar": -1245736200,
-    "com.google.mlkit:vision-common:aar": 1449986178,
+    "com.google.mlkit:barcode-scanning-common:aar": -635573932,
+    "com.google.mlkit:common:aar": -463295462,
+    "com.google.mlkit:genai-common:aar": 389346431,
+    "com.google.mlkit:genai-text-to-speech:aar": 1278689401,
+    "com.google.mlkit:vision-common:aar": -363467122,
     "com.google.protobuf:protobuf-java": -1052340688,
     "com.google.re2j:re2j": -1688126233,
     "com.google.s2a.proto.v2:s2a-proto": 986805595,
@@ -295,8 +295,8 @@
     "io.opencensus:opencensus-contrib-grpc-metrics": 1140516600,
     "io.opencensus:opencensus-contrib-http-util": 1172924790,
     "io.perfmark:perfmark-api": -1795841558,
-    "io.sentry:sentry": -467737418,
-    "io.sentry:sentry-android-core:aar": 656202300,
+    "io.sentry:sentry": 1364755778,
+    "io.sentry:sentry-android-core:aar": 405521250,
     "javax.annotation:javax.annotation-api": -1009230154,
     "javax.inject:javax.inject": 698155243,
     "junit:junit": -1256429642,
@@ -363,21 +363,21 @@
     },
     "androidx.activity:activity-compose:aar": {
       "shasums": {
-        "jar": "2b5da3033d4924e833868e140c3edfc0c03208710b6b9fb2c9d9a47560ba55fa"
+        "jar": "a1de0b76e75b941a5db5e7dd5308b855c3302c4a8a5aba4210d9aae17e8da883"
       },
-      "version": "1.13.0"
+      "version": "1.13.1"
     },
     "androidx.activity:activity-ktx:aar": {
       "shasums": {
-        "jar": "b5541dc5f74e35389f1e9fdca8b5770c49d2c1360de16f398ce5c1e07a003244"
+        "jar": "193a7f28bfb54b8b7b39c241452b136c6c3bdaf68f2953c1176de4a05a2d1783"
       },
-      "version": "1.13.0"
+      "version": "1.13.1"
     },
     "androidx.activity:activity:aar": {
       "shasums": {
-        "jar": "bd4f19a5f00effed0eecad0a310b1f2169b9fc66236a3ba743a222eb77747ee1"
+        "jar": "b54d282c7e9a8ea2d4af398113f024aa3d21ff56fa6b3ce7dbc51af49126eb4c"
       },
-      "version": "1.13.0"
+      "version": "1.13.1"
     },
     "androidx.annotation:annotation": {
       "shasums": {
@@ -645,9 +645,9 @@
     },
     "androidx.core:core-ktx:aar": {
       "shasums": {
-        "jar": "9a3e2919e64026ad18b42bf9931e8fea90a6a70e95e13a26519841e926fe5913"
+        "jar": "9b37dab1d25a6bf1e300740bde8772ecfda2d45fdfbc72382b1e0317b4b57b8d"
       },
-      "version": "1.19.1"
+      "version": "1.20.0"
     },
     "androidx.core:core-viewtree:aar": {
       "shasums": {
@@ -657,9 +657,9 @@
     },
     "androidx.core:core:aar": {
       "shasums": {
-        "jar": "08108ea780205bd54603088a62a6dd5378f63bd25542674be24cd4cdb8191a09"
+        "jar": "b1444c654bc768db71461ec5a9e7665911cf17e3c6818ca4a225057a497f27a7"
       },
-      "version": "1.19.1"
+      "version": "1.20.0"
     },
     "androidx.cursoradapter:cursoradapter:aar": {
       "shasums": {
@@ -705,9 +705,9 @@
     },
     "androidx.fragment:fragment:aar": {
       "shasums": {
-        "jar": "72f70815c0a4d502f15c57e5e6bc861e64c5338ea06de75aed83969b17a2a727"
+        "jar": "a1dfaa6c95cc0e70442ca87e63bab1b74ce3ab675dd04e503d55b5a7d8e6729b"
       },
-      "version": "1.9.1"
+      "version": "1.9.2"
     },
     "androidx.graphics:graphics-path:aar": {
       "shasums": {
@@ -1370,15 +1370,15 @@
     },
     "io.sentry:sentry": {
       "shasums": {
-        "jar": "415b6e220642a06ec30369a94d014b9d0b75483aa33d8e2317c1039c752bdb04"
+        "jar": "6dccd17074bdf6d630186b28ce0dcd79ceb34a64ca3ceeed85b9b68b0dc9e29c"
       },
-      "version": "8.68.0"
+      "version": "8.69.0"
     },
     "io.sentry:sentry-android-core:aar": {
       "shasums": {
-        "jar": "890c52915faadf12707344807bb56f3416d73964ac9e1a783525ce232c23ede8"
+        "jar": "9cd117fdbc0f16e63f14c944a6b73bb9f5afffdd58e552d056b8c9bdb5e31501"
       },
-      "version": "8.68.0"
+      "version": "8.69.0"
     },
     "javax.annotation:javax.annotation-api": {
       "shasums": {
@@ -3576,6 +3576,7 @@
       "io.sentry.internal.debugmeta",
       "io.sentry.internal.eventprocessor",
       "io.sentry.internal.gestures",
+      "io.sentry.internal.hints",
       "io.sentry.internal.modules",
       "io.sentry.internal.viewhierarchy",
       "io.sentry.logger",
@@ -3599,6 +3600,7 @@
       "io.sentry.android.core",
       "io.sentry.android.core.anr",
       "io.sentry.android.core.cache",
+      "io.sentry.android.core.hang",
       "io.sentry.android.core.internal.debugmeta",
       "io.sentry.android.core.internal.gestures",
       "io.sentry.android.core.internal.modules",
