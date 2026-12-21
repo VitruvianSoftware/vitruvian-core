@@ -26,6 +26,7 @@ rust_library(
     srcs = [
         "src/lib.rs",
         "src/overlap.rs",
+        "src/per_file.rs",
     ] + glob([
         "src/overlap_tests.rs",
         "src/tests.rs",

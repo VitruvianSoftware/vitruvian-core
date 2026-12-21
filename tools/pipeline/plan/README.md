@@ -43,3 +43,35 @@ At the root, `MODULE.bazel`, `MODULE.bazel.lock`, `.bazelrc`, `.bazelversion`, `
 it cannot see the file's content. The plan itself, `plan_against_older_map` and
 `//tools/ci:affected_targets` call `check_global_impact_in`, which reads the checkout. The
 older-map widening reads the files from git with `check_global_impact_with`.
+
+## Which units a change wakes: per file, when the map can
+
+The dependency map (`--emit-rdeps-map`, built on each main commit) records which
+tests depend on each package. Since per-file selection it also records every
+main-repo source file (`files`) and, for every unit, the packages
+(`unit_packages`) and source files (`unit_files`) its targets reach: its own
+`test_targets`, and the non-manual tests under its own packages.
+
+With those, a changed file wakes a unit like this:
+
+- **Per file:** a file the map knows (a source file at the diff base), that is no
+  BUILD or `.bzl` file and resolves to exactly its own package, wakes a unit only
+  if the unit's targets read it. A catalog bump (`catalog/tools.json`) no longer
+  wakes `mac-tools`, which reads `catalog/src` and the public key but not the
+  catalog itself.
+- **Per package, as before:** everything else. BUILD and `.bzl` files (they can
+  change any target in the package), files that are new since the base (a glob
+  may pick them up), files no target names, and the packages the gates add (a
+  scoped toolchain's users). These wake a unit when the package is one of its own,
+  one its targets reach, or (Linux units) a new package under one of its own.
+- **A unit the map does not describe** (its query could not be computed) keeps the
+  per-package rule on every changed package.
+
+The plan's `targets` and `affected_packages` stay per package: `build-test`
+(`//tools/ci:affected_targets`) builds and tests from them, and treats an empty
+target list as a reason for a full sweep. Only Presubmit's unit matrix narrows.
+
+A map without these fields (an older one, or one whose per-file queries failed)
+plans exactly as before. `bazel run //tools/pipeline/replay -- --per-file` plans
+recent main commits with and without them; see its README.
+

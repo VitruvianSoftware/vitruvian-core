@@ -22,7 +22,9 @@ git fetch origin main
 bazel run --run_under="cd $PWD &&" //tools/ci:rdeps_map_ref -- fetch /tmp/map.json $(git rev-parse origin/main)
 # 2. Mac units: replay the last 300 commits
 bazel run //tools/pipeline/replay -- --map /tmp/map.json --commits 300
-# 3. overlap: the last 1,000 merges
+# 3. per-file selection against the per-package rule (a map with files and unit_files)
+bazel run //tools/pipeline/replay -- --per-file --map /tmp/map.json --commits 300
+# 4. overlap: the last 1,000 merges
 bazel run //tools/pipeline/replay -- --overlap --map /tmp/map.json --commits 1000
 ```
 
@@ -80,6 +82,16 @@ read by Scribe's `minos_test`) and so wakes for any change to the Atrium app: 27
 app's oldest macOS from `catalog::bump::APP_OLDEST_MACOS`, which `//catalog:catalog_test`
 holds equal to `Info.plist`. Replayed over the same commits without that reach, `mac-tools`
 wakes 234 times under the new rule, not 260.
+
+## What the per-file report says
+
+`--per-file` plans each commit twice: with the map as it is, and with its
+per-file fields removed (`files`, `unit_files`, and `unit_packages` cut back to
+macOS units, as maps were before). It counts every unit each plan wakes, macOS
+units among them, and the commits that wake none, then lists the units whose
+count changed. Per-file selection should only ever wake fewer units; a wake only
+it makes is listed at the end, by commit and unit, to be checked. The map must
+carry `files` and `unit_files` (built with this planner's `--emit-rdeps-map`).
 
 ## What the overlap report says
 For all pull requests, and for people and agents only when `--branches` is given:

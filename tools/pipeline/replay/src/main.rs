@@ -38,6 +38,7 @@ fn git(root: &str, args: &[&str]) -> Result<String, String> {
 }
 
 const USAGE: &str = "usage: replay --map <map.json> [--commits N] [--tip REF] [--repo-root DIR]
+       replay --per-file --map <map.json> [--commits N] [--tip REF] [--repo-root DIR]
        replay --overlap --map <map.json> [--commits N] [--queued 3,10,30,100] [--branches FILE] [--tip REF] [--repo-root DIR]
 See tools/pipeline/replay/README.md";
 
@@ -47,6 +48,7 @@ fn main() {
     let mut root = std::env::var("BUILD_WORKSPACE_DIRECTORY").unwrap_or_else(|_| ".".into());
     let mut tip = "origin/main".to_string();
     let mut overlap = false;
+    let mut per_file = false;
     let mut queued = vec![3, 10, 30, 100];
     let mut branches = String::new();
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -54,6 +56,11 @@ fn main() {
     while i < a.len() {
         if a[i] == "--overlap" {
             overlap = true;
+            i += 1;
+            continue;
+        }
+        if a[i] == "--per-file" {
+            per_file = true;
             i += 1;
             continue;
         }
@@ -106,6 +113,9 @@ fn main() {
     let short = &want[..10.min(want.len())];
     if overlap {
         return overlap_report(&root, &map, short, commits, &tip, &queued, &branches);
+    }
+    if per_file {
+        return per_file_report(&root, &map, short, commits, &tip);
     }
     if map.unit_packages.is_none() {
         eprintln!("this map has no unit_packages, so old and new would be identical");
@@ -214,4 +224,55 @@ fn overlap_report(
         })
     );
     println!("\nPlanned against the checkout at {root}; package ownership of files added or moved since each merge is approximated.");
+}
+
+/// `--per-file`: every unit each commit wakes with the map as it is and with
+/// its per-file fields removed.
+fn per_file_report(root: &str, map: &plan::RdepsMap, map_commit: &str, commits: usize, tip: &str) {
+    if map.files.is_none() || map.unit_files.is_none() {
+        eprintln!("this map has no files or unit_files, so both plans would be the same; build one with --emit-rdeps-map");
+        std::process::exit(1);
+    }
+    let mac: std::collections::BTreeSet<String> = plan::Engine::new(root, &replay::NoLiveQuery)
+        .discover_units()
+        .unwrap_or_else(|e| {
+            eprintln!("discover units: {e}");
+            std::process::exit(1)
+        })
+        .into_iter()
+        .filter(|u| plan::is_mac_runner(&u.runner))
+        .map(|u| u.name)
+        .collect();
+    let old = replay::per_file::without_per_file(map, &mac);
+    let log = git(
+        root,
+        &[
+            "log",
+            "--first-parent",
+            "-n",
+            &commits.to_string(),
+            "--format=%H",
+            tip,
+        ],
+    )
+    .unwrap_or_else(|e| {
+        eprintln!("git log: {e}");
+        std::process::exit(1)
+    });
+    let mut results = Vec::new();
+    for c in log.lines() {
+        let files = match git(root, &["diff", "--name-only", &format!("{c}^"), c]) {
+            Ok(o) => replay::parse_files(&o),
+            Err(_) => continue,
+        };
+        results.push((
+            c[..10.min(c.len())].to_string(),
+            replay::per_file::replay_one(root, map, &old, files),
+        ));
+    }
+    print!(
+        "{}",
+        replay::per_file::render(&replay::per_file::tally(&results, &mac))
+    );
+    println!("\nPlanned against the checkout at {root} and the map for {map_commit}; package ownership of files added or moved since then is approximated.");
 }

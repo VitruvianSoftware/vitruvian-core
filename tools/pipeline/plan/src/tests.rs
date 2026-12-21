@@ -775,6 +775,8 @@ fn load_rdeps_map_checks() {
         packages: Some(v(&["app"])),
         tests: None,
         unit_packages: None,
+        files: None,
+        unit_files: None,
         go_deps_reach: None,
     };
     fs::write(&p, unitfile::gocompat::json::marshal(&good)).unwrap();
@@ -2409,6 +2411,8 @@ fn suite_map(with_unit_packages: bool) -> RdepsMap {
         ])),
         tests: Some(tests),
         unit_packages: if with_unit_packages { Some(up) } else { None },
+        files: None,
+        unit_files: None,
         go_deps_reach: None,
     }
 }
@@ -2847,6 +2851,8 @@ fn kotlin_toolchain_change_stays_on_the_dependency_map() {
         ])),
         tests: Some(tests),
         unit_packages: Some(up),
+        files: None,
+        unit_files: None,
         go_deps_reach: None,
     });
     let p = e
@@ -2983,6 +2989,8 @@ fn old_map(packages: &[&str]) -> RdepsMap {
         packages: Some(v(packages)),
         tests: Some(tests),
         unit_packages: None,
+        files: None,
+        unit_files: None,
         go_deps_reach: None,
     }
 }
@@ -4715,4 +4723,305 @@ fn a_pip_lock_is_never_docs() {
     assert_eq!(p.affected_packages, Some(v(&["//requirements:all"])));
     let names: Vec<&str> = p.matrix.iter().map(|m| m.name.as_str()).collect();
     assert_eq!(names, vec!["py"], "{p:?}");
+}
+
+// --- per-file selection --------------------------------------------------------
+
+/// A suite with a Mac and an Android unit, and a catalog package whose files
+/// they read one by one: the Mac app reads catalog/src, the Android app the
+/// update feed, and no unit reads tools.json (the catalog's own test does).
+fn per_file_map(per_file: bool) -> RdepsMap {
+    let mut tests = BTreeMap::new();
+    tests.insert(
+        "suite/android".to_string(),
+        v(&["//suite/android:android_test"]),
+    );
+    tests.insert(
+        "suite/core".to_string(),
+        v(&[
+            "//suite/android:android_test",
+            "//suite/desktop:desktop_test",
+        ]),
+    );
+    tests.insert(
+        "suite/desktop".to_string(),
+        v(&["//suite/desktop:desktop_test"]),
+    );
+    tests.insert(
+        "catalog".to_string(),
+        v(&["//catalog:catalog_test", "//suite/android:android_test"]),
+    );
+    let mut up = BTreeMap::new();
+    up.insert(
+        "suite-macos".to_string(),
+        v(&["catalog", "suite/core", "suite/desktop"]),
+    );
+    up.insert(
+        "suite-android".to_string(),
+        v(&["catalog", "suite/android", "suite/core"]),
+    );
+    let mut uf = BTreeMap::new();
+    uf.insert(
+        "suite-macos".to_string(),
+        v(&[
+            "catalog/src/lib.rs",
+            "suite/core/lib.rs",
+            "suite/desktop/main.swift",
+        ]),
+    );
+    uf.insert(
+        "suite-android".to_string(),
+        v(&[
+            "catalog/android/feed.json",
+            "suite/android/Main.kt",
+            "suite/core/lib.rs",
+        ]),
+    );
+    RdepsMap {
+        schema: RDEPS_MAP_SCHEMA,
+        commit: "abc".into(),
+        packages: Some(v(&[
+            "catalog",
+            "suite",
+            "suite/android",
+            "suite/core",
+            "suite/desktop",
+        ])),
+        tests: Some(tests),
+        unit_packages: if per_file {
+            Some(up)
+        } else {
+            // A map from before per-file selection: macOS units only.
+            Some(up.into_iter().filter(|(k, _)| k == "suite-macos").collect())
+        },
+        files: if per_file {
+            Some(v(&[
+                "catalog/android/feed.json",
+                "catalog/src/lib.rs",
+                "catalog/tools.json",
+                "suite/android/Main.kt",
+                "suite/android/Unused.kt",
+                "suite/core/lib.rs",
+                "suite/desktop/main.swift",
+            ]))
+        } else {
+            None
+        },
+        unit_files: if per_file { Some(uf) } else { None },
+        go_deps_reach: None,
+    }
+}
+
+fn per_file_plan(m: RdepsMap, files: &[&str]) -> Plan {
+    let d = tmp(&format!("perfile-{}", files.join("+").replace('/', "_")));
+    write(&d, "suite/BUILD", SUITE_BUILD);
+    for pkg in ["suite/android", "suite/core", "suite/desktop", "catalog"] {
+        write(&d, &format!("{pkg}/BUILD"), "");
+    }
+    let failing = Mock::failing();
+    let mut e = Engine::new(d.to_str().unwrap(), &failing);
+    e.rdeps_map = Some(m);
+    let p = e.compute_plan(v(files), "abc", "HEAD").unwrap();
+    assert_eq!(p.plan_source, PLAN_SOURCE_MAP);
+    p
+}
+
+fn per_file_units(m: RdepsMap, files: &[&str]) -> Vec<String> {
+    let mut names: Vec<String> = per_file_plan(m, files)
+        .matrix
+        .into_iter()
+        .map(|m| m.name)
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_changed_source_file_wakes_only_the_units_that_read_it() {
+    // The per-package rule: tools.json is in the catalog package, which
+    // both units reach, so a catalog bump woke both.
+    assert_eq!(
+        per_file_units(per_file_map(false), &["catalog/tools.json"]),
+        v(&["suite-android", "suite-macos"])
+    );
+    // Per file: neither reads it.
+    assert!(per_file_units(per_file_map(true), &["catalog/tools.json"]).is_empty());
+    // Each wakes for the file it does read.
+    assert_eq!(
+        per_file_units(per_file_map(true), &["catalog/src/lib.rs"]),
+        v(&["suite-macos"])
+    );
+    assert_eq!(
+        per_file_units(per_file_map(true), &["catalog/android/feed.json"]),
+        v(&["suite-android"])
+    );
+    assert_eq!(
+        per_file_units(per_file_map(true), &["suite/core/lib.rs"]),
+        v(&["suite-android", "suite-macos"])
+    );
+    // A file in a unit's own package that its targets do not read.
+    assert!(per_file_units(per_file_map(true), &["suite/android/Unused.kt"]).is_empty());
+}
+
+#[test]
+fn build_files_new_files_and_unknown_files_keep_the_per_package_rule() {
+    // A BUILD file can change any target in its package.
+    assert_eq!(
+        per_file_units(per_file_map(true), &["catalog/BUILD"]),
+        v(&["suite-android", "suite-macos"])
+    );
+    // The BUILD file that declares the units wakes them, though no target of
+    // theirs depends on it: it is their own package.
+    assert_eq!(
+        per_file_units(per_file_map(true), &["suite/BUILD"]),
+        v(&["suite-android", "suite-macos"])
+    );
+    // A file the map does not know is new since the base, or no target names
+    // it: a glob may pick it up, so it wakes what reaches its package.
+    assert_eq!(
+        per_file_units(per_file_map(true), &["catalog/new.json"]),
+        v(&["suite-android", "suite-macos"])
+    );
+    // A new file in a unit's own package wakes it, as before.
+    assert_eq!(
+        per_file_units(per_file_map(true), &["suite/android/New.kt"]),
+        v(&["suite-android"])
+    );
+    // Mixed: the per-file part wakes no one, the per-package part wakes the
+    // unit whose own package it is.
+    assert_eq!(
+        per_file_units(
+            per_file_map(true),
+            &["catalog/tools.json", "suite/android/New.kt"]
+        ),
+        v(&["suite-android"])
+    );
+}
+
+#[test]
+fn a_unit_the_map_does_not_describe_keeps_the_per_package_rule() {
+    let mut m = per_file_map(true);
+    m.unit_files.as_mut().unwrap().remove("suite-android");
+    // suite-macos goes per file and sleeps; suite-android, unknown to the
+    // map, wakes by the per-package rule (the catalog's tests list its test).
+    assert_eq!(
+        per_file_units(m, &["catalog/tools.json"]),
+        v(&["suite-android"])
+    );
+}
+
+#[test]
+fn per_file_selection_leaves_the_build_test_targets_per_package() {
+    // build-test reads targets and affected_packages; they do not change.
+    for per_file in [false, true] {
+        let p = per_file_plan(per_file_map(per_file), &["catalog/tools.json"]);
+        assert_eq!(
+            p.targets,
+            Some(v(&[
+                "//catalog:catalog_test",
+                "//suite/android:android_test"
+            ]))
+        );
+        assert_eq!(p.affected_packages, Some(v(&["//catalog:all"])));
+    }
+}
+
+#[test]
+fn split_change_sorts_each_file() {
+    let d = tmp("split");
+    for pkg in ["a", "a/b", "tools/x"] {
+        write(&d, &format!("{pkg}/BUILD"), "");
+    }
+    let known: std::collections::HashSet<&str> = ["a/f.txt", "a/b/g.rs", "a/BUILD", "a/rules.bzl"]
+        .into_iter()
+        .collect();
+    let s = split_change(
+        d.to_str().unwrap(),
+        &v(&[
+            "a/f.txt",
+            "./a/b/g.rs",
+            "a/BUILD",
+            "a/rules.bzl",
+            "a/new.txt",
+            "tools/x/y.sh",
+        ]),
+        &v(&[
+            "//a/b:all",
+            "//a:all",
+            "//tools/x:all",
+            "//toolchain/users:all",
+        ]),
+        &known,
+    );
+    let files: std::collections::BTreeSet<&str> = s.files.iter().map(|f| f.as_str()).collect();
+    let pkgs: std::collections::BTreeSet<&str> = s.packages.iter().map(|p| p.as_str()).collect();
+    // Known source files go per file; BUILD and .bzl files, a new file and
+    // an unknown one go per package, and so does a package the gates added.
+    assert_eq!(files, ["a/b/g.rs", "a/f.txt"].into_iter().collect());
+    assert_eq!(
+        pkgs,
+        ["a", "toolchain/users", "tools/x"].into_iter().collect()
+    );
+}
+
+#[test]
+fn compute_unit_reach_records_packages_and_source_files() {
+    let e = edges(&[
+        ("//app:test", &["//app:main.rs", "//lib:lib", "@crates//:x"]),
+        ("//lib:lib", &["//lib:lib.rs", "//lib:gen_out"]),
+        ("@crates//:x", &["//third_party/x:data.txt"]),
+        ("//app:main.rs", &[]),
+        ("//lib:lib.rs", &[]),
+        ("//lib:gen_out", &[]),
+        ("//third_party/x:data.txt", &[]),
+    ]);
+    let mut roots = BTreeMap::new();
+    roots.insert("app-unit".to_string(), v(&["//app:test"]));
+    roots.insert("ghost".to_string(), v(&["//gone:test"]));
+    // lib:gen_out is generated, so it is no source file.
+    let files: std::collections::HashSet<String> =
+        ["app/main.rs", "lib/lib.rs", "third_party/x/data.txt"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+    let (pkgs, srcs) = compute_unit_reach(&roots, &e, &files);
+    assert_eq!(
+        pkgs.get("app-unit"),
+        Some(&v(&["app", "lib", "third_party/x"]))
+    );
+    assert_eq!(
+        srcs.get("app-unit"),
+        Some(&v(&["app/main.rs", "lib/lib.rs", "third_party/x/data.txt"]))
+    );
+    assert!(!pkgs.contains_key("ghost") && !srcs.contains_key("ghost"));
+}
+
+#[test]
+fn label_paths_and_home_tests() {
+    assert_eq!(label_path("//a/b:c/d.txt"), "a/b/c/d.txt");
+    assert_eq!(label_path("//:x"), "x");
+    let tests = v(&[
+        "//apps/x:t",
+        "//apps/x/sub:t2",
+        "//apps/xy:t3",
+        "//other:t4",
+    ]);
+    assert_eq!(
+        crate::query::home_tests(&v(&["apps/x"]), &tests),
+        v(&["//apps/x:t", "//apps/x/sub:t2"])
+    );
+    // The root package is no home: every test is under it.
+    assert!(crate::query::home_tests(&v(&[""]), &tests).is_empty());
+}
+
+#[test]
+fn per_file_fields_survive_a_round_trip() {
+    let d = tmp("perfile-roundtrip");
+    let p = d.join("map.json");
+    let m0 = per_file_map(true);
+    fs::write(&p, unitfile::gocompat::json::marshal(&m0)).unwrap();
+    let m = load_rdeps_map(p.to_str().unwrap(), "abc").unwrap().unwrap();
+    assert_eq!(m.files, m0.files);
+    assert_eq!(m.unit_files, m0.unit_files);
+    assert_eq!(m.unit_packages, m0.unit_packages);
 }
