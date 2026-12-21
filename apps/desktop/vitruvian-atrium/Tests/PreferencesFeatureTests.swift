@@ -199,6 +199,45 @@ enum PreferencesFeatureTests {
             externalDisplayEnabled: true, powerEnabled: true, runningAppsEnabled: false)
         suite.expect(bothDockConditions == [.externalDisplay, .power],
                "enabled conditions are collected whether or not they hold")
+        suite.expect(Defaults.registeredDefaults[DefaultsKey.keepAwakePowerDisconnectDelay] as? Int == 0,
+               "power-connected Keep Awake ends without delay by default")
+        suite.expect(SettingsBackupSupport.exportKeys().contains(DefaultsKey.keepAwakePowerDisconnectDelay),
+               "the power disconnect delay follows settings backups")
+        suite.expect(Defaults.sanitizedKeepAwakePowerDisconnectDelay(15) == 15
+                && Defaults.sanitizedKeepAwakePowerDisconnectDelay(60) == 60
+                && Defaults.sanitizedKeepAwakePowerDisconnectDelay(-5) == 0
+                && Defaults.sanitizedKeepAwakePowerDisconnectDelay(7) == 0
+                && Defaults.sanitizedKeepAwakePowerDisconnectDelay(65) == 0,
+               "the power disconnect delay accepts only the offered five-second steps")
+        // The grace an unplug starts: a deadline from the moment power left,
+        // kept across readings, gone once it passes or power is back.
+        let unplugged = ContinuousClock.now
+        var grace = KeepAwakePowerDisconnectGrace()
+        let firstDeadline = grace.deadline(powerEnabled: true, wasOnPower: true, onPower: false,
+                                           delaySeconds: 10, now: unplugged)
+        suite.expect(firstDeadline == unplugged + .seconds(10),
+               "unplugging starts a deadline the chosen delay away")
+        suite.expect(grace.deadline(powerEnabled: true, wasOnPower: false, onPower: false, delaySeconds: 10,
+                                    now: unplugged + .seconds(4)) == firstDeadline,
+               "a later reading still off power keeps the first unplug's deadline")
+        suite.expect(grace.deadline(powerEnabled: true, wasOnPower: false, onPower: false, delaySeconds: 10,
+                                    now: unplugged + .seconds(10)) == nil
+               && grace.deadline(powerEnabled: true, wasOnPower: false, onPower: false, delaySeconds: 10,
+                                 now: unplugged + .seconds(11)) == nil,
+               "the grace ends at its deadline and does not come back while still unplugged")
+        var replugged = KeepAwakePowerDisconnectGrace()
+        _ = replugged.deadline(powerEnabled: true, wasOnPower: true, onPower: false, delaySeconds: 10, now: unplugged)
+        suite.expect(replugged.deadline(powerEnabled: true, wasOnPower: false, onPower: true, delaySeconds: 10,
+                                        now: unplugged + .seconds(2)) == nil
+               && replugged.deadline(powerEnabled: true, wasOnPower: false, onPower: false, delaySeconds: 10,
+                                     now: unplugged + .seconds(3)) == nil,
+               "power coming back clears the grace, so only a fresh unplug starts another")
+        var undelayed = KeepAwakePowerDisconnectGrace()
+        suite.expect(undelayed.deadline(powerEnabled: true, wasOnPower: true, onPower: false, delaySeconds: 0,
+                                        now: unplugged) == nil
+               && undelayed.deadline(powerEnabled: false, wasOnPower: true, onPower: false, delaySeconds: 10,
+                                     now: unplugged) == nil,
+               "no delay, or Power not among the conditions, gives no grace")
         suite.expect(KeepAwakeAutomationSupport.conditionsSatisfied(
             matching: [.externalDisplay], enabled: bothDockConditions, requireAll: false
         ), "Any keeps today's behavior: one matching condition is enough")
@@ -269,6 +308,16 @@ enum PreferencesFeatureTests {
         let matchModeWidth = 308.0 - 20 - 19 - 22
         for language in AppLanguage.allCases {
             let strings = FeatureStrings.keepAwakeAutomation(language)
+            suite.expect(strings.activeStatus(for: [], waitingForPower: true) == strings.waitingForPower
+                   && strings.activeStatus(for: [.externalDisplay], waitingForPower: true) == strings.waitingForPower
+                   && strings.activeStatus(for: [.externalDisplay], waitingForPower: false) == strings.externalDisplayActive
+                   && strings.activeStatus(for: [], waitingForPower: false) == strings.automationActive,
+                   "\(language.rawValue): only a session waiting for power shows the waiting message")
+            if language != .enUS {
+                suite.expect(strings.powerDisconnectDelay != KeepAwakeAutomationStrings.enUS.powerDisconnectDelay
+                       && strings.waitingForPower != KeepAwakeAutomationStrings.enUS.waitingForPower,
+                       "\(language.rawValue): the power disconnect delay and waiting message are translated")
+            }
             let control = NSSegmentedControl(labels: [strings.matchAny, strings.matchAll],
                                              trackingMode: .selectOne, target: nil, action: nil)
             control.controlSize = .small

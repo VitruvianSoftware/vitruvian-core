@@ -23,6 +23,7 @@ package struct NotchAgentsView: View {
     @AppStorage(Preferences.notchAgentsOpenCode) private var opencode: Bool
     @AppStorage(Preferences.notchAgentsCopilot) private var copilot: Bool
     @AppStorage(Preferences.notchAgentsAntigravity) private var antigravity: Bool
+    @AppStorage(Preferences.notchAgentsCursor) private var cursor: Bool
     @AppStorage(Preferences.notchAgentsTelemetryFilter) private var telemetryFilterRaw: String
 
     private var text: NotchAgentStrings { FeatureStrings.notchAgents(l10n.language) }
@@ -42,8 +43,9 @@ package struct NotchAgentsView: View {
     /// added, get cards, filtered by provider tab.
     private var providers: [AgentProvider] {
         // The switches are read here so a change in Settings redraws the page.
-        _ = (claude, codex, opencode, copilot, antigravity)
+        _ = (claude, codex, opencode, copilot, antigravity, cursor)
         return NotchAgentSupport.pageProviders(seen: usage.snapshot.seen, filter: telemetryFilter,
+                                                 cursorProjectsFound: usage.snapshot.cursorProjectsFound,
                                                  hasCodexAccounts: !codexAccounts.isEmpty,
                                                  hasClaudeAccount: !usage.claudeProfile.isDefault)
     }
@@ -53,7 +55,8 @@ package struct NotchAgentsView: View {
         _ = (cardOrder, hiddenCards)
         return NotchAgentSupport.pageRows(providers: providers, width: size.width,
                                           codexAccounts: codexAccounts.map(\.id),
-                                          claudeAccount: usage.claudeProfile.isDefault ? nil : usage.claudeProfile.id)
+                                          claudeAccount: usage.claudeProfile.isDefault ? nil : usage.claudeProfile.id,
+                                          snapshot: usage.snapshot)
     }
 
     /// The chat tab is the place kept for a tool in the Agents slot; with
@@ -981,15 +984,17 @@ private struct NotchAgentLiveCard: View {
             // Tokens the agent wrote, as its own window counts them; every
             // call also reads the whole context again, which the tooltip and
             // the cost include.
-            Text([AgentPricing.displayName(session.model),
-                  session.tokens.output > 0 ? text.written(AgentFormat.tokens(session.tokens.output)) : "",
-                  session.cost > 0 ? AgentFormat.cost(session.cost) : ""]
-                    .filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.system(size: 9.5))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            if session.provider != .cursor {
+                Text([AgentPricing.displayName(session.model),
+                      session.tokens.output > 0 ? text.written(AgentFormat.tokens(session.tokens.output)) : "",
+                      session.cost > 0 ? AgentFormat.cost(session.cost) : ""]
+                        .filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
-        .help(text.tokens(AgentFormat.tokens(session.tokens.total)) + " · "
+        .help(session.provider == .cursor ? session.provider.displayName : text.tokens(AgentFormat.tokens(session.tokens.total)) + " · "
               + text.cached(AgentFormat.percent(session.tokens.cacheHitRate ?? 0)))
     }
 

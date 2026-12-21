@@ -118,6 +118,7 @@ package final class KeepAwakeManager: ObservableObject {
     @Published package private(set) var sessionMinutes: Int?
     @Published package private(set) var runningAppBundleIDs: [String] = []
     @Published package private(set) var activeAutomationConditions = Set<KeepAwakeAutomationCondition>()
+    @Published package private(set) var waitingForPower = false
     @Published package private(set) var clamshellActive = false {
         didSet {
             guard clamshellActive != oldValue else { return }
@@ -178,6 +179,8 @@ package final class KeepAwakeManager: ObservableObject {
     private var powerSourceRunLoopSource: CFRunLoopSource?
     private var runningAppsObservation: NSKeyValueObservation?
     private var automationEvaluationWorkItem: DispatchWorkItem?
+    private var powerDisconnectGrace = KeepAwakePowerDisconnectGrace()
+    private var powerDisconnectEvaluation: (deadline: ContinuousClock.Instant, task: Task<Void, Never>)?
     private var lastExternalDisplayConnected: Bool?
     private var screenLocked = false
     private var sessionPausedForScreenLock = false
@@ -287,9 +290,9 @@ package final class KeepAwakeManager: ObservableObject {
 
     package func toggle() {
         if isActive {
-            if sessionTrigger == .automation || automationConditionsHold() {
-                automationSuppressedUntilConditionsClear = true
-            }
+            // A session can outlive its last real match while waiting for power.
+            // In that case the next connection is a new activation.
+            automationSuppressedUntilConditionsClear = automationConditionsHold()
             deactivate(reason: .manual)
         } else {
             startLastPick()
@@ -363,6 +366,7 @@ package final class KeepAwakeManager: ObservableObject {
 
     private func activate(end: Date?, trigger: SessionTrigger, minutes: Int? = nil) {
         guard !isTerminating, AppFeature.keepAwake.isAvailable(in: system.defaults) else { return }
+        clearPowerDisconnectGrace()
         lidSleepGeneration &+= 1
         lidSleepAttemptsRemaining = 0
         endTimer?.invalidate()
@@ -451,6 +455,7 @@ package final class KeepAwakeManager: ObservableObject {
         // A stop during asynchronous recovery takes precedence over start-at-launch.
         launchActivationPending = false
         let hadSession = isActive
+        clearPowerDisconnectGrace()
         if reason == .quit {
             isTerminating = true
             clamshellSetupID = nil
@@ -557,7 +562,7 @@ package final class KeepAwakeManager: ObservableObject {
             if !continueAutomaticallyAfterTimerIfNeeded() { deactivate(reason: .timer) }
             return
         }
-        if sessionTrigger == .automation, !automationConditionsHold() {
+        if sessionTrigger == .automation, !automationConditionsHold(includingPowerDelay: true) {
             deactivate(reason: .manual)
             return
         }
@@ -593,15 +598,21 @@ package final class KeepAwakeManager: ObservableObject {
             powerSourceRunLoopSource = IOPSNotificationCreateRunLoopSource({ context in
                 guard let context else { return }
                 let manager = Unmanaged<KeepAwakeManager>.fromOpaque(context).takeUnretainedValue()
-                DispatchQueue.main.async {
-                    manager.scheduleAutomationEvaluation(after: 0.1)
+                // This source runs on the main run loop. Read the source now so
+                // a brief reconnect between two drops starts a fresh deadline.
+                MainActor.assumeIsolated {
+                    if manager.powerDisconnectDelay > 0 {
+                        manager.evaluateAutomation()
+                    } else {
+                        manager.scheduleAutomationEvaluation(after: 0.1)
+                    }
                 }
             }, context)?.takeRetainedValue()
             if let powerSourceRunLoopSource {
-                CFRunLoopAddSource(CFRunLoopGetMain(), powerSourceRunLoopSource, .defaultMode)
+                CFRunLoopAddSource(CFRunLoopGetMain(), powerSourceRunLoopSource, .commonModes)
             }
         } else if let powerSourceRunLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSourceRunLoopSource, .defaultMode)
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSourceRunLoopSource, .commonModes)
             self.powerSourceRunLoopSource = nil
         }
     }
@@ -651,8 +662,8 @@ package final class KeepAwakeManager: ObservableObject {
 
     private func evaluateAutomation() {
         guard recoveryCompleted, !isTerminating else { return }
-        let matches = currentMatchingAutomationConditions()
         let enabled = currentEnabledAutomationConditions()
+        let matches = currentMatchingAutomationConditions(enabled: enabled)
         let requireAll = automationRequiresAllConditions()
         let satisfied = KeepAwakeAutomationSupport.conditionsSatisfied(
             matching: matches, enabled: enabled, requireAll: requireAll)
@@ -667,26 +678,32 @@ package final class KeepAwakeManager: ObservableObject {
             return
         }
 
+        let available = AppFeature.keepAwake.isAvailable(in: system.defaults)
+        let automaticSessionActive = isActive && sessionTrigger == .automation
+        let effectiveMatches = available && automaticSessionActive
+            ? activeAutomationMatches(matches, enabled: enabled) : matches
         if screenLocked,
            system.defaults[Preferences.keepAwakePauseWhenLocked] {
-            if sessionTrigger == .automation { activeAutomationConditions = matches }
+            waitingForPower = false
             return
         }
-
-        if sessionTrigger == .automation {
-            activeAutomationConditions = matches
+        if powerDisconnectEvaluation != nil, batteryProtectionPercent() != nil {
+            deactivate(reason: .battery)
+            return
         }
         let action = KeepAwakeAutomationSupport.action(
-            featureAvailable: AppFeature.keepAwake.isAvailable(in: system.defaults),
-            matchingConditions: matches,
+            featureAvailable: available,
+            matchingConditions: effectiveMatches,
             enabledConditions: enabled,
             requireAll: requireAll,
             sessionActive: isActive,
-            automaticSessionActive: isActive && sessionTrigger == .automation
+            automaticSessionActive: automaticSessionActive
         )
         switch action {
         case .none:
-            break
+            // An active automatic session survives unsatisfied real rules only
+            // when the power delay supplies the missing match.
+            if automaticSessionActive { waitingForPower = !satisfied }
         case .activate:
             guard automaticSessionAllowedByBatteryProtection() else { return }
             activeAutomationConditions = matches
@@ -694,6 +711,42 @@ package final class KeepAwakeManager: ObservableObject {
         case .deactivate:
             deactivate(reason: .manual)
         }
+    }
+
+    private var powerDisconnectDelay: Int {
+        Defaults.sanitizedKeepAwakePowerDisconnectDelay(system.defaults[Preferences.keepAwakePowerDisconnectDelay])
+    }
+
+    private func activeAutomationMatches(_ matches: Set<KeepAwakeAutomationCondition>,
+                                         enabled: Set<KeepAwakeAutomationCondition>)
+        -> Set<KeepAwakeAutomationCondition> {
+        let deadline = powerDisconnectGrace.deadline(
+            powerEnabled: enabled.contains(.power),
+            wasOnPower: activeAutomationConditions.contains(.power),
+            onPower: matches.contains(.power),
+            delaySeconds: powerDisconnectDelay
+        )
+        activeAutomationConditions = matches
+        if powerDisconnectEvaluation?.deadline != deadline {
+            powerDisconnectEvaluation?.task.cancel()
+            powerDisconnectEvaluation = deadline.map { deadline in
+                let task = Task { @MainActor [weak self] in
+                    try? await Task.sleep(until: deadline, clock: .continuous)
+                    guard !Task.isCancelled else { return }
+                    self?.evaluateAutomation()
+                }
+                return (deadline, task)
+            }
+        }
+        // Only Power gets a grace period. All still needs every other condition.
+        return deadline == nil ? matches : matches.union([.power])
+    }
+
+    private func clearPowerDisconnectGrace() {
+        waitingForPower = false
+        powerDisconnectGrace = KeepAwakePowerDisconnectGrace()
+        powerDisconnectEvaluation?.task.cancel()
+        powerDisconnectEvaluation = nil
     }
 
     private func automationRequiresAllConditions() -> Bool {
@@ -713,15 +766,21 @@ package final class KeepAwakeManager: ObservableObject {
     /// mode. Every caller that used to read "any condition matches" has to ask
     /// this instead: under All, a session that stops being wanted still has a
     /// non-empty matching set (issue #1587).
-    private func automationConditionsHold() -> Bool {
-        KeepAwakeAutomationSupport.conditionsSatisfied(
-            matching: currentMatchingAutomationConditions(),
-            enabled: currentEnabledAutomationConditions(),
+    private func automationConditionsHold(includingPowerDelay: Bool = false) -> Bool {
+        let enabled = currentEnabledAutomationConditions()
+        let matches = currentMatchingAutomationConditions(enabled: enabled)
+        return KeepAwakeAutomationSupport.conditionsSatisfied(
+            matching: includingPowerDelay ? activeAutomationMatches(matches, enabled: enabled) : matches,
+            enabled: enabled,
             requireAll: automationRequiresAllConditions())
     }
 
-    private func currentMatchingAutomationConditions() -> Set<KeepAwakeAutomationCondition> {
-        let externalDisplayEnabled = system.defaults[Preferences.keepAwakeExternalDisplay]
+    private func currentMatchingAutomationConditions(enabled: Set<KeepAwakeAutomationCondition>)
+        -> Set<KeepAwakeAutomationCondition> {
+        let powerEnabled = enabled.contains(.power)
+        let connectedToPower = powerEnabled && system.battery()?.isOnExternalPower == true
+
+        let externalDisplayEnabled = enabled.contains(.externalDisplay)
         let externalDisplayConnected: Bool
         if externalDisplayEnabled {
             if let current = Self.hasExternalDisplay() {
@@ -732,11 +791,7 @@ package final class KeepAwakeManager: ObservableObject {
             externalDisplayConnected = false
         }
 
-        let powerEnabled = system.defaults[Preferences.keepAwakeConnectedToPower]
-        let connectedToPower = powerEnabled
-            && (system.battery().map { !$0.isOnBattery } ?? false)
-
-        let runningAppsEnabled = system.defaults[Preferences.keepAwakeRunningApps]
+        let runningAppsEnabled = enabled.contains(.runningApps)
         let selectedAppsRunning: Bool
         if runningAppsEnabled, !runningAppBundleIDs.isEmpty {
             let running = NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
@@ -784,7 +839,7 @@ package final class KeepAwakeManager: ObservableObject {
                 trigger: sessionTrigger, suppressed: automationSuppressedUntilConditionsClear,
                 in: system.defaults,
                 batteryAllows: { automaticSessionAllowedByBatteryProtection() },
-                matching: { currentMatchingAutomationConditions() },
+                matching: { currentMatchingAutomationConditions(enabled: currentEnabledAutomationConditions()) },
                 enabled: { currentEnabledAutomationConditions() },
                 requireAll: { automationRequiresAllConditions() }) else { return false }
         activeAutomationConditions = matches

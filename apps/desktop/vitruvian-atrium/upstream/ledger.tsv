@@ -635,18 +635,18 @@ c12fe416d68d9b2cd50cf181b0baed740654a761	066daedc53807e422109c08d56330c4d4849fe7
 653826ec4677adbb7483e4a624d945e3f3a26f41	141ec7f6d9dbec4db9f71714b6293b718b82acc0	2026-11-22	ported	#6516	fix(switcher): hand ⌘Tab back to macOS while a game owns the display (#3979)
 84b5755db1c8b962272c2295e0d8b9743b569834	7533f1a675a2c98aa77e91e96a273b6dcc0ca9c3	2026-11-22	ported	#6516	perf(window-layout): serve pointer layout, gestures and edge snapping from one tap (#4078)
 17dba59a6930d4dc621b65e9a53e5ca9658fdbeb	ce302fab45778d13b2ed5a28ad78861322ee5bfd	2026-11-21	ported	#6516	fix(mic-mute): follow an unmute made from a call app (#4118)
-72a56c80929ef65d6e50398a295703ec52cfc82e	97a83c2891407027319e0a32a6cf21dfb9abb604	2026-11-22	pending	-	feat(agents): follow Cursor in Dynamic Island AI Agents (#4230)
+72a56c80929ef65d6e50398a295703ec52cfc82e	97a83c2891407027319e0a32a6cf21dfb9abb604	2026-11-22	ported	#7106	feat(agents): follow Cursor in Dynamic Island AI Agents (#4230)
 9075c62675af86a9870afb77449b1e7cf4b41bf2	635d6f980c9c38d84da4b6d9e7625654b385e941	2026-11-21	skipped	touches only upstream-only paths	docs: record fixes and contributor credits for the next release
 130ad975ef8e197eecda752d0332558fb52c4612	4ecefec248bfdaa1038678d853319fad9a80a69c	2026-11-22	ported	#5983	fix(cleaner): keep installed audio plugin data out of leftovers (#4312)
-2a8b8ddaca8eeba13785a1981e8036dedd77095c	a111ad8a2d7adc2139d9a483b80eedf4f4dcc14d	2026-11-22	pending	-	feat(agents): follow cursor work and usage in the ai agents island (#3674)
+2a8b8ddaca8eeba13785a1981e8036dedd77095c	a111ad8a2d7adc2139d9a483b80eedf4f4dcc14d	2026-11-22	ported	#7106	feat(agents): follow cursor work and usage in the ai agents island (#3674)
 9a7554a71115bc10429e9691228b0dce00837dfe	b3a2622314740e326fc1672e467258ce534db52d	2026-11-22	skipped	touches only upstream-only paths	docs: credit the audio plugin and Cursor usage fixes
-9884a52202f815f4ee1643cd740666ddfbbf694e	a891105268eb2dc5b40020ea1808c1af1b4119a4	2026-11-22	pending	-	fix(mic-mute): retain listeners for unchanged input controls (#4320)
-edabe3d5e1ce1a4992fd53650d86a386dc224d82	cdda641429ba3bcfbaf1cd2ce77d0656330b8e2c	2026-11-22	pending	-	fix(switcher): wait for the UI before rearming the input tap (#4321)
-82bf78d356617753bd3d15e318f493407ec19688	592219d9c3e8a82cd464b6290d170d52e692c535	2026-11-22	pending	-	fix(audio): preserve native volume keys on USB outputs (#4322)
+9884a52202f815f4ee1643cd740666ddfbbf694e	a891105268eb2dc5b40020ea1808c1af1b4119a4	2026-11-22	ported	#7106	fix(mic-mute): retain listeners for unchanged input controls (#4320)
+edabe3d5e1ce1a4992fd53650d86a386dc224d82	cdda641429ba3bcfbaf1cd2ce77d0656330b8e2c	2026-11-22	ported	#7106	fix(switcher): wait for the UI before rearming the input tap (#4321)
+82bf78d356617753bd3d15e318f493407ec19688	592219d9c3e8a82cd464b6290d170d52e692c535	2026-11-22	ported	#7106	fix(audio): preserve native volume keys on USB outputs (#4322)
 27537faf8aaab3a509f4b40d6cc1dc44c594e4cf	11fce025c979475476a1859f223dee3a47118fc5	2026-11-22	skipped	touches only upstream-only paths	docs: credit the microphone, switcher and USB volume reports
 a8ec238b925b51d7bdf5a6cf1a9293bc3f4417b3	14ca768c782ebdf1e1d14d1954da4fc2f5b3ee6b	2026-11-23	ported	#5983	fix(notch): keep the Explore search query while typing (#4326)
 ae8572cf2be401f6c3d42b0391acc0170194985e	f8e96a54847cfde40ef1f9b86a5996a45595d00e	2026-11-23	ported	#5983	fix(camera-preview): stop cropping the camera image (#4040)
-0e390bc58b7bd50c64b38a4d3f090f7c9b1b2bb9	a7be74802f78901161d5f501cdf02bec133c8d6f	2026-11-23	pending	-	feat(keep-awake): delay automation stop after unplugging power (#4304)
+0e390bc58b7bd50c64b38a4d3f090f7c9b1b2bb9	a7be74802f78901161d5f501cdf02bec133c8d6f	2026-11-23	ported	#7106	feat(keep-awake): delay automation stop after unplugging power (#4304)
 e38ae98a915c8f704f566ffd74fcfe1caa688e95	267b9576f7b1b19299db9bacd91e024b8d795b1d	2026-11-23	ported	#5983	fix(homebrew): keep the installed filter inside the menu panel (#4250)
 fa2577f307030c6010caa7228b2154de3a4676c5	2766d5e9d0aa20eac1ab5c4620aab43ab0cf8829	2026-11-23	pending	-	feat(command-bar): answer calculations, unit conversions and rates (#4139)
 e7d6d535967fff1696a79e1b0ae94b1f0b3522aa	d8e3291ac13940591ba1f28bbaf4dc70d523d04b	2026-11-23	ported	#5983	Keep keyboard focus when the Homebrew filter changes layout (#4332)
@@ -926,3 +926,80 @@ d4f6b07a14c37d580a3703c8d537ea29bce309df	aff418465ccca7ace44a9b102aa8422716ddef1
 913c6c355ad8f77820fa5a03dccbd34f96f05b8a	ceff4917042495c10ab83d653306241b87e0d6fa	2026-12-14	skipped	touches only upstream-only paths	Document retrying monitor activation
 e17f82a71f4810345bd05c42ac6995cb49b5efc4	c0a4b5dac329bafe52145830cd8bd01f51cf63ef	2026-12-14	pending	-	fix(shelf): keep the original file identity across restores and moves (#5066)
 f6f4594bc3b92e8415dbf17534fd32bf73c980fb	de51256dcb40f68e7301b07ddf21cedd8512e494	2026-12-14	skipped	touches only upstream-only paths	Document restored files on the Shelf
+023b1f4975b34aff315c8f40f539356c2b57e05a	282fa4ebbd4df83d42a3e665d84d2fe59cd61bf8	2026-12-14	pending	-	fix(mixer): show the full percentage above 100% in the island (#3939)
+8a6be760b7ec66eee9e093f4d6979c135ab44050	3d08a7b0e5353f99e9452ee31f87919b1ff20b6a	2026-12-14	skipped	touches only upstream-only paths	Document boosted volume in the island mixer
+108870c334b1c3543c963b492dd5ea19117c69ac	06c3fc4bfb66034ff53e12edc0ca2ef9e728cf83	2026-12-14	pending	-	fix(island): show the full screenshot title on compact cards (#5080)
+d4bc6be581ef620721bf7a8070a7969eb8da8207	bf40d60b81dc1ef748f32caca6e88f343020a61d	2026-12-14	skipped	touches only upstream-only paths	Document compact screenshot titles
+bcd0dcf70473df3c8b9712ec25952cca7a12ec36	e746b9cd9f78d7aa3618c70efb108e08b645a0fe	2026-12-14	pending	-	fix(scratchpad): keep task checkboxes aligned with edited text (#5068)
+c70b2ec53a6485282177f5fb60eaae5a002718eb	363c592fa1545a3ed116458bc98dfe183956ae61	2026-12-14	skipped	touches only upstream-only paths	Document Scratchpad tasks after editing accents
+ab8ea88dee28a0f3bdfd3f208d441e24e2abad2f	ffc22ac90e0e60b1f23068b572b7fbbc0dd77598	2026-12-14	pending	-	fix(captures): recheck files before copying a recent screenshot (#5083)
+2a1b26960927b895b759fb0c74165ca9ce873b12	d6b9c7cd7d4deb7cff0af9a00073a9cb388932e3	2026-12-14	skipped	touches only upstream-only paths	Document copying a recent screenshot after a delay
+983812b73d58c14681f7e8eca293e732f9f33eaa	ec3756ad616f52cd6768822912b3b91316e98fc6	2026-12-14	pending	-	fix(app-updates): skip ambiguous package updates (#5073)
+65f19589cadc4491d5127ee5f8318aa8b826ad43	87b1c7235dc79e131bd0e7aaa92591656c83dccd	2026-12-14	skipped	touches only upstream-only paths	Document ambiguous package updates
+eea8b6f938dd4860d1d1a9c17380efdd7ee18df9	8fe6745306bd9981f3bb0a2a313090743300f616	2026-12-14	pending	-	fix(usage): refresh account limits when access changes (#5084)
+1134878336654f6fa7fc6db9de9c8bc035b4f397	78fe7781aad7bbd299c9d70c3b210d02a9bab240	2026-12-14	skipped	touches only upstream-only paths	Document account usage after restoring access
+6bc3bdeff2a7df3313dbb7f4f50818553fb1fa6d	43fb7237fbce93f32f5a4bfa93b43e6516cedbe7	2026-12-14	pending	-	fix(recorder): clarify the video export options (#5076)
+f5344fb8cdcda49de50dbe5ed1ea0d11ad63040f	d5fe4e878e604e46b4c8b18642fb981b04dea67f	2026-12-14	skipped	touches only upstream-only paths	Document video export quality options
+a9caa23d8428b8bdf35716f2d563bb6034a96e6d	0e6c59a7e12d36e70addee2cd6c64b506799c5ce	2026-12-14	pending	-	fix(cleaner): resume scheduled scans after closing results (#5088)
+125bd8167331220b07f50fa35cad4fbb2d5c2b4c	bd494640dc7ff66a809244bcc8e1d1b25c1c0b5b	2026-12-14	skipped	touches only upstream-only paths	Document scheduled cleaning after closing the window
+af5c7eb7a80697122a28993099885ab023898869	8e39464fe1971656ae54ea2d23507a59cca35e38	2026-12-14	pending	-	fix(app-updates): show the last check time in the selected language (#5089)
+27d124df6fa52f8301fe074ef517e3d2223aac40	0637537332fb8f2b932b127e1a6b4411d6009b05	2026-12-14	skipped	touches only upstream-only paths	Document the language of the last update check
+5c40c43f980179ec567023fb7bb4e9e0ed46b90d	86d3934bba7f683e0d94fac39b6f1f6d3c262d32	2026-12-14	pending	-	fix(notch): bring the island back when a menu bar drag ends (#5063)
+26db70ab0cb0977bd34c33fb2be55706889ceec3	aa84d70809d2bf1f39478f5c5fc2c6b5e9f8bc4a	2026-12-14	skipped	touches only upstream-only paths	Document island recovery after a menu bar drag
+fe8b385ec4a97f864d8f9f6c2989be6e7375b735	4ca91f378e8d36b3fa5b382e2ccf8e830a55b8b3	2026-12-14	pending	-	fix(recorder): keep the last frame when the encoder is busy (#5093)
+67b0085961722cbabc6a638b449decfcd471d172	473c77a5fdd6ae2ff17c9a5084c575a3340b7c09	2026-12-14	skipped	touches only upstream-only paths	Document the last frame of a recording
+1d8e3225e8288cdfc68b6d90bb60ab3405940054	e5c3e05f0b3f24bc261f220610fd4115a420f8ba	2026-12-14	pending	-	fix(shelf): keep the original file while the menu is open (#5099)
+bab98206ce3979363d8ec45abd9728ad8e4c8147	6d116d9c80846f638328f7981311ea510516eed3	2026-12-14	skipped	touches only upstream-only paths	Document file references in the Shelf menu
+38e6016cbd6f241238f53e1ea2c3cfa212ec93f8	98fbb4f33eb143462d921ea5e75cd31d5bc93388	2026-12-14	pending	-	fix(captures): use the app language for elapsed time (#5101)
+03f4ed5d0822e479c89a3acf759b45155a803728	d82050714536158af566e65946b5ec2737aedf5f	2026-12-14	skipped	touches only upstream-only paths	Document the language of recent capture times
+e48cc1a82744e28e596a8dd9148aea1707561d0f	54be36e3d202fe96be9f088972e4ec2bbe384cc7	2026-12-14	pending	-	fix(finder): cancel late file moves after a paste timeout (#5087)
+a81797a9f5273e06ce44257d3c0f506556f17a0e	3f85acaac39caa6b428ca2d432492a3b66c7f67d	2026-12-14	skipped	touches only upstream-only paths	Document delayed file moves in Finder
+b2f96e26045c5fbbfa95d94ad0e39cf3f693d412	2748e2e8c9fc5953d7ba2c75a138acfb9eedfce8	2026-12-14	pending	-	fix(captures): keep copied screenshots in their private cache (#5092)
+06f069ab4df1813deec0b394c1f484b7f2118bc9	df38e83f4205d01bf06dd41679e7caea412996a4	2026-12-14	skipped	touches only upstream-only paths	Document the private cache for copied screenshots
+4252a4fdb328dc52a0916c2811ffb7e32fd9042a	672ba0d09a9136415c4be25d35dd4bf817a4ccc0	2026-12-14	pending	-	fix(island): keep long control names readable (#5096)
+d3d0750b743574c30ec4d37f9e7c9fabf9b12c5c	3d55a1b10a8952554697db9428ee642a616874b4	2026-12-14	skipped	touches only upstream-only paths	Document longer labels on island controls
+a0fb904ccac3f97a656e908e9534494833b8635c	e0ad402a8896fba9a82235e4a1008830fd3c6e7c	2026-12-14	pending	-	fix(clipboard): check the paste destination and keyboard layout again (#5108)
+c2ed4c589529632651bf2accfc6be2cfbc015715	17a236b315ad27826510d59a0de343e8b9e75ab2	2026-12-14	skipped	touches only upstream-only paths	Document paste checks in Clipboard History and the Command Bar
+d429f76d56ba1f509878805385551c05164243b2	ee8fa39c97e6e0e579d2f6d7283aac3f0bf34aa2	2026-12-14	pending	-	fix(updates): keep excluded apps in local package matching (#5107)
+18610d3390443d91e327fe693f9cce458e7b3865	b4b39f80c62e7b21cc2d647426c5a4c30477987d	2026-12-14	skipped	touches only upstream-only paths	Document package matching with excluded apps
+4be2fa0f64cac7c1f20e6e06d82d5a51abfab231	272f36bfe0d107e71fbe92922024340f4c26138c	2026-12-14	pending	-	fix(cleaner): resume scheduled scans after turning cleaner back on (#5111)
+26c22c8919fc4f832a65411e9aaa9bc8c5593bb9	3122d5f7e29a2dbac42d01d236c9b738d1b49523	2026-12-14	skipped	touches only upstream-only paths	Document resuming automatic Cleaner scans
+00e119ae7f69f83f4af76ee52f813fb5a2366489	7e87a7efd7fcb93e8e390ee4a31be37dff368660	2026-12-14	pending	-	fix(switcher): prevent a delayed shortcut from closing two windows (#5109)
+30d2726c9fc311af78c2f78c0681a3907fcab671	145f5a33e83268adaf1ca84fe8ae6741ee26eac4	2026-12-14	skipped	touches only upstream-only paths	Document delayed close commands in the App Switcher
+41acb7d754f264be879372913f5d353a616e585d	e309f289c7e3b4da6b6574acef56726423d80271	2026-12-14	pending	-	fix(super-key): restore only the keyboard mappings the app changed (#5082)
+a886609b5cbddab210cab834d1367a7dd8584deb	e5698cdc5eb89c41c15d56ef83a9bb6925a3bc72	2026-12-14	skipped	touches only upstream-only paths	Document Super key cleanup on multiple keyboards
+4fa82fcd53fba50907e721d7e1a382a0d7ab6e38	fe04e53bc0a6692d971aa54a9ba72e5a58081573	2026-12-14	pending	-	fix(recorder): defer quitting while a stopped video finishes saving (#5113)
+c8965eb08228417c5ee71aac5960beea1d1a8881	e89ca4f52247d8677f31b077349f8827d699caa0	2026-12-14	skipped	touches only upstream-only paths	Document quitting while a video finishes
+766f044bf6f43dd70d235a516293bcc3164aa8f2	fdfd04fabf2cbc3645e103409847019dfc6c80c3	2026-12-14	pending	-	fix(settings): keep the features list in place when notices change quickly (#5121)
+727447d56723f752d7c1a37374f4c936ce97ae82	295550f41e93b5af31361c8ed6794553cc4a6400	2026-12-14	skipped	touches only upstream-only paths	Document the Features list scroll adjustment
+e830966042d37a6dea6e45e51f568f8647a6405a	bc5493282a69c4c60ead160c06ac05d657205cc4	2026-12-14	pending	-	perf(scratchpad): reuse the parsed text while a note stays the same (#5129)
+5cde5840e93befd8a93f5c6404fd81930778d4c6	5233857af6d825a58f9459cb5052cee862584cb9	2026-12-14	skipped	touches only upstream-only paths	Document faster previews of long notes
+1d235876450521b072987348a07889072492f654	ba8a60949e3250bddd571073232a37c2a5c48669	2026-12-15	pending	-	fix(snippets): drop an expansion when its trigger key times out (#5120)
+fab53a9a75519c0374ce75decc8997b7c404a715	5718773a2bf4bc2d5b2609114730099f32ed3ca0	2026-12-15	skipped	touches only upstream-only paths	Document delayed snippet expansion
+8feb7d87376842c57f6b52e90247b2e08482ac19	5a6700e0776256214c966eb7eb19579f37ca2427	2026-12-15	pending	-	fix(finder): drop a delayed paste when the clipboard changes (#5130)
+e9143dfa00ab8c1340e50afd807452e81365b854	5dec49dcd8f821969a10f7eca84bef1104313f00	2026-12-15	skipped	touches only upstream-only paths	Document clipboard changes during a paste in Finder
+968983e1f35a8beacbe4938b24fbbdc293947439	a5e9ab468bc52c61b610063c14d3800770b339af	2026-12-15	pending	-	fix(island): keep capture tools easy to tell apart at narrow widths (#5125)
+72f0b57494a87af5ddb699ee44ff2af1a16697eb	2a36be75a6ab10a1838b7848df5a9fbdadb47007	2026-12-15	skipped	touches only upstream-only paths	Document compact capture labels in Dynamic Island
+0aca2cd0fdb4c4b2dfdb4021274044c082c1c445	258d23a6120c050bc30c8db1e3e02a7a77829d7a	2026-12-17	pending	-	fix(display): recheck write-only ddc monitors without speaker volume (#4891)
+1ef2bbf078457d045fc59ef05b563a8f2d09bbba	e6e9bd4e7b810d51cc1242101d7948f5b60605e1	2026-12-17	pending	-	fix(switcher): find late windows on hidden Spaces before stepping (#4920)
+f2c294b18f279a21a02a1d85c03140565a57074e	d83eabb4b5f34d7da899b0cbc9ed33615653286b	2026-12-17	pending	-	fix(shelf): keep tiles working after a file is saved over
+360a00932ae440b3002ff55daf14a0d04c5c2ae1	7738c198db2c2d79d0e28e403dd2d3833183a456	2026-12-17	pending	-	fix(display): keep monitors dimmed after the Mac sleeps
+fa797958a2ad0d9111585bff1cd1c2d3861e2f31	d630cd2fc5c2ee3ba7ae6593c1dd0763279d59e3	2026-12-17	pending	-	fix(clipboard): stop dropping picks and the first copy
+8931cf9d0e5089bf5c08b4a097a3fd0620a7ea99	b36396aa93ba1d7e9479212c65f24c3668aa2cf1	2026-12-17	pending	-	fix(cleaner): run the schedule while the Cleaner page is open
+1625b36fe541bf9fef554ed8f5487d3ab47be37a	dae0efa48a259765fb314d86871c6a2d3f71c73d	2026-12-17	pending	-	fix(usage): read the default Claude login through a link
+84d01f69835fd18eefc66b4487563b0a7dc80814	cce6e70877ccbd4f13963534614caa1ff1597ede	2026-12-17	pending	-	fix(mouse): keep a side click while a large menu is searched
+d7be9c7b6e17ac943051bcd2e8811925a680e436	dc5ec96298f8e668ee0ce43d6c07a387a1e5ddaf	2026-12-17	pending	-	fix(auto-quit): accept an app that reports no window list
+06f6e20c5ca4945ab4da0891f3ba73aab1759a21	997c7d7b4937949aeb50221169ac5db3d6db04cb	2026-12-17	skipped	touches only upstream-only paths	Document late windows and monitor rechecks
+8a73722410687e435d731c90fcca61028eb5504c	1219528677e045869dc9e02fb0992ea59f808a9c	2026-12-17	pending	-	fix(shelf): verify the original file before accepting a replacement
+d62530b973a529fb9a174bec68537c818cbb7c58	7d57f3b1a03b3912a0af8046618687f84b76f562	2026-12-17	pending	-	fix(mixer): preserve per-app boosts edited in an older build
+d5e40cea4033c36a7346e4e165e69f44df6ad85e	1b03ca168170746d62cb16aee38082320c39e529	2026-12-17	pending	-	fix(cleaner): leave scheduled results for viewers who join during a scan
+265c29625f62f8af030a267a407b9070cc1b8486	41f91b0558a195b64648e872c8a4a968a967f329	2026-12-17	pending	-	fix(mouse): verify the focused window and bound side-button menu searches
+9f09804e0a8d1c6a98acc8cf6207203923d43cbe	4efecec6941a7202fbff3a2e878a6d301620bb5d	2026-12-17	pending	-	ci: run app builds and tests in parallel on each macOS version
+b30e70cb93716e656bbfdcd4469174893822099d	5eaf0b12509c53fc96b70d607dfb95e019473d3e	2026-12-18	pending	-	fix: recover Super Key mappings and protect Cleaning Mode, Shelf and screenshot copies
+a22446a640c4aa32a330be2de0638cc84978c952	a3272c48f7711ea46bb37e5ac4edc2a921fee47c	2026-12-19	pending	-	fix(scratchpad): preserve selection and scroll position when switching notes in Dynamic Island
+9437f1410075707eebc5de5348fc1d8efced49b8	fa3a0f971fc1d1eb576685d499d76feae7f3a715	2026-12-20	pending	-	Prepare next update
+6c6f279e865999324bc52901f52c52e85e07d7eb	24d9fcdb216a6dbcd0fcc3e4bac39aed98c02892	2026-12-20	pending	-	Update app behavior and tests
+99b5d794356cc14e32b10528a6f24839f4a54676	065cda2d708b524dc4834a8e47eb2f7454e4805a	2026-12-20	pending	-	Refine compatibility checks
+0b71dc77e1f02b9d7c88a5415d16666f962a9042	9691f0e2bb49473060a78354b3b7afb028eba181	2026-12-21	pending	-	Refine app behavior and tests
+2ae34b78335ac67be9c3488a503aab13477e8551	9c4af7ffa5ff0c17cdf873ebcbcf583d463c4e98	2026-12-21	pending	-	Prepare 3.4.7
+21781eed37f3344795974cf7c8a3cfc9eccc7e5a	089efac3d3cb3c52e2a490c6a21286fe6e3b7413	2026-12-21	skipped	touches only upstream-only paths	Prepare next cycle

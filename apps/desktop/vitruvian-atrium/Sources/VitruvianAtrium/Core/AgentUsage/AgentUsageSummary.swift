@@ -162,6 +162,8 @@ package struct AgentUsageSnapshot: Equatable {
     package var credits: [AgentProvider: Double] = [:]
     package var costMetrics: [AgentProvider: AgentCostMetrics] = [:]
     package var dailySpend: [AgentProvider: [AgentDailyCost]] = [:]
+    /// The enabled Cursor transcript root can exist before the first session.
+    package var cursorProjectsFound = false
 
     package func usage(_ period: AgentPeriod) -> AgentPeriodUsage { periods[period] ?? AgentPeriodUsage() }
     package func working(_ provider: AgentProvider) -> [AgentLiveSession] { live.filter { $0.provider == provider } }

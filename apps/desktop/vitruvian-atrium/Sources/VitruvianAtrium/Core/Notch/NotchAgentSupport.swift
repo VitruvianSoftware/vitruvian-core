@@ -87,15 +87,18 @@ package struct NotchAgentTile: Identifiable, Equatable {
     package var accountID: String?
     /// The Resets card beside added Codex homes, which says whose resets they are.
     package var namesDefaultAccount: Bool
+    /// When nothing is running, the Now card lists each visible provider.
+    package var idleProviderCount: Int
     package var id: String { card.rawValue + (provider.map { "." + $0.rawValue } ?? "") + (accountID.map { "." + $0 } ?? "") }
 
     // Spelled out because a memberwise initializer never leaves its module.
     package init(card: NotchAgentCard, provider: AgentProvider?, accountID: String? = nil,
-                 namesDefaultAccount: Bool = false) {
+                 namesDefaultAccount: Bool = false, idleProviderCount: Int = 0) {
         self.card = card
         self.provider = provider
         self.accountID = accountID
         self.namesDefaultAccount = namesDefaultAccount
+        self.idleProviderCount = idleProviderCount
     }
 }
 
@@ -125,6 +128,12 @@ package enum NotchAgentSupport {
         }
     }
 
+    package static func pageProviders(snapshot: AgentUsageSnapshot, hasCodexAccounts: Bool, hasClaudeAccount: Bool,
+                                      in defaults: UserDefaults = .standard) -> [AgentProvider] {
+        pageProviders(seen: snapshot.seen, cursorProjectsFound: snapshot.cursorProjectsFound,
+                      hasCodexAccounts: hasCodexAccounts, hasClaudeAccount: hasClaudeAccount, in: defaults)
+    }
+
     package static func key(for provider: AgentProvider) -> String {
         switch provider {
         case .claude: return DefaultsKey.notchAgentsClaude
@@ -132,6 +141,7 @@ package enum NotchAgentSupport {
         case .opencode: return DefaultsKey.notchAgentsOpenCode
         case .copilot: return DefaultsKey.notchAgentsCopilot
         case .antigravity: return DefaultsKey.notchAgentsAntigravity
+        case .cursor: return DefaultsKey.notchAgentsCursor
         }
     }
 
@@ -287,12 +297,18 @@ package enum NotchAgentSupport {
         switch readout {
         case .elapsed:
             return elapsed()
-        case .tokens:
+        case .tokens, .cost:
+            let metered = live.filter { $0.provider != .cursor }
+            let partial = metered.count != live.count
+            let prefix = partial ? "≥ " : ""
             // What the agent wrote, the count its own window shows; the
             // context it reads again on every call is in the cost.
-            return AgentFormat.tokens(live.reduce(0) { $0 + $1.tokens.output })
-        case .cost:
-            return AgentFormat.cost(live.reduce(0) { $0 + $1.cost })
+            if readout == .tokens {
+                let tokens = metered.reduce(0) { $0 + $1.tokens.output }
+                return partial && tokens == 0 ? "—" : prefix + AgentFormat.tokens(tokens)
+            }
+            let cost = metered.reduce(0) { $0 + $1.cost }
+            return partial && cost == 0 ? "—" : prefix + AgentFormat.cost(cost)
         case .limit:
             guard let provider = AgentProvider.allCases.first(where: { provider in live.contains { $0.provider == provider } }),
                   let window = focusedLimit(snapshot.limits[provider], focus: focus, now: now) else { return elapsed() }
@@ -311,7 +327,7 @@ package enum NotchAgentSupport {
                                             tokens: AgentTokens(input: 1_180_000, output: 20_000), cost: 4.56)]
         }
         let working = AgentProvider.allCases.first { provider in sample.live.contains { $0.provider == provider } } ?? provider
-        if focusedLimit(sample.limits[working], focus: focus, now: now) == nil {
+        if working != .cursor, focusedLimit(sample.limits[working], focus: focus, now: now) == nil {
             sample.limits[working] = AgentLimits(provider: working, windows: [
                 AgentLimitWindow(id: "example-session", kind: .session, minutes: 300, scope: nil,
                                  usedPercent: 32, resetsAt: now.addingTimeInterval(3600)),
@@ -359,8 +375,11 @@ package enum NotchAgentSupport {
     /// Codex homes the person added take the place of Codex's one limits
     /// card, the usual home among them when they add it.
     package static func tiles(cards: [NotchAgentCard], providers: [AgentProvider],
-                              codexAccounts: [String] = [], claudeAccount: String? = nil) -> [NotchAgentTile] {
-        cards.flatMap { card -> [NotchAgentTile] in
+                              codexAccounts: [String] = [], claudeAccount: String? = nil,
+                              snapshot: AgentUsageSnapshot = AgentUsageSnapshot()) -> [NotchAgentTile] {
+        let activityOnly = providers == [.cursor] && !snapshot.days.contains { ($0.byProvider[.cursor]?.tokens.total ?? 0) > 0 }
+        let shown = activityOnly ? cards.filter { $0 == .live } : cards
+        return shown.flatMap { card -> [NotchAgentTile] in
             switch card {
             case .limits: return providers.filter(\.reportsLimits).flatMap { provider -> [NotchAgentTile] in
                 if provider == .claude, let claudeAccount {
@@ -373,6 +392,9 @@ package enum NotchAgentSupport {
             // the card names once others have cards.
             case .resets: return providers.contains(.codex)
                 ? [NotchAgentTile(card: .resets, provider: .codex, namesDefaultAccount: !codexAccounts.isEmpty)] : []
+            case .live:
+                let working = snapshot.live.contains { providers.contains($0.provider) }
+                return [NotchAgentTile(card: .live, provider: nil, idleProviderCount: working ? 0 : providers.count)]
             default: return [NotchAgentTile(card: card, provider: nil)]
             }
         }
@@ -382,11 +404,14 @@ package enum NotchAgentSupport {
     /// Mac get cards. The island's size and the page both ask here.
     /// Codex also gets cards for the accounts the person added, before or
     /// without any log.
-    package static func pageProviders(seen: Set<AgentProvider>, hasCodexAccounts: Bool = false,
-                                      hasClaudeAccount: Bool = false,
+    /// Cursor also gets cards once its transcript folder exists, before its
+    /// first recorded turn.
+    package static func pageProviders(seen: Set<AgentProvider>, cursorProjectsFound: Bool = false,
+                                      hasCodexAccounts: Bool = false, hasClaudeAccount: Bool = false,
                                       in defaults: UserDefaults = .standard) -> [AgentProvider] {
         providers(in: defaults).filter {
-            seen.contains($0) || ($0 == .codex && hasCodexAccounts) || ($0 == .claude && hasClaudeAccount)
+            seen.contains($0) || ($0 == .cursor && cursorProjectsFound)
+                || ($0 == .codex && hasCodexAccounts) || ($0 == .claude && hasClaudeAccount)
         }
     }
 
@@ -398,12 +423,13 @@ package enum NotchAgentSupport {
     /// tab keeps its cards while that agent is switched on, even before it
     /// leaves anything on this Mac. The island's size and the page both ask here.
     package static func pageProviders(seen: Set<AgentProvider>, filter: NotchTelemetryFilter,
+                                      cursorProjectsFound: Bool = false,
                                       hasCodexAccounts: Bool = false, hasClaudeAccount: Bool = false,
                                       in defaults: UserDefaults = .standard) -> [AgentProvider] {
         let only: AgentProvider
         switch filter {
         case .all:
-            return pageProviders(seen: seen, hasCodexAccounts: hasCodexAccounts,
+            return pageProviders(seen: seen, cursorProjectsFound: cursorProjectsFound, hasCodexAccounts: hasCodexAccounts,
                                  hasClaudeAccount: hasClaudeAccount, in: defaults)
         case .antigravity: only = .antigravity
         case .claude: only = .claude
@@ -414,10 +440,10 @@ package enum NotchAgentSupport {
 
     /// The AI page's rows for `providers` across `width`.
     package static func pageRows(providers: [AgentProvider], width: CGFloat, codexAccounts: [String] = [],
-                                 claudeAccount: String? = nil,
+                                 claudeAccount: String? = nil, snapshot: AgentUsageSnapshot = AgentUsageSnapshot(),
                                  in defaults: UserDefaults = .standard) -> [[NotchAgentTile]] {
         rows(tiles(cards: cards(in: defaults), providers: providers, codexAccounts: codexAccounts,
-                   claudeAccount: claudeAccount), width: width)
+                   claudeAccount: claudeAccount, snapshot: snapshot), width: width)
     }
 
     /// Cards pair up in reading order; a chart, or a card left without a
@@ -469,7 +495,13 @@ package enum NotchAgentSupport {
         case .trend, .activity: return chartHeight
         case .spend: return spendHeight
         case .resets: return cardHeight + (tile.namesDefaultAccount ? accountLineHeight : 0)
-        case .models, .projects, .live: return cardHeight
+        case .models, .projects: return cardHeight
+        case .live:
+            guard tile.idleProviderCount > 0 else { return cardHeight }
+            // Vertical padding, header and header gap take 44 points. Each idle
+            // mark needs 15 points, with a 5-point gap between providers.
+            let count = CGFloat(tile.idleProviderCount)
+            return max(cardHeight, 44 + 15 * count + 5 * (count - 1))
         case .limits:
             guard let provider = tile.provider else { return limitsHeight(rows: 1) }
             // An added Codex home has room for both its windows and its time.

@@ -1549,7 +1549,18 @@ fn tap_owners_follow_the_session(repo: &Repository) -> Vec<String> {
         } else {
             String::new()
         };
-        if !rearm.contains("SessionActivity.shared.isActive") {
+        // The switcher's recovery re-arms only behind `tapIsWanted`, which
+        // holds the session check, rather than repeating it inline.
+        let session_check =
+            if owner.ends_with("/AppSwitcher.swift") && rearm.contains("if self.tapIsWanted,") {
+                code.split_once("private var tapIsWanted: Bool {")
+                    .and_then(|(_, after)| after.split("\n    }").next())
+                    .unwrap_or("")
+                    .to_string()
+            } else {
+                rearm.clone()
+            };
+        if !session_check.contains("SessionActivity.shared.isActive") {
             problems.push(format!(
                 "{} does not re-arm a disabled tap into a switched-away session",
                 owner

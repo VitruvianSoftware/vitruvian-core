@@ -173,7 +173,7 @@ extension FeatureStrings {
             cameraSummary: "A mirror to check yourself before a call.",
             downloadsSummary: "Downloads in progress and just finished.",
             scratchpadSummary: "Quick notes that save by themselves.",
-            agentsSummary: "Claude Code, Codex, OpenCode and GitHub Copilot usage, limits and costs.",
+            agentsSummary: "Claude Code, Codex, OpenCode, GitHub Copilot and Cursor usage, limits and costs.",
             watchSummary: "Any part of a window, read live, with an alert when it changes.",
             extensionSummary: "A page an extension adds to the island. Change its settings here or in Extensions.",
             manageInExtensions: "Manage in Extensions"
@@ -243,7 +243,7 @@ extension FeatureStrings {
             cameraSummary: "Um espelho para se ver antes de uma chamada.",
             downloadsSummary: "Downloads em andamento e os que acabaram de terminar.",
             scratchpadSummary: "Anotações rápidas que se salvam sozinhas.",
-            agentsSummary: "Uso, limites e custos do Claude Code, do Codex, do OpenCode e do GitHub Copilot.",
+            agentsSummary: "Uso, limites e custos do Claude Code, do Codex, do OpenCode, do GitHub Copilot e do Cursor.",
             watchSummary: "Qualquer parte de uma janela, lida ao vivo, com aviso quando mudar.",
             extensionSummary: "Uma página que uma extensão adiciona à ilha. Altere as configurações dela aqui ou em Extensões.",
             manageInExtensions: "Gerenciar em Extensões"
@@ -313,7 +313,7 @@ extension FeatureStrings {
             cameraSummary: "Un espejo para verte antes de una llamada.",
             downloadsSummary: "Descargas en curso y las recién terminadas.",
             scratchpadSummary: "Notas rápidas que se guardan solas.",
-            agentsSummary: "Uso, límites y costes de Claude Code, Codex, OpenCode y GitHub Copilot.",
+            agentsSummary: "Uso, límites y costes de Claude Code, Codex, OpenCode, GitHub Copilot y Cursor.",
             watchSummary: "Cualquier parte de una ventana, leída en directo, con aviso cuando cambie.",
             extensionSummary: "Una página que una extensión añade a la isla. Cambia sus ajustes aquí o en Extensiones.",
             manageInExtensions: "Gestionar en Extensiones"
@@ -383,7 +383,7 @@ extension FeatureStrings {
             cameraSummary: "Zrkadlo, v ktorom sa pred hovorom skontrolujete.",
             downloadsSummary: "Prebiehajúce a práve dokončené sťahovania.",
             scratchpadSummary: "Rýchle poznámky, ktoré sa ukladajú samy.",
-            agentsSummary: "Využitie, limity a náklady Claude Code, Codexu, OpenCode a GitHub Copilot.",
+            agentsSummary: "Využitie, limity a náklady Claude Code, Codexu, OpenCode, GitHub Copilot a Cursor.",
             watchSummary: "Ľubovoľná časť okna čítaná naživo s upozornením, keď sa zmení.",
             extensionSummary: "Stránka, ktorú do Dynamic Island pridáva rozšírenie. Jeho nastavenia zmeníte tu alebo v Rozšíreniach.",
             manageInExtensions: "Spravovať v Rozšíreniach"
@@ -453,7 +453,7 @@ extension FeatureStrings {
             cameraSummary: "Ein Spiegel, um dich vor einem Anruf zu sehen.",
             downloadsSummary: "Laufende und gerade fertige Downloads.",
             scratchpadSummary: "Schnelle Notizen, die sich selbst sichern.",
-            agentsSummary: "Nutzung, Limits und Kosten von Claude Code, Codex, OpenCode und GitHub Copilot.",
+            agentsSummary: "Nutzung, Limits und Kosten von Claude Code, Codex, OpenCode, GitHub Copilot und Cursor.",
             watchSummary: "Ein beliebiger Teil eines Fensters, live gelesen, mit Hinweis bei Änderungen.",
             extensionSummary: "Eine Seite, die eine Erweiterung der Insel hinzufügt. Ihre Einstellungen änderst du hier oder unter Erweiterungen.",
             manageInExtensions: "In Erweiterungen verwalten"
@@ -523,7 +523,7 @@ extension FeatureStrings {
             cameraSummary: "Un miroir pour vous voir avant un appel.",
             downloadsSummary: "Les téléchargements en cours et ceux qui viennent de finir.",
             scratchpadSummary: "Des notes rapides qui s’enregistrent seules.",
-            agentsSummary: "Utilisation, limites et coûts de Claude Code, Codex, OpenCode et GitHub Copilot.",
+            agentsSummary: "Utilisation, limites et coûts de Claude Code, Codex, OpenCode, GitHub Copilot et Cursor.",
             watchSummary: "N’importe quelle partie d’une fenêtre, lue en direct, avec une alerte quand elle change.",
             extensionSummary: "Une page qu’une extension ajoute à l’îlot. Modifiez ses réglages ici ou sur la page Modules d’extension.",
             manageInExtensions: "Gérer dans Modules d’extension"
@@ -593,7 +593,7 @@ extension FeatureStrings {
             cameraSummary: "Uno specchio per guardarti prima di una chiamata.",
             downloadsSummary: "Download in corso e appena completati.",
             scratchpadSummary: "Note veloci che si salvano da sole.",
-            agentsSummary: "Uso, limiti e costi di Claude Code, Codex, OpenCode e GitHub Copilot.",
+            agentsSummary: "Uso, limiti e costi di Claude Code, Codex, OpenCode, GitHub Copilot e Cursor.",
             watchSummary: "Qualsiasi parte di una finestra, letta dal vivo, con un avviso quando cambia.",
             extensionSummary: "Una pagina che un’estensione aggiunge all’isola. Cambia le sue impostazioni qui o in Estensioni.",
             manageInExtensions: "Gestisci in Estensioni"
@@ -663,7 +663,7 @@ extension FeatureStrings {
             cameraSummary: "Зеркало, чтобы посмотреть на себя перед звонком.",
             downloadsSummary: "Текущие и только что завершённые загрузки.",
             scratchpadSummary: "Быстрые заметки, которые сохраняются сами.",
-            agentsSummary: "Использование, лимиты и стоимость Claude Code, Codex, OpenCode и GitHub Copilot.",
+            agentsSummary: "Использование, лимиты и стоимость Claude Code, Codex, OpenCode, GitHub Copilot и Cursor.",
             watchSummary: "Любая часть окна, читаемая вживую, с оповещением об изменениях.",
             extensionSummary: "Страница, которую расширение добавляет в остров. Его настройки можно изменить здесь или в разделе «Расширения».",
             manageInExtensions: "Управлять в «Расширениях»"
@@ -733,7 +733,7 @@ extension FeatureStrings {
             cameraSummary: "Aramadan önce kendinize bakmak için bir ayna.",
             downloadsSummary: "Süren ve yeni biten indirmeler.",
             scratchpadSummary: "Kendi kendine kaydedilen hızlı notlar.",
-            agentsSummary: "Claude Code, Codex, GitHub Copilot ve OpenCode kullanımı, sınırları ve maliyetleri.",
+            agentsSummary: "Claude Code, Codex, GitHub Copilot, OpenCode ve Cursor kullanımı, sınırları ve maliyetleri.",
             watchSummary: "Bir pencerenin herhangi bir bölümü, canlı okunur ve değişince haber verilir.",
             extensionSummary: "Bir uzantının adaya eklediği sayfa. Ayarlarını burada ya da Uzantılar’da değiştirin.",
             manageInExtensions: "Uzantılar’da yönet"
@@ -803,7 +803,7 @@ extension FeatureStrings {
             cameraSummary: "通話前に身だしなみを確認できるミラー。",
             downloadsSummary: "進行中と完了したばかりのダウンロード。",
             scratchpadSummary: "自動で保存されるクイックメモ。",
-            agentsSummary: "Claude Code、Codex、OpenCode、GitHub Copilotの使用量、上限、コスト。",
+            agentsSummary: "Claude Code、Codex、OpenCode、GitHub Copilot、Cursorの使用量、上限、コスト。",
             watchSummary: "ウインドウの好きな部分をライブで読み取り、変化したら知らせます。",
             extensionSummary: "拡張機能が島に追加したページです。設定はここか「拡張機能」で変更できます。",
             manageInExtensions: "「拡張機能」で管理"
@@ -873,7 +873,7 @@ extension FeatureStrings {
             cameraSummary: "통화 전에 모습을 확인하는 거울.",
             downloadsSummary: "진행 중이거나 방금 끝난 다운로드.",
             scratchpadSummary: "저절로 저장되는 빠른 메모.",
-            agentsSummary: "Claude Code, Codex, OpenCode, GitHub Copilot의 사용량, 한도, 비용.",
+            agentsSummary: "Claude Code, Codex, OpenCode, GitHub Copilot, Cursor의 사용량, 한도, 비용.",
             watchSummary: "윈도우의 원하는 부분을 실시간으로 읽고 바뀌면 알려 줍니다.",
             extensionSummary: "확장 프로그램이 섬에 추가한 페이지입니다. 설정은 여기나 확장 프로그램에서 변경할 수 있습니다.",
             manageInExtensions: "확장 프로그램에서 관리"
@@ -943,7 +943,7 @@ extension FeatureStrings {
             cameraSummary: "通话前照一照的镜子。",
             downloadsSummary: "进行中和刚完成的下载。",
             scratchpadSummary: "自动保存的快速笔记。",
-            agentsSummary: "Claude Code、Codex、OpenCode 和 GitHub Copilot 的用量、限额和费用。",
+            agentsSummary: "Claude Code、Codex、OpenCode、GitHub Copilot 和 Cursor 的用量、限额和费用。",
             watchSummary: "实时读取窗口的任意部分，变化时提醒你。",
             extensionSummary: "扩展添加到岛上的页面。可在此处或“扩展”中更改其设置。",
             manageInExtensions: "在“扩展”中管理"
@@ -1013,7 +1013,7 @@ extension FeatureStrings {
             cameraSummary: "通話前照一照的鏡子。",
             downloadsSummary: "進行中和剛完成的下載。",
             scratchpadSummary: "自動儲存的快速筆記。",
-            agentsSummary: "Claude Code、Codex、OpenCode 和 GitHub Copilot 的用量、限額和費用。",
+            agentsSummary: "Claude Code、Codex、OpenCode、GitHub Copilot 和 Cursor 的用量、限額和費用。",
             watchSummary: "即時讀取視窗的任何部分，變化時提醒你。",
             extensionSummary: "延伸功能加入島上的頁面。可在此處或「擴充功能」中更改其設定。",
             manageInExtensions: "在「擴充功能」中管理"
@@ -1083,7 +1083,7 @@ extension FeatureStrings {
             cameraSummary: "通話前照一照的鏡子。",
             downloadsSummary: "進行中和剛完成的下載。",
             scratchpadSummary: "自動儲存的快速筆記。",
-            agentsSummary: "Claude Code、Codex、OpenCode 和 GitHub Copilot 的用量、限額和費用。",
+            agentsSummary: "Claude Code、Codex、OpenCode、GitHub Copilot 和 Cursor 的用量、限額和費用。",
             watchSummary: "即時讀取視窗的任何部分，變化時提醒你。",
             extensionSummary: "延伸功能加入島上的頁面。可在此處或「擴充功能」中更改其設定。",
             manageInExtensions: "在「擴充功能」中管理"
@@ -1153,7 +1153,7 @@ extension FeatureStrings {
             cameraSummary: "Дзеркало, щоб перевірити себе перед викликом.",
             downloadsSummary: "Завантаження, що тривають або щойно завершилися.",
             scratchpadSummary: "Швидкі нотатки, що зберігаються автоматично.",
-            agentsSummary: "Використання Claude Code, Codex, OpenCode і GitHub Copilot, ліміти й витрати.",
+            agentsSummary: "Використання Claude Code, Codex, OpenCode, GitHub Copilot і Cursor, ліміти й витрати.",
             watchSummary: "Будь-яка частина вікна, яку читають наживо, зі сповіщенням про зміни.",
             extensionSummary: "Сторінка, яку розширення додає до острівця. Його налаштування можна змінити тут або в розділі «Розширення».",
             manageInExtensions: "Керувати в «Розширеннях»"

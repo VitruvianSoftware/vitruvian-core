@@ -16,6 +16,7 @@ extension AgentProvider {
         case .opencode: return Color(red: 0.06, green: 0.73, blue: 0.51)
         case .copilot: return Color(red: 0.30, green: 0.78, blue: 0.68)
         case .antigravity: return Color(red: 0.28, green: 0.52, blue: 0.95)
+        case .cursor: return Color(red: 0.42, green: 0.48, blue: 0.78)
         }
     }
 }
@@ -382,6 +383,7 @@ private extension AgentProvider {
         case .opencode: return ["ai.opencode.desktop", "ai.opencode.desktop.beta", "ai.opencode.desktop.dev"]
         case .copilot: return ["com.github.githubapp"]
         case .antigravity: return ["com.google.antigravity"]
+        case .cursor: return ["com.todesktop.230313mzl4w4u92"]
         }
     }
 
@@ -398,6 +400,7 @@ private extension AgentProvider {
         case .opencode: return []
         case .copilot: return []
         case .antigravity: return []
+        case .cursor: return []
         }
     }
 }

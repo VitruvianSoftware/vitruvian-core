@@ -17,6 +17,7 @@ package struct NotchAgentsSettingsControls: View {
     @AppStorage(Preferences.notchAgentsOpenCode) private var opencode: Bool
     @AppStorage(Preferences.notchAgentsCopilot) private var copilot: Bool
     @AppStorage(Preferences.notchAgentsAntigravity) private var antigravity: Bool
+    @AppStorage(Preferences.notchAgentsCursor) private var cursor: Bool
     @AppStorage(Preferences.notchAgentsCardOrder) private var cardOrder: String
     @AppStorage(Preferences.notchAgentsHiddenCards) private var hiddenCards: String
     @AppStorage(Preferences.notchAgentsLimitDisplay) private var limitDisplay: String
@@ -55,6 +56,7 @@ package struct NotchAgentsSettingsControls: View {
             providerRow(.opencode, isOn: $opencode)
             providerRow(.copilot, isOn: $copilot)
             providerRow(.antigravity, isOn: $antigravity)
+            providerRow(.cursor, isOn: $cursor)
             if claude { ClaudeAccountSettings() }
             if codex { CodexAccountsSettings() }
 
@@ -94,7 +96,8 @@ package struct NotchAgentsSettingsControls: View {
                 NotchAgentStripSample(readout: NotchAgentReadout(rawValue: readout) ?? .elapsed,
                                       display: NotchAgentLimitDisplay(rawValue: limitDisplay) ?? .remaining,
                                       focus: NotchAgentLimitFocus(rawValue: limitFocus) ?? .mostUsed,
-                                      provider: claude ? .claude : codex ? .codex : opencode ? .opencode : .copilot)
+                                      provider: claude ? .claude : codex ? .codex : opencode ? .opencode
+                                        : copilot ? .copilot : .cursor)
                     .padding(.leading, settingsRowTextInset)
             }
 
@@ -146,7 +149,7 @@ package struct NotchAgentsSettingsControls: View {
         // Cards and agents set the page's height, and the live reading the
         // closed island's width, which the island follows.
         .onChange(of: [cardOrder, hiddenCards, String(claude), String(codex), String(opencode), String(copilot),
-                       String(liveActivity), readout, limitDisplay, limitFocus]) { _, _ in
+                       String(cursor), String(liveActivity), readout, limitDisplay, limitFocus]) { _, _ in
             NotchService.shared.syncWithPreferences()
         }
     }
@@ -241,7 +244,7 @@ package struct NotchAgentsSettingsControls: View {
             Spacer(minLength: 12)
             // One agent stays on; turning the section off stops all.
             Toggle(provider.displayName, isOn: isOn).labelsHidden().toggleStyle(.switch)
-                .disabled(isOn.wrappedValue && [claude, codex, opencode, copilot].filter { $0 }.count <= 1)
+                .disabled(isOn.wrappedValue && [claude, codex, opencode, copilot, cursor].filter { $0 }.count <= 1)
         }
     }
 

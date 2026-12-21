@@ -27,6 +27,7 @@ package enum DefaultsKey {
     package static let keepAwakeAllowDisplaySleep = "keepAwakeAllowDisplaySleep"
     package static let keepAwakeExternalDisplay = "keepAwakeExternalDisplay"
     package static let keepAwakeConnectedToPower = "keepAwakeConnectedToPower"
+    package static let keepAwakePowerDisconnectDelay = "keepAwakePowerDisconnectDelaySeconds"
     package static let keepAwakeRunningApps = "keepAwakeRunningApps"
     package static let keepAwakeRunningAppBundleIDs = "keepAwakeRunningAppBundleIDs"
     // Match mode over the automation conditions: false is Any (one matching
@@ -940,6 +941,7 @@ package enum DefaultsKey {
     package static let notchAgentsOpenCode = "notchAgentsOpenCode"
     package static let notchAgentsCopilot = "notchAgentsCopilot"
     package static let notchAgentsAntigravity = "notchAgentsAntigravity"
+    package static let notchAgentsCursor = "notchAgentsCursor"
     package static let notchAgentsCardOrder = "notchAgentsCardOrder"
     package static let notchAgentsHiddenCards = "notchAgentsHiddenCards"
     /// The Codex homes, `CODEX_HOME` folders, that get limits cards of their own.

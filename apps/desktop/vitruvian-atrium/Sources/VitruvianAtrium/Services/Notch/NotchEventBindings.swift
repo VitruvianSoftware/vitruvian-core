@@ -163,7 +163,7 @@ package final class NotchEventBindings {
                     // which are working, since each one's mark widens the strip.
                     // An added or removed Codex account adds or removes a card.
                     AgentUsageService.shared.$snapshot
-                        .map { ($0.loaded, $0.live.isEmpty, $0.seen, Set($0.live.map(\.provider))) }
+                        .map { ($0.loaded, $0.live.isEmpty, $0.seen, $0.cursorProjectsFound, Set($0.live.map(\.provider))) }
                         .removeDuplicates(by: ==).map { _ in () }
                         .merge(with: CodexProfileLimitsService.shared.$states.map { $0.map(\.id) }
                             .removeDuplicates().dropFirst().map { _ in () })

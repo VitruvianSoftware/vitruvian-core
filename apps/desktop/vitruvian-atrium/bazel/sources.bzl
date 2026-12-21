@@ -55,6 +55,8 @@ TEST_PRODUCTION_SOURCES = [
     "Sources/VitruvianAtrium/Services/AgentUsage/Harness/CodexReader.swift",
     "Sources/VitruvianAtrium/Services/AgentUsage/Harness/OpenCodeReader.swift",
     "Sources/VitruvianAtrium/Services/AgentUsage/Harness/CopilotReader.swift",
+    "Sources/VitruvianAtrium/Services/AgentUsage/Harness/CursorReader.swift",
+    "Sources/VitruvianAtrium/Services/AgentUsage/Harness/CursorTranscriptAccess.swift",
     "Sources/VitruvianAtrium/Core/AgentUsage/AgentUsageSummary.swift",
     "Sources/VitruvianAtrium/Services/AgentUsage/AgentUsageStore.swift",
     "Sources/VitruvianAtrium/Services/AgentUsage/AgentUsageArchive.swift",
