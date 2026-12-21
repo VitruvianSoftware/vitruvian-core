@@ -259,6 +259,25 @@ On a pull request each lint runs only when the `changes` job saw a file it
 reads; the merge queue and `main` run all of them. `//tools/ci:lints_gate_test`
 holds the wiring, and runs the verdict step's script as written.
 
+### `ci.yaml` `build-test` also runs `conformance-check`
+
+`//tools/conformance:check` and `macos_paths --check` run as steps of
+`build-test`, which already checks out the repository and sets up Bazel. They
+used to be a workflow of their own, `conformance-check.yaml`, whose job took a
+median 168 s on the heavy queue pool, 102 s of it building these two binaries
+and 33 s checking out, for about 10 s of checking (25 queue entries, 20 Dec
+2026). The heavy pool is the queue's scarcest runner, so this frees one of its
+jobs per queue entry.
+
+The steps have `continue-on-error`, so a conformance failure never turns
+`build-test` red. They run before the tests, and a `conformance-check` gate
+job reports their result under the required check's name: it is skipped (a
+pass) when they passed, and fails when they did not, or when `build-test`
+ended before it could tell. On a pull request they have their own changed-
+paths gate, narrower than `build-test`'s: only docs and markdown skip them. A
+release-bot PR skips `build-test`, and so `conformance-check`, on the PR; the
+merge queue runs both in full. `//tools/ci:lints_gate_test` holds the wiring.
+
 ## Scheduled checks
 
 ### `delivery-drift.yaml` — did every app ship what is on `main`?

@@ -283,6 +283,8 @@ fn non_bazel_gate_and_lint_workflows_route_to_light_pool() {
         // The seven small lint checks, run as steps of one job, and the gate
         // job that reports each one's required check.
         "lints:",
+        // The gate job that reports build-test's conformance steps.
+        "conformance-check:",
         "license-check:",
         "lint-naming:",
         "dupcheck:",

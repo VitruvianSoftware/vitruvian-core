@@ -382,7 +382,7 @@ pub fn check_merge_queue(ctx: &Context) {
             "required",
             "MISSING",
             "extracted 0 merge_group check contexts from .github/workflows \u{2014} workflows or parser changed",
-            "confirm ci.yaml/tidy-check.yaml/conformance-check.yaml still trigger on merge_group with the expected jobs",
+            "confirm ci.yaml and tidy-check.yaml still trigger on merge_group with the expected jobs",
         );
         return;
     }

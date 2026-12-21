@@ -26,7 +26,7 @@ Pass `--root <dir>` when running the binary outside `bazel run` (otherwise `BUIL
 
 ## Drift check
 
-`//tools/conformance:check` runs `//tools/packages-index -- --root <repo> --check` in its `PKGINDEX` group, mirroring how `//tools/owners` is checked. Putting the drift check in `//tools/conformance:check` avoids maintaining a hand-edited Bazel `data` list across package boundaries (each subfolder under `packages/` has its own `BUILD` file, which `glob()` cannot cross) while gating PRs and the merge queue through the existing `Conformance Check` workflow.
+`//tools/conformance:check` runs `//tools/packages-index -- --root <repo> --check` in its `PKGINDEX` group, mirroring how `//tools/owners` is checked. Putting the drift check in `//tools/conformance:check` avoids maintaining a hand-edited Bazel `data` list across package boundaries (each subfolder under `packages/` has its own `BUILD` file, which `glob()` cannot cross) while gating PRs and the merge queue through the existing `conformance-check` required check.
 
 ## Testing and linting
 

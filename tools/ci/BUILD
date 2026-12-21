@@ -1848,8 +1848,7 @@ rust_binary(
 )
 
 # Black-box: the REAL binary against throwaway git repos, with the narrowed
-# ignore sets read straight out of ci.yaml, tidy-check.yaml and
-# conformance-check.yaml. Ported case for case from the former
+# ignore sets read straight out of ci.yaml and tidy-check.yaml. Ported case for case from the former
 # relevant-paths_test.sh (and the relevant-paths-test workflow that ran it).
 # Medium: 65 cases, each a fresh git repo and two commits, about 600 processes
 # a run. About 12 s on an idle Mac, but past small's 60 s on a busy one (it

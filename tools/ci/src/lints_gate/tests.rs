@@ -34,6 +34,11 @@
 //! - every step of `lints` runs after another lint's failure (`!cancelled()`);
 //! - `lints` starts whenever any of its steps would run;
 //! - the verdict script, run as written, gives each lint the right result.
+//!
+//! conformance-check follows the same pattern from inside build-test: its
+//! steps there never fail build-test (continue-on-error), never skip one
+//! another, run before the tests, and have Bazel set up for them; a verdict
+//! step counts them all, and a gate job turns anything but `success` red.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -430,5 +435,172 @@ fn the_verdict_fails_every_lint_when_the_checkout_did_not_succeed() {
     assert_eq!(
         verdict("checkout-empty", &[("CHECKOUT", "s=")]),
         results(&all)
+    );
+}
+
+// --- conformance-check: steps of build-test, reported by its own gate job ---
+
+/// The steps of build-test that belong to conformance-check, in file order.
+fn conformance_steps() -> Vec<Vec<String>> {
+    let text = ci();
+    steps(&job(&text, "build-test"))
+        .into_iter()
+        .filter(|s| {
+            step_value(s, "name")
+                .is_some_and(|n| n.trim_matches('"').starts_with("conformance-check: "))
+        })
+        .collect()
+}
+
+#[test]
+fn the_conformance_gate_runs_only_when_its_result_is_not_success_and_then_fails() {
+    let text = ci();
+    let j = job(&text, "conformance-check");
+    assert_eq!(
+        value(&j, 4, "needs").as_deref(),
+        Some("[queued, build-test]"),
+        "conformance-check: needs"
+    );
+    assert_eq!(
+        value(&j, 4, "if").as_deref(),
+        Some("${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.build-test.result != 'skipped' && needs.build-test.outputs.conformance != 'success' }}"),
+        "conformance-check: if"
+    );
+    let body = j.join("\n");
+    assert!(
+        body.contains("RESULT: ${{ needs.build-test.outputs.conformance }}"),
+        "{body}"
+    );
+    assert!(body.lines().any(|l| l.trim() == "exit 1"), "{body}");
+    assert!(
+        !body.contains("uses:"),
+        "the gate must not check out\n{body}"
+    );
+    let bt = job(&text, "build-test");
+    assert!(
+        bt.iter()
+            .any(|l| l == "      conformance: ${{ steps.conformance-verdict.outputs.result }}"),
+        "build-test must output the conformance verdict"
+    );
+}
+
+#[test]
+fn conformance_failures_never_fail_build_test_and_never_skip_one_another() {
+    let all = conformance_steps();
+    let ids: Vec<String> = all.iter().filter_map(|s| step_value(s, "id")).collect();
+    assert_eq!(
+        ids,
+        [
+            "conformance-gate",
+            "conformance-build",
+            "conformance-pins",
+            "conformance-macos",
+            "conformance-verdict"
+        ],
+        "the conformance steps of build-test"
+    );
+    for s in &all {
+        let id = step_value(s, "id").unwrap();
+        if id == "conformance-gate" || id == "conformance-verdict" {
+            continue;
+        }
+        assert_eq!(
+            step_value(s, "continue-on-error").as_deref(),
+            Some("true"),
+            "{id}: a conformance failure must turn conformance-check red, not build-test"
+        );
+        let cond = step_value(s, "if").unwrap_or_default();
+        assert!(cond.starts_with("${{ !cancelled() && "), "{id}: {cond}");
+    }
+    let verdict = all.last().unwrap();
+    assert_eq!(
+        step_value(verdict, "if").as_deref(),
+        Some("${{ always() }}")
+    );
+    assert_eq!(
+        step_value(verdict, "OUTCOMES").as_deref(),
+        Some("\"s=${{ steps.conformance-build.outcome }} s=${{ steps.conformance-pins.outcome }} s=${{ steps.conformance-macos.outcome }}\""),
+        "the verdict counts every conformance step"
+    );
+}
+
+#[test]
+fn conformance_runs_before_the_tests_and_bazel_is_set_up_for_it() {
+    let text = ci();
+    let all = steps(&job(&text, "build-test"));
+    let pos = |pred: &dyn Fn(&Vec<String>) -> bool| all.iter().position(|s| pred(s)).unwrap();
+    let verdict = pos(&|s| step_value(s, "id").as_deref() == Some("conformance-verdict"));
+    let tests = pos(&|s| {
+        step_value(s, "name").is_some_and(|n| n.starts_with("Build + test affected targets"))
+    });
+    assert!(verdict < tests, "conformance must run before the tests");
+    // Every setup step it needs runs when either gate saw a relevant change.
+    let either = "github.event_name == 'merge_group' || steps.gate.outputs.relevant != 'false' || steps.conformance-gate.outputs.relevant != 'false'";
+    for name in [
+        "Free up runner disk space",
+        "Set up Bazel",
+        "Restore the extracted LLVM toolchain",
+    ] {
+        let s = &all[pos(&|s| step_value(s, "name").as_deref() == Some(name))];
+        assert_eq!(step_value(s, "if").as_deref(), Some(either), "{name}");
+    }
+}
+
+/// The conformance verdict script, run as written.
+fn conformance_verdict(outcomes: &str) -> String {
+    let all = conformance_steps();
+    let v = all.last().unwrap();
+    let start = v.iter().position(|l| l.trim() == "run: |").unwrap();
+    let indent = v[start + 1].len() - v[start + 1].trim_start().len();
+    let script = v[start + 1..]
+        .iter()
+        .take_while(|l| l.is_empty() || l.len() - l.trim_start().len() >= indent)
+        .map(|l| l.get(indent..).unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n");
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let d = tmp(&format!("conf-{n}"));
+    let out = d.join("output");
+    let o = Command::new("/bin/bash")
+        .arg("-eo")
+        .arg("pipefail")
+        .arg("-c")
+        .arg(&script)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GITHUB_OUTPUT", &out)
+        .env("OUTCOMES", outcomes)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    std::fs::read_to_string(&out).unwrap().trim().to_string()
+}
+
+#[test]
+fn the_conformance_verdict_passes_only_passed_or_skipped_steps() {
+    assert_eq!(
+        conformance_verdict("s=success s=success s=success"),
+        "result=success"
+    );
+    assert_eq!(
+        conformance_verdict("s=skipped s=skipped s=skipped"),
+        "result=success"
+    );
+    assert_eq!(
+        conformance_verdict("s=success s=failure s=success"),
+        "result=failure"
+    );
+    assert_eq!(
+        conformance_verdict("s=failure s=skipped s=skipped"),
+        "result=failure"
+    );
+    assert_eq!(
+        conformance_verdict("s=success s=cancelled s=success"),
+        "result=failure"
+    );
+    assert_eq!(
+        conformance_verdict("s=success s= s=success"),
+        "result=failure"
     );
 }
