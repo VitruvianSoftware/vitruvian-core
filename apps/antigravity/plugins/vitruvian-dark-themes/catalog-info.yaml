@@ -1,0 +1,33 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: vitruvian-dark-themes
+  title: Antigravity Vitruvian Dark Themes
+  description: Antigravity UI theme plugin bundling animated SVG wallpapers, subtle Home glows, and syntax palettes layered onto the #101010 / #007acc dark mode color scheme.
+  tags:
+    - antigravity
+    - plugin
+    - theme
+    - svg
+  annotations:
+    github.com/project-slug: VitruvianSoftware/vitruvian-core
+    backstage.io/techdocs-ref: dir:.
+    vitruvian.dev/release-model: none
+    vitruvian.dev/mirror: internal-monorepo
+    vitruvian.dev/environments: development
+  links:
+    - url: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/antigravity/plugins/vitruvian-dark-themes
+      title: Source Tree
+      icon: github
+    - url: https://github.com/VitruvianSoftware/vitruvian-core/blob/main/apps/antigravity/plugins/vitruvian-dark-themes/README.md
+      title: Component Overview
+      icon: docs
+spec:
+  type: application
+  lifecycle: experimental
+  owner: platform-team
+  system: vitruvian-core

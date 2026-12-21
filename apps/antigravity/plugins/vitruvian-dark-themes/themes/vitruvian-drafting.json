@@ -1,0 +1,45 @@
+{
+  "id": "vitruvian-drafting",
+  "label": "Vitruvian Drafting",
+  "mode": "dark",
+  "seeds": {
+    "background": "#101010",
+    "foreground": "#cccccc",
+    "primary": "#007acc",
+    "homeGlow": "#38bdf828"
+  },
+  "syntax": {
+    "comment": "#8b8578",
+    "punctuation": "#9ca3af",
+    "property": "#d6b370",
+    "deleted": "#f87171",
+    "inserted": "#86efac",
+    "tag": "#e0a96d",
+    "constant": "#e59a7a",
+    "number": "#e59a7a",
+    "string": "#a8c98a",
+    "attrName": "#d6b370",
+    "builtin": "#9dc4e6",
+    "operator": "#cbd5e1",
+    "variable": "#e2dcd0",
+    "attrValue": "#a8c98a",
+    "keyword": "#e0a96d",
+    "function": "#f0cfa0",
+    "className": "#9dc4e6",
+    "regex": "#f59e0b"
+  },
+  "wallpapers": {
+    "home": {
+      "src": "assets/vitruvian-home.svg",
+      "opacity": 0.95
+    },
+    "chat": {
+      "src": "assets/vitruvian-chat.svg",
+      "opacity": 0.36
+    },
+    "chatColumn": {
+      "src": "assets/vitruvian-column.svg",
+      "opacity": 0.55
+    }
+  }
+}

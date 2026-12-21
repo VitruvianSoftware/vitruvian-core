@@ -1,0 +1,41 @@
+{
+  "id": "abrial-radar",
+  "label": "Abrial Radar",
+  "mode": "dark",
+  "seeds": {
+    "background": "#101010",
+    "foreground": "#cccccc",
+    "primary": "#007acc",
+    "homeGlow": "#38bdf824"
+  },
+  "syntax": {
+    "comment": "#6b8599",
+    "punctuation": "#94a3b8",
+    "property": "#7dd3fc",
+    "deleted": "#fb7185",
+    "inserted": "#6ee7b7",
+    "tag": "#38bdf8",
+    "constant": "#fda4af",
+    "number": "#fda4af",
+    "string": "#6ee7b7",
+    "attrName": "#fbbf24",
+    "builtin": "#7dd3fc",
+    "operator": "#cbd5e1",
+    "variable": "#e2e8f0",
+    "attrValue": "#6ee7b7",
+    "keyword": "#38bdf8",
+    "function": "#fbbf24",
+    "className": "#7dd3fc",
+    "regex": "#f59e0b"
+  },
+  "wallpapers": {
+    "home": {
+      "src": "assets/abrial-home.svg",
+      "opacity": 0.8
+    },
+    "chat": {
+      "src": "assets/abrial-chat.svg",
+      "opacity": 0.26
+    }
+  }
+}

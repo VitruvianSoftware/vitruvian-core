@@ -1,0 +1,41 @@
+{
+  "id": "k3s-mesh",
+  "label": "k3s Mesh",
+  "mode": "dark",
+  "seeds": {
+    "background": "#101010",
+    "foreground": "#cccccc",
+    "primary": "#007acc",
+    "homeGlow": "#34d39922"
+  },
+  "syntax": {
+    "comment": "#6b8a7a",
+    "punctuation": "#9ca3af",
+    "property": "#6ee7b7",
+    "deleted": "#f87171",
+    "inserted": "#4ade80",
+    "tag": "#34d399",
+    "constant": "#f9a8d4",
+    "number": "#f9a8d4",
+    "string": "#a7f3d0",
+    "attrName": "#fcd34d",
+    "builtin": "#93c5fd",
+    "operator": "#cbd5e1",
+    "variable": "#e5e7eb",
+    "attrValue": "#a7f3d0",
+    "keyword": "#34d399",
+    "function": "#93c5fd",
+    "className": "#fcd34d",
+    "regex": "#fbbf24"
+  },
+  "wallpapers": {
+    "home": {
+      "src": "assets/homelab-home.svg",
+      "opacity": 0.78
+    },
+    "chat": {
+      "src": "assets/homelab-chat.svg",
+      "opacity": 0.25
+    }
+  }
+}
