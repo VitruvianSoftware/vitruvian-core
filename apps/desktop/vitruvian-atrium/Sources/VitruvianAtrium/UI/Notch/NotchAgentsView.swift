@@ -56,7 +56,7 @@ package struct NotchAgentsView: View {
         return NotchAgentSupport.pageRows(providers: providers, width: size.width,
                                           codexAccounts: codexAccounts.map(\.id),
                                           claudeAccount: usage.claudeProfile.isDefault ? nil : usage.claudeProfile.id,
-                                          live: usage.snapshot.live)
+                                          snapshot: usage.snapshot)
     }
 
     /// The chat tab is the place kept for a tool in the Agents slot; with

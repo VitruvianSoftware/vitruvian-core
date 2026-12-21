@@ -1384,8 +1384,8 @@ pub const MUTATIONS: &[Mutation] = &[
         name: "agent log written again in place goes unnoticed",
         group: "agents",
         relative: "Sources/VitruvianAtrium/Services/AgentUsage/AgentUsageStore.swift",
-        before: "        if identity != cursor.identity || size < cursor.offset\n            || ((size > cursor.offset || sameSizeRewrite) && !cursor.holdsWhatWasRead(descriptor: secured?.handle.fileDescriptor)) {\n",
-        after: "        if identity != cursor.identity || size < cursor.offset {\n",
+        before: "        if cursor.needsUsageReplay || identity != cursor.identity || size < cursor.offset || sameSizeRewrite\n            || (size > cursor.offset && !cursor.holdsWhatWasRead(descriptor: secured?.handle.fileDescriptor)) {\n",
+        after: "        if cursor.needsUsageReplay || identity != cursor.identity || size < cursor.offset || sameSizeRewrite {\n",
         diagnostic: "a log written again in place while the app runs is read again at once",
     },
     Mutation {

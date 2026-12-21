@@ -480,7 +480,7 @@ package final class AgentUsageService: ObservableObject {
         for (path, cursor) in cursors {
             if cursor.provider == .cursor && (cursorRoot == nil || cursor.cursorAccess?.root.path != cursorRoot?.path) {
                 cursors[path] = nil
-                store.forget(file: path)
+                store.forget(files: [path])
                 changed = true
                 continue
             }
@@ -572,7 +572,8 @@ package final class AgentUsageService: ObservableObject {
             guard let selected = selection.path else { return selection.changed }
             let cursor = cursors[selected] ?? AgentLogCursor(path: selected, provider: .cursor, cursorRoot: root)
             cursors[selected] = cursor
-            return AgentLogReader.readCursor(cursor, into: store, now: Date(),
+            let now = Date()
+            return AgentLogReader.readCursor(cursor, into: store, now: now, since: now.addingTimeInterval(-Self.horizon),
                                              shouldContinue: { !cancellation.isCancelled },
                                              report: { self.report($0) }) || selection.changed
         }
@@ -629,7 +630,7 @@ package final class AgentUsageService: ObservableObject {
         let cursorRoot = existing.first { $0.provider == .cursor }?.url
         for (path, cursor) in cursors where cursor.provider == .cursor && cursor.cursorAccess?.root.path != cursorRoot?.path {
             cursors[path] = nil
-            store.forget(file: path)
+            store.forget(files: [path])
         }
         watchedRoots = existing
         lastRootCheck = Date()
@@ -650,7 +651,7 @@ package final class AgentUsageService: ObservableObject {
             let cursorFiles = Set(files.lazy.filter { $0.provider == .cursor }.map(\.path))
             for (path, cursor) in cursors where cursor.provider == .cursor && !cursorFiles.contains(path) {
                 cursors[path] = nil
-                store.forget(file: path)
+                store.forget(files: [path])
                 changed = true
             }
             for file in files {

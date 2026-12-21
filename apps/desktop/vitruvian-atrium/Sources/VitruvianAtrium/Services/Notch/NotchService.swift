@@ -1532,7 +1532,7 @@ package final class NotchService: ObservableObject {
                                                         hasClaudeAccount: claudeAccount != nil, in: defaults)
         let rows = providers.isEmpty ? []
             : NotchAgentSupport.pageRows(providers: providers, width: width, codexAccounts: accounts,
-                                         claudeAccount: claudeAccount, live: usage.live, in: defaults)
+                                         claudeAccount: claudeAccount, snapshot: usage, in: defaults)
         return NotchAgentSupport.telemetryHeight(rows, limitRows: NotchAgentSupport.limitRows(usage.limits))
     }
     package var expandedGeometry: NotchGeometry {

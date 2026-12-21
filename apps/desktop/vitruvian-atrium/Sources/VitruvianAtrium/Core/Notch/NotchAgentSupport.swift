@@ -376,8 +376,9 @@ package enum NotchAgentSupport {
     /// card, the usual home among them when they add it.
     package static func tiles(cards: [NotchAgentCard], providers: [AgentProvider],
                               codexAccounts: [String] = [], claudeAccount: String? = nil,
-                              live: [AgentLiveSession] = []) -> [NotchAgentTile] {
-        let shown = providers == [.cursor] ? cards.filter { $0 == .live } : cards
+                              snapshot: AgentUsageSnapshot = AgentUsageSnapshot()) -> [NotchAgentTile] {
+        let activityOnly = providers == [.cursor] && !snapshot.days.contains { ($0.byProvider[.cursor]?.tokens.total ?? 0) > 0 }
+        let shown = activityOnly ? cards.filter { $0 == .live } : cards
         return shown.flatMap { card -> [NotchAgentTile] in
             switch card {
             case .limits: return providers.filter(\.reportsLimits).flatMap { provider -> [NotchAgentTile] in
@@ -392,7 +393,7 @@ package enum NotchAgentSupport {
             case .resets: return providers.contains(.codex)
                 ? [NotchAgentTile(card: .resets, provider: .codex, namesDefaultAccount: !codexAccounts.isEmpty)] : []
             case .live:
-                let working = live.contains { providers.contains($0.provider) }
+                let working = snapshot.live.contains { providers.contains($0.provider) }
                 return [NotchAgentTile(card: .live, provider: nil, idleProviderCount: working ? 0 : providers.count)]
             default: return [NotchAgentTile(card: card, provider: nil)]
             }
@@ -439,10 +440,10 @@ package enum NotchAgentSupport {
 
     /// The AI page's rows for `providers` across `width`.
     package static func pageRows(providers: [AgentProvider], width: CGFloat, codexAccounts: [String] = [],
-                                 claudeAccount: String? = nil, live: [AgentLiveSession] = [],
+                                 claudeAccount: String? = nil, snapshot: AgentUsageSnapshot = AgentUsageSnapshot(),
                                  in defaults: UserDefaults = .standard) -> [[NotchAgentTile]] {
         rows(tiles(cards: cards(in: defaults), providers: providers, codexAccounts: codexAccounts,
-                   claudeAccount: claudeAccount, live: live), width: width)
+                   claudeAccount: claudeAccount, snapshot: snapshot), width: width)
     }
 
     /// Cards pair up in reading order; a chart, or a card left without a
