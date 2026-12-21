@@ -90,6 +90,10 @@ fn concurrency_group_expr(phase: i64) -> &'static str {
 
 const BUILD_CI_TOOL_ACTION: &str = "./.github/actions/build-ci-tool";
 const SETUP_BAZEL_ACTION: &str = "./.github/actions/setup-bazel";
+/// Full history without old file contents, after a shallow actions/checkout.
+/// Not actions/checkout's `filter: blob:none`: that downloads the checked-out
+/// files in a request it never retries (see the action's script).
+const FETCH_HISTORY_ACTION: &str = "./.github/actions/fetch-history";
 const LLVM_CACHE_RESTORE_ACTION: &str = "./.github/actions/llvm-cache-restore";
 const LLVM_CACHE_TRIPWIRE_ACTION: &str = "./.github/actions/llvm-cache-tripwire";
 const LLVM_RESTORE_STEP_ID: &str = "llvm-contents";
@@ -503,13 +507,12 @@ fn render_charts_publish_steps(b: &mut String, _u: &Unit, _env: &str, opts: &Opt
     w!(b, "      - uses: {}\n", opts.pin("actions/checkout")?);
     b.push_str("        with:\n");
     b.push_str("          persist-credentials: false\n");
-    b.push_str("          # The per-chart scoping inside publish.sh diffs against the\n");
-    b.push_str("          # pre-push tip; the default depth-1 clone has no such commit and\n");
-    b.push_str("          # the script would fail open to republishing every chart.\n");
-    b.push_str("          fetch-depth: 0\n");
-    b.push_str("          # Tree-only diff + packaging from HEAD only, so historical blobs\n");
-    b.push_str("          # never need to be downloaded.\n");
-    b.push_str("          filter: blob:none\n");
+    b.push_str("      # The per-chart scoping inside publish.sh diffs against the\n");
+    b.push_str("      # pre-push tip; the default depth-1 clone has no such commit and\n");
+    b.push_str("      # the script would fail open to republishing every chart.\n");
+    b.push_str("      # Tree-only diff + packaging from HEAD only, so historical blobs\n");
+    b.push_str("      # never need to be downloaded.\n");
+    w!(b, "      - uses: {}\n", FETCH_HISTORY_ACTION);
     b.push_str("      - name: Install Helm\n");
     w!(b, "        uses: {}\n", opts.pin("azure/setup-helm")?);
     b.push_str("      - name: Log in to GHCR\n");
@@ -1550,16 +1553,15 @@ fn render_orchestrate_job(b: &mut String, units: &[Unit], opts: &Opts) -> R {
     w!(b, "      - uses: {}\n", opts.pin("actions/checkout")?);
     b.push_str("        with:\n");
     b.push_str("          persist-credentials: false\n");
-    b.push_str("          # fetch-depth: 0 is LOAD-BEARING, not hygiene. The engine diffs\n");
-    b.push_str("          # HEAD against `github.event.before`, which does not exist in the\n");
-    b.push_str("          # default depth-1 clone — the gate then fail-opens on every run\n");
-    b.push_str("          # and reports \"affected\" for everything, forever, while looking\n");
-    b.push_str("          # perfectly healthy. That is exactly #1763: the gate was not\n");
-    b.push_str("          # broken, it could not see.\n");
-    b.push_str("          fetch-depth: 0\n");
-    b.push_str("          # Commits and trees only; diffing paths with --no-renames needs\n");
-    b.push_str("          # no historical blobs, and target-determinator fetches on demand.\n");
-    b.push_str("          filter: blob:none\n");
+    b.push_str("      # Full history is LOAD-BEARING, not hygiene. The engine diffs\n");
+    b.push_str("      # HEAD against `github.event.before`, which does not exist in the\n");
+    b.push_str("      # default depth-1 clone — the gate then fail-opens on every run\n");
+    b.push_str("      # and reports \"affected\" for everything, forever, while looking\n");
+    b.push_str("      # perfectly healthy. That is exactly #1763: the gate was not\n");
+    b.push_str("      # broken, it could not see. Commits and trees only; diffing paths\n");
+    b.push_str("      # with --no-renames needs no historical blobs, and\n");
+    b.push_str("      # target-determinator fetches on demand.\n");
+    w!(b, "      - uses: {}\n", FETCH_HISTORY_ACTION);
 
     if !path_only {
         w!(b, "      - uses: {}\n", SETUP_BAZEL_ACTION);

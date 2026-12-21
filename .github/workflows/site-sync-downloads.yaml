@@ -47,9 +47,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
+      - uses: ./.github/actions/fetch-history
 
       # The auto-merge helper (tools/ci/src/site_pr_automerge), built with the
       # runner's own rustc; no Bazel to set up.

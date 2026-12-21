@@ -37,7 +37,7 @@ Deliberate copies that should stay ignored in `--diff` mode live in `tools/dupch
 
 ## Running in CI
 
-CI checkout must fetch full git history (`fetch-depth: 0`) so `git` can compute the merge-base for `<base>...<head>` ranges and resolve historical tree objects.
+CI must have full git history (in this repo, actions/checkout followed by `./.github/actions/fetch-history`) so `git` can compute the merge-base for `<base>...<head>` ranges and resolve historical tree objects.
 
 ## Testing and linting
 

@@ -43,7 +43,7 @@ Component package providing implementation for `tools/delivery/gen/src`.
 - [app.rs:75]: `"exec: {}: executable file not found in $PATH",`
 - [main.rs:31]: `.spawn(move || delivery_gen::app::main_with_args(&argv0, &rest))`
 - [main.rs:32]: `.expect("spawn")`
-- [render.rs:423]: `b.push_str("          fetch-depth: 0\n");`
+- [render.rs:515]: `w!(b, "      - uses: {}\n", FETCH_HISTORY_ACTION);`
 - [render.rs:461]: `b.push_str("      # firmware-only change does not re-fetch it.\n");`
 - [tests.rs:229]: `let fake = |query: &'static str| {`
 - [tests.rs:233]: `"query" => Ok(query.as_bytes().to_vec()),`

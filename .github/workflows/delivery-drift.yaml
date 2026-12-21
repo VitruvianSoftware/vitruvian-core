@@ -74,12 +74,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The detector resolves each unit's last-delivered commit and diffs it
-          # against HEAD; a shallow clone would leave those commits unresolvable
-          # and every unit would report UNKNOWN.
-          fetch-depth: 0
-          # Commits and trees only; target-determinator and log lookups fetch needed blobs on demand.
-          filter: blob:none
+      # The detector resolves each unit's last-delivered commit and diffs it
+      # against HEAD; a shallow clone would leave those commits unresolvable
+      # and every unit would report UNKNOWN. Commits and trees only;
+      # target-determinator and log lookups fetch needed blobs on demand.
+      - uses: ./.github/actions/fetch-history
 
       # Still needed: the detector runs bazel query/build/info for the units'
       # metadata, and the engine runs target-determinator with bazel.

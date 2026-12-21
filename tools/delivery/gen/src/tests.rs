@@ -983,7 +983,7 @@ fn pagerduty_rung_checks_token_and_rejects_unknown_env() {
 
 #[test]
 fn path_only_workflows_use_no_bazel_fast_path_and_fall_through() {
-    // Single-unit path-only group (stripe): uses filter: blob:none + build-ci-tool
+    // Single-unit path-only group (stripe): uses fetch-history (blobless) + build-ci-tool
     // fast path and gates setup-bazel + manifest + upload on fast != 'false'.
     let stripe: Vec<Unit> = fixtures()
         .into_iter()
@@ -995,7 +995,7 @@ fn path_only_workflows_use_no_bazel_fast_path_and_fall_through() {
         .expect("stripe-sandbox job follows orchestrate")
         .0;
     for want in [
-        "          filter: blob:none\n",
+        "      - uses: ./.github/actions/fetch-history\n",
         "      affected_stripe: ${{ steps.manifest.outputs.affected_stripe || steps.fast_stripe.outputs.affected }}\n",
         "        tool: resolve_deploy_base\n",
         "        tool: resolve_unit_bases\n",
@@ -1052,12 +1052,13 @@ fn path_only_workflows_use_no_bazel_fast_path_and_fall_through() {
 
     // Removing extra_paths from one unit drops back to graph/full-Bazel mode
     // (no fast path, keeps LLVM restore for target-determinator analysis),
-    // while still using filter: blob:none and building resolvers,
+    // while still using fetch-history (blobless) and building resolvers,
     // deploy_affected, and orchestrate with plain rustc.
     let mut no_paths = stripe;
     no_paths[0].extra_paths.clear();
     let fallback = must_render(&no_paths, 2);
-    assert!(fallback.contains("filter: blob:none"));
+    assert!(fallback.contains("      - uses: ./.github/actions/fetch-history\n"));
+    assert!(!fallback.contains("filter: blob:none"));
     assert!(!fallback.contains("Fast path check"));
     for want in [
         "        tool: resolve_deploy_base\n",
@@ -1334,10 +1335,14 @@ fn charts_publish_and_graph_orchestrate_use_blobless_checkouts() {
         .collect();
     let charts_yaml = must_render(&charts, 2);
     let publish = job_block(&charts_yaml, "charts-publish");
+    // Blobless history comes from fetch-history, never from actions/checkout's
+    // own `filter`, whose checkout downloads files in an unretried request.
     assert!(
-        publish.contains("          fetch-depth: 0\n")
-            && publish.contains("          filter: blob:none\n"),
-        "charts-publish checkout must use filter: blob:none:\n{publish}"
+        publish.contains("          persist-credentials: false\n")
+            && publish.contains("      - uses: ./.github/actions/fetch-history\n")
+            && !publish.contains("fetch-depth")
+            && !publish.contains("filter: blob:none"),
+        "charts-publish must check out shallow, then use fetch-history:\n{publish}"
     );
 
     let tabs: Vec<Unit> = fixtures()
@@ -1347,8 +1352,9 @@ fn charts_publish_and_graph_orchestrate_use_blobless_checkouts() {
     let tabs_yaml = must_render(&tabs, 2);
     let orch = job_block(&tabs_yaml, "orchestrate");
     assert!(
-        orch.contains("          fetch-depth: 0\n")
-            && orch.contains("          filter: blob:none\n"),
-        "graph-mode orchestrate checkout must use filter: blob:none:\n{orch}"
+        orch.contains("      - uses: ./.github/actions/fetch-history\n")
+            && !orch.contains("fetch-depth")
+            && !orch.contains("filter: blob:none"),
+        "graph-mode orchestrate must check out shallow, then use fetch-history:\n{orch}"
     );
 }

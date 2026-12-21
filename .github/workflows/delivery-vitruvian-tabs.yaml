@@ -214,16 +214,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # fetch-depth: 0 is LOAD-BEARING, not hygiene. The engine diffs
-          # HEAD against `github.event.before`, which does not exist in the
-          # default depth-1 clone — the gate then fail-opens on every run
-          # and reports "affected" for everything, forever, while looking
-          # perfectly healthy. That is exactly #1763: the gate was not
-          # broken, it could not see.
-          fetch-depth: 0
-          # Commits and trees only; diffing paths with --no-renames needs
-          # no historical blobs, and target-determinator fetches on demand.
-          filter: blob:none
+      # Full history is LOAD-BEARING, not hygiene. The engine diffs
+      # HEAD against `github.event.before`, which does not exist in the
+      # default depth-1 clone — the gate then fail-opens on every run
+      # and reports "affected" for everything, forever, while looking
+      # perfectly healthy. That is exactly #1763: the gate was not
+      # broken, it could not see. Commits and trees only; diffing paths
+      # with --no-renames needs no historical blobs, and
+      # target-determinator fetches on demand.
+      - uses: ./.github/actions/fetch-history
       - uses: ./.github/actions/setup-bazel
       # Restore the extracted LLVM toolchain (#1039) and pair it with the
       # tripwire at the end of this job. RESTORE-ONLY: ci.yaml's build-test

@@ -127,12 +127,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The relevant-paths gate (below) diffs HEAD against a base commit (the
-          # PR merge-base, the pre-push tip, or the merge_group base_sha), so that
-          # base must be present locally. The default shallow fetch (depth 1)
-          # lacks it; full history makes every base reliable.
-          fetch-depth: 0
-          filter: blob:none
+      # The relevant-paths gate (below) diffs HEAD against a base commit (the
+      # PR merge-base, the pre-push tip, or the merge_group base_sha), so that
+      # base must be present locally. The shallow checkout above lacks it; full
+      # history makes every base reliable.
+      - uses: ./.github/actions/fetch-history
 
       # Changed-paths gate (CI lead-time optimisation, NOT a safety floor).
       # `tidy-check` is a REQUIRED status check behind the merge queue, so it
