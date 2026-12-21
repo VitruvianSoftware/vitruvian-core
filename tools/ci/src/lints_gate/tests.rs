@@ -185,7 +185,7 @@ fn every_step_is_counted_by_exactly_one_lint_in_the_verdict() {
     let ids: BTreeSet<String> = all
         .iter()
         .filter_map(|s| step_value(s, "id"))
-        .filter(|id| id != "checkout" && id != "verdict")
+        .filter(|id| id != "clone" && id != "checkout" && id != "verdict")
         .collect();
     let verdict = all
         .iter()
@@ -197,8 +197,10 @@ fn every_step_is_counted_by_exactly_one_lint_in_the_verdict() {
     );
     assert_eq!(
         step_value(verdict, "CHECKOUT").as_deref(),
-        Some("\"s=${{ steps.checkout.outcome }}\""),
-        "the checkout's outcome counts for every lint"
+        Some("\"s=${{ steps.clone.outcome }} s=${{ steps.checkout.outcome }}\""),
+        // The clone's own outcome too: when it fails, the history step
+        // (id checkout) is skipped, and a skipped step reads as passing.
+        "the clone's and the history fetch's outcomes count for every lint"
     );
     let mut counted: Vec<String> = Vec::new();
     for (name, var) in LINTS {
@@ -243,7 +245,8 @@ fn every_step_runs_after_another_lints_failure() {
     let text = ci();
     let j = job(&text, "lints");
     for s in steps(&j) {
-        if step_value(&s, "id").as_deref() == Some("checkout") {
+        // The setup: the clone, then the history fetch (fetch-history).
+        if matches!(step_value(&s, "id").as_deref(), Some("clone" | "checkout")) {
             continue;
         }
         let cond = step_value(&s, "if").unwrap_or_else(|| panic!("lints: step without if: {s:?}"));
