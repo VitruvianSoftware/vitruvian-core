@@ -155,6 +155,7 @@ export function createLifecycle({
       components.viewport.removeMoveEndWatcher();
       unregisterPickOwner(id);
       components.viewport.removeLodWatcher();
+      components.rendering.announceFires();
     },
 
     /**
@@ -193,6 +194,7 @@ export function createLifecycle({
       layerState._labelCandidates = [];
       layerState._pickIndexById.clear();
       layerState._fireByCardId.clear();
+      components.rendering.announceFires();
       return true;
     },
 
@@ -240,6 +242,7 @@ export function createLifecycle({
       layerState._labelCandidates = [];
       layerState._pickIndexById.clear();
       layerState._fireByCardId.clear();
+      components.rendering.announceFires();
     },
   };
 
