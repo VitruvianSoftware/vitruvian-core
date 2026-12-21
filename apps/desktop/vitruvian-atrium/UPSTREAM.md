@@ -139,6 +139,14 @@ byte identical to upstream except `.gitignore` (listed below). Left out:
 GPL-3.0 §5(a) requires a notice that the work was modified, with a date. This log
 is that notice. Add an entry for every change to upstream files.
 
+- **2026-12-20**: The weekly mutation checks catch every regression they plant again (issues #5611, #5952, #6489, #7088). Tests that had gone weak are strengthened or restored, mutations that named the wrong suite or words no test prints are re-aimed, and `:mutation_fixtures_test` now fails a mutation whose suite does not exist or does not run the test that prints its diagnostic. The rest of the change is in files VitruvianSoftware wrote (the other tests, `bazel/src/mutation_checks/`). Upstream files changed:
+  - `Sources/VitruvianAtrium/UI/MenuPanel/MenuPanelView.swift`: the Super key row's link title moved, unchanged, into `QuickControlsSection.superKeyLinkTitle`, so a test can hold it.
+  - `Tests/FeatureCatalogTests.swift`: checks the Super key link through `superKeyLinkTitle`.
+  - `Tests/LocalizationFeatureContractTests.swift`: the check that the switcher page offers the recorded app as a lead, never as the holder, is back.
+  - `Tests/NotchAccessoryConnectionTests.swift`: the UI runs an event queued before a restart while the worker still holds the old activation, so only its cancellation keeps the event off the screen.
+  - `Tests/ScreenshotSelectionRefreshTests.swift`: a capture confirmed while the source refreshes fails its check instead of crashing the run.
+  - `Tests/SwitcherModelFeatureTests.swift`: reads `AppSwitcher.swift` and `SwitcherView.swift` to check that every icon row path asks with the desktop scope.
+
 - **2026-12-16**: A click on an extension's macOS notification reaches the extension (`notify.notice.tap`). A `notify/notice` may name a `tap`, a panel and a block; its macOS notification carries them, and a click sends the tool `ui/event` with `tap` on that block, whether or not the panel is open (the answer's page is drawn only if it is). A tool that is not running is told nothing. Vitruvian Remote uses it to open a phone notification in the phone mirror. The tool protocol's sources changed in `packages/vitruvian-sdk` (MIT, written by VitruvianSoftware), and the pin follows (`bazel/tool_protocol.sha256`). The rest of the change is in files VitruvianSoftware wrote (`ToolPanelHost.notice` and `noticeTapped`, `ExternalTool.noticeTapped`, `ExternalToolStore.features`, the tests). Upstream files changed:
   - `Sources/VitruvianAtrium/Services/Notifier.swift`: `postToolNotice(title:body:tool:tap:)` puts the tool and tap in the notification's `userInfo`; `toolNoticeTap(from:)` and `toolNoticeTap(userInfo:)` read them back, for the plain click only.
   - `Sources/VitruvianAtrium/App/AppDelegate.swift`: a click on such a notification calls `ToolPanelHost.shared.noticeTapped` on the main actor.

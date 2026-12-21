@@ -17,6 +17,7 @@ enum ToolStatusTests {
         okIsAMark(suite)
         noneIsNoStatus(suite)
         aSwitchedOffStatusIsKeptAndNotDrawn(suite)
+        onlyBusyBreathes(suite)
         aToolsIconIsUsedWhenThisMacHasIt(suite)
         theLabelIsTheToolsNameAndItsWords(suite)
         aClickOpensTheToolsPageUnlessItIsOK(suite)
@@ -107,6 +108,14 @@ extension ToolStatusTests {
                      "a status the person switched off is kept and not drawn: another tool's shows, or none")
         suite.expect(RestingStatus.shown(of: [first, second], statuses: [:]).isEmpty,
                      "and a tool that has set none has none to draw")
+    }
+
+    /// The mark moves only while a tool is at work: a mark that pulses for
+    /// anything else reads as work that is not happening.
+    static func onlyBusyBreathes(_ suite: TestSuite) {
+        let states: [StatusState] = [.ok, .busy, .attention, .failure]
+        suite.expect(states.filter { mark(status($0)).breathes } == [.busy],
+                     "only busy breathes: a tool at work pulses, and every other state stays still")
     }
 
     static func aToolsIconIsUsedWhenThisMacHasIt(_ suite: TestSuite) {

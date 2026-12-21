@@ -501,9 +501,39 @@ enum SwitcherModelFeatureTests {
                      "a rejected candidate gate suppresses the obsolete successful source answer")
     }
 
+    /// The switcher's controller and its view have no seam a test can drive,
+    /// so what they ask for is read from their source. Every way the icon row
+    /// picks an app's entry asks with the session's desktop scope: one that
+    /// does not lands on a fullscreen window on another desktop while the
+    /// rest land on the app's window here. `SwitcherSupport`'s own checks
+    /// above hold what each answer is.
+    static func iconRowPathsShareTheDesktopScope(_ suite: TestSuite) {
+        func read(_ path: String) -> String { (try? String(contentsOfFile: path, encoding: .utf8)) ?? "" }
+        let controller = read("Sources/VitruvianAtrium/Services/Switcher/AppSwitcher.swift")
+        let view = read("Sources/VitruvianAtrium/UI/Switcher/SwitcherView.swift")
+        // The member whose declaration starts with `head`, to its closing brace.
+        func member(_ head: String, in source: String) -> String? {
+            guard let start = source.range(of: head) else { return nil }
+            let rest = source[start.lowerBound...]
+            return rest.range(of: "\n    }\n").map { String(rest[..<$0.upperBound]) }
+        }
+        let paths: [(String, String?)] = [
+            ("first selection", member("private func initialSelectionIndex(", in: controller)),
+            ("app steps", member("private func advanceAppSelection(", in: controller)),
+            ("row steps", member("private func moveIconRowSelection(", in: controller)),
+            ("icon clicks", member("private var appGroups: [SwitcherAppGroup]", in: view)),
+            ("edge hover", member("private func selectionIndex(forIconRowIndex", in: controller)),
+        ]
+        let unscoped = paths.filter { $0.1?.contains("currentSpaceOnly: currentSpaceOnly") != true }.map(\.0)
+        suite.expect(unscoped.isEmpty,
+               "the icon row's first selection, app steps, icon clicks and edge hover share the current-desktop entry "
+                   + "(not: \(unscoped.joined(separator: ", ")))")
+    }
+
     static func run(_ suite: TestSuite) {
         ScrollingTitleMotionTests.run(suite)
         scrollNavigationChecks(suite)
+        iconRowPathsShareTheDesktopScope(suite)
         secureInputRegressionChecks(suite)
         accessibilityPrefetchChecks(suite)
         func expectEqual(_ actual: String, _ expected: String, _ label: String,
