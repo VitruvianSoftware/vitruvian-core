@@ -68,6 +68,14 @@ public enum Runner {
     /// Synchronous process runner for the single-threaded Vitruvian extension loop.
     @Sendable
     public static func runSync(_ executable: URL, _ arguments: [String]) -> CommandResult {
+        runSync(executable, arguments, timeout: 15, keepOutputOnTimeout: false)
+    }
+
+    /// As `runSync`, bounded by `timeout`. With `keepOutputOnTimeout`, a
+    /// command that never ends by itself (`dns-sd -B` browses until it is
+    /// stopped) is stopped at the deadline and what it printed is kept.
+    public static func runSync(_ executable: URL, _ arguments: [String], timeout: TimeInterval,
+                               keepOutputOnTimeout: Bool) -> CommandResult {
         let p = Process()
         p.executableURL = executable
         p.arguments = arguments
@@ -91,22 +99,26 @@ public enum Runner {
                 drained.leave()
             }
         }
-        let deadline = Date().addingTimeInterval(15)
+        let deadline = Date().addingTimeInterval(timeout)
         while p.isRunning, Date() < deadline {
             usleep(30_000)
         }
+        var timedOut = false
         if p.isRunning {
             p.terminate()
-            _ = drained.wait(timeout: .now() + 2)
-            return CommandResult(exitStatus: -1, output: "timed out after 15s")
+            timedOut = true
+            if !keepOutputOnTimeout {
+                _ = drained.wait(timeout: .now() + 2)
+                return CommandResult(exitStatus: -1, output: "timed out after \(Int(timeout))s")
+            }
         }
-        _ = drained.wait(timeout: .now() + 5)
+        _ = drained.wait(timeout: .now() + (timedOut ? 2 : 5))
         let o = String(data: outBox.data, encoding: .utf8) ?? ""
         let e = String(data: errBox.data, encoding: .utf8) ?? ""
         let combined = [e.trimmingCharacters(in: .whitespacesAndNewlines), o.trimmingCharacters(in: .whitespacesAndNewlines)]
             .filter { !$0.isEmpty }
             .joined(separator: "\n")
-        return CommandResult(exitStatus: p.terminationStatus, output: combined)
+        return CommandResult(exitStatus: timedOut ? -1 : p.terminationStatus, output: combined)
     }
 }
 
