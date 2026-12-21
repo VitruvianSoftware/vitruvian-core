@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.117.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.116.0...vitruvian-atrium-v3.117.0) (2026-12-21)
+
+
+### Features
+
+* **vitruvian-atrium:** port upstream batch 50, Cursor in the AI Agents island, mic-mute listeners and 4 more ([#7106](https://github.com/VitruvianSoftware/vitruvian-core/issues/7106)) ([a6905fb](https://github.com/VitruvianSoftware/vitruvian-core/commit/a6905fbee9ac1d2369cce4143376989ec6a6a139))
+
 ## [3.116.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.115.2...vitruvian-atrium-v3.116.0) (2026-12-19)
 
 
