@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.95](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.94...vitruvian-remote-v0.1.95) (2026-12-21)
+
+
+### Bug Fixes
+
+* **vitruvian-remote:** find the phone to mirror when adb's discovery sees nothing ([#7129](https://github.com/VitruvianSoftware/vitruvian-core/issues/7129)) ([73c7a5e](https://github.com/VitruvianSoftware/vitruvian-core/commit/73c7a5eba025ea86fad0e67fa19b55c58d04cfb0))
+
 ## [0.1.94](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.93...vitruvian-remote-v0.1.94) (2026-12-18)
 
 
