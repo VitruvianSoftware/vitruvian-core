@@ -140,8 +140,15 @@ package final class MixerOutputControl {
         didSet { host.mutedChanged(muted) }
     }
 
+    /// The output is USB with only a virtual main volume: its volume keys go
+    /// to macOS, which steps it natively. Set from each refresh snapshot.
+    package var volumeStepsNeedNativeKeys = false
+
     nonisolated private let host: Host
     private var refreshGeneration = 0
+    /// The refresh a native key without a listener asked for, which samples
+    /// the output once more when the first read shows no change.
+    private var nativeKeyReadGeneration: Int?
     private var pending: Adjustment?
     private var writeInFlight: Adjustment?
     private var queuedSteps: [Step] = []
@@ -153,9 +160,13 @@ package final class MixerOutputControl {
     /// Bumped by every direct change, so a key meant for the level before it
     /// goes stale. Guarded by `lock`.
     nonisolated(unsafe) private var keyGeneration = 0
-    /// HAL queue only. Once a lifetime needs native keys, its volume and
-    /// mute presses must keep the same ordering through the system.
+    /// Guarded by `lock`. Volume and mute share native ordering once a
+    /// hardware write or conversion has fallen back for this lifetime.
     nonisolated(unsafe) private var nativeKeyLifetime: UUID?
+
+    /// The output followed now; a new one starts a new lifetime.
+    nonisolated package var currentLifetime: UUID { lock.withLock { lifetime } }
+    nonisolated package var currentKeyGeneration: Int { lock.withLock { keyGeneration } }
 
     package init(host: Host) {
         self.host = host
@@ -172,6 +183,7 @@ package final class MixerOutputControl {
     /// handled: replaying them would adjust whatever output comes next.
     package func end() {
         device = nil
+        volumeStepsNeedNativeKeys = false
         refreshGeneration &+= 1
         lock.withLock { lifetime = UUID() }
         let pending = self.pending
@@ -196,20 +208,29 @@ package final class MixerOutputControl {
     }
 
     /// The followed output's volume or mute changed. A drag and the volume
-    /// keys can emit several properties for each step. Read once after the
-    /// burst so an older callback cannot pull the slider back while a newer
-    /// value is already on screen.
-    package func refresh(_ device: AudioObjectID) {
+    /// keys can emit several properties for each step. Coalesce their reads
+    /// so an older callback cannot pull the slider back while a newer value
+    /// is already on screen. `unobservedKey` is a native key on a control
+    /// without a listener, whose level may settle after the first read.
+    package func refresh(_ device: AudioObjectID, unobservedKey: Bool = false) {
         guard host.isListening(), self.device == device else { return }
         refreshGeneration &+= 1
         let generation = refreshGeneration
-        host.after(0.03) { [weak self] in
+        nativeKeyReadGeneration = unobservedKey ? generation : nil
+        let baseline = unobservedKey ? (volume: volume, muted: muted) : nil
+        readControls(of: device, generation: generation, after: 0.03, retryIfUnchanged: baseline)
+    }
+
+    private func readControls(of device: AudioObjectID, generation: Int, after delay: TimeInterval,
+                              retryIfUnchanged baseline: (volume: Double?, muted: Bool?)? = nil) {
+        host.after(delay) { [weak self] in
             guard let self,
                   self.host.isListening(),
                   self.device == device,
                   self.refreshGeneration == generation else { return }
             let host = self.host
             host.hal { [weak self] in
+                guard host.defaultOutput() == device else { return }
                 let volume = host.volumeIsSettable(device)
                     ? host.volume(device).map(Double.init)
                     : nil
@@ -220,9 +241,33 @@ package final class MixerOutputControl {
                           self.device == device,
                           self.refreshGeneration == generation else { return }
                     self.apply(volume: volume, muted: muted)
+                    guard self.nativeKeyReadGeneration == generation else { return }
+                    // A USB driver can accept the native press after the first
+                    // read. Take one later sample while the same press is current.
+                    if let baseline, baseline.volume == volume, baseline.muted == muted {
+                        self.readControls(of: device, generation: generation, after: 0.32)
+                    } else {
+                        self.nativeKeyReadGeneration = nil
+                    }
                 }
             }
         }
+    }
+
+    /// A reading or a listener has answered the native key's read.
+    package func cancelUnobservedKeyRead() {
+        guard nativeKeyReadGeneration == refreshGeneration else { return }
+        nativeKeyReadGeneration = nil
+        refreshGeneration &+= 1
+    }
+
+    /// Main thread. A physical key must not overtake an earlier HAL write or
+    /// the native events that its completion still has to post.
+    package func prefersNativeKey(_ key: PreciseVolumeMediaKey) -> Bool {
+        guard key != .play, device != nil, queuedSteps.isEmpty, !stepReadInFlight,
+              writeInFlight == nil, pending == nil else { return false }
+        return (volumeStepsNeedNativeKeys && volume != nil && key.rollerDirection != nil)
+            || lock.withLock { nativeKeyLifetime == lifetime }
     }
 
     // MARK: - Requests
@@ -462,12 +507,16 @@ package final class MixerOutputControl {
         // A listener may not have reached main yet when the default changes
         // during a read or a failed write.
         let result = host.defaultOutput() == adjustment.device ? result : .superseded
-        let current = adjustment.step == nil ? isCurrent(adjustment) : isCurrentKey(adjustment)
-        if current, result == .unconfirmed || (adjustment.step != nil && result == .fallback) {
+        if result == .unconfirmed || (adjustment.step != nil && result == .fallback) {
             // Unconfirmed writes must not leave future keys on an ineffective
             // path. Later presses go native; never replay a key whose write
             // was accepted and may still arrive late.
-            nativeKeyLifetime = adjustment.lifetime
+            lock.withLock {
+                if lifetime == adjustment.lifetime,
+                   adjustment.step == nil || keyGeneration == adjustment.keyGeneration {
+                    nativeKeyLifetime = adjustment.lifetime
+                }
+            }
         }
         host.main { [self] in
             completeAdjustment(adjustment, result: result, volume: volume, muted: muted)
@@ -512,7 +561,7 @@ package final class MixerOutputControl {
             finishAdjustment(adjustment, result: .superseded)
             return
         }
-        if nativeKeyLifetime == adjustment.lifetime {
+        if lock.withLock({ nativeKeyLifetime == adjustment.lifetime }) {
             finishAdjustment(adjustment, result: .fallback)
             return
         }

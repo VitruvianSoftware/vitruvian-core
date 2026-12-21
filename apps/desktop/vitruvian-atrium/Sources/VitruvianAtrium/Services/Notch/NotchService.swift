@@ -4436,6 +4436,12 @@ package final class NotchService: ObservableObject {
         volumeFeedback.showCurrentVolume()
     }
 
+    /// A native volume key has no level to show yet; the next matching
+    /// change of the output announces it (`NotchVolumeFeedback`).
+    package func noteNativeVolumeKey(_ key: PreciseVolumeMediaKey) {
+        volumeFeedback.noteNativeVolumeKey(key)
+    }
+
     /// The island's own output and keyboard light controls already show the
     /// level they set. Their changes, and the device's reading or the
     /// keyboard's write that follows a moment later, leave the open island's

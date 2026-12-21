@@ -126,7 +126,13 @@ package final class AppVolumeMixer: ObservableObject {
 
     @Published package private(set) var apps: [MixerApp] = []
     @Published package private(set) var outputDevices: [MixerOutputDevice] = []
-    @Published package private(set) var currentOutputDeviceUID: String?
+    @Published package private(set) var currentOutputDeviceUID: String? {
+        didSet {
+            if currentOutputDeviceUID != oldValue, outputControl.device != nil {
+                removeOutputControlListeners()
+            }
+        }
+    }
     @Published package private(set) var currentSystemSoundOutputDeviceUID: String?
     @Published package private(set) var systemOutputVolume: Double?
     @Published package private(set) var systemOutputMuted: Bool?
@@ -437,10 +443,10 @@ package final class AppVolumeMixer: ObservableObject {
         globalListeners.removeAll()
     }
 
+    /// Registers the followed output's listeners once; a refresh that finds
+    /// them missing tries again.
     private func subscribeToOutputControls(of device: AudioObjectID?) {
-        guard outputControl.device != device else { return }
-        removeOutputControlListeners()
-        guard let device else { return }
+        guard let device, outputControlListenerAddresses.isEmpty else { return }
 
         let selectors = Self.outputVolumeSelectors + [kAudioDevicePropertyMute]
         for selector in selectors {
@@ -453,9 +459,6 @@ package final class AppVolumeMixer: ObservableObject {
                                               listenerClient) == noErr {
                 outputControlListenerAddresses.append(address)
             }
-        }
-        if !outputControlListenerAddresses.isEmpty {
-            outputControl.follow(device)
         }
     }
 
@@ -544,6 +547,33 @@ package final class AppVolumeMixer: ObservableObject {
     /// Whether the output in use is a monitor's own speakers. The panel and the
     /// volume keys then work on the monitor's level instead of CoreAudio's.
     package var outputIsMonitorSpeakers: Bool { monitorOutput != nil }
+
+    /// Main thread. A physical key must not overtake an earlier HAL write or
+    /// the native events that its completion still has to post.
+    package func prefersNativeOutputKey(_ key: PreciseVolumeMediaKey) -> Bool {
+        !outputIsMonitorSpeakers && outputControl.prefersNativeKey(key)
+    }
+
+    /// Native presses pass through the tap before macOS updates the output.
+    /// If this control has no listener, collect its actual level after the press.
+    package func refreshNativeKeyLevelIfUnobserved(_ key: PreciseVolumeMediaKey) {
+        guard key != .play, let device = outputControl.device else { return }
+        let nativeVolumeSteps = outputControl.volumeStepsNeedNativeKeys
+        let observed = outputControlListenerAddresses.contains { address in
+            if key == .mute { return address.mSelector == kAudioDevicePropertyMute }
+            if nativeVolumeSteps {
+                return address.mSelector == kAudioHardwareServiceDeviceProperty_VirtualMainVolume
+            }
+            return Self.outputVolumeSelectors.contains(address.mSelector)
+        }
+        if observed { outputControl.cancelUnobservedKeyRead() }
+        else { outputControl.refresh(device, unobservedKey: true) }
+    }
+
+    /// The followed output's lifetime and key generation, for a native key
+    /// to tell whether a later level change can still be its own.
+    package var currentOutputControlLifetime: UUID { outputControl.currentLifetime }
+    package var currentOutputKeyGeneration: Int { outputControl.currentKeyGeneration }
 
     /// Reads which monitor, if any, carries the sound. The brightness service
     /// calls this when its display list or the default output changes. Main
@@ -1114,6 +1144,7 @@ package final class AppVolumeMixer: ObservableObject {
         let defaultDeviceID: AudioObjectID?
         let systemOutputVolume: Double?
         let systemOutputMuted: Bool?
+        let volumeStepsNeedNativeKeys: Bool
         /// Nil where process taps do not exist (before macOS 14.4): the app
         /// list stays empty and no process object is looked at.
         let apps: [MixerApp]?
@@ -1227,8 +1258,8 @@ package final class AppVolumeMixer: ObservableObject {
         if snapshot.outputDevices != outputDevices {
             outputDevices = snapshot.outputDevices
         }
-        subscribeToOutputControls(of: snapshot.defaultDeviceID)
-        outputControl.apply(volume: snapshot.systemOutputVolume, muted: snapshot.systemOutputMuted)
+        applyOutputControlSnapshot(device: snapshot.defaultDeviceID, nativeVolumeSteps: snapshot.volumeStepsNeedNativeKeys,
+                                   volume: snapshot.systemOutputVolume, muted: snapshot.systemOutputMuted)
 
         guard let readApps = snapshot.apps else {
             if !apps.isEmpty {
@@ -1253,6 +1284,22 @@ package final class AppVolumeMixer: ObservableObject {
         }
         reconcileEngines(with: next)
         clearPermissionIfNoActiveAdjustments()
+    }
+
+    /// The default output in a snapshot is followed even when its listeners
+    /// could not be registered, so its level and keys still have an owner.
+    private func applyOutputControlSnapshot(device: AudioObjectID?, nativeVolumeSteps: Bool,
+                                            volume: Double?, muted: Bool?) {
+        if outputControl.volume != volume || outputControl.muted != muted {
+            outputControl.cancelUnobservedKeyRead()
+        }
+        if outputControl.device != device {
+            removeOutputControlListeners()
+            if let device { outputControl.follow(device) }
+        }
+        subscribeToOutputControls(of: device)
+        outputControl.volumeStepsNeedNativeKeys = nativeVolumeSteps
+        outputControl.apply(volume: volume, muted: muted)
     }
 
     /// Runs on `halQueue`. Every CoreAudio read of a refresh happens here and
@@ -1280,6 +1327,7 @@ package final class AppVolumeMixer: ObservableObject {
                 : nil
         }
         let systemOutputMuted = defaultDevice.flatMap { outputMuted(for: $0.audioObjectID) }
+        let nativeVolumeSteps = request.includeApps && volumeStepsNeedNativeKeys(for: defaultDevice?.audioObjectID)
 
         guard request.includeApps, isSupported else {
             return RefreshSnapshot(defaultUID: defaultUID,
@@ -1288,6 +1336,7 @@ package final class AppVolumeMixer: ObservableObject {
                                    defaultDeviceID: defaultDevice?.audioObjectID,
                                    systemOutputVolume: systemOutputVolume,
                                    systemOutputMuted: systemOutputMuted,
+                                   volumeStepsNeedNativeKeys: nativeVolumeSteps,
                                    apps: nil,
                                    processObjects: [],
                                    lowered: lowered)
@@ -1346,6 +1395,7 @@ package final class AppVolumeMixer: ObservableObject {
                                defaultDeviceID: defaultDevice?.audioObjectID,
                                systemOutputVolume: systemOutputVolume,
                                systemOutputMuted: systemOutputMuted,
+                                   volumeStepsNeedNativeKeys: nativeVolumeSteps,
                                apps: next,
                                processObjects: processObjects,
                                lowered: lowered)
@@ -2300,10 +2350,28 @@ package final class AppVolumeMixer: ObservableObject {
 
     /// Some USB drivers expose plateaus through scalar/dB conversion. A key
     /// uses those only as a target hint, with readback after the write.
-    nonisolated private static func requiresQuantizedOutputKeys(for device: AudioObjectID) -> Bool {
+    nonisolated private static func requiresQuantizedOutputKeys(for device: AudioObjectID,
+                                                                ifTransportUnknown: Bool = true) -> Bool {
         var transport: UInt32 = 0
-        guard read(device, kAudioDevicePropertyTransportType, &transport) else { return true }
+        guard read(device, kAudioDevicePropertyTransportType, &transport) else { return ifTransportUnknown }
         return transport == kAudioDeviceTransportTypeUSB
+    }
+
+    /// A USB output can have a working slider with only a virtual main
+    /// volume; its keys then go to macOS, which steps it natively.
+    nonisolated private static func volumeStepsNeedNativeKeys(for device: AudioObjectID?) -> Bool {
+        guard let device else { return false }
+        return requiresQuantizedOutputKeys(for: device, ifTransportUnknown: false)
+            && !hasSettableMainOutputScalar(for: device)
+    }
+
+    nonisolated private static func hasSettableMainOutputScalar(for device: AudioObjectID) -> Bool {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar,
+                                                 mScope: kAudioObjectPropertyScopeOutput,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var settable = DarwinBoolean(false)
+        return AudioObjectHasProperty(device, &address)
+            && AudioObjectIsPropertySettable(device, &address, &settable) == noErr && settable.boolValue
     }
 
     /// Virtual main volume can aggregate channels while preserving balance.
@@ -2311,13 +2379,8 @@ package final class AppVolumeMixer: ObservableObject {
     /// matching, settable main scalar is eligible for the single-write path.
     nonisolated private static func hasSettableScalarOutput(for device: AudioObjectID,
                                                             matching volume: Double) -> Bool {
-        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar,
-                                                 mScope: kAudioObjectPropertyScopeOutput,
-                                                 mElement: kAudioObjectPropertyElementMain)
-        var settable = DarwinBoolean(false)
         var actual: Float32 = 0
-        return AudioObjectHasProperty(device, &address)
-            && AudioObjectIsPropertySettable(device, &address, &settable) == noErr && settable.boolValue
+        return hasSettableMainOutputScalar(for: device)
             && read(device, kAudioDevicePropertyVolumeScalar, &actual, scope: kAudioObjectPropertyScopeOutput)
             && actual.isFinite && abs(Double(actual) - volume) < 0.0001
     }

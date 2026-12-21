@@ -24,16 +24,27 @@ package final class NotchVolumeFeedback {
         /// The output in use, when it is known: its name and whether it is
         /// worn, so the notice can show it in place of a speaker.
         package var device: () -> (name: String, isHeadphones: Bool)?
+        /// The output's lifetime and key generation: a native key's level
+        /// change counts only while both are the ones it was pressed in.
+        package var lifetime: () -> UUID
+        package var keyGeneration: () -> Int
 
         package init(volume: @escaping () -> Double?, muted: @escaping () -> Bool?,
                      deviceUID: @escaping () -> String?, changes: @escaping () -> AnyPublisher<String?, Never>,
-                     device: @escaping () -> (name: String, isHeadphones: Bool)? = { nil }) {
+                     device: @escaping () -> (name: String, isHeadphones: Bool)? = { nil },
+                     lifetime: @escaping () -> UUID = { Output.unchangingLifetime },
+                     keyGeneration: @escaping () -> Int = { 0 }) {
             self.volume = volume
             self.muted = muted
             self.deviceUID = deviceUID
             self.changes = changes
             self.device = device
+            self.lifetime = lifetime
+            self.keyGeneration = keyGeneration
         }
+
+        /// The lifetime of an output that never starts a new one.
+        nonisolated package static let unchangingLifetime = UUID()
 
         package static var system: Output {
             Output(volume: { AppVolumeMixer.shared.systemOutputVolume },
@@ -50,7 +61,9 @@ package final class NotchVolumeFeedback {
                        let mixer = AppVolumeMixer.shared
                        return mixer.outputDevices.first { $0.uid == mixer.currentOutputDeviceUID }
                            .map { (name: $0.name, isHeadphones: $0.isHeadphones) }
-                   })
+                   },
+                   lifetime: { AppVolumeMixer.shared.currentOutputControlLifetime },
+                   keyGeneration: { AppVolumeMixer.shared.currentOutputKeyGeneration })
         }
     }
 
@@ -80,6 +93,17 @@ package final class NotchVolumeFeedback {
     /// When the output last moved its own level, so the rest of that ramp
     /// stays quiet with it.
     private var lastRide: TimeInterval = -.infinity
+    /// A native volume key, which the system applies, waiting for the
+    /// output's change that answers it.
+    private struct NativeVolumeKey {
+        let key: PreciseVolumeMediaKey
+        let volume: Double
+        let muted: Bool?
+        let lifetime: UUID
+        let generation: Int
+        let expiresAt: TimeInterval
+    }
+    private var pendingNativeKey: NativeVolumeKey?
 
     package init(output: Output, island: Island) {
         self.output = output
@@ -89,6 +113,7 @@ package final class NotchVolumeFeedback {
     /// Follows the output from its current reading, which shows nothing, for
     /// as long as the returned subscription is kept.
     package func follow() -> AnyCancellable {
+        pendingNativeKey = nil
         deviceUID = output.deviceUID()
         volumeBaseline = output.volume()
         muteBaseline = output.muted()
@@ -99,6 +124,7 @@ package final class NotchVolumeFeedback {
                 self.deviceUID = deviceUID
                 self.volumeBaseline = nil
                 self.muteBaseline = nil
+                self.pendingNativeKey = nil
             })
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -112,6 +138,7 @@ package final class NotchVolumeFeedback {
     /// there is no level to show.
     @discardableResult
     package func showCurrentVolume() -> Bool {
+        pendingNativeKey = nil
         guard let volume = output.volume() else { return false }
         return showVolume(volume, muted: output.muted())
     }
@@ -120,7 +147,40 @@ package final class NotchVolumeFeedback {
     /// Their changes, and the device's reading that follows, leave the open
     /// header's title in place instead of covering it with the same level.
     package func noteOwnAdjustment() {
+        pendingNativeKey = nil
         ownAdjustmentUntil = island.uptime() + 1
+    }
+
+    /// A native press has no level to show yet. Allow its next matching
+    /// change to announce even when the hardware reports less than a fine step.
+    package func noteNativeVolumeKey(_ key: PreciseVolumeMediaKey) {
+        pendingNativeKey = nil
+        guard key != .play, volumeBaseline != nil, let device = deviceUID, device == output.deviceUID(),
+              let volume = output.volume(), volume.isFinite else { return }
+        pendingNativeKey = NativeVolumeKey(key: key, volume: volume, muted: output.muted(),
+                                           lifetime: output.lifetime(), generation: output.keyGeneration(),
+                                           expiresAt: island.uptime() + 1)
+    }
+
+    private func confirmsNativeVolumeKey(volume: Double, muted: Bool?) -> Bool {
+        guard let press = pendingNativeKey else { return false }
+        guard output.lifetime() == press.lifetime, output.keyGeneration() == press.generation,
+              island.uptime() < press.expiresAt else {
+            pendingNativeKey = nil
+            return false
+        }
+        // A publication already queued when the key arrived can repeat the
+        // starting level. It says nothing about the effect of this press.
+        guard volume != press.volume || muted != press.muted else { return false }
+        pendingNativeKey = nil
+        let before = press.muted == true ? 0 : press.volume
+        let after = muted == true ? 0 : volume
+        switch press.key {
+        case .volumeUp: return after > before
+        case .volumeDown: return after < before
+        case .mute: return muted != nil && press.muted != nil && muted != press.muted
+        case .play: return false
+        }
     }
 
     /// Levels set outside the island, like Command Bar's, report here
@@ -145,10 +205,15 @@ package final class NotchVolumeFeedback {
 
     private func volumeChanged(_ volume: Double?, muted: Bool?) {
         defer { volumeBaseline = volume; muteBaseline = muted }
-        guard deviceUID != nil, let volume, let baseline = volumeBaseline,
-              volume != baseline || (muteBaseline != nil && muted != muteBaseline) else { return }
-        // Volume keys still announce themselves through showCurrentVolume.
-        guard !island.isExpanded() || island.uptime() >= ownAdjustmentUntil else { return }
+        guard deviceUID != nil, let volume, let baseline = volumeBaseline else {
+            pendingNativeKey = nil
+            return
+        }
+        let nativeKey = confirmsNativeVolumeKey(volume: volume, muted: muted)
+        guard nativeKey || volume != baseline || (muteBaseline != nil && muted != muteBaseline) else { return }
+        // Volume keys still announce themselves through showCurrentVolume, and
+        // a native key through the change that answers it.
+        guard nativeKey || !island.isExpanded() || island.uptime() >= ownAdjustmentUntil else { return }
         // A level the output set on its own carries no news: adaptive volume
         // rides the level for as long as the room is noisy, and each step
         // used to reschedule the indicator's dismissal, so it never left the
@@ -156,7 +221,7 @@ package final class NotchVolumeFeedback {
         // brightness change raises no notice of its own. Muting always
         // reports, and so does a key step.
         let muteChanged = muteBaseline != nil && muted != muteBaseline
-        if !muteChanged {
+        if !nativeKey && !muteChanged {
             let origin = NotchSupport.volumeChangeOrigin(from: baseline, to: volume,
                                                          sinceRide: island.uptime() - lastRide)
             guard origin == .announces else {
@@ -164,7 +229,7 @@ package final class NotchVolumeFeedback {
                 return
             }
         }
-        lastRide = -.infinity
+        if !nativeKey { lastRide = -.infinity }
         showVolume(volume, muted: muted)
     }
 }
