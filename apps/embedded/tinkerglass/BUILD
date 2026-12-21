@@ -56,7 +56,7 @@ _UPSTREAM_CORE_SRCS = glob(
     "package.json",
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
-    "tg",
+    "bin/tg.js",
     "tsconfig.json",
 ]
 

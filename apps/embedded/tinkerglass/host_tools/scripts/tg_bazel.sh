@@ -181,7 +181,7 @@ bundle)
     cd "$work"
     export ANDROID_NDK_HOME="$ndk_home"
     export TG_VERSION_SUFFIX="${TG_VERSION_SUFFIX:-none}"
-    ./tg dev build --core-only --no-cache
+    node bin/tg.js dev build --core-only --no-cache
   )
   built_zip="$(find "$work/out" -maxdepth 1 -name 'tinkerglass-*.zip' -print -quit)"
   if [[ -z "$built_zip" || ! -f "$work/out/bundle.json" ]]; then
@@ -208,7 +208,7 @@ web)
   (
     cd "$work"
     export TG_VERSION_SUFFIX="${TG_VERSION_SUFFIX:-none}"
-    ./tg web --build --bundle="$work/input-bundle.zip"
+    node bin/tg.js web --build --bundle="$work/input-bundle.zip"
   )
   tar -C "$work/host/web/build" -cf "$out_abs" .
   ;;
@@ -280,7 +280,7 @@ tg)
   fi
   export ANDROID_NDK_HOME="$ndk_home"
   cd "$pkg_dir"
-  exec ./tg "$@"
+  exec node bin/tg.js "$@"
   ;;
 
 *)
