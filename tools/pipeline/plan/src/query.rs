@@ -52,13 +52,24 @@ pub struct RdepsMap {
     /// Package ("apps/x") to the tests that depend on it; packages with no
     /// dependent test are absent.
     pub tests: Option<BTreeMap<String, Vec<String>>>,
-    /// macOS unit name to every main-repo package its own targets reach.
-    /// `tests` cannot answer this: it holds no manual tests (every Swift
-    /// test is manual) and no build-only targets such as app bundles. A unit
-    /// that is absent is matched the old way, by its packages: that wakes it
-    /// for more inside them and for less outside them. Optional, so a planner
-    /// that predates it ignores it and the schema stays 1.
+    /// Unit name to every main-repo package its targets reach: its own
+    /// test_targets, and the non-manual tests under its own packages (the
+    /// ones the per-package rule would also wake it for). `tests` cannot
+    /// answer this: it holds no manual tests (every Swift test is manual)
+    /// and no build-only targets such as app bundles. Written for macOS units
+    /// only before per-file selection; a planner that predates that reads it
+    /// for macOS units only. A unit that is absent is matched the old way, by
+    /// its packages. Optional, so the schema stays 1.
     pub unit_packages: Option<BTreeMap<String, Vec<String>>>,
+    /// Every main-repo source file at commit ("a/b/c.txt"): every file some
+    /// target names. Lets the planner tell a changed file Bazel reads from
+    /// one it does not, and an existing file from a new one. Optional.
+    pub files: Option<Vec<String>>,
+    /// Unit name to every main-repo source file the targets in
+    /// `unit_packages` reach. With `files`, the planner wakes a unit for a
+    /// changed source file only when the unit reads it, not for any change
+    /// in the same package. Optional, so the schema stays 1.
+    pub unit_files: Option<BTreeMap<String, Vec<String>>>,
     /// Every main-repo target ("//a/b:c") a Go dependency reaches: walking
     /// from each node in a repository go_deps makes, through any edge (a
     /// patch's `@@//` label, rules_go's nogo, another hub). A Go lockfile
@@ -440,12 +451,27 @@ pub fn compute_unit_packages(
     roots: &BTreeMap<String, Vec<String>>,
     edges: &HashMap<String, Vec<String>>,
 ) -> BTreeMap<String, Vec<String>> {
-    let mut out = BTreeMap::new();
+    compute_unit_reach(roots, edges, &HashSet::new()).0
+}
+
+/// What each unit's targets reach: the main-repo packages, and the main-repo
+/// source files (the nodes whose path is in `files`). `roots` maps a unit to
+/// the labels its targets expand to; a unit with a root missing from the
+/// graph is left out of both (so it is matched the old way) rather than
+/// given a short list.
+pub fn compute_unit_reach(
+    roots: &BTreeMap<String, Vec<String>>,
+    edges: &HashMap<String, Vec<String>>,
+    files: &HashSet<String>,
+) -> (BTreeMap<String, Vec<String>>, BTreeMap<String, Vec<String>>) {
+    let mut out_pkgs = BTreeMap::new();
+    let mut out_files = BTreeMap::new();
     'unit: for (unit, labels) in roots {
         if labels.is_empty() {
             continue;
         }
         let mut pkgs: BTreeSet<String> = BTreeSet::new();
+        let mut srcs: BTreeSet<String> = BTreeSet::new();
         let mut seen: HashSet<&str> = HashSet::new();
         let mut stack: Vec<&str> = Vec::new();
         for l in labels {
@@ -460,6 +486,11 @@ pub fn compute_unit_packages(
             if let Some(pkg) = main_repo_package(n) {
                 pkgs.insert(pkg);
             }
+            if let Some(path) = main_repo_label(n).map(|l| label_path(&l)) {
+                if files.contains(&path) {
+                    srcs.insert(path);
+                }
+            }
             if let Some(deps) = edges.get(n) {
                 for d in deps {
                     if seen.insert(d.as_str()) {
@@ -468,22 +499,79 @@ pub fn compute_unit_packages(
                 }
             }
         }
-        out.insert(unit.clone(), pkgs.into_iter().collect());
+        out_pkgs.insert(unit.clone(), pkgs.into_iter().collect());
+        out_files.insert(unit.clone(), srcs.into_iter().collect());
+    }
+    (out_pkgs, out_files)
+}
+
+/// The repository path of a main-repo label: "//a/b:c/d.txt" is
+/// "a/b/c/d.txt", "//:x" is "x".
+pub fn label_path(label: &str) -> String {
+    let rest = label.strip_prefix("//").unwrap_or(label);
+    match rest.split_once(':') {
+        Some(("", name)) => name.to_string(),
+        Some((pkg, name)) => format!("{pkg}/{name}"),
+        None => rest.to_string(),
+    }
+}
+
+/// The non-manual tests a unit's own packages hold: each test in `tests`
+/// whose package is one of `homes` or under one. The per-package rule wakes
+/// a unit for any of them, so its reach counts them too. The root package
+/// is never a home here: every test is under it.
+pub(crate) fn home_tests(homes: &[String], tests: &[String]) -> Vec<String> {
+    tests
+        .iter()
+        .filter(|t| {
+            let Some(pkg) = main_repo_package(t) else {
+                return false;
+            };
+            homes
+                .iter()
+                .filter(|h| !h.is_empty())
+                .any(|h| pkg == *h || pkg.starts_with(&format!("{h}/")))
+        })
+        .cloned()
+        .collect()
+}
+
+/// The packages a unit treats as its own: the one it is declared in, and
+/// every package its test_targets name (see the engine's unit matching).
+pub fn unit_home_packages(package: &str, test_targets: &[String]) -> Vec<String> {
+    let mut out = vec![package.to_string()];
+    for t in test_targets {
+        let Some(rest) = t.strip_prefix("//") else {
+            continue;
+        };
+        let pkg = rest.split(':').next().unwrap_or("");
+        let pkg = pkg.strip_suffix("/...").unwrap_or(pkg);
+        if pkg.is_empty() || pkg == "..." || out.iter().any(|p| p == pkg) {
+            continue;
+        }
+        out.push(pkg.to_string());
     }
     out
 }
 
-/// What each macOS unit's targets reach, from two more strict queries.
-fn build_unit_packages(
+/// What each unit's targets reach, from strict queries: the packages, and
+/// with `files` the source files. With `mac_only`, only macOS units and only
+/// their own test_targets (what the map held before per-file selection).
+/// Otherwise every unit, and each one's roots also take the non-manual
+/// `tests` under its own packages.
+fn build_unit_reach(
     ctx: &Ctx,
     repo_root: &str,
-) -> Result<BTreeMap<String, Vec<String>>, String> {
+    tests: &[String],
+    files: &HashSet<String>,
+    mac_only: bool,
+) -> Result<(BTreeMap<String, Vec<String>>, BTreeMap<String, Vec<String>>), String> {
     let units: Vec<unitfile::Unit> = unitfile::discover(repo_root)?
         .into_iter()
-        .filter(|u| is_mac_runner(&u.runner) && !u.test_targets.is_empty())
+        .filter(|u| (!mac_only || is_mac_runner(&u.runner)) && !u.test_targets.is_empty())
         .collect();
     if units.is_empty() {
-        return Ok(BTreeMap::new());
+        return Ok((BTreeMap::new(), BTreeMap::new()));
     }
     let mut roots: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut all: Vec<String> = Vec::new();
@@ -497,6 +585,14 @@ fn build_unit_packages(
                 labels.push(t.clone());
             }
         }
+        if !mac_only {
+            labels.extend(home_tests(
+                &unit_home_packages(&u.package, &u.test_targets),
+                tests,
+            ));
+        }
+        labels.sort();
+        labels.dedup();
         all.extend(labels.iter().cloned());
         roots.insert(u.name.clone(), labels);
     }
@@ -513,7 +609,25 @@ fn build_unit_packages(
         ],
     )?;
     let edges = parse_graph_edges(&dot)?;
-    Ok(compute_unit_packages(&roots, &edges))
+    Ok(compute_unit_reach(&roots, &edges, files))
+}
+
+/// Every main-repo source file, as repository paths.
+fn source_files(ctx: &Ctx, repo_root: &str) -> Result<Vec<String>, String> {
+    let out = strict_query(
+        ctx,
+        repo_root,
+        "kind('source file', //...:*)",
+        &["--output=label"],
+    )?;
+    let mut files: Vec<String> = non_empty_lines(&out)
+        .iter()
+        .filter_map(|l| main_repo_label(l))
+        .map(|l| label_path(&l))
+        .collect();
+    files.sort();
+    files.dedup();
+    Ok(files)
 }
 
 /// The packages `bazel query //... --output=package` printed. It prints the
@@ -559,16 +673,44 @@ pub fn build_rdeps_map(ctx: &Ctx, repo_root: &str, commit: &str) -> Result<Rdeps
         .ok()
         .and_then(|b| go_deps_repo_names(&String::from_utf8_lossy(&b)))
         .map(|names| go_deps_reach(&edges, &names));
-    // Optional: if it cannot be computed, Mac units are matched the old way.
-    // Never let it cost the whole map, which every plan's speed rests on.
-    m.unit_packages = match build_unit_packages(ctx, repo_root) {
-        Ok(up) if !up.is_empty() => Some(up),
-        Ok(_) => None,
-        Err(e) => {
-            eprintln!("dependency map: no macOS unit packages ({e}); Mac units use the broad rule");
-            None
+    // Optional: what every unit reaches, by package and by source file, for
+    // per-file selection. If it cannot be computed, fall back to the macOS
+    // units' packages alone (the rule before it), and if that fails too, Mac
+    // units are matched the old way. Never let it cost the whole map, which
+    // every plan's speed rests on.
+    let all_tests = non_empty_lines(&tests);
+    let per_file = source_files(ctx, repo_root).and_then(|files| {
+        let set: HashSet<String> = files.iter().cloned().collect();
+        build_unit_reach(ctx, repo_root, &all_tests, &set, false).map(|r| (files, r))
+    });
+    match per_file {
+        Ok((files, (up, uf))) if !up.is_empty() && !files.is_empty() => {
+            m.unit_packages = Some(up);
+            m.unit_files = Some(uf);
+            m.files = Some(files);
         }
-    };
+        other => {
+            if let Err(e) = &other {
+                eprintln!(
+                    "dependency map: no per-file unit reach ({e}); units use the per-package rule"
+                );
+            }
+            m.unit_packages = match build_unit_reach(
+                ctx,
+                repo_root,
+                &all_tests,
+                &HashSet::new(),
+                true,
+            ) {
+                Ok((up, _)) if !up.is_empty() => Some(up),
+                Ok(_) => None,
+                Err(e) => {
+                    eprintln!("dependency map: no macOS unit packages ({e}); Mac units use the broad rule");
+                    None
+                }
+            };
+        }
+    }
     Ok(m)
 }
 
@@ -741,6 +883,8 @@ pub fn compute_rdeps_map(
         packages: if pk.is_empty() { None } else { Some(pk) },
         tests: Some(tests_map),
         unit_packages: None,
+        files: None,
+        unit_files: None,
         go_deps_reach: None,
     }
 }
@@ -779,6 +923,8 @@ fn decode_map(data: &[u8]) -> Result<RdepsMap, String> {
             "packages",
             "tests",
             "unit_packages",
+            "files",
+            "unit_files",
             "go_deps_reach",
         ],
         |d, name, x| match name {
@@ -786,6 +932,8 @@ fn decode_map(data: &[u8]) -> Result<RdepsMap, String> {
             "commit" => d.string(x, &mut m.commit),
             "packages" => d.strings(x, &mut m.packages),
             "unit_packages" => d.strings_map(x, &mut m.unit_packages),
+            "files" => d.strings(x, &mut m.files),
+            "unit_files" => d.strings_map(x, &mut m.unit_files),
             "go_deps_reach" => d.strings(x, &mut m.go_deps_reach),
             _ => d.strings_map(x, &mut m.tests),
         },

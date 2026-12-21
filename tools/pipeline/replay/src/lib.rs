@@ -26,6 +26,7 @@
 //! unit's targets reach that the old one never followed. See README.md.
 
 pub mod overlap;
+pub mod per_file;
 
 use std::collections::BTreeMap;
 

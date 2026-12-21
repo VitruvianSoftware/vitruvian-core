@@ -38,11 +38,11 @@ pub use gates::{
     RUNTIME_WRAPPERS,
 };
 pub use query::{
-    build_test_rdeps_query, compute_rdeps_map, compute_unit_packages, earlier_map_base,
-    internal_query_errors, is_mac_runner, last_lines, load_rdeps_map, map_packages,
-    parse_graph_edges, peek_rdeps_map_commit, reaching_query, scope_widening, widening_for,
-    widening_for_go, widening_for_scoped, widening_note, GoReach, RdepsMap, Widening,
-    RDEPS_MAP_SCHEMA,
+    build_test_rdeps_query, compute_rdeps_map, compute_unit_packages, compute_unit_reach,
+    earlier_map_base, internal_query_errors, is_mac_runner, label_path, last_lines, load_rdeps_map,
+    map_packages, parse_graph_edges, peek_rdeps_map_commit, reaching_query, scope_widening,
+    unit_home_packages, widening_for, widening_for_go, widening_for_scoped, widening_note, GoReach,
+    RdepsMap, Widening, RDEPS_MAP_SCHEMA,
 };
 
 use std::time::Instant;
@@ -216,19 +216,78 @@ pub fn parse_pipeline_units_from_build(content: &str, pkg: &str) -> Result<Vec<U
 /// unit used to. Mac tests are tagged manual, so the live query never returns
 /// them and the own-package rule is the only thing that can.
 fn home_packages(u: &UnitDef) -> Vec<String> {
-    let mut out = vec![u.package.clone()];
-    for t in &u.test_targets {
-        let Some(rest) = t.strip_prefix("//") else {
-            continue;
-        };
-        let pkg = rest.split(':').next().unwrap_or("");
-        let pkg = pkg.strip_suffix("/...").unwrap_or(pkg);
-        if pkg.is_empty() || pkg == "..." || out.iter().any(|p| p == pkg) {
-            continue;
-        }
-        out.push(pkg.to_string());
+    unit_home_packages(&u.package, &u.test_targets)
+}
+
+/// What per-file selection reads from the dependency map.
+struct PerFile<'m> {
+    /// Every main-repo source file at the map's commit.
+    files: std::collections::HashSet<&'m str>,
+    unit_packages: &'m std::collections::BTreeMap<String, Vec<String>>,
+    unit_files: &'m std::collections::BTreeMap<String, Vec<String>>,
+}
+
+impl<'m> PerFile<'m> {
+    /// None when the map predates per-file selection or could not compute it.
+    fn from_map(m: &'m RdepsMap) -> Option<PerFile<'m>> {
+        Some(PerFile {
+            files: m.files.as_ref()?.iter().map(|s| s.as_str()).collect(),
+            unit_packages: m.unit_packages.as_ref()?,
+            unit_files: m.unit_files.as_ref()?,
+        })
     }
-    out
+}
+
+/// A change, split for per-file selection.
+#[derive(Debug, Default, PartialEq)]
+struct Split {
+    /// Changed source files the map knows: a unit wakes for one only if its
+    /// targets read it.
+    files: std::collections::HashSet<String>,
+    /// Package paths ("a/b", "" for the root) of everything else, which
+    /// wakes a unit by package as before.
+    packages: std::collections::HashSet<String>,
+}
+
+/// Splits the changed `files` into those a unit wakes for only if it reads
+/// them, and the packages of the rest. A file goes per file when the map
+/// knows it (`known`: it was a source file at the base), it is no BUILD or
+/// .bzl file, and it resolves to exactly its own package. Everything else
+/// stays per package, and so do the packages the gates added to `packages`
+/// beyond the files' own (a scoped toolchain's users).
+fn split_change(
+    repo_root: &str,
+    files: &[String],
+    packages: &[String],
+    known: &std::collections::HashSet<&str>,
+) -> Split {
+    let mut split = Split::default();
+    let mut rest: Vec<String> = Vec::new();
+    for f in files {
+        let clean = f.strip_prefix("./").unwrap_or(f);
+        let base = clean.rsplit('/').next().unwrap_or(clean);
+        let build = base == "BUILD" || base == "BUILD.bazel" || base.ends_with(".bzl");
+        if !build
+            && known.contains(clean)
+            && resolve_packages(repo_root, &[clean.to_string()]).len() == 1
+        {
+            split.files.insert(clean.to_string());
+        } else {
+            rest.push(clean.to_string());
+        }
+    }
+    let own: std::collections::HashSet<String> =
+        resolve_packages(repo_root, files).into_iter().collect();
+    let mut pkgs = resolve_packages(repo_root, &rest);
+    pkgs.extend(packages.iter().filter(|p| !own.contains(*p)).cloned());
+    split.packages = pkgs
+        .iter()
+        .map(|p| {
+            let c = p.strip_prefix("//").unwrap_or(p);
+            c.strip_suffix(":all").unwrap_or(c).to_string()
+        })
+        .collect();
+    split
 }
 
 fn entry(u: &UnitDef) -> MatrixEntry {
@@ -483,8 +542,52 @@ impl<'a> Engine<'a> {
         } else {
             None
         };
+        // Per-file selection, when the map knows every source file at the
+        // base and what each unit's targets reach, by package and by file.
+        // The rule above is per package: a unit that uses one file of a
+        // package woke for any change in it (a catalog bump woke mac-tools,
+        // which reads only catalog/src and the public key; a site publish
+        // woke pulumi-stripe, which reads only the donation pages). Here a
+        // changed source file the map knows wakes a unit only if its targets
+        // read that file. Everything else keeps the per-package rule: BUILD
+        // and .bzl files (they can change any target in the package), files
+        // that are new since the base (a glob may pick them up), files no
+        // target names, and the packages the gates added. The plan's targets
+        // and affected_packages stay per package: build-test reads those.
+        let per_file = if used_map {
+            self.rdeps_map.as_ref().and_then(PerFile::from_map)
+        } else {
+            None
+        };
+        let split = per_file
+            .as_ref()
+            .map(|pf| split_change(&self.repo_root, &files, &packages, &pf.files));
         for u in &all_units {
             let homes = home_packages(u);
+            if let (Some(pf), Some(sp)) = (&per_file, &split) {
+                if let (Some(reach), Some(read)) =
+                    (pf.unit_packages.get(&u.name), pf.unit_files.get(&u.name))
+                {
+                    let changed_home = homes.iter().any(|h| sp.packages.contains(h));
+                    // A new package under one of the unit's own may hold a
+                    // new test of it. Mac units never woke for that.
+                    let inside = !query::is_mac_runner(&u.runner)
+                        && homes.iter().any(|h| {
+                            let inside = format!("{h}/");
+                            sp.packages.iter().any(|p| p.starts_with(&inside))
+                        });
+                    if changed_home
+                        || inside
+                        || reach.iter().any(|p| sp.packages.contains(p))
+                        || read.iter().any(|f| sp.files.contains(f))
+                    {
+                        plan.matrix.push(entry(u));
+                    }
+                    continue;
+                }
+                // A unit the map does not describe: the per-package rule
+                // below, on every changed package.
+            }
             let changed_home = homes.iter().any(|h| pkg_prefixes.contains(h));
             if let Some(reach) = unit_packages.and_then(|up| up.get(&u.name)) {
                 if query::is_mac_runner(&u.runner) {

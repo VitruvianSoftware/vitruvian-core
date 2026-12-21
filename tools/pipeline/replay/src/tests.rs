@@ -90,6 +90,8 @@ pub(crate) fn map() -> RdepsMap {
         ])),
         tests: Some(tests),
         unit_packages: Some(up),
+        files: None,
+        unit_files: None,
         go_deps_reach: None,
     }
 }
@@ -279,4 +281,68 @@ fn a_wake_only_the_new_rule_makes_with_nothing_reached_is_a_warning() {
 #[test]
 fn parse_files_drops_blank_lines() {
     assert_eq!(parse_files("a/b\n\n c \n"), v(&["a/b", "c"]));
+}
+
+#[test]
+fn per_file_map_without_its_fields_keeps_only_the_mac_reach() {
+    let mut up = std::collections::BTreeMap::new();
+    up.insert("mac-unit".to_string(), v(&["a"]));
+    up.insert("linux-unit".to_string(), v(&["b"]));
+    let mut uf = std::collections::BTreeMap::new();
+    uf.insert("mac-unit".to_string(), v(&["a/f.swift"]));
+    let m = RdepsMap {
+        schema: plan::RDEPS_MAP_SCHEMA,
+        commit: "abc".into(),
+        packages: Some(v(&["a", "b"])),
+        tests: Some(Default::default()),
+        unit_packages: Some(up),
+        files: Some(v(&["a/f.swift"])),
+        unit_files: Some(uf),
+        go_deps_reach: None,
+    };
+    let mac: std::collections::BTreeSet<String> = ["mac-unit".to_string()].into_iter().collect();
+    let o = per_file::without_per_file(&m, &mac);
+    assert_eq!(o.files, None);
+    assert_eq!(o.unit_files, None);
+    assert_eq!(
+        o.unit_packages.unwrap().keys().cloned().collect::<Vec<_>>(),
+        v(&["mac-unit"])
+    );
+}
+
+#[test]
+fn per_file_tally_counts_both_rules_and_lists_new_only_wakes() {
+    use per_file::Outcome::*;
+    let mac: std::collections::BTreeSet<String> = ["m".to_string()].into_iter().collect();
+    let results = vec![
+        (
+            "c1".to_string(),
+            Planned {
+                old: v(&["m", "x"]),
+                new: v(&["x"]),
+            },
+        ),
+        (
+            "c2".to_string(),
+            Planned {
+                old: v(&["x"]),
+                new: v(&[]),
+            },
+        ),
+        (
+            "c3".to_string(),
+            Planned {
+                old: v(&[]),
+                new: v(&["y"]),
+            },
+        ),
+        ("c4".to_string(), Skipped("touches everything".into())),
+    ];
+    let t = per_file::tally(&results, &mac);
+    assert_eq!((t.planned, t.skipped), (3, 1));
+    assert_eq!((t.old_wakes, t.new_wakes), (3, 2));
+    assert_eq!((t.old_mac, t.new_mac), (1, 0));
+    assert_eq!((t.old_none, t.new_none), (1, 1));
+    assert_eq!(t.only_new, vec![("c3".to_string(), "y".to_string())]);
+    assert!(per_file::render(&t).contains("c3 y"));
 }
