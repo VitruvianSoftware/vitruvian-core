@@ -27,6 +27,7 @@ package enum DefaultsKey {
     package static let keepAwakeAllowDisplaySleep = "keepAwakeAllowDisplaySleep"
     package static let keepAwakeExternalDisplay = "keepAwakeExternalDisplay"
     package static let keepAwakeConnectedToPower = "keepAwakeConnectedToPower"
+    package static let keepAwakePowerDisconnectDelay = "keepAwakePowerDisconnectDelaySeconds"
     package static let keepAwakeRunningApps = "keepAwakeRunningApps"
     package static let keepAwakeRunningAppBundleIDs = "keepAwakeRunningAppBundleIDs"
     // Match mode over the automation conditions: false is Any (one matching

@@ -11,6 +11,7 @@ package struct KeepAwakeAutomationEditor: View {
     @ObservedObject private var awake = KeepAwakeManager.shared
     @AppStorage(Preferences.keepAwakeExternalDisplay) private var externalDisplay: Bool
     @AppStorage(Preferences.keepAwakeConnectedToPower) private var connectedToPower: Bool
+    @AppStorage(Preferences.keepAwakePowerDisconnectDelay) private var powerDisconnectDelay: Int
     @AppStorage(Preferences.keepAwakeRunningApps) private var runningApps: Bool
     @AppStorage(Preferences.keepAwakeAutomationRequireAll) private var requireAll: Bool
 
@@ -52,6 +53,25 @@ package struct KeepAwakeAutomationEditor: View {
                         awake.automationPreferencesDidChange()
                     }
             }
+            if connectedToPower {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(strings.powerDisconnectDelay)
+                        .font(.system(size: compact ? 10 : 12, weight: .medium))
+                    Spacer()
+                    Picker(strings.powerDisconnectDelay, selection: powerDisconnectDelaySelection) {
+                        ForEach(Defaults.allowedKeepAwakePowerDisconnectDelays, id: \.self) { seconds in
+                            Text(Duration.seconds(seconds).formatted(.units(
+                                allowed: [.seconds], width: .abbreviated
+                            ).locale(Locale(identifier: l10n.language.rawValue))))
+                                .tag(seconds)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(compact ? .small : .regular)
+                    .fixedSize()
+                }
+            }
             if runningApps {
                 AppBundleList(title: strings.runningAppsListTitle,
                               caption: strings.runningAppsListCaption,
@@ -71,6 +91,13 @@ package struct KeepAwakeAutomationEditor: View {
 
     private var strings: KeepAwakeAutomationStrings {
         FeatureStrings.keepAwakeAutomation(l10n.language)
+    }
+
+    private var powerDisconnectDelaySelection: Binding<Int> {
+        Binding(
+            get: { Defaults.sanitizedKeepAwakePowerDisconnectDelay(powerDisconnectDelay) },
+            set: { powerDisconnectDelay = $0 }
+        )
     }
 
     private func saveRunningApps(_ bundleIDs: [String]) {

@@ -15,6 +15,34 @@ package enum KeepAwakeAutomationAction: Equatable {
     case deactivate
 }
 
+/// How long an automatic session outlives its Power match after the Mac is
+/// unplugged: the deadline a disconnect starts, nil once it has passed or
+/// power is back.
+package struct KeepAwakePowerDisconnectGrace {
+    private var disconnectedAt: ContinuousClock.Instant?
+
+    package init() {}
+
+    package mutating func deadline(powerEnabled: Bool,
+                                   wasOnPower: Bool,
+                                   onPower: Bool,
+                                   delaySeconds: Int,
+                                   now: ContinuousClock.Instant = .now) -> ContinuousClock.Instant? {
+        guard powerEnabled, !onPower, delaySeconds > 0 else {
+            disconnectedAt = nil
+            return nil
+        }
+        if wasOnPower { disconnectedAt = now }
+        guard let disconnectedAt else { return nil }
+        let deadline = disconnectedAt + .seconds(delaySeconds)
+        guard now < deadline else {
+            self.disconnectedAt = nil
+            return nil
+        }
+        return deadline
+    }
+}
+
 package enum KeepAwakeAutomationSupport {
     private static let screenLockedKey = "CGSSessionScreenIsLocked"
 

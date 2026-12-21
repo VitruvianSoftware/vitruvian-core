@@ -30,6 +30,7 @@ package enum Preferences {
     package static let keepAwakeAllowDisplaySleep = Preference(DefaultsKey.keepAwakeAllowDisplaySleep, default: false)
     package static let keepAwakeExternalDisplay = Preference(DefaultsKey.keepAwakeExternalDisplay, default: false)
     package static let keepAwakeConnectedToPower = Preference(DefaultsKey.keepAwakeConnectedToPower, default: false)
+    package static let keepAwakePowerDisconnectDelay = Preference(DefaultsKey.keepAwakePowerDisconnectDelay, default: 0)
     package static let keepAwakeRunningApps = Preference(DefaultsKey.keepAwakeRunningApps, default: false)
     package static let keepAwakeAutomationRequireAll = Preference(DefaultsKey.keepAwakeAutomationRequireAll, default: false)
     package static let keepAwakePauseWhenLocked = Preference(DefaultsKey.keepAwakePauseWhenLocked, default: false)

@@ -200,6 +200,7 @@ package enum Defaults {
     package static let allowedDurations = [0, 15, 30, 60, 120, 240, 480]
     package static let allowedKeepAwakeMouseJiggleIntervals = [1, 2, 5, 10, 15]
     package static let allowedBatteryLimits = [0, 5, 10, 15, 20]
+    package static let allowedKeepAwakePowerDisconnectDelays = Array(stride(from: 0, through: 60, by: 5))
     package static let allowedMonitorIntervals = [1, 2, 5]
     package static let defaultKeyboardDebounceWindowMs = 5
     package static let defaultSnippetSoundName = "Tink"
@@ -246,6 +247,7 @@ package enum Defaults {
         DefaultsKey.keepAwakeAllowDisplaySleep: Preferences.keepAwakeAllowDisplaySleep.defaultValue,
         DefaultsKey.keepAwakeExternalDisplay: Preferences.keepAwakeExternalDisplay.defaultValue,
         DefaultsKey.keepAwakeConnectedToPower: Preferences.keepAwakeConnectedToPower.defaultValue,
+        DefaultsKey.keepAwakePowerDisconnectDelay: Preferences.keepAwakePowerDisconnectDelay.defaultValue,
         DefaultsKey.keepAwakeRunningApps: Preferences.keepAwakeRunningApps.defaultValue,
         DefaultsKey.keepAwakeRunningAppBundleIDs: Preferences.keepAwakeRunningAppBundleIDs.defaultValue,
         DefaultsKey.keepAwakeAutomationRequireAll: Preferences.keepAwakeAutomationRequireAll.defaultValue,
@@ -1546,6 +1548,10 @@ package enum Defaults {
 
     package static func sanitizedBatteryLimit(_ percent: Int) -> Int {
         allowedBatteryLimits.contains(percent) ? percent : 10
+    }
+
+    package static func sanitizedKeepAwakePowerDisconnectDelay(_ seconds: Int) -> Int {
+        allowedKeepAwakePowerDisconnectDelays.contains(seconds) ? seconds : 0
     }
 
     package static func sanitizedKeepAwakeMouseJiggleInterval(_ minutes: Int) -> Int {
