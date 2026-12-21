@@ -209,6 +209,10 @@ nonisolated enum NotchAccessoryConnectionTests {
         suite.expect(ui.pending.count == 1, "the old event is queued for presentation before disable")
         monitor.stop()
         monitor.start { delivered.append($0) }
+        // The UI runs first, while the worker still holds the stop it was
+        // handed: the old activation is alive, and only its cancellation keeps
+        // its event off the screen.
+        ui.drain()
         worker.drain()
         ui.drain()
         suite.expect(delivered.isEmpty, "an event already waiting on the UI is discarded after reenable")

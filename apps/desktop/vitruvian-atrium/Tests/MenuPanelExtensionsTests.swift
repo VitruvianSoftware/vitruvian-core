@@ -31,7 +31,17 @@ enum MenuPanelExtensionsTests {
         theIslandKeepsAWebPage(suite)
         anUpdatedExtensionIsAskedAgain(suite)
         whetherAnyExtensionHasAnIslandPageIsKnownOncePerChange(suite)
+        theEmptyStateLeadsToTheExtensionsPage(suite)
         aDrawnCardOpensAndLetsGoOfItsPage(suite)
+    }
+
+    /// The tab with no extension points to where one is added. Every other
+    /// link to the extensions goes to the same page, so the two cannot drift.
+    static func theEmptyStateLeadsToTheExtensionsPage(_ suite: TestSuite) {
+        let manage = MenuPanelExtensions.extensionSettings
+        suite.expect(manage == FeatureSettingsDestination(.extensions) && manage.sectionAnchor == nil
+                         && manage == ExtensionsPageSupport.destination,
+                     "the tab's empty state leads to Settings' Extensions page, where every link to the extensions goes")
     }
 
     /// Preferences of their own, empty, for one check.

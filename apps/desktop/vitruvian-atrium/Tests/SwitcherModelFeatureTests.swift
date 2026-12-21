@@ -3861,7 +3861,7 @@ enum SwitcherModelFeatureTests {
         ]
         func appRowMove(from index: Int, down: Bool) -> Int? {
             SwitcherSupport.iconRowSelectionIndex(after: index, items: wrappedApps, windowRow: false,
-                                                  columns: 2, movingDown: down)
+                                                  columns: 2, movingDown: down, currentSpaceOnly: false)
         }
         suite.expect(appRowMove(from: 1, down: true) == 3
                && appRowMove(from: 2, down: true) == 5
@@ -3877,7 +3877,7 @@ enum SwitcherModelFeatureTests {
         // Seven windows capped at three columns: 0 1 2 / 3 4 5 / 6.
         func windowRowMove(from index: Int, down: Bool) -> Int? {
             SwitcherSupport.iconRowSelectionIndex(after: index, items: wrappedApps, windowRow: true,
-                                                  columns: 3, movingDown: down)
+                                                  columns: 3, movingDown: down, currentSpaceOnly: false)
         }
         suite.expect(windowRowMove(from: 1, down: true) == 4
                && windowRowMove(from: 4, down: false) == 1
@@ -5167,7 +5167,7 @@ enum SwitcherModelFeatureTests {
             SwitcherItem.window(id: 3, title: "Main", appName: "Beta", pid: 202,
                                 isOnScreen: true, frame: .zero),
         ]
-        let appGroups = SwitcherSupport.appGroups(items: groupedSwitcherItems)
+        let appGroups = SwitcherSupport.appGroups(items: groupedSwitcherItems, currentSpaceOnly: false)
         suite.expect(appGroups.count == 2
                && appGroups[0].representativeIndex == 0
                && appGroups[0].windowCount == 2
@@ -5187,7 +5187,7 @@ enum SwitcherModelFeatureTests {
         suite.expect(SwitcherSupport.nextAppSelectionIndex(items: currentDesktopItems, selectedIndex: 0, delta: 1,
                                                            currentSpaceOnly: true) == 2,
                "current-desktop app stepping lands on the app's window here")
-        suite.expect(SwitcherSupport.appGroups(items: currentDesktopItems).map(\.representativeIndex) == [0, 1],
+        suite.expect(SwitcherSupport.appGroups(items: currentDesktopItems, currentSpaceOnly: false).map(\.representativeIndex) == [0, 1],
                "all-desktop icon row keeps the app's most recent window as its entry")
         suite.expect(SwitcherSupport.appGroups(items: [groupedSwitcherItems[2], fullscreenElsewhere],
                                                currentSpaceOnly: true).map(\.representativeIndex) == [0, 1],
@@ -5235,7 +5235,7 @@ enum SwitcherModelFeatureTests {
                                                            columns: 2, movingDown: true,
                                                            currentSpaceOnly: true) == 3
                && SwitcherSupport.iconRowSelectionIndex(after: 0, items: wrappedCurrentDesktop, windowRow: false,
-                                                        columns: 2, movingDown: true) == 2,
+                                                        columns: 2, movingDown: true, currentSpaceOnly: false) == 2,
                "a row step in current-desktop mode lands on the app's window here, not its fullscreen window elsewhere")
         let windowlessApps = [SwitcherItem.appOnly(appName: "Gamma", pid: 303),
                               SwitcherItem.appOnly(appName: "Delta", pid: 404)]
@@ -5310,26 +5310,26 @@ enum SwitcherModelFeatureTests {
                "App Switcher expands every backing window without displacing a capped app")
         suite.expect(SwitcherSupport.nextAppSelectionIndex(items: groupedSwitcherItems,
                                                      selectedIndex: 0,
-                                                     delta: 1) == 2,
+                                                     delta: 1, currentSpaceOnly: false) == 2,
                "App Switcher icon-row app navigation skips duplicate windows from the same app")
         suite.expect(SwitcherSupport.nextAppSelectionIndex(items: groupedSwitcherItems,
                                                      selectedIndex: 2,
-                                                     delta: -1) == 0,
+                                                     delta: -1, currentSpaceOnly: false) == 0,
                "App Switcher icon-row app navigation wraps backward by app")
         suite.expect(SwitcherSupport.nextAppSelectionIndex(items: groupedSwitcherItems,
                                                      selectedIndex: 2,
                                                      delta: 1,
-                                                     wrapping: false) == 2,
+                                                     wrapping: false, currentSpaceOnly: false) == 2,
                "held key stops at the last app instead of wrapping, like the system switcher")
         suite.expect(SwitcherSupport.nextAppSelectionIndex(items: groupedSwitcherItems,
                                                      selectedIndex: 0,
                                                      delta: -1,
-                                                     wrapping: false) == 0,
+                                                     wrapping: false, currentSpaceOnly: false) == 0,
                "held key stops at the first app when navigating backward")
         suite.expect(SwitcherSupport.nextAppSelectionIndex(items: groupedSwitcherItems,
                                                      selectedIndex: 0,
                                                      delta: 1,
-                                                     wrapping: false) == 2,
+                                                     wrapping: false, currentSpaceOnly: false) == 2,
                "non-wrapping navigation still advances while not at the edge")
         suite.expect(SwitcherSupport.nextWindowSelectionIndexWithinApp(items: groupedSwitcherItems,
                                                                  selectedIndex: 0,

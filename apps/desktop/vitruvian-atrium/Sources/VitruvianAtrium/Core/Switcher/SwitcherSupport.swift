@@ -1928,9 +1928,12 @@ package enum SwitcherSupport {
     }
 
     /// Current-desktop mode still lists fullscreen windows from other desktops.
+    /// `currentSpaceOnly` has no default: an icon row path that left it out
+    /// would land on a fullscreen window on another desktop while the rest
+    /// land on the app's window here, so every caller says which it means.
     /// One of them represents its app only when the app has no window here,
     /// so picking the app never moves the user to another desktop.
-    package static func appGroups(items: [SwitcherItem], currentSpaceOnly: Bool = false) -> [SwitcherAppGroup] {
+    package static func appGroups(items: [SwitcherItem], currentSpaceOnly: Bool) -> [SwitcherAppGroup] {
         var seen: Set<pid_t> = []
         var groups: [SwitcherAppGroup] = []
         for (index, item) in items.enumerated() where !seen.contains(item.pid) {
@@ -1949,7 +1952,8 @@ package enum SwitcherSupport {
     }
 
     package static func windowlessAppDividerPIDs(items: [SwitcherItem]) -> Set<pid_t> {
-        let groups = appGroups(items: items)
+        // Only which apps, in which order: the same in either scope.
+        let groups = appGroups(items: items, currentSpaceOnly: false)
         let windowedPIDs = Set(items.filter { !$0.isAppEntry }.map(\.pid))
         var dividers: Set<pid_t> = []
         for (previous, current) in zip(groups, groups.dropFirst()) {
@@ -2020,7 +2024,7 @@ package enum SwitcherSupport {
                                               windowRow: Bool,
                                               columns: Int,
                                               movingDown: Bool,
-                                              currentSpaceOnly: Bool = false) -> Int? {
+                                              currentSpaceOnly: Bool) -> Int? {
         guard items.indices.contains(selectedIndex) else { return nil }
         let groups = windowRow ? [] : appGroups(items: items, currentSpaceOnly: currentSpaceOnly)
         let selectedPID = items[selectedIndex].pid
@@ -2051,7 +2055,7 @@ package enum SwitcherSupport {
                                       selectedIndex: Int,
                                       delta: Int,
                                       wrapping: Bool = true,
-                                      currentSpaceOnly: Bool = false) -> Int {
+                                      currentSpaceOnly: Bool) -> Int {
         let groups = appGroups(items: items, currentSpaceOnly: currentSpaceOnly)
         guard !groups.isEmpty else { return 0 }
         guard items.indices.contains(selectedIndex) else {

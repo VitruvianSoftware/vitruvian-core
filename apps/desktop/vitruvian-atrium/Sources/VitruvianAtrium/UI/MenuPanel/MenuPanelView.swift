@@ -1191,6 +1191,21 @@ private enum ControlCategory: String, CaseIterable, Identifiable {
 }
 
 package struct QuickControlsSection: View {
+    /// The Super key row's link to its Settings page, or nil for none.
+    ///
+    /// Issue #2896: while the key is on with Accessibility, the link names the
+    /// mapping. Only the key and its key caps, because the sentence gets cut
+    /// in a mini button at the panel width in several languages (in Italian
+    /// the cut hides the key caps). Without Accessibility nothing is mapped
+    /// yet, so the link keeps Set up… beside the warning, and a switched-off
+    /// row shows no link, like Text Snippets, Radial Menu and Mouse buttons.
+    nonisolated package static func superKeyLinkTitle(enabled: Bool, accessibility: Bool, source: SuperKeySource,
+                                                      keyCaps: String, strings: SuperKeyStrings) -> String? {
+        guard enabled else { return nil }
+        let mappingLabel = "\(strings.sourceLabel(source)) \(keyCaps)"
+        return accessibility ? mappingLabel : strings.manageButton
+    }
+
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var permissions = Permissions.shared
     @ObservedObject private var features = FeatureRuntime.shared
@@ -1849,14 +1864,6 @@ package struct QuickControlsSection: View {
                 superKeyStrings.sourceLabel(superKeySource),
                 keyCaps
             )
-            // Issue #2896: while the key is on with Accessibility, the
-            // Settings link names the mapping. Only the key and its key caps,
-            // because the sentence gets cut in a mini button at the panel
-            // width in several languages (in Italian the cut hides the key
-            // caps). Without Accessibility nothing is mapped yet, so the link
-            // keeps Set up… beside the warning, and a switched-off row shows
-            // no link, like Text Snippets, Radial Menu and Mouse buttons.
-            let mappingLabel = "\(superKeyStrings.sourceLabel(superKeySource)) \(keyCaps)"
             PanelToggleRow(title: superKeyStrings.pageTitle,
                            caption: caption(modifierCaption,
                                             needsAccessibility: superKeyEnabled),
@@ -1868,9 +1875,10 @@ package struct QuickControlsSection: View {
                            needsAttention: superKeyEnabled && !permissions.accessibility,
                            permissionButtonTitle: l10n.s.permissionRequest,
                            permissionAction: accessibilityPermissionAction(superKeyEnabled),
-                           accessoryTitle: superKeyEnabled
-                               ? (permissions.accessibility ? mappingLabel : superKeyStrings.manageButton)
-                               : nil,
+                           accessoryTitle: Self.superKeyLinkTitle(enabled: superKeyEnabled,
+                                                                  accessibility: permissions.accessibility,
+                                                                  source: superKeySource, keyCaps: keyCaps,
+                                                                  strings: superKeyStrings),
                            accessoryAction: {
                                SettingsRouter.shared.page = .superKey
                                appShell()?.openSettingsWindow()

@@ -2017,6 +2017,26 @@ enum FeatureCatalogTests {
                 && Strings.enUS.urlCleanerRemovedFormat.contains("%@"),
                "English formats keep the placeholders their call sites fill")
 
+        // The panel's Super key row links to its Settings page (issue #2896).
+        // Only while the key is on, and it names the mapping only once
+        // Accessibility lets the key map: before that, nothing is mapped.
+        func superKeyLink(enabled: Bool, accessibility: Bool) -> String? {
+            QuickControlsSection.superKeyLinkTitle(enabled: enabled, accessibility: accessibility,
+                                                   source: .rightCommand, keyCaps: "⌃⌥⇧⌘",
+                                                   strings: superKeyEnglish)
+        }
+        let mapping = superKeyLink(enabled: true, accessibility: true)
+        suite.expect(superKeyLink(enabled: false, accessibility: true) == nil
+                && superKeyLink(enabled: false, accessibility: false) == nil
+                && superKeyLink(enabled: true, accessibility: false) == superKeyEnglish.manageButton
+                && mapping != superKeyEnglish.manageButton,
+               "the panel Super key row shows its mapping link only while the key is on with Accessibility, "
+                   + "Set up… while it waits for it, and no link while the key is off")
+        // The whole sentence is cut in a mini button at the panel's width in
+        // several languages, so the link is the key and its key caps alone.
+        suite.expect(mapping == "\(superKeyEnglish.sourceLabel(.rightCommand)) ⌃⌥⇧⌘",
+               "the panel Super key link reads the key and its key caps without the verb")
+
         // MARK: Hub presets and energy badges
 
         suite.expect(FeaturePreset.allCases.allSatisfy { !$0.features.isEmpty },

@@ -59,6 +59,11 @@ This guide adds to the root `AGENTS.md` for this subtree. Read
   `:mutation_fixtures_test` holds you to it: it runs with the pull-request
   tests and fails when a mutation's quoted text is not in its file exactly
   once (`bazel test //apps/desktop/vitruvian-atrium:mutation_fixtures_test`).
+  It also fails a mutation whose `group` is not a suite in `Tests/TestGroups.swift`,
+  or whose `diagnostic` no test of that suite prints, so rewording or moving a
+  check means updating the mutations that name it. To rerun some mutations by
+  hand: `bazel run --config=macos-app //apps/desktop/vitruvian-atrium:mutation_checks
+  -- --only='<name>' --only='<name>'`.
 - After changing the test, fan-helper or Now Playing source lists in `build.sh`,
   or the extractions in `Tests/generate_sources.py`, run
   `bazel run //apps/desktop/vitruvian-atrium:sync_sources`.

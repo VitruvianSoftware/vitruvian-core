@@ -38,18 +38,458 @@ pub fn stale_fixtures_for(root: &Path, mutations: &[Mutation]) -> Vec<String> {
     problems
 }
 
+/// The suites `Tests/TestGroups.swift` lists in `names`, in order.
+pub fn suite_names(test_groups_source: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut in_names = false;
+    for line in test_groups_source.lines() {
+        if !in_names {
+            in_names = line.contains("static let names = [");
+            continue;
+        }
+        if line.trim_start().starts_with(']') {
+            break;
+        }
+        let mut parts = line.split('"');
+        if let (Some(_), Some(name), Some(_)) = (parts.next(), parts.next(), parts.next()) {
+            names.push(name.to_string());
+        }
+    }
+    names
+}
+
+/// The body of one suite's entry in `TestGroups.all(_:)`: from its
+/// `("name", {` to the next entry, or the end of the list.
+fn suite_body<'a>(test_groups_source: &'a str, suite: &str) -> Option<&'a str> {
+    let opening = format!("(\"{}\", {{", suite);
+    let start = test_groups_source.find(&opening)? + opening.len();
+    let rest = &test_groups_source[start..];
+    let mut end = rest.len();
+    let mut offset = 0;
+    for line in rest.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let next_entry = trimmed.starts_with("(\"") && trimmed.contains("\", {");
+        if offset > 0 && (next_entry || trimmed.starts_with(']')) {
+            end = offset;
+            break;
+        }
+        offset += line.len();
+    }
+    Some(&rest[..end])
+}
+
+/// Each identifier in Swift source that starts with a capital letter: the
+/// types (and a few constants) a piece of test code names.
+fn capitalized_identifiers(source: &str) -> std::collections::BTreeSet<&str> {
+    let mut found = std::collections::BTreeSet::new();
+    let bytes = source.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let preceded_by_dot = start > 0 && bytes[start - 1] == b'.';
+            if b.is_ascii_uppercase() && !preceded_by_dot {
+                found.insert(&source[start..i]);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    found
+}
+
+/// The types a Swift file declares or extends.
+fn declared_types(source: &str) -> Vec<&str> {
+    let mut types = Vec::new();
+    for line in source.lines() {
+        let mut words = line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+        while let Some(word) = words.next() {
+            if matches!(word, "enum" | "struct" | "class" | "actor" | "extension") {
+                if let Some(name) = words.find(|w| !w.is_empty()) {
+                    if name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                        types.push(name);
+                    }
+                }
+                break;
+            }
+        }
+    }
+    types
+}
+
+fn swift_files(dir: &Path, into: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            swift_files(&path, into);
+        } else if path.extension().map(|e| e == "swift").unwrap_or(false) {
+            into.push(path);
+        }
+    }
+}
+
+/// A Swift string literal as it prints: its text between interpolations.
+/// Literals joined by `+` count as one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Template {
+    pub pieces: Vec<String>,
+}
+
+impl Template {
+    /// Whether some value of the interpolations makes this literal print a
+    /// line holding `text`, with most of `text` its own words: at least 8
+    /// characters and three tenths of it, so `"\(label)"` claims nothing.
+    pub fn could_print(&self, text: &str) -> bool {
+        if self.pieces.iter().any(|p| p.contains(text)) {
+            return true;
+        }
+        // A message put together from several literals (a case's name, then
+        // its step's) holds one of them whole, a good part of its length.
+        let length = text.chars().count();
+        let part = std::cmp::max(16, (length * 4 + 9) / 10);
+        if self
+            .pieces
+            .iter()
+            .any(|p| p.len() >= part && text.contains(p.as_str()) && p.chars().count() >= part)
+        {
+            return true;
+        }
+        if self.pieces.len() < 2 {
+            return false;
+        }
+        let wanted: Vec<char> = text.chars().collect();
+        let needed = std::cmp::max(8, (wanted.len() * 3 + 9) / 10);
+        // Cheap first: the text holds a whole piece, or starts or ends
+        // with eight characters of one.
+        let head: String = wanted.iter().take(8).collect();
+        let tail: String = wanted[wanted.len().saturating_sub(8)..].iter().collect();
+        let touches = self.pieces.iter().any(|p| {
+            (p.len() >= 4 && text.contains(p.as_str()) && p.chars().count() >= 4)
+                || (wanted.len() >= 8 && (p.contains(&head) || p.contains(&tail)))
+        });
+        if !touches {
+            return false;
+        }
+        // Each piece in order, a wildcard between two: a state is a place in
+        // that sequence, and each holds the most literal characters matched.
+        let mut pattern: Vec<Option<char>> = Vec::new();
+        for (i, piece) in self.pieces.iter().enumerate() {
+            if i > 0 {
+                pattern.push(None);
+            }
+            pattern.extend(piece.chars().map(Some));
+        }
+        let states = pattern.len() + 1;
+        let close = |scores: &mut Vec<Option<usize>>| {
+            for s in 0..pattern.len() {
+                if pattern[s].is_none() {
+                    if let Some(v) = scores[s] {
+                        if scores[s + 1].map(|w| w < v).unwrap_or(true) {
+                            scores[s + 1] = Some(v);
+                        }
+                    }
+                }
+            }
+        };
+        // The text may start anywhere in the line.
+        let mut scores: Vec<Option<usize>> = vec![Some(0); states];
+        for &c in &wanted {
+            let mut next: Vec<Option<usize>> = vec![None; states];
+            for s in 0..pattern.len() {
+                let Some(v) = scores[s] else { continue };
+                let (target, gain) = match pattern[s] {
+                    Some(p) if p == c => (s + 1, 1),
+                    Some(_) => continue,
+                    None => (s, 0),
+                };
+                if next[target].map(|w| w < v + gain).unwrap_or(true) {
+                    next[target] = Some(v + gain);
+                }
+            }
+            close(&mut next);
+            scores = next;
+        }
+        scores.into_iter().flatten().max().unwrap_or(0) >= needed
+    }
+}
+
+/// Reads one literal whose opening quote ends just before `i`, up to its
+/// closing quote (`"` or `"""`). Returns the literal and where it ends.
+fn read_literal(chars: &[char], mut i: usize, multiline: bool) -> (Template, usize) {
+    let mut pieces = vec![String::new()];
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '"' && (!multiline || chars[i..].starts_with(&['"', '"', '"'])) {
+            return (Template { pieces }, i + if multiline { 3 } else { 1 });
+        }
+        if c == '\n' && !multiline {
+            break;
+        }
+        if c == '\\' && i + 1 < chars.len() {
+            let e = chars[i + 1];
+            i += 2;
+            match e {
+                '(' => {
+                    // Skip the interpolated expression, strings in it included.
+                    let mut depth = 1;
+                    while i < chars.len() && depth > 0 {
+                        match chars[i] {
+                            '(' => depth += 1,
+                            ')' => depth -= 1,
+                            '"' => {
+                                let (_, end) = read_literal(chars, i + 1, false);
+                                i = end;
+                                continue;
+                            }
+                            _ => {}
+                        }
+                        i += 1;
+                    }
+                    pieces.push(String::new());
+                }
+                'u' if i < chars.len() && chars[i] == '{' => {
+                    let close = chars[i..].iter().position(|&c| c == '}').map(|p| i + p);
+                    if let Some(close) = close {
+                        let hex: String = chars[i + 1..close].iter().collect();
+                        if let Some(ch) =
+                            u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32)
+                        {
+                            pieces.last_mut().unwrap().push(ch);
+                        }
+                        i = close + 1;
+                    }
+                }
+                'n' => pieces.last_mut().unwrap().push('\n'),
+                't' => pieces.last_mut().unwrap().push('\t'),
+                '0' => pieces.last_mut().unwrap().push('\0'),
+                '\n' if multiline => {}
+                other => pieces.last_mut().unwrap().push(other),
+            }
+            continue;
+        }
+        pieces.last_mut().unwrap().push(c);
+        i += 1;
+    }
+    (Template { pieces }, i)
+}
+
+/// Every string literal in Swift source, comments left out, with literals
+/// joined by `+` read as one.
+pub fn string_templates(source: &str) -> Vec<Template> {
+    let chars: Vec<char> = source.chars().collect();
+    let mut templates = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i..].starts_with(&['/', '/']) {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if chars[i..].starts_with(&['/', '*']) {
+            i += 2;
+            while i < chars.len() && !chars[i..].starts_with(&['*', '/']) {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        if chars[i] != '"' {
+            i += 1;
+            continue;
+        }
+        let multiline = chars[i..].starts_with(&['"', '"', '"']);
+        let (mut template, mut end) =
+            read_literal(&chars, i + if multiline { 3 } else { 1 }, multiline);
+        loop {
+            let mut j = end;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if j >= chars.len() || chars[j] != '+' {
+                break;
+            }
+            j += 1;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if j >= chars.len() || chars[j] != '"' || chars[j..].starts_with(&['"', '"', '"']) {
+                break;
+            }
+            let (next, next_end) = read_literal(&chars, j + 1, false);
+            let mut pieces = next.pieces.into_iter();
+            if let Some(first) = pieces.next() {
+                template.pieces.last_mut().unwrap().push_str(&first);
+            }
+            template.pieces.extend(pieces);
+            end = next_end;
+        }
+        templates.push(template);
+        i = end;
+    }
+    templates
+}
+
+/// Mutations whose run could never detect them however good the test: one
+/// that names a suite `Tests/TestGroups.swift` does not have (the run then
+/// starts no suite at all and aborts), one whose diagnostic no test prints,
+/// or one whose diagnostic lives only in tests its suite never runs (the
+/// suite then passes untouched). Each of these once reported a strong test
+/// as `NOT CAUGHT` for weeks.
+///
+/// Which tests a suite runs is read from the source: the types its entry in
+/// `TestGroups.all(_:)` names, then every type the files declaring those
+/// name, and so on. It errs towards reachable, so a problem here is real.
+pub fn misaimed_fixtures(root: &Path) -> Vec<String> {
+    misaimed_fixtures_for(root, MUTATIONS)
+}
+
+pub fn misaimed_fixtures_for(root: &Path, mutations: &[Mutation]) -> Vec<String> {
+    let tests_dir = root.join("Tests");
+    let groups_path = tests_dir.join("TestGroups.swift");
+    let Ok(groups) = std::fs::read_to_string(&groups_path) else {
+        return vec![format!(
+            "Tests/TestGroups.swift is not there (it must also be in the test's data)"
+        )];
+    };
+    let suites = suite_names(&groups);
+
+    let mut paths = Vec::new();
+    swift_files(&tests_dir, &mut paths);
+    let files: Vec<(PathBuf, String)> = paths
+        .into_iter()
+        .filter(|p| *p != groups_path)
+        .filter_map(|p| std::fs::read_to_string(&p).ok().map(|s| (p, s)))
+        .collect();
+    let messages: Vec<Vec<Template>> = files.iter().map(|(_, s)| string_templates(s)).collect();
+    // Each file's literal text, a NUL between two, so no match spans two.
+    let whole_text: Vec<String> = messages
+        .iter()
+        .map(|templates| {
+            templates
+                .iter()
+                .flat_map(|t| t.pieces.iter().map(String::as_str))
+                .collect::<Vec<_>>()
+                .join("\0")
+        })
+        .collect();
+    let mut declaring: std::collections::BTreeMap<&str, Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for (index, (_, source)) in files.iter().enumerate() {
+        for name in declared_types(source) {
+            declaring.entry(name).or_default().push(index);
+        }
+    }
+
+    // Read once: what each file names.
+    let names: Vec<Vec<&str>> = files
+        .iter()
+        .map(|(_, source)| capitalized_identifiers(source).into_iter().collect())
+        .collect();
+    let reachable_from = |suite: &str| -> Vec<bool> {
+        let mut reached = vec![false; files.len()];
+        let mut queue: Vec<&str> = suite_body(&groups, suite)
+            .map(|body| capitalized_identifiers(body).into_iter().collect())
+            .unwrap_or_default();
+        let mut seen: std::collections::BTreeSet<&str> = queue.iter().copied().collect();
+        while let Some(name) = queue.pop() {
+            for &index in declaring.get(name).map(|v| v.as_slice()).unwrap_or(&[]) {
+                if reached[index] {
+                    continue;
+                }
+                reached[index] = true;
+                for &next in &names[index] {
+                    if seen.insert(next) {
+                        queue.push(next);
+                    }
+                }
+            }
+        }
+        reached
+    };
+    let mut reach: std::collections::BTreeMap<&str, Vec<bool>> = std::collections::BTreeMap::new();
+
+    let mut problems = Vec::new();
+    for m in mutations {
+        if !suites.iter().any(|s| s == m.group) {
+            problems.push(format!(
+                "{}: its group {:?} is not a suite in Tests/TestGroups.swift",
+                m.name, m.group
+            ));
+            continue;
+        }
+        let reached = reach
+            .entry(m.group)
+            .or_insert_with(|| reachable_from(m.group));
+        // Most diagnostics are some literal's text, found in one search of a
+        // file's strings; the slower reading of interpolations is for the rest.
+        let whole = |i: usize| whole_text[i].contains(m.diagnostic);
+        let pieced = |i: usize| messages[i].iter().any(|t| t.could_print(m.diagnostic));
+        if (0..files.len()).any(|i| reached[i] && whole(i))
+            || (0..files.len()).any(|i| reached[i] && pieced(i))
+        {
+            continue;
+        }
+        let holders: Vec<usize> = (0..files.len())
+            .filter(|&i| whole(i) || pieced(i))
+            .collect();
+        if holders.is_empty() {
+            problems.push(format!(
+                "{}: no test under Tests/ prints its diagnostic {:?}",
+                m.name, m.diagnostic
+            ));
+            continue;
+        }
+        let held_in: Vec<String> = holders
+            .iter()
+            .map(|&i| {
+                files[i]
+                    .0
+                    .strip_prefix(root)
+                    .unwrap_or(&files[i].0)
+                    .display()
+                    .to_string()
+            })
+            .collect();
+        problems.push(format!(
+            "{}: its diagnostic is in {}, which the {:?} suite never runs",
+            m.name,
+            held_in.join(", "),
+            m.group
+        ));
+    }
+    problems
+}
+
 pub fn check(root: &Path) -> i32 {
     let problems = stale_fixtures(root);
     if !problems.is_empty() {
         eprintln!(
-            "These mutations in Tests/mutation_checks.py no longer match the source they quote.\n\
+            "These mutations in mutation_checks no longer match the source they quote.\n\
              Update each to plant the same regression in the code as it is now:\n  {}",
             problems.join("\n  ")
         );
         return 1;
     }
+    let misaimed = misaimed_fixtures(root);
+    if !misaimed.is_empty() {
+        eprintln!(
+            "These mutations in mutation_checks could never be detected: each must name the \
+             suite that runs its test, and the words that test prints when it fails:\n  {}",
+            misaimed.join("\n  ")
+        );
+        return 1;
+    }
     println!(
-        "MUTATION FIXTURES OK ({} mutations match their source)",
+        "MUTATION FIXTURES OK ({} mutations match their source and their test)",
         MUTATIONS.len()
     );
     0
@@ -202,6 +642,7 @@ pub fn run_mutation_suite(
     root: &Path,
     bazel_flags: &[String],
     shard: Shard,
+    only: &[String],
 ) -> Result<(), String> {
     let paths: std::collections::BTreeSet<&str> = MUTATIONS.iter().map(|m| m.relative).collect();
     let output = Command::new("git")
@@ -225,8 +666,21 @@ pub fn run_mutation_suite(
             stale.join("\n  ")
         ));
     }
-
-    let selected = shard.select(MUTATIONS);
+    let mut selected = shard.select(MUTATIONS);
+    if !only.is_empty() {
+        if let Some(unknown) = only
+            .iter()
+            .find(|n| !MUTATIONS.iter().any(|m| m.name == n.as_str()))
+        {
+            return Err(format!("--only: no mutation is named {:?}", unknown));
+        }
+        selected.retain(|m| only.iter().any(|n| n == m.name));
+        println!(
+            "Only {} of {} mutations, by name",
+            selected.len(),
+            MUTATIONS.len()
+        );
+    }
     if shard != Shard::ALL {
         println!(
             "Shard {}/{}: {} of {} mutations",
@@ -236,6 +690,25 @@ pub fn run_mutation_suite(
             MUTATIONS.len()
         );
     }
+
+    // A mutation that names no suite, or words no test of its suite prints,
+    // cannot be detected: it is reported without spending a run on it.
+    let picked: Vec<Mutation> = selected.iter().map(|m| **m).collect();
+    let total = selected.len();
+    let misaimed = misaimed_fixtures_for(root, &picked);
+    let mut missed: Vec<String> = Vec::new();
+    for problem in &misaimed {
+        println!("NOT CAUGHT: {}", problem);
+    }
+    selected.retain(|m| {
+        let aimed = !misaimed
+            .iter()
+            .any(|p| p.starts_with(&format!("{}: ", m.name)));
+        if !aimed {
+            missed.push(m.name.to_string());
+        }
+        aimed
+    });
 
     println!("Checking the unmodified baseline…");
     let (status, output_text) = run(workspace, bazel_flags, &[], 3600)?;
@@ -249,7 +722,6 @@ pub fn run_mutation_suite(
 
     // Keep going past a mutation that is not caught, so one run names every
     // weak test in its shard rather than one a week.
-    let mut missed: Vec<String> = Vec::new();
     for m in &selected {
         let path = root.join(m.relative);
         let original = std::fs::read_to_string(&path)
@@ -297,14 +769,11 @@ pub fn run_mutation_suite(
         return Err(format!(
             "{} of {} mutations were not caught by their intended assertion:\n  {}",
             missed.len(),
-            selected.len(),
+            total,
             missed.join("\n  ")
         ));
     }
-    println!(
-        "MUTATION CHECKS OK ({} regressions detected)",
-        selected.len()
-    );
+    println!("MUTATION CHECKS OK ({} regressions detected)", total);
     Ok(())
 }
 
@@ -331,8 +800,11 @@ pub fn run_cli(args: &[String]) -> i32 {
     let root = workspace.join("apps/desktop/vitruvian-atrium");
     let mut shard = Shard::ALL;
     let mut bazel_flags: Vec<String> = Vec::new();
+    let mut only: Vec<String> = Vec::new();
     for arg in args {
-        if let Some(value) = arg.strip_prefix("--shard=") {
+        if let Some(name) = arg.strip_prefix("--only=") {
+            only.push(name.to_string());
+        } else if let Some(value) = arg.strip_prefix("--shard=") {
             match Shard::parse(value) {
                 Ok(s) => shard = s,
                 Err(e) => {
@@ -345,7 +817,7 @@ pub fn run_cli(args: &[String]) -> i32 {
         }
     }
 
-    match run_mutation_suite(&workspace, &root, &bazel_flags, shard) {
+    match run_mutation_suite(&workspace, &root, &bazel_flags, shard, &only) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("{}", e);
@@ -496,8 +968,8 @@ mod tests {
     fn mutations_count() {
         assert_eq!(
             MUTATIONS.len(),
-            604,
-            "expected 604 mutations from the Python source"
+            603,
+            "expected 603 mutations from the Python source"
         );
     }
 
@@ -634,5 +1106,110 @@ TESTS FAILED: the failed checks are listed under their suites above
         assert_eq!(tail("abcdef", 3), "def");
         assert_eq!(tail("ab", 3), "ab");
         assert_eq!(tail("é€ab", 3), "€ab");
+    }
+
+    #[test]
+    fn suite_names_reads_the_names_list() {
+        let source = "enum TestGroups {\n    nonisolated static let names = [\n        \"harness\",\n        \"notch\",\n    ]\n}\n";
+        assert_eq!(suite_names(source), vec!["harness", "notch"]);
+    }
+
+    #[test]
+    fn string_templates_read_interpolations_joins_and_escapes() {
+        let source = concat!(
+            "let a = \"plain \\\"quoted\\\" text\" // \"a comment\"\n",
+            "suite.expect(x, \"\\(label) and \\(f(\"inner\")): done\")\n",
+            "suite.expect(y, \"first half, \"\n    + \"second half\")\n",
+        );
+        let pieces: Vec<Vec<String>> = string_templates(source)
+            .into_iter()
+            .map(|t| t.pieces)
+            .collect();
+        assert_eq!(
+            pieces,
+            vec![
+                vec!["plain \"quoted\" text".to_string()],
+                vec!["".to_string(), " and ".to_string(), ": done".to_string()],
+                vec!["first half, second half".to_string()],
+            ]
+        );
+    }
+
+    #[test]
+    fn a_template_prints_its_own_words_with_any_interpolation() {
+        let label = Template {
+            pieces: vec![
+                "".into(),
+                ": only usable catalog coverage clears a warning".into(),
+            ],
+        };
+        assert!(label
+            .could_print("manifest 404 missing: only usable catalog coverage clears a warning"));
+        assert!(label.could_print("only usable catalog coverage"));
+        assert!(!label.could_print("a different sentence altogether, with nothing in common"));
+        // An interpolation alone claims nothing.
+        let bare = Template {
+            pieces: vec!["".into(), "".into()],
+        };
+        assert!(!bare.could_print("anything at all may be put in here"));
+        // A step's words put after its case's name, from two literals.
+        let step = Template {
+            pieces: vec!["narrowed without changing selection".into()],
+        };
+        assert!(step.could_print("previews search/narrowed without changing selection"));
+    }
+
+    fn app_with(tests: &[(&str, &str)]) -> PathBuf {
+        let dir = make_temp_dir();
+        fs::create_dir_all(dir.join("Tests")).unwrap();
+        fs::write(
+            dir.join("Tests/TestGroups.swift"),
+            "enum TestGroups {\n    nonisolated static let names = [\n        \"alpha\",\n        \"beta\",\n    ]\n    static func all(_ suite: TestSuite) -> [(String, () -> Void)] {\n        [\n            (\"alpha\", { AlphaTests.run(suite) }),\n            (\"beta\", { BetaTests.run(suite) }),\n        ]\n    }\n}\n",
+        )
+        .unwrap();
+        for (file, text) in tests {
+            fs::write(dir.join("Tests").join(file), text).unwrap();
+        }
+        dir
+    }
+
+    fn aimed(name: &'static str, group: &'static str, diagnostic: &'static str) -> Mutation {
+        Mutation {
+            name,
+            group,
+            relative: "x.swift",
+            before: "a",
+            after: "b",
+            diagnostic,
+        }
+    }
+
+    #[test]
+    fn misaimed_names_each_mutation_its_run_could_never_detect() {
+        let dir = app_with(&[
+            ("AlphaTests.swift", "enum AlphaTests {\n    static func run(_ suite: TestSuite) {\n        HelperChecks.run(suite)\n        suite.expect(false, \"alpha holds\")\n    }\n}\n"),
+            ("HelperChecks.swift", "enum HelperChecks {\n    static func run(_ suite: TestSuite) { suite.expect(false, \"the helper holds\") }\n}\n"),
+            ("BetaTests.swift", "enum BetaTests {\n    static func run(_ suite: TestSuite) { suite.expect(false, \"beta holds\") }\n}\n"),
+        ]);
+        let mutations = [
+            aimed("fine", "alpha", "alpha holds"),
+            aimed("reached through a helper", "alpha", "the helper holds"),
+            aimed("no such suite", "gamma", "alpha holds"),
+            aimed("words no test prints", "alpha", "nothing says this"),
+            aimed("the other suite's test", "alpha", "beta holds"),
+        ];
+        let problems = misaimed_fixtures_for(&dir, &mutations);
+        assert_eq!(problems.len(), 3, "{:?}", problems);
+        assert!(problems[0].starts_with("no such suite: ") && problems[0].contains("not a suite"));
+        assert!(
+            problems[1].starts_with("words no test prints: ")
+                && problems[1].contains("no test under Tests/")
+        );
+        assert!(
+            problems[2].starts_with("the other suite's test: ")
+                && problems[2]
+                    .contains("Tests/BetaTests.swift, which the \"alpha\" suite never runs")
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

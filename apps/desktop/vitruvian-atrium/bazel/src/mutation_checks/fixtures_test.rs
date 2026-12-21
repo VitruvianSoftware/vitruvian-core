@@ -22,3 +22,18 @@ fn test_all_mutation_fixtures_match_real_sources() {
         0
     );
 }
+
+/// A mutation whose suite does not exist, or never runs the test that prints
+/// its diagnostic, reads as `NOT CAUGHT` in the weekly run however strong the
+/// test is. Found here, in the pull request that moves the test.
+#[test]
+fn test_every_mutation_names_the_suite_and_words_of_its_test() {
+    let app_dir = Path::new("apps/desktop/vitruvian-atrium");
+    let problems = mutation_checks::misaimed_fixtures(app_dir);
+    assert!(
+        problems.is_empty(),
+        "{} mutations could never be detected:\n  {}",
+        problems.len(),
+        problems.join("\n  ")
+    );
+}

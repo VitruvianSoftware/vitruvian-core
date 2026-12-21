@@ -282,7 +282,7 @@ pub const MUTATIONS: &[Mutation] = &[
         relative: "Sources/VitruvianAtrium/Services/Notch/NotchService.swift",
         before: "            self.heldDrag = false\n            self.collapse()\n",
         after: "            self.heldDrag = false\n",
-        diagnostic: "a tile that stays out closes the island on either display and lets the drag go on without it",
+        diagnostic: "further moves outside keep the first deadline",
     },
     Mutation {
         name: "a shelf drag closes the island before releasing its hold",
@@ -290,7 +290,7 @@ pub const MUTATIONS: &[Mutation] = &[
         relative: "Sources/VitruvianAtrium/Services/Notch/NotchService.swift",
         before: "            self.heldDrag = false\n            self.collapse()\n",
         after: "            self.collapse()\n            self.heldDrag = false\n",
-        diagnostic: "a tile that stays out closes the island on either display and lets the drag go on without it",
+        diagnostic: "further moves outside keep the first deadline",
     },
     Mutation {
         name: "a shelf tile back inside the island keeps its close deadline",
@@ -1109,14 +1109,6 @@ pub const MUTATIONS: &[Mutation] = &[
         diagnostic: "current-desktop icon row picks the app's window here over its fullscreen window on another desktop",
     },
     Mutation {
-        name: "icon row steps ignore the current desktop",
-        group: "switcher-model",
-        relative: "Sources/VitruvianAtrium/Services/Switcher/AppSwitcher.swift",
-        before: "                                                              wrapping: wrapping,\n                                                              currentSpaceOnly: currentSpaceOnly)",
-        after: "                                                              wrapping: wrapping)",
-        diagnostic: "the icon row's first selection, app steps, icon clicks and edge hover share the current-desktop entry",
-    },
-    Mutation {
         name: "a slow permission check lets the capture through",
         group: "switcher",
         relative: "Sources/VitruvianAtrium/Services/Switcher/WindowServerCaptureQueue.swift",
@@ -1490,7 +1482,7 @@ pub const MUTATIONS: &[Mutation] = &[
         relative: "Sources/VitruvianAtrium/Core/Notch/NotchSupport.swift",
         before: "        headerCameraGap > 0 ? (contentWidth - headerCameraGap) / 2 : nil\n",
         after: "        headerCameraGap > 0 ? contentWidth / 2 : nil\n",
-        diagnostic: "the header's halves leave exactly the camera between them, or one row spans the top",
+        diagnostic: "the top row's halves leave exactly the camera between them, or one row spans the top",
     },
     Mutation {
         name: "a reverted Codex thread's log loses its turn",
@@ -1758,11 +1750,11 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "a tool's program may be a named pipe",
-        group: "tool-runtime",
+        group: "platform",
         relative: "Sources/VitruvianAtrium/Core/Platform/ExternalToolManifest.swift",
         before: "        guard (try? fileManager.attributesOfItem(atPath: file.path))?[.type] as? FileAttributeType == .typeRegular\n        else { return .programMissing(program) }\n",
         after: "",
-        diagnostic: "a named pipe where the program should be, with the execute permission: the app says ok",
+        diagnostic: "a named pipe where the program should be is no program, even with the execute permission",
     },
     Mutation {
         name: "an outside tool waits for a macOS grant before it starts",
@@ -2514,7 +2506,7 @@ pub const MUTATIONS: &[Mutation] = &[
         relative: "Sources/VitruvianAtrium/Services/Platform/External/ExternalToolStore.swift",
         before: "                                            dataFolder: data.path,\n                                            features: Self.features.map(\\.rawValue)),\n",
         after: "                                            dataFolder: data.path),\n",
-        diagnostic: "the hello names what this app has: a status, a choice block, options on a preference, a status's words, a tool's own settings opened from its panel, chips, and sections and help",
+        diagnostic: "the hello names exactly the features on the app's own list, not every name the protocol has",
     },
     Mutation {
         name: "a start time before 1970 is read",
@@ -2530,7 +2522,7 @@ pub const MUTATIONS: &[Mutation] = &[
         relative: "Sources/VitruvianAtrium/Services/Platform/External/ExternalToolStore.swift",
         before: "                                                                  .statusActivity, .openSettings,\n",
         after: "                                                                  .openSettings,\n",
-        diagnostic: "the hello names what this app has: a status, a choice block, options on a preference, a status's words, a tool's own settings opened from its panel, chips, and sections and help",
+        diagnostic: "the app has or knows every feature of the protocol, each once",
     },
     Mutation {
         name: "the app forgets it opens a tool's settings",
@@ -2538,7 +2530,7 @@ pub const MUTATIONS: &[Mutation] = &[
         relative: "Sources/VitruvianAtrium/Services/Platform/External/ExternalToolStore.swift",
         before: "                                                                  .statusActivity, .openSettings,\n",
         after: "                                                                  .statusActivity,\n",
-        diagnostic: "the hello names what this app has: a status, a choice block, options on a preference, a status's words, a tool's own settings opened from its panel, chips, and sections and help",
+        diagnostic: "the app has or knows every feature of the protocol, each once",
     },
     Mutation {
         name: "a tool's settings panel is opened as a window",
@@ -2682,7 +2674,7 @@ pub const MUTATIONS: &[Mutation] = &[
         relative: "Sources/VitruvianAtrium/UI/ToolPanels/ToolStatusMark.swift",
         before: "        breathes = status.state == .busy\n",
         after: "        breathes = false\n",
-        diagnostic: "busy is amber: 9 points, medium, orange, breathing",
+        diagnostic: "only busy breathes: a tool at work pulses, and every other state stays still",
     },
     Mutation {
         name: "the agreement sheet says nothing of a status",
@@ -2798,7 +2790,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "a saved picture's name keeps the title's folders",
-        group: "platform",
+        group: "tool-runtime",
         relative: "Sources/VitruvianAtrium/UI/ToolPanels/ToolImagePreview.swift",
         before: "        let last = (title ?? \"\").components(separatedBy: CharacterSet(charactersIn: \"/\\\\:\")).last ?? \"\"\n",
         after: "        let last = title ?? \"\"\n",
@@ -2806,7 +2798,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "a saved picture's name may be hidden",
-        group: "platform",
+        group: "tool-runtime",
         relative: "Sources/VitruvianAtrium/UI/ToolPanels/ToolImagePreview.swift",
         before: "        while name.hasPrefix(\".\") { name = String(name.dropFirst()).trimmingCharacters(in: .whitespaces) }\n",
         after: "",
@@ -2814,7 +2806,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "closing the preview deletes the whole preview folder",
-        group: "platform",
+        group: "tool-runtime",
         relative: "Sources/VitruvianAtrium/UI/ToolPanels/ToolImagePreview.swift",
         before: "        for folder in written where folder.deletingLastPathComponent().standardizedFileURL == root.standardizedFileURL {\n",
         after: "        try? FileManager.default.removeItem(at: root)\n        for folder in written where folder.deletingLastPathComponent().standardizedFileURL == root.standardizedFileURL {\n",
@@ -2822,7 +2814,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "a copy for Preview is readable by everyone",
-        group: "platform",
+        group: "tool-runtime",
         relative: "Sources/VitruvianAtrium/UI/ToolPanels/ToolImagePreview.swift",
         before: "        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)\n",
         after: "        try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)\n",
@@ -2850,7 +2842,7 @@ pub const MUTATIONS: &[Mutation] = &[
         relative: "Sources/VitruvianAtrium/Services/Platform/External/ExternalToolStore.swift",
         before: "    nonisolated package static let notDrawnYet: [ProtocolFeature] = []\n",
         after: "    nonisolated package static let notDrawnYet: [ProtocolFeature] = [.imagePreview]\n",
-        diagnostic: "the app claims pictures shown large (ui.imagePreview)",
+        diagnostic: "the app has or knows every feature of the protocol, each once",
     },
     Mutation {
         name: "a page over 256 KB is drawn",
@@ -3542,11 +3534,11 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "View on GitHub leads to a repository that does not exist",
-        group: "updates",
+        group: "switcher-model",
         relative: "Sources/VitruvianAtrium/Core/AppInfo.swift",
         before: "    package static let repositoryURL = URL(string: \"https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-atrium\")!\n",
         after: "    package static let repositoryURL = URL(string: \"https://github.com/VitruvianSoftware/vitruvian\")!\n",
-        diagnostic: "View on GitHub opens this app's source in the public vitruvian-core repository",
+        diagnostic: "every outbound app link points at Vitruvian Atrium's own repository, never upstream's channels",
     },
     Mutation {
         name: "the About box drops VitruvianSoftware from its copyright",
@@ -3554,7 +3546,7 @@ pub const MUTATIONS: &[Mutation] = &[
         relative: "Resources/Info.plist",
         before: "\t<string>© 2026 VitruvianSoftware. Portions © 2026 Vorssaint.</string>\n",
         after: "\t<string>© 2026 Vorssaint</string>\n",
-        diagnostic: "Settings > About shows the About box's copyright, which credits VitruvianSoftware and keeps Vorssaint's notice",
+        diagnostic: "Settings > About shows the About box's copyright, which credits VitruvianSoftware and keeps upstream's notice as the license requires",
     },
     Mutation {
         name: "the notification list orders groups by arrival in the inbox, not by their newest message",
@@ -3578,7 +3570,7 @@ pub const MUTATIONS: &[Mutation] = &[
         relative: "Sources/VitruvianAtrium/Core/Preferences.swift",
         before: "                                                             default: NotchNotificationLayout.cards.rawValue)\n",
         after: "                                                             default: NotchNotificationLayout.list.rawValue)\n",
-        diagnostic: "the registered default layout is the cards",
+        diagnostic: "with no saved layout the page shows cards, as it always has",
     },
     Mutation {
         name: "an unknown saved layout reads as the list",
@@ -3874,7 +3866,7 @@ pub const MUTATIONS: &[Mutation] = &[
         relative: "Sources/VitruvianAtrium/Core/AppInfo.swift",
         before: "    package static let sdkURL = URL(string: \"https://github.com/VitruvianSoftware/vitruvian-sdk\")!\n",
         after: "    package static let sdkURL = URL(string: \"https://vitruviansoftware.dev/sdk/\")!\n",
-        diagnostic: "the SDK link opens the vitruvian-sdk repository on GitHub",
+        diagnostic: "every language names the Vitruvian SDK once, untranslated, so its name is the link",
     },
     Mutation {
         name: "a Claude mid-week reset moves the week's renewal",
@@ -4246,18 +4238,18 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "panel Super key link shows the mapping without Accessibility",
-        group: "pointer-input",
+        group: "features",
         relative: "Sources/VitruvianAtrium/UI/MenuPanel/MenuPanelView.swift",
-        before: "? (permissions.accessibility ? mappingLabel : superKeyStrings.manageButton)",
-        after: "? mappingLabel",
-        diagnostic: "the panel Super key row shows its mapping link only while the key is on with",
+        before: "        return accessibility ? mappingLabel : strings.manageButton\n",
+        after: "        return mappingLabel\n",
+        diagnostic: "the panel Super key row shows its mapping link only while the key is on with Accessibility",
     },
     Mutation {
         name: "panel Super key link shows the whole caption sentence",
-        group: "pointer-input",
+        group: "features",
         relative: "Sources/VitruvianAtrium/UI/MenuPanel/MenuPanelView.swift",
-        before: "let mappingLabel = \"\\(superKeyStrings.sourceLabel(superKeySource)) \\(keyCaps)\"",
-        after: "let mappingLabel = modifierCaption",
+        before: "let mappingLabel = \"\\(strings.sourceLabel(source)) \\(keyCaps)\"",
+        after: "let mappingLabel = String(format: strings.panelCaptionFormat, strings.sourceLabel(source), keyCaps)",
         diagnostic: "the panel Super key link reads the key and its key caps without the verb",
     },
     Mutation {
@@ -4310,7 +4302,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "browser covers start on",
-        group: "notch-music",
+        group: "notch",
         relative: "Sources/VitruvianAtrium/Core/Preferences.swift",
         before: "Preference(DefaultsKey.notchBrowserCovers, default: false)",
         after: "Preference(DefaultsKey.notchBrowserCovers, default: true)",
@@ -4318,7 +4310,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "browser covers ignore their option",
-        group: "notch-music",
+        group: "notch",
         relative: "Sources/VitruvianAtrium/Services/Notch/NotchBrowserArtworkSupport.swift",
         before: "NotchSupport.isEnabled(in: defaults) && defaults[Preferences.notchBrowserCovers]",
         after: "NotchSupport.isEnabled(in: defaults)",
@@ -4326,7 +4318,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "a browser tab that starts with the song gives its cover",
-        group: "notch-music",
+        group: "notch",
         relative: "Sources/VitruvianAtrium/Services/Notch/NotchBrowserArtworkSupport.swift",
         before: "        if page == track { return true }\n",
         after: "        if page.hasPrefix(track) { return true }\n",
@@ -4334,7 +4326,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "a browser tab reads as its newest history entry",
-        group: "notch-music",
+        group: "notch",
         relative: "Sources/VitruvianAtrium/Services/Notch/NotchBrowserArtworkSupport.swift",
         before: "let current = min(max((tab[\"index\"] as? Int ?? entries.count) - 1, 0), entries.count - 1)",
         after: "let current = entries.count - 1",
@@ -4342,7 +4334,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "Apple is asked from a session saved before the lookup",
-        group: "notch-music",
+        group: "notch",
         relative: "Sources/VitruvianAtrium/Services/Notch/NotchBrowserArtworkSupport.swift",
         before: "        savedAt >= lookupStarted && tabs.contains",
         after: "        tabs.contains",
@@ -4350,7 +4342,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "browser covers are looked up with their option off",
-        group: "notch-music",
+        group: "notch",
         relative: "Sources/VitruvianAtrium/Services/Notch/NotchBrowserArtworkSupport.swift",
         before: "        guard isEnabled(in: defaults),\n              let bundle = playback.track.appBundleIdentifier,",
         after: "        guard let bundle = playback.track.appBundleIdentifier,",
@@ -4358,7 +4350,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "two songs that share a title share a browser cover",
-        group: "notch-music",
+        group: "notch",
         relative: "Sources/VitruvianAtrium/Services/Notch/NotchBrowserArtworkSupport.swift",
         before: "        return [bundle, playback.track.artist ?? \"\", title].joined(separator: \"\\n\")\n",
         after: "        return [bundle, title].joined(separator: \"\\n\")\n",
@@ -4366,7 +4358,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "a browser session of any size is decoded",
-        group: "notch-music",
+        group: "notch",
         relative: "Sources/VitruvianAtrium/Services/Notch/NotchBrowserArtworkSupport.swift",
         before: "        guard size > 0, size <= maximumSessionBytes else { return nil }\n",
         after: "        guard size > 0 else { return nil }\n",
@@ -4374,7 +4366,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "Apple album art loads from any host",
-        group: "notch-music",
+        group: "notch",
         relative: "Sources/VitruvianAtrium/Services/Notch/NotchBrowserArtworkSupport.swift",
         before: "              cover.host?.lowercased().hasSuffix(\".mzstatic.com\") == true else { return nil }\n",
         after: "              cover.host != nil else { return nil }\n",
@@ -4670,7 +4662,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "quit protection keeps the native switcher open after Command is let go",
-        group: "pointer-input",
+        group: "quit-protection",
         relative: "Sources/VitruvianAtrium/Services/QuitProtection/QuitProtectionService.swift",
         before: "        guard flags.contains(.maskCommand) else { isActive = false; return }\n",
         after: "        guard flags.contains(.maskCommand) else { return }\n",
@@ -4678,7 +4670,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "quit protection keeps the native switcher open on Escape",
-        group: "pointer-input",
+        group: "quit-protection",
         relative: "Sources/VitruvianAtrium/Services/QuitProtection/QuitProtectionService.swift",
         before: "        } else if keyCode == 53 || (isActive && isPeriod()) {\n",
         after: "        } else if isActive && isPeriod() {\n",

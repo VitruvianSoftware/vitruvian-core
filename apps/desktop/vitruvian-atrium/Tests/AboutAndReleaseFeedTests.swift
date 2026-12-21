@@ -127,6 +127,7 @@ enum VitruvianAtriumReleaseFeedContract {
             ("vitruvian-atrium-v3.52.0-beta.1", "3.52.0-beta.1"),
             ("vitruvian-atrium-beta-latest", nil),
             ("vitruvian-viewer-v1.0.0", nil),
+            ("vitruvian-atrium-viewer-v1.0.0", nil),
             ("vitruvian-sdk-v1.4.0", nil),
             ("vitruvian-tool-github-v1.2.0", nil),
             ("v3.51.0", nil),
@@ -150,8 +151,10 @@ enum VitruvianAtriumReleaseFeedContract {
         suite.expect(VitruvianAtriumReleases.newestTag(in: wide, includeBetas: false) == "vitruvian-atrium-v3.52.1"
                 && VitruvianAtriumReleases.newestTag(in: tags, includeBetas: false) == "vitruvian-atrium-v3.52.1",
                "the newest stable release is found by version among other products' tags")
-        let lookalike = VitruvianAtriumReleases.tags(fromRefList: refList(adding: ["vitruvian-viewer-v9.0.0"])) ?? []
-        suite.expect(lookalike.contains("vitruvian-viewer-v9.0.0")
+        // The prefix the tag list asks git for, so git sends this one too.
+        let lookalike = VitruvianAtriumReleases.tags(fromRefList: refList(adding: ["vitruvian-atrium-viewer-v9.0.0"])) ?? []
+        suite.expect(lookalike.contains("vitruvian-atrium-viewer-v9.0.0")
+                && VitruvianAtriumReleases.version(ofTag: "vitruvian-atrium-viewer-v9.0.0") == nil
                 && VitruvianAtriumReleases.newestTag(in: lookalike, includeBetas: true) == "vitruvian-atrium-v3.52.1",
                "another product whose tag starts with vitruvian-atrium-v is never taken for Vitruvian Atrium's newest release")
         let withBeta = tags + ["vitruvian-atrium-v3.53.0-beta.1"]
@@ -431,9 +434,10 @@ enum AboutPageContract {
         let plist = (try? Data(contentsOf: URL(fileURLWithPath: "Resources/Info.plist")))
             .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
         let aboutBox = plist?["NSHumanReadableCopyright"] as? String
-        suite.expect(aboutBox?.isEmpty == false && aboutBox?.contains("Vorssaint") == true
+        suite.expect(aboutBox?.contains("VitruvianSoftware") == true && aboutBox?.contains("Vorssaint") == true
                 && AppInfo.copyrightNotice == aboutBox && AppInfo.copyright == aboutBox,
-               "Settings > About shows the About box's copyright, which keeps upstream's notice as the license requires")
+               "Settings > About shows the About box's copyright, which credits VitruvianSoftware and keeps "
+                   + "upstream's notice as the license requires")
 
         let loader = UpdateShowcaseMediaLoader()
         loader.load()
