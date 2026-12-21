@@ -256,7 +256,7 @@ categories:
 
       - id: vitruvian-desktop-relay
         name: Vitruvian Desktop Relay connector (vrelay)
-        version: "0.1.19"
+        version: "0.1.20"
         summary: >-
           The Mac side of Vitruvian Desktop Relay: it lets Claude on the web or your phone use
           this Mac, and asks you before it does anything but read. It runs in the background,
@@ -265,20 +265,20 @@ categories:
         platforms: ["macOS (Apple silicon only)"]
         downloads:
           - label: Connector tarball
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v0.1.19/vrelay-0.1.19-darwin-arm64.tar.gz
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v0.1.20/vrelay-0.1.20-darwin-arm64.tar.gz
             size: 50.1 MB
             arch: arm64
           - label: SHA-256 checksum
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v0.1.19/vrelay-0.1.19-darwin-arm64.tar.gz.sha256
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v0.1.20/vrelay-0.1.20-darwin-arm64.tar.gz.sha256
             size: 0 KB
             arch: arm64
           - label: Claude Desktop extension
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v0.1.19/vitruvian-desktop-relay-mcp-0.1.19.mcpb
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v0.1.20/vitruvian-desktop-relay-mcp-0.1.20.mcpb
             size: 4 KB
         first_install:
           - label: Install it (Terminal), then sign in with ~/.local/share/vrelay/vrelay login
-            command: v=0.1.19; base=https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v$v; cd "$(mktemp -d)" && curl -fL --remote-name-all "$base/vrelay-$v-darwin-arm64.tar.gz" "$base/vrelay-$v-darwin-arm64.tar.gz.sha256" && shasum -a 256 -c "vrelay-$v-darwin-arm64.tar.gz.sha256" && tar -xzf "vrelay-$v-darwin-arm64.tar.gz" && "vrelay-$v/install" --from "vrelay-$v"
-        releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases/tag/vitruvian-relay-connector-v0.1.19
+            command: v=0.1.20; base=https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v$v; cd "$(mktemp -d)" && curl -fL --remote-name-all "$base/vrelay-$v-darwin-arm64.tar.gz" "$base/vrelay-$v-darwin-arm64.tar.gz.sha256" && shasum -a 256 -c "vrelay-$v-darwin-arm64.tar.gz.sha256" && tar -xzf "vrelay-$v-darwin-arm64.tar.gz" && "vrelay-$v/install" --from "vrelay-$v"
+        releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases/tag/vitruvian-relay-connector-v0.1.20
         source_url: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector
         extensions_url: /ai/#vitruvian-desktop-relay-mcp
         extensions_label: Agent plugins for Claude, Codex, Gemini and more
