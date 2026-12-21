@@ -187,7 +187,7 @@ package final class AgentUsageService: ObservableObject {
         startTimer()
         queue.async { [self] in
             guard readerSession >= 0 else { return }
-            watch(AgentLogRoot.all(home: home, claudeProfile: readerClaudeProfile).filter { enabled.contains($0.provider) })
+            watch(AgentLogRoot.all(home: home, claudeProfile: readerClaudeProfile, providers: enabled))
             filesChanged([], rescan: true)
             startPolling()
             // Time went by meanwhile: a window or the day may have moved on.
@@ -318,11 +318,12 @@ package final class AgentUsageService: ObservableObject {
             loadPrices()
             // Keep the loading state until all initial history has been read.
             let horizon = Date().addingTimeInterval(-Self.horizon)
-            let roots = AgentLogRoot.all(home: home, claudeProfile: claudeProfile).filter { providers.contains($0.provider) }
+            let roots = AgentLogRoot.all(home: home, claudeProfile: claudeProfile, providers: providers)
+            let cursorRoot = roots.first { $0.provider == .cursor }?.url
             let files = AgentLogReader.discover(roots, since: horizon)
             // Resumes where the last launch stopped, among the logs there now.
             if let saved = AgentUsageArchive.load(), saved.providers == providers {
-                let resumed = AgentUsageArchive.resume(saved, logs: Set(files.map(\.path)), since: horizon)
+                let resumed = AgentUsageArchive.resume(saved, logs: Set(files.map(\.path)), since: horizon, cursorRoot: cursorRoot)
                 (store, cursors) = (resumed.store, resumed.cursors)
                 // What the resume took back leaves the disk at the next save.
                 if resumed.unchanged { savedMark = progressMark }
@@ -330,7 +331,7 @@ package final class AgentUsageService: ObservableObject {
             for file in files {
                 // A stop while reading leaves the rest for the next start.
                 guard !cancellation.isCancelled else { return }
-                read(file.path, provider: file.provider)
+                read(file.path, provider: file.provider, cursorRoot: cursorRoot)
             }
             guard !cancellation.isCancelled else { return }
             let now = Date()
@@ -393,9 +394,10 @@ package final class AgentUsageService: ObservableObject {
         guard mark != savedMark else { return }
         // A log that started over while running still counts what its old
         // contents gave. Left out, the next launch reads it as rewritten.
+        // Cursor has no usage records to undo when its transcript is rewritten.
         // Nothing from OpenCode's database is saved. Its open replies and
         // sessions live only in memory, so each launch reads it again.
-        let kept = cursors.values.filter { !$0.restarted && $0.provider != .opencode }
+        let kept = cursors.values.filter { $0.provider == .cursor || (!$0.restarted && $0.provider != .opencode) }
         let contents = AgentUsageArchive.Contents(providers: providers, store: store.saved, cursors: kept.map(\.saved))
         if save(contents) { savedMark = mark }
     }
@@ -410,6 +412,7 @@ package final class AgentUsageService: ObservableObject {
             hasher.combine(cursor.path)
             hasher.combine(cursor.offset)
             hasher.combine(cursor.identity)
+            if cursor.provider == .cursor { hasher.combine(cursor.modified) }
             return mark &+ hasher.finalize()
         }
     }
@@ -473,8 +476,15 @@ package final class AgentUsageService: ObservableObject {
             if let mark = key.firstIndex(of: "#") { working.insert(String(key[..<mark])) }
         }
         var changed = false
-        for (path, cursor) in cursors
-        where working.contains(path) || now.timeIntervalSince(cursor.modified) < window {
+        let cursorRoot = watchedRoots.first { $0.provider == .cursor }?.url
+        for (path, cursor) in cursors {
+            if cursor.provider == .cursor && (cursorRoot == nil || cursor.cursorAccess?.root.path != cursorRoot?.path) {
+                cursors[path] = nil
+                store.forget(file: path)
+                changed = true
+                continue
+            }
+            guard working.contains(path) || now.timeIntervalSince(cursor.modified) < window else { continue }
             if cursor.provider == .opencode {
                 // A database changes in place: its write-ahead log grows instead.
                 if let modified = AgentOpenCodeReader.modified(path), modified <= cursor.modified { continue }
@@ -482,9 +492,20 @@ package final class AgentUsageService: ObservableObject {
                 continue
             }
             var info = stat()
-            let exists = stat(path, &info) == 0
+            let exists: Bool
+            if cursor.provider == .cursor {
+                if let checked = cursor.cursorAccess?.info(at: path) {
+                    info = checked
+                    exists = true
+                } else {
+                    exists = false
+                }
+            } else {
+                exists = stat(path, &info) == 0
+            }
+            let cursorRewrite = cursor.provider == .cursor && exists && AgentLogCursor.modificationDate(info) != cursor.modified
             guard !exists || UInt64(max(0, info.st_size)) != cursor.offset
-                    || UInt64(info.st_ino) != cursor.identity else { continue }
+                    || UInt64(info.st_ino) != cursor.identity || cursorRewrite else { continue }
             if read(path, provider: cursor.provider) { changed = true }
         }
         if enabled.contains(.antigravity) {
@@ -541,8 +562,20 @@ package final class AgentUsageService: ObservableObject {
     /// working turn with it.
     @discardableResult
     nonisolated
-    private func read(_ path: String, provider: AgentProvider) -> Bool {
+    private func read(_ path: String, provider: AgentProvider, cursorRoot: URL? = nil) -> Bool {
         guard let cancellation = readerCancellation else { return false }
+        if provider == .cursor {
+            guard !cancellation.isCancelled,
+                  let root = cursorRoot ?? watchedRoots.first(where: { $0.provider == .cursor })?.url,
+                  AgentLogRoot(provider: .cursor, url: root).accepts(path) else { return false }
+            let selection = CursorTranscriptFiles(path: path).select(root: root, cursors: &cursors, store: store)
+            guard let selected = selection.path else { return selection.changed }
+            let cursor = cursors[selected] ?? AgentLogCursor(path: selected, provider: .cursor, cursorRoot: root)
+            cursors[selected] = cursor
+            return AgentLogReader.readCursor(cursor, into: store, now: Date(),
+                                             shouldContinue: { !cancellation.isCancelled },
+                                             report: { self.report($0) }) || selection.changed
+        }
         return Self.read(path, provider: provider, cursors: &cursors, store: store,
                          isCancelled: { cancellation.isCancelled }, report: { self.report($0) })
     }
@@ -566,8 +599,8 @@ package final class AgentUsageService: ObservableObject {
         }
         let cursor = cursors[path] ?? AgentLogCursor(path: path, provider: provider)
         cursors[path] = cursor
-        var changed = false
         let now = Date()
+        var changed = false
         let consume: (Data) -> Void = { line in
             // Apply in log order while the chunk is alive instead of retaining
             // every parsed entry until a potentially multi-gigabyte file ends.
@@ -593,6 +626,11 @@ package final class AgentUsageService: ObservableObject {
 
     nonisolated private func watch(_ roots: [AgentLogRoot]) {
         let existing = roots.filter(\.exists)
+        let cursorRoot = existing.first { $0.provider == .cursor }?.url
+        for (path, cursor) in cursors where cursor.provider == .cursor && cursor.cursorAccess?.root.path != cursorRoot?.path {
+            cursors[path] = nil
+            store.forget(file: path)
+        }
         watchedRoots = existing
         lastRootCheck = Date()
         if watcher == nil {
@@ -608,7 +646,14 @@ package final class AgentUsageService: ObservableObject {
         defer { syncPolling() }
         var changed = false
         if rescan {
-            for file in AgentLogReader.discover(watchedRoots, since: Date().addingTimeInterval(-Self.horizon)) {
+            let files = AgentLogReader.discover(watchedRoots, since: Date().addingTimeInterval(-Self.horizon))
+            let cursorFiles = Set(files.lazy.filter { $0.provider == .cursor }.map(\.path))
+            for (path, cursor) in cursors where cursor.provider == .cursor && !cursorFiles.contains(path) {
+                cursors[path] = nil
+                store.forget(file: path)
+                changed = true
+            }
+            for file in files {
                 if read(file.path, provider: file.provider) { changed = true }
             }
         } else {
@@ -652,10 +697,12 @@ package final class AgentUsageService: ObservableObject {
             // A folder that appears later, like a first Codex session, is
             // picked up without a restart.
             if now.timeIntervalSince(lastRootCheck) > 300 {
-                let roots = AgentLogRoot.all(home: home, claudeProfile: readerClaudeProfile).filter { enabled.contains($0.provider) }
+                let roots = AgentLogRoot.all(home: home, claudeProfile: readerClaudeProfile, providers: enabled)
                 if roots.filter(\.exists) != watchedRoots {
+                    changed = true
+                    let cursorRoot = roots.first { $0.provider == .cursor }?.url
                     for file in AgentLogReader.discover(roots, since: now.addingTimeInterval(-Self.horizon)) {
-                        if read(file.path, provider: file.provider) { changed = true }
+                        if read(file.path, provider: file.provider, cursorRoot: cursorRoot) { changed = true }
                     }
                     watch(roots)
                 }
@@ -703,7 +750,10 @@ package final class AgentUsageService: ObservableObject {
         var plans: [AgentProvider: AgentPlan] = [:]
         if let claudePlan { plans[.claude] = claudePlan }
         if let codex = AgentPlans.codex(planType: store.codexPlan) { plans[.codex] = codex }
-        var next = store.snapshot(plans: plans, providers: enabled, now: Date())
+        let hasCursor = watchedRoots.contains { $0.provider == .cursor }
+        let lastCursorActivity = hasCursor ? cursors.values.lazy.compactMap { $0.state.cursorLastActivity }.max() : nil
+        var next = store.snapshot(plans: plans, providers: enabled, now: Date(), cursorProjectsFound: hasCursor,
+                                  cursorLastActivity: lastCursorActivity)
         next.identities = identities
         next.credits = cachedCredits
         published = next

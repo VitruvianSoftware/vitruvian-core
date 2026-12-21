@@ -232,7 +232,8 @@ package struct NotchAgentRestingWing: View {
             case .seconds(let since)?:
                 restingText(RestingStatus.seconds(since: since, now: now, language: l10n.language))
             case .allowance?, nil:
-                Text(AgentFormat.percent(remaining))
+                // Cursor reports no allowance, so it has no share left to show.
+                Text(provider == .cursor ? "—" : AgentFormat.percent(remaining))
                     .font(.system(size: 9, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(tint == provider.tint ? .white : tint)

@@ -532,6 +532,7 @@ package enum Defaults {
         DefaultsKey.notchAgentsOpenCode: Preferences.notchAgentsOpenCode.defaultValue,
         DefaultsKey.notchAgentsCopilot: Preferences.notchAgentsCopilot.defaultValue,
         DefaultsKey.notchAgentsAntigravity: Preferences.notchAgentsAntigravity.defaultValue,
+        DefaultsKey.notchAgentsCursor: Preferences.notchAgentsCursor.defaultValue,
         DefaultsKey.notchAgentsCardOrder: Preferences.notchAgentsCardOrder.defaultValue,
         DefaultsKey.notchAgentsHiddenCards: Preferences.notchAgentsHiddenCards.defaultValue,
         DefaultsKey.notchAgentsCodexProfiles: Preferences.notchAgentsCodexProfiles.defaultValue,

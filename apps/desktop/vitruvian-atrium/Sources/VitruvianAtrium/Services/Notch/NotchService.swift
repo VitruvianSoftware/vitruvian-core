@@ -1527,11 +1527,12 @@ package final class NotchService: ObservableObject {
         guard usage.loaded || !accounts.isEmpty else { return nil }
         // The same agents the page draws, so the island is sized for the tab shown.
         let providers = NotchAgentSupport.pageProviders(seen: usage.seen, filter: NotchAgentSupport.telemetryFilter(in: defaults),
+                                                        cursorProjectsFound: usage.cursorProjectsFound,
                                                         hasCodexAccounts: !accounts.isEmpty,
                                                         hasClaudeAccount: claudeAccount != nil, in: defaults)
         let rows = providers.isEmpty ? []
             : NotchAgentSupport.pageRows(providers: providers, width: width, codexAccounts: accounts,
-                                         claudeAccount: claudeAccount, in: defaults)
+                                         claudeAccount: claudeAccount, live: usage.live, in: defaults)
         return NotchAgentSupport.telemetryHeight(rows, limitRows: NotchAgentSupport.limitRows(usage.limits))
     }
     package var expandedGeometry: NotchGeometry {

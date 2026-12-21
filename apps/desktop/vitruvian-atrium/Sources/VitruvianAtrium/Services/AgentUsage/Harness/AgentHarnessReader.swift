@@ -29,6 +29,7 @@ extension AgentProvider {
         case .opencode: OpenCodeReader()
         case .copilot: CopilotReader()
         case .antigravity: AntigravityReader()
+        case .cursor: CursorReader()
         }
     }
 }

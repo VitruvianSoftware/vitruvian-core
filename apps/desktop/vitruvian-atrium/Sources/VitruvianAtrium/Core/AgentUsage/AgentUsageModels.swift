@@ -6,7 +6,7 @@ import Foundation
 /// The coding agents whose session logs the island reads. Their names are
 /// product names and stay untranslated.
 package enum AgentProvider: String, CaseIterable, Identifiable, Codable {
-    case claude, codex, opencode, copilot, antigravity
+    case claude, codex, opencode, copilot, antigravity, cursor
 
     package var id: String { rawValue }
 
@@ -17,6 +17,7 @@ package enum AgentProvider: String, CaseIterable, Identifiable, Codable {
         case .opencode: return "OpenCode"
         case .copilot: return "GitHub Copilot"
         case .antigravity: return "Antigravity"
+        case .cursor: return "Cursor"
         }
     }
 
@@ -27,11 +28,12 @@ package enum AgentProvider: String, CaseIterable, Identifiable, Codable {
         case .opencode: return "terminal"
         case .copilot: return "infinity"
         case .antigravity: return "sparkles"
+        case .cursor: return "cursorarrow"
         }
     }
 
     /// Whether the provider records a plan allowance in its local logs.
-    package var reportsLimits: Bool { self != .copilot }
+    var reportsLimits: Bool { self != .copilot && self != .cursor }
 }
 
 /// Token counts in the shape both logs can be reduced to. `input` excludes
