@@ -1,3 +1,4 @@
+import asyncio
 import configparser
 import ctypes
 import ctypes.util
@@ -88,17 +89,25 @@ class _Names(ctypes.Structure):
     _fields_ = [(k, ctypes.c_char_p) for k in ("rules", "model", "layout", "variant", "options")]
 
 
-def _layout_names():
+def _kde_names(index=0):
     kxkb = Path.home() / ".config" / "kxkbrc"
     parser = configparser.RawConfigParser(strict=False)
     try:
         parser.read(kxkb, encoding="utf-8")
         if parser.get("Layout", "Use", fallback="false") == "true" and parser.get("Layout", "LayoutList", fallback=""):
-            layout = parser.get("Layout", "LayoutList").split(",")[0]
-            variant = parser.get("Layout", "VariantList", fallback="").split(",")[0]
-            return layout, variant
+            layouts = parser.get("Layout", "LayoutList").split(",")
+            variants = parser.get("Layout", "VariantList", fallback="").split(",")
+            if 0 <= index < len(layouts):
+                return layouts[index], variants[index] if index < len(variants) else ""
     except (configparser.Error, OSError):
         pass
+    return None
+
+
+def _layout_names():
+    configured = _kde_names()
+    if configured:
+        return configured
     if os.environ.get("XKB_DEFAULT_LAYOUT"):
         return os.environ["XKB_DEFAULT_LAYOUT"].split(",")[0], (os.environ.get("XKB_DEFAULT_VARIANT") or "").split(",")[0]
     try:
@@ -112,7 +121,7 @@ def _layout_names():
     return "us", ""
 
 
-def _build_layout():
+def _build_layout(names=None):
     table = {}
     path = ctypes.util.find_library("xkbcommon")
     if not path:
@@ -131,7 +140,7 @@ def _build_layout():
     xkb.xkb_keysym_to_utf32.argtypes = [ctypes.c_uint32]
     xkb.xkb_keymap_unref.argtypes = [ctypes.c_void_p]
     xkb.xkb_context_unref.argtypes = [ctypes.c_void_p]
-    layout, variant = _layout_names()
+    layout, variant = names or _layout_names()
     context = xkb.xkb_context_new(0)
     names = _Names(b"evdev", b"pc105", layout.encode(), variant.encode(), None)
     keymap = xkb.xkb_keymap_new_from_names(context, ctypes.byref(names), 0)
@@ -313,20 +322,87 @@ def move(x, y, relative=False):
         _emit(_device("pointer"), [(EV_ABS, ABS_X, ax), (EV_ABS, ABS_Y, ay)])
 
 
-# ---- Passive listener for the keyboard and mouse triggers ----
-
 EVIOCSMASK, EV_MSC = 0x40104593, 4
 WATCH_BUTTONS = BTN | {"back": 0x113, "forward": 0x114} | {f"button{n}": 0x10F + n for n in range(6, 17)}
 HELD = {29: "ctrl", 97: "ctrl", 42: "shift", 54: "shift", 56: "alt", 125: "win", 126: "win"}
 DEVICES, RESCAN = "/dev/input", 5
 
 
-def key_names():
+_FIXED_NAMES = ({code: name for name, code in reversed(KEY.items())} | {code: digit for digit, code in DIGITS.items()}
+                | {code: f"f{i + 1}" for i, code in enumerate(FKEYS)} | {code: f"numpad{i}" for i, code in enumerate(NUMPAD)}
+                | {code: "mouse:" + name for name, code in WATCH_BUTTONS.items()})
+
+
+def key_names(table=None):
     names = {code: char for char, code in QWERTY.items()}
-    names |= {code: char.lower() for char, (code, mods) in layout().items() if not mods and not char.isspace()}
-    names |= {code: name for name, code in reversed(KEY.items())} | {code: digit for digit, code in DIGITS.items()}
-    names |= {code: f"f{i + 1}" for i, code in enumerate(FKEYS)} | {code: f"numpad{i}" for i, code in enumerate(NUMPAD)}
-    return names | {code: "mouse:" + name for name, code in WATCH_BUTTONS.items()}
+    names |= {code: char.lower() for char, (code, mods) in (layout() if table is None else table).items()
+              if not mods and not char.isspace()}
+    return names | _FIXED_NAMES
+
+
+class _XkbState(ctypes.Structure):
+    _fields_ = [("group", ctypes.c_ubyte), ("locked_group", ctypes.c_ubyte),
+                ("base_group", ctypes.c_ushort), ("latched_group", ctypes.c_ushort),
+                *[(name, ctypes.c_ubyte) for name in ("mods", "base_mods", "latched_mods", "locked_mods", "compat_state",
+                                                     "grab_mods", "compat_grab_mods", "lookup_mods", "compat_lookup_mods")],
+                ("ptr_buttons", ctypes.c_ushort)]
+
+
+class _X11Layout:
+    """Ask the X server for its active keyboard group, not the login default."""
+
+    def __init__(self):
+        self.display = None
+        self.xlib = ctypes.CDLL("libX11.so.6")
+        self.xkb = ctypes.CDLL("libxkbcommon.so.0")
+        for lib, name, args, result in (
+            (self.xlib, "XOpenDisplay", [ctypes.c_char_p], ctypes.c_void_p),
+            (self.xlib, "XCloseDisplay", [ctypes.c_void_p], ctypes.c_int),
+            (self.xlib, "XkbGetState", [ctypes.c_void_p, ctypes.c_uint, ctypes.POINTER(_XkbState)], ctypes.c_int),
+            (self.xlib, "XkbKeycodeToKeysym", [ctypes.c_void_p, ctypes.c_ubyte, ctypes.c_int, ctypes.c_int], ctypes.c_ulong),
+            (self.xlib, "XkbSelectEvents", [ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint], ctypes.c_int),
+            (self.xlib, "XPending", [ctypes.c_void_p], ctypes.c_int),
+            (self.xkb, "xkb_keysym_to_utf32", [ctypes.c_uint32], ctypes.c_uint32),
+        ):
+            fn = getattr(lib, name)
+            fn.argtypes, fn.restype = args, result
+        self._open()
+
+    def _open(self):
+        self.display = self.xlib.XOpenDisplay(None)
+        if self.display:
+            # Only structural XKB notifications; reconnect so the local map is never stale.
+            self.xlib.XkbSelectEvents(self.display, 0x100, 3, 3)
+
+    def close(self):
+        if self.display:
+            self.xlib.XCloseDisplay(self.display)
+            self.display = None
+
+    def name(self, code):
+        if self.display and self.xlib.XPending(self.display):
+            self.close()
+            self._open()
+        if not self.display or not 0 <= code <= 247:
+            return None
+        state = _XkbState()
+        if self.xlib.XkbGetState(self.display, 0x100, ctypes.byref(state)):
+            return None
+        symbol = self.xlib.XkbKeycodeToKeysym(self.display, code + 8, state.group, 0)
+        if not symbol and state.group:
+            symbol = self.xlib.XkbKeycodeToKeysym(self.display, code + 8, 0, 0)
+        cp = self.xkb.xkb_keysym_to_utf32(symbol)
+        char = chr(cp).lower() if 0 < cp <= 0x10FFFF else ""
+        return char if len(char) == 1 and char.isprintable() and not char.isspace() else None
+
+
+def _x11_layout():
+    if not os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY") or os.environ.get("XDG_SESSION_TYPE") == "wayland":
+        return None
+    try:
+        return _X11Layout()
+    except (OSError, AttributeError):
+        return None
 
 
 class Watch:
@@ -336,9 +412,33 @@ class Watch:
     def __init__(self, emit, fail, mouse):
         self.emit, self.fail = emit, fail
         self.quit, self.wake = os.pipe()
+        self.kde_index = None
+        self.layout_task = None
+        desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower().split(":")
+        if "kde" in desktop and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("XDG_SESSION_TYPE") == "wayland"):
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                pass
+            else:
+                self.layout_task = loop.create_task(self._kde_layout())
         threading.Thread(target=self._run, daemon=True, name="input-watch").start()
 
+    async def _kde_layout(self):
+        from .. import dbus
+
+        while True:
+            try:
+                result = await dbus.call("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts", "getLayout", timeout=1)
+                self.kde_index = result[0]
+            except Exception:
+                self.kde_index = None
+                await asyncio.sleep(4)
+            await asyncio.sleep(0.75)
+
     def stop(self):
+        if self.layout_task:
+            self.layout_task.cancel()
         os.write(self.wake, b"x")
 
     def _open(self, open_devices):
@@ -366,6 +466,7 @@ class Watch:
 
     def _run(self):
         names, open_devices, held, told = key_names(), {}, set(), False
+        x11, selected, active_names = _x11_layout(), None, names
         while True:
             self._open(open_devices)
             if not open_devices and not told:
@@ -388,7 +489,26 @@ class Watch:
                         continue
                     if code in HELD:
                         (held.add if value else held.discard)(code)
-                    elif value == 1 and code in names:
-                        self.emit(frozenset(HELD[c] for c in held), names[code])
+                    elif value == 1:
+                        index = self.kde_index
+                        if index != selected:
+                            configured = _kde_names(index) if index is not None else None
+                            active_names = names
+                            if configured:
+                                try:
+                                    mapped = _build_layout(configured)
+                                except Exception:
+                                    mapped = {}
+                                if mapped:
+                                    active_names = key_names(mapped)
+                            selected = index
+                        name = _FIXED_NAMES.get(code)
+                        if not name and x11:
+                            name = x11.name(code)
+                        name = name or active_names.get(code)
+                        if name:
+                            self.emit(frozenset(HELD[c] for c in held), name)
+        if x11:
+            x11.close()
         for fd in (self.quit, self.wake, *open_devices.values()):
             os.close(fd)

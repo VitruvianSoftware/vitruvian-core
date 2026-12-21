@@ -1,5 +1,3 @@
-"""What the Ponytail plugin for Claude Code records per session in its task ledger: tests, agent time, tokens and level."""
-
 import csv
 import os
 import re
@@ -49,7 +47,6 @@ def _ledger(name):
 
 
 def find(cwd, session):
-    """The ledger row of a Claude session, or None when Ponytail isn't installed or hasn't booked it yet."""
     name = re.sub(r"[^\w.-]", "_", cwd, flags=re.ASCII).lower() + ".csv"
     try:
         file = _ledger(name)

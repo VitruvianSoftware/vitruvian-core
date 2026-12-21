@@ -1,4 +1,7 @@
 import asyncio
+import base64
+import binascii
+import contextlib
 import os
 import platform
 import sys
@@ -10,26 +13,34 @@ from urllib.parse import urlencode, urlsplit
 
 from aiohttp import web
 
-from . import i18n, overlay, power, screen_key
+from . import deck, devices, i18n, overlay, photos, power, screen_key, screens
 from .android import AndroidBridge
 from .automations import Automations
 from .cast import shown
 from .companion import Companions
-from .host import Host, plain
+from .host import PIN_ANSWERS, Host, plain
 from .market import app_version
-from .updates import Updates
+from .streamdeck import StreamDecks
+from .updates import ServerUpdates, Updates
 from .usage import EDITORS
-from .paths import ICONS, PLUGINS, WEB, free_port, load_settings, local_ip, raw_settings, save_settings
+from .paths import DATA, ICONS, PLUGINS, WEB, free_port, load_settings, offered, raw_settings, save_settings, server_ports
 from .routes import TABLES
 from .routes.base import LOCAL, RESTART, EXT_TYPES, NO_CACHE, CLOCK_SYNC_INTERVAL, access, follow_names, guard, lens, screen_of, _host, _widget, _sse, _announce
+from .routes.companion import publish_phones
 from .routes.extensions import _extension_updates
-from .routes.preferences import _keepers
+from .routes.preferences import _keepers, follow_addresses
 
 routes = web.RouteTableDef()
+BIND = os.environ.get("DASHHUB_BIND", "0.0.0.0")
 
 
 @routes.get("/")
-async def hub_page(_):
+async def hub_page(req):
+    # The owner opening the screen page on this PC before setup lands in the assistant. Screens, frames (the assistant's own
+    # preview) and other devices always get the page, and any query keeps it too.
+    if (req.remote in LOCAL and not req.query and req.headers.get("Sec-Fetch-Dest") == "document"
+            and not req.app["settings"].get("_server") and not raw_settings()["onboarded"]):
+        raise web.HTTPFound("/setup", headers=NO_CACHE)
     return web.FileResponse(WEB / "index.html", headers=NO_CACHE)
 
 
@@ -38,7 +49,6 @@ APP_GROUND = "#08070d"
 
 
 def app_manifest(query):
-    """The web app manifest of the Hub page. A screen pinned to a profile or to some pages keeps them once added to its home screen."""
     pinned = {kind: query[kind] for kind in ("profile", "pages") if query.get(kind)}
     start = "/" + ("?" + urlencode(pinned, safe=",") if pinned else "")
     icons = [{"src": "/app-icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
@@ -76,7 +86,31 @@ async def events(req):
     queue = asyncio.Queue()
     queue.ip = req.remote
     queue.editing = urlsplit(req.headers.get("Referer", "")).path.startswith(EDITORS)
+    device = devices.for_ip(req.app, req.remote)
+    mirror, hub = host.mirror, getattr(host, "hub", None)
+    wants_server = req.query.get("deck") == "server" and req["role"] == "admin" and host.mirror is not None
+    # On a server: the linked PC whose pages this screen shows now, with its readings in place of the server's.
+    source, machine, sent = None, None, set()
+
+    def deck_now():
+        nonlocal source, machine
+        # The editor of a linked PC edits this PC's pages, or the server's with ?deck=server. A screen gets the pages chosen for it.
+        # An explicit ?deck decides, whatever the Referer says: a stream on the wrong deck would save over the other one.
+        if wants_server:
+            # Never this PC's deck in their place: saved, it would replace the server's. The editor waits for them.
+            return mirror.editor_deck() if mirror and mirror.on else None
+        mine = req["role"] == "admin" and (queue.editing or req.query.get("deck") == "pc")
+        source = None if mine or hub is None else hub.source_of(device)
+        machine = hub.shown[source]["machine"] if source else None
+        return hub.shown[source]["deck"] if source else host.deck if mine else host.deck_for(device)
+
+    def state_now(see, commands):
+        return hub.page_readings(source, see == "view" or not commands) if source else host.visible(host.state, see, commands)
+
+    def rev_now():
+        return deck.revision(mirror.server_deck if wants_server else host.deck)
     host.clients.add(queue)
+    _viewers_changed(req.app)
     viewers[req.remote] = viewers.get(req.remote, 0) + 1
     req.app["shown"][req.remote] = screen_key.mark(req.remote, req.query, shown(req.query))
     host.kick()
@@ -86,7 +120,10 @@ async def events(req):
         next_sync = loop.time() + CLOCK_SYNC_INTERVAL
         index = WEB / "index.html"
         await resp.write(_sse("build", index.stat().st_mtime if index.exists() else 0))
-        await resp.write(_sse("deck", _screen_deck(host.deck, req["role"], req)) + _sse("state", host.visible(host.state, req["see"], req["commands"])))
+        first = deck_now()
+        now = state_now(req["see"], req["commands"])
+        sent = set(now)
+        await resp.write((_sse("deck", _screen_deck(first, req["role"], req, rev_now(), machine)) if first is not None else b"") + _sse("state", now))
         held = None
         while True:
             delay = next_sync - loop.time()
@@ -110,21 +147,51 @@ async def events(req):
                 see, commands = "control", True
             else:
                 see, commands = lens(settings, req.remote)
-            if event is None or see == "none":
+            if event is None or see == "none" or not _session_alive(req):
                 break
-            visible = (host.visible(data, see, commands) if event == "state" else _screen_deck(data, see, req) if event == "deck"
-                       else host.notice(data, commands) if event == "notify" else data)
+            if event == "deck":
+                was = source
+                if (data := deck_now()) is None:
+                    continue
+                if source != was:
+                    now = state_now(see, commands)
+                    await resp.write(_sse("state", {**dict.fromkeys(sent - now.keys()), **now}))
+                    sent = set(now)
+            elif event == "shown":
+                if data[0] != source:
+                    continue
+                event, data = "state", data[2] if see == "view" or not commands else data[1]
+            elif event == "state":
+                if source:
+                    continue
+                data = host.visible(data, see, commands)
+            visible = (_screen_deck(data, see, req, rev_now(), machine) if event == "deck" else host.notice(data, commands) if event == "notify" else data)
+            if event == "state":
+                sent |= visible.keys()
             if visible or event != "state":
                 await resp.write(_sse(event, visible))
     except (ConnectionResetError, asyncio.CancelledError):
         pass
     finally:
         host.clients.discard(queue)
+        _viewers_changed(req.app)
         viewers[req.remote] -= 1
         if not viewers[req.remote]:
             del viewers[req.remote]
             req.app["shown"].pop(req.remote, None)
     return resp
+
+
+def _viewers_changed(app):
+    if "link_hub" in app:
+        app["link_hub"].tell_watched()
+    elif "link_client" in app:
+        app["link_client"].viewers_changed()
+
+
+def _session_alive(req):
+    token = req.get("session")
+    return token is None or req.app["admin_auth"].session(token)
 
 
 def _activity_shared(req):
@@ -133,11 +200,19 @@ def _activity_shared(req):
     return bool(plugin and host.enabled(plugin) and plugin.screen_access(req) == "full")
 
 
-def _screen_deck(cfg, role, req):
+def _machines(req):
+    host = _host(req)
+    if not host.me:
+        return None
+    return {"me": host.me, "auto": host.auto_of(devices.for_ip(req.app, req.remote)), "bound": sorted(host.bound())}
+
+
+def _screen_deck(cfg, role, req, rev=None, machine=None):
     """A screen only needs the result of an API request: its headers and body may hold a key, so only the PC sees them."""
+    machine = machine or _machines(req)
     if role == "admin":
-        return cfg
-    out = dict(cfg)
+        return {**cfg, **({"machine": machine} if machine else {}), "rev": rev}
+    out = dict(cfg, **({"machine": machine} if machine else {}))
     if cfg.get("apis"):
         out["apis"] = [{k: src[k] for k in ("id", "name", "every", "open", "enabled") if k in src} for src in cfg["apis"]]
     from .profiles import activity_share
@@ -145,7 +220,7 @@ def _screen_deck(cfg, role, req):
     shared = _activity_shared(req)
     out["pages"] = [{**page, "widgets": [activity_share(w, shared=shared) for w in page["widgets"]]} for page in cfg.get("pages", [])]
     screen = screen_of(req.app["settings"], req.remote) or {}
-    out["screen"] = {k: screen[k] for k in ("side", "size", "show") if screen.get(k)}
+    out["screen"] = {k: screen[k] for k in ("side", "size", "show", "saver") if screen.get(k)}
     return out
 
 
@@ -158,7 +233,7 @@ async def audio_events(req):
     await resp.prepare(req)
     try:
         async with host.audio.listen() as frames:
-            while req.get("phone_client") or access(req.app["settings"], req.remote) != "none":
+            while (req.get("phone_client") or access(req.app["settings"], req.remote) != "none") and _session_alive(req):
                 try:
                     async with asyncio.timeout(2):
                         frame = await frames.get()
@@ -221,10 +296,115 @@ async def ping(_):
     return web.Response(text="ok", headers=NO_CACHE)
 
 
+def _deck_summary(cfg):
+    if not isinstance(cfg, dict):
+        return None
+    pages = [{"id": p["id"], "name": p.get("name") or ""} for p in cfg.get("pages") or []
+             if isinstance(p, dict) and isinstance(p.get("id"), str) and p.get("target") != "streamdeck"]
+    profiles = [{"id": p["id"], "name": p.get("name") or "", "icon": p.get("icon") or "layers",
+                 "pages": [x for x in p.get("pages") or [] if isinstance(x, str)]}
+                for p in cfg.get("profiles") or [] if isinstance(p, dict) and isinstance(p.get("id"), str)]
+    return {"pages": pages, "profiles": profiles}
+
+
 @routes.get("/api/manifest")
 async def manifest(req):
     role = req.get("role") or access(req.app["settings"], req.remote)
-    return web.json_response({**_host(req).manifest(admin=role == "admin"), "access": role})
+    hosting = "server" if req.app["settings"].get("_server") else "local"
+    host = _host(req)
+    client = req.app.get("link_client")
+    link = None
+    if role == "admin" and client is not None and client.linked:
+        mirror = host.mirror
+        link = {"server": client.server_name(), "status": client.status, "shown": bool(mirror and mirror.on),
+                "edit": bool(mirror and mirror.editable), "pages": client.config["pages"], "screens": dict(client.config["screens"]),
+                "decks": {"pc": _deck_summary(host.deck), "server": _deck_summary(mirror.server_deck if mirror and mirror.on else None)}}
+    out = {**host.manifest(admin=role == "admin"), "access": role, "hosting": hosting, "link": link}
+    if cid := _source(req):
+        out["plugins"] = host.hub.page_plugins(cid)
+    mirror = host.mirror
+    if mirror and mirror.on and (mirror.serves(devices.for_ip(req.app, req.remote)) or (role == "admin" and req.query.get("deck") == "server")):
+        # Kept apart from the entries: this PC's own pages must not look for these extensions under another PC's name.
+        out["server_machines"] = mirror.offers
+    return web.json_response(out)
+
+
+def _source(req):
+    """The linked PC whose pages this screen of the server shows now, None for the server's own. Never in an editor."""
+    hub = getattr(_host(req), "hub", None)
+    if hub is None or urlsplit(req.headers.get("Referer", "")).path.startswith(EDITORS):
+        return None
+    return hub.source_of(devices.for_ip(req.app, req.remote))
+
+
+async def _asked(req, op, body=False, **more):
+    """A screen of the server that shows a linked PC's pages: that PC answers, as it does for its own screens. None otherwise."""
+    cid = _source(req)
+    if not cid:
+        return None
+    hub, device = _host(req).hub, devices.for_ip(req.app, req.remote)
+    if body:
+        more["body"] = await req.json()
+    answer = await hub.screen(cid, device, {"op": op, "wid": req.match_info["wid"], "by": req.headers.get("X-DashHub-By"), **more})
+    name = (hub.clients.get(cid) or {}).get("name") or "PC"
+    if answer is None:
+        errors = [i18n.t("core.pc_did_not_answer", name=name)]
+    elif answer.get("refused"):
+        raise web.HTTPForbidden(text=i18n.t("core.device_may_not_control", device=hub.device_name(device), name=name))
+    elif answer.get("missing"):
+        raise web.HTTPNotFound()
+    else:
+        errors = [str(e)[:300] for e in answer.get("errors") or []]
+    if op != "control":
+        pin = (answer or {}).get("pin")
+        return web.json_response({"client": [c for c in (answer or {}).get("client") or [] if isinstance(c, dict)], "errors": errors,
+                                  **({"pin": pin} if pin in PIN_ANSWERS else {})})
+    if errors:
+        raise web.HTTPBadRequest(text=errors[0])
+    return web.json_response({"ok": True})
+
+
+def _acting(req, widget=None):
+    device = devices.for_ip(req.app, req.remote)
+    devices.acting.set(device)
+    if widget is not None:
+        host = _host(req)
+        devices.pinned.set(host.pinned_of(widget, device))
+        devices.aim.set(devices.pinned.get() or host.auto_of(device, req.headers.get("X-DashHub-By")))
+
+
+@routes.post("/api/screen")
+async def screen_report(req):
+    host, device = _host(req), devices.for_ip(req.app, req.remote)
+    cid = _source(req)
+    cfg = ((host.hub.shown.get(cid) or {}).get("deck") if cid else host.deck_for(device)) or {}
+    try:
+        entry = screens.clean(await req.json(), cfg)
+    except ValueError:
+        raise web.HTTPBadRequest() from None
+    from .routes.device_names import known_names
+
+    name = known_names(req.app, [req.remote]).get(req.remote) if device else "this_pc"
+    screens.report(host, req.app["screens_seen"], device or "pc", name or device, entry)
+    return web.json_response({"ok": True})
+
+
+@routes.get("/api/gallery/{wid}")
+async def gallery(req):
+    """The photos of a gallery that shows a folder, from the machine whose pages hold it."""
+    host, wid, device = _host(req), req.match_info["wid"], devices.for_ip(req.app, req.remote)
+    names = None
+    with contextlib.suppress(ConnectionError, TimeoutError):
+        if cid := _source(req):
+            names = ((await host.hub.screen(cid, device, {"op": "gallery", "wid": wid})) or {}).get("photos")
+        elif host.mirror and (host.mirror.serves(device) or (req.query.get("deck") == "server" and req["role"] == "admin")):
+            names = await host.mirror.gallery(wid)
+        elif (widget := deck.find(host.deck, wid)) and (roots := photos.folders({"pages": [{"widgets": [widget]}]})):
+            names = list(await asyncio.to_thread(photos.scan, roots.pop()))
+    if not isinstance(names, list):
+        raise web.HTTPNotFound()
+    return web.json_response({"photos": [n for n in names if isinstance(n, str) and photos.FOLDER_NAME.fullmatch(n)][:photos.MAX_FOLDER]},
+                             headers=NO_CACHE)
 
 
 @routes.get("/api/client/meta")
@@ -241,24 +421,36 @@ async def client_meta(req):
 
 @routes.post("/api/press/{wid}")
 async def press(req):
-    host, widget = _host(req), _widget(req)
     gesture = req.query.get("gesture") or ("hold" if req.query.get("hold") else "tap")
-    if gesture == "tap" and widget.get("cycle"):
-        host.advance(widget)
-    chosen = widget.get({"hold": "holdActions", "double": "doubleActions"}.get(gesture, "actions"))
-    return web.json_response(await host.run(chosen or widget.get("actions")))
+    only = req.query.get("only", "")
+    pin = None
+    with contextlib.suppress(ValueError):
+        body = await req.json()
+        pin = body.get("pin") if isinstance(body, dict) else None
+    if away := await _asked(req, "press", gesture=gesture, only=int(only) if only.isdigit() else 0, pin=pin):
+        return away
+    host, widget = _host(req), _widget(req)
+    _acting(req, widget)
+    return web.json_response(await host.press(widget, gesture, int(only) if only.isdigit() else 0, pin))
 
 
 @routes.post("/api/control/{wid}")
 async def control(req):
+    hold = req.query.get("hold") == "1"
+    if away := await _asked(req, "control", body=True, hold=hold):
+        return away
     host, widget = _host(req), _widget(req)
-    if widget.get("control") not in host.controls:
-        raise web.HTTPNotFound()
+    _acting(req, widget)
     if widget.get("review"):
         raise web.HTTPForbidden()
+    if hold:
+        widget = deck.hold_slider(widget)
+    mirrored = host.mirror and host.mirror.on and widget.get("control") in host.mirror.controls
+    if widget.get("control") not in host.controls and not mirrored and not host.aimed(widget.get("control")):
+        raise web.HTTPNotFound()
     try:
         await host.set_control(widget, (await req.json())["value"])
-    except OSError as e:
+    except (OSError, RuntimeError) as e:
         said = plain(e, widget.get("control"))
         raise web.HTTPBadRequest(text=said[:1].upper() + said[1:]) from None
     return web.json_response({"ok": True})
@@ -267,12 +459,17 @@ async def control(req):
 @routes.post("/api/tap/{wid}")
 async def tap(req):
     host = _host(req)
+    _acting(req)
     # A notification's tap comes here too: its id names what the plugin attached, never a widget.
     attached = host.taps.get(req.match_info["wid"])
     if attached:
         return web.json_response(await host.run(attached))
+    if away := await _asked(req, "tap"):
+        return away
     widget = _widget(req)
-    entry = host.controls.get(widget.get("control"))
+    _acting(req, widget)
+    aimed = host.aimed(widget.get("control"))
+    entry = (aimed and not aimed[1] and host.controls.get(aimed[0])) or host.controls.get(widget.get("control"))
     if not entry or not entry[0].get("tap"):
         raise web.HTTPNotFound()
     if widget.get("review"):
@@ -282,7 +479,10 @@ async def tap(req):
 
 @routes.post("/api/do/{wid}")
 async def widget_do(req):
+    if away := await _asked(req, "do", body=True):
+        return away
     host, widget = _host(req), _widget(req)
+    _acting(req, widget)
     body = await req.json()
     if not host.widget_may(widget, body.get("do", "")):
         raise web.HTTPForbidden()
@@ -294,7 +494,10 @@ async def extension_file(req):
     host = _host(req)
     pid, name = req.match_info["pid"], os.path.basename(req.match_info["file"])
     plugin = host.plugins.get(pid)
-    folder = PLUGINS / "_shared" if pid == "_shared" else plugin.folder if plugin and host.enabled(plugin) else None
+    shown = plugin and (host.enabled(plugin) or (host.mirror and host.mirror.shows(plugin)))
+    offer = None if shown else host.relayed().get(pid)
+    folder = (PLUGINS / "_shared" if pid == "_shared" else plugin.folder if shown
+              else host.relay_folder(pid, offer) if offer is not None else host.hub.page_folder(pid) if getattr(host, "hub", None) else None)
     if not folder or os.path.splitext(name)[1] not in EXT_TYPES:
         raise web.HTTPNotFound()
     path = folder / name
@@ -303,14 +506,44 @@ async def extension_file(req):
     return web.FileResponse(path, headers=NO_CACHE)
 
 
+RELAYED_IMAGES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+SAFE_HEADERS = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"}
+RELAYED_HEADERS = {**SAFE_HEADERS, "Cache-Control": "private, max-age=60"}
+
+
+def _relayed_reply(got, headers):
+    """A route answered by another machine through the link: JSON or one of a few image types, nothing a browser runs."""
+    status = got.get("status") if isinstance(got, dict) else 503
+    if status != 200:
+        raise {404: web.HTTPNotFound, 429: web.HTTPTooManyRequests, 413: web.HTTPBadGateway, 415: web.HTTPBadGateway}.get(status, web.HTTPServiceUnavailable)()
+    if "b64" not in got:
+        return web.json_response(got.get("data"), headers=headers)
+    if got.get("type") not in RELAYED_IMAGES or not isinstance(got["b64"], str):
+        raise web.HTTPBadGateway()
+    try:
+        body = base64.b64decode(got["b64"], validate=True)
+    except (binascii.Error, ValueError):
+        raise web.HTTPBadGateway() from None
+    return web.Response(body=body, content_type=got["type"], headers=headers)
+
+
 @routes.route("*", "/p/{pid}/{name}")
 async def extension_route(req):
-    host = _host(req)
-    plugin = host.plugins.get(req.match_info["pid"])
+    host, pid = _host(req), req.match_info["pid"]
+    plugin = host.plugins.get(pid)
+    if req.method == "GET" and (cid := _source(req)):
+        # A screen that shows a linked PC's pages: that PC's extension answers, with what it shows its own screens.
+        got = await host.hub.screen(cid, devices.for_ip(req.app, req.remote), {"op": "fetch", "url": req.path_qs})
+        return _relayed_reply(got, RELAYED_HEADERS)
     if plugin and host.enabled(plugin):
+        await host.wake(pid)
         for method, name, handler in plugin.routes():
             if method == req.method and name == req.match_info["name"]:
                 return await handler(req)
+    elif req.method == "GET" and host.hub and pid in host.relayed():
+        return _relayed_reply(await host.hub.ext_get(devices.for_ip(req.app, req.remote), pid, req.path_qs), RELAYED_HEADERS)
+    elif plugin and req.method == "GET" and host.mirror and host.mirror.shows(plugin):
+        return _relayed_reply(await host.mirror.fetch(req.path_qs, devices.for_ip(req.app, req.remote)), SAFE_HEADERS)
     raise web.HTTPNotFound()
 
 
@@ -320,6 +553,17 @@ async def overlay_page(req):
     if req.remote not in LOCAL:
         raise web.HTTPForbidden()
     return web.Response(text=overlay.page(req.query.get("id", "")), content_type="text/html", headers=NO_CACHE)
+
+
+@routes.post("/overlay/answer")
+async def overlay_answer(req):
+    if req.remote not in LOCAL:
+        raise web.HTTPForbidden()
+    index = req.query.get("button", "")
+    if not index.isdigit() or not overlay.answered(req.query.get("id", ""), int(index)):
+        raise web.HTTPNotFound()
+    overlay.close()
+    return web.json_response({"ok": True})
 
 
 @routes.post("/api/client-error")
@@ -343,7 +587,12 @@ async def app_entry(_):
 
 
 @routes.get("/edit")
-async def edit_page(_):
+async def edit_page(req):
+    # A linked PC whose screens show the server's pages by default opens on them while the server answers. ?deck=pc keeps this PC's.
+    mirror, client = _host(req).mirror, req.app.get("link_client")
+    if ("deck" not in req.query and mirror and mirror.editable and client is not None and client.config["pages"] == "server"
+            and client.status == "online"):
+        raise web.HTTPFound(req.rel_url.update_query(deck="server"), headers=NO_CACHE)
     return web.FileResponse(WEB / "edit.html", headers=NO_CACHE)
 
 
@@ -384,17 +633,26 @@ async def _close_streams(app):
     for queue in list(app["host"].clients):
         queue.put_nowait((None, None))
     app["companion"].notify()
+    if "link_hub" in app:
+        await app["link_hub"].stop()
     await app["host"].audio.close()
 
 
 def _on_power(app, loop, event):
     def notify_activity():
-        plugin = app["host"].plugins.get("activity")
-        if plugin and app["host"].enabled(plugin):
-            plugin.power_changed(event)
+        for pid in ("activity", "windows"):
+            plugin = app["host"].plugins.get(pid)
+            if plugin and app["host"].enabled(plugin) and hasattr(plugin, "power_changed"):
+                plugin.power_changed("sleep" if event == "end" else event)
 
     loop.call_soon_threadsafe(notify_activity)
-    if event == "sleep":
+    if event == "end":
+        def stop_now():
+            app["exit"] = "quit"
+            app["stop"].set()
+
+        loop.call_soon_threadsafe(stop_now)
+    if event in ("sleep", "end"):
         loop.call_soon_threadsafe(app["host"].publish, "power", {"state": "sleep"})
     else:
         for keeper in app["casts"].values():
@@ -405,36 +663,47 @@ async def _watch_address(app):
     while True:
         await asyncio.sleep(10)
         app["companion"].sweep(app["android"].screen)
-        if raw_settings()["pc_ip"] not in ("", "auto"):
-            continue
-        current = await asyncio.to_thread(local_ip, app["settings"]["hub_ip"] or "192.168.0.1")
-        if current != app["settings"]["pc_ip"] and current != "127.0.0.1":
-            print(f"PC address changed: {app['settings']['pc_ip']} -> {current}, restarting.", flush=True)
-            app["exit"] = RESTART
-            app["stop"].set()
-            return
+        publish_phones(app)
+        screens.prune(app["host"], app["screens_seen"])
+        await follow_addresses(app)
 
 
 async def _lifecycle(app):
     await app["host"].start()
     host = app["host"]
+    server = app["settings"].get("_server")
+    if server:
+        await app["link_hub"].start()
+    else:
+        app["link_client"].start()
     print("Extensions on: " + (", ".join(sorted(p.id for p in host.plugins.values() if host.enabled(p) and not p.builtin)) or "none"), flush=True)
     app["automations"].start()
     for keeper in app["casts"].values():
         keeper.start(force=app["recast"])
-    power.watch(lambda event: _on_power(app, app["loop"], event))
+    if not server:
+        # A server has no session to sleep or wake: the PCs report their own.
+        power.watch(lambda event: _on_power(app, app["loop"], event))
     watcher = asyncio.create_task(_watch_address(app))
     names = asyncio.create_task(follow_names(app))
     checker = asyncio.create_task(_extension_updates(app))
+    releases = asyncio.create_task(app["updates"].watch()) if server else None
     yield
     watcher.cancel()
     names.cancel()
     checker.cancel()
+    if releases:
+        releases.cancel()
     await app["automations"].stop()
+    if server:
+        await app["link_hub"].stop()
+    else:
+        await app["link_client"].close()
+    await app["streamdeck"].stop()
     for keeper in app["casts"].values():
         keeper.stop()
     await app["ocr_install"].close()
     await app["host"].stop()
+    power.finished()
 
 
 def make_app(settings, managed=False):
@@ -444,6 +713,8 @@ def make_app(settings, managed=False):
 
     ICONS.mkdir(parents=True, exist_ok=True)
     settings["hub_url"] = f"http://{settings['pc_ip']}:{settings['port']}/"
+    if settings.get("_server"):
+        settings["_tls_port"] = server_ports(settings)[1]
     app = web.Application(middlewares=[guard(settings)], client_max_size=2_000_000)
     app["settings"] = settings
     app["android"] = AndroidBridge()
@@ -452,6 +723,7 @@ def make_app(settings, managed=False):
     app["client_errors"] = deque(maxlen=20)
     app["viewers"] = {}
     app["shown"] = {}
+    app["screens_seen"] = {}
     app["managed"] = managed
     app["host"] = Host(settings)
     app["companion"] = Companions(app["host"].data / "companions.json")
@@ -460,10 +732,31 @@ def make_app(settings, managed=False):
     app["ocr_install"] = OCRInstall(app["host"].data)
     app[PREVIEW_STATE] = PreviewState()
 
-    app["updates"] = Updates(managed, lambda version: app["host"].notify(
+    app["updates"] = ServerUpdates() if settings.get("_server") else Updates(managed, lambda version: app["host"].notify(
         "DashHub", i18n.t("core.dashhub_version_is_ready", version=version), i18n.t("core.restart_dashhub_to_install_it")))
     app["automations"] = app["host"].automations = Automations(app["host"])
+    app["streamdeck"] = app["host"].streamdeck = StreamDecks(app["host"])
     app["casts"] = _keepers(app)
+    if settings.get("_server"):
+        from .admin_auth import AdminAuth
+        from .link_server import LinkHub
+        from .pki import Authority
+
+        folder = DATA / "server"
+        folder.mkdir(parents=True, exist_ok=True)
+        app["server_folder"] = folder
+        app["tls_port"] = settings["_tls_port"]
+        app["extra_names"] = list(dict.fromkeys([*offered(settings), *(h.strip() for h in os.environ.get("DASHHUB_HOSTS", "").split(",") if h.strip())]))
+        app["admin_auth"] = AdminAuth(folder / "admin.json")
+        app["link_hub"] = app["host"].hub = LinkHub(app, folder)
+        app["link_hub"].authority = Authority(folder / "pki", app["extra_names"])
+    else:
+        from .link_client import LinkClient
+
+        from .mirror import Mirror
+
+        app["link_client"] = LinkClient(app["host"], settings, app)
+        app["host"].mirror = Mirror(app["host"], app["link_client"])
     app["stop"] = asyncio.Event()
     app["names_changed"] = asyncio.Event()
     app["exit"] = None
@@ -489,24 +782,50 @@ async def _run(state):
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     try:
-        await web.TCPSite(runner, "0.0.0.0", settings["port"]).start()
-    except OSError:
+        await web.TCPSite(runner, BIND, settings["port"]).start()
+        if settings.get("_server"):
+            authority = app["link_hub"].authority
+            await asyncio.to_thread(authority.ensure)
+            app["tls_context"] = authority.server_context()
+            await web.TCPSite(runner, BIND, app["tls_port"], ssl_context=app["tls_context"]).start()
+    except OSError as e:
         await runner.cleanup()
+        if settings.get("_server"):
+            print(f"DashHub server can't listen on port {settings['port']} or {settings['_tls_port']}: {e}. "
+                  "Free the port or set DASHHUB_PORT / DASHHUB_TLS_PORT.", flush=True)
+            state["failed"] = True
+            return None
         port = free_port()
         print(f"Port {settings['port']} is busy, switching to port {port}.", flush=True)
         save_settings({"port": port})
         return RESTART
     app["android"].runner = runner
+    app["usb_wake"] = asyncio.create_task(app["android"].wake_usb(settings, app["companion"]))
     state["app"], state["loop"] = app, asyncio.get_running_loop()
+    if settings.get("_server"):
+        import signal
+
+        def stop_now():
+            app["exit"] = "quit"
+            app["stop"].set()
+
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with contextlib.suppress(NotImplementedError, RuntimeError):
+                state["loop"].add_signal_handler(sig, stop_now)
     if state["managed"] and not state.get("listening"):
         state["listening"] = True
         _listen_stdin(state)
     _announce(app, "ready")
     version = app_version(app["updates"].snapshot()) or "dev"
     print(f"DashHub {version} is listening on port {settings['port']} ({platform.platform()}, Python {platform.python_version()}).", flush=True)
+    if settings.get("_server"):
+        from .routes.hosting import server_banner
+
+        server_banner(app)
     try:
         await app["stop"].wait()
     finally:
+        app["usb_wake"].cancel()
         try:
             async with app["android"].lock:
                 await app["android"].stop(settings)
@@ -522,5 +841,7 @@ def serve(managed=False):
             result = asyncio.run(_run(state))
         except KeyboardInterrupt:
             return
+        if state.get("failed"):
+            return "failed"
         if result != RESTART or state.get("closed"):
             return

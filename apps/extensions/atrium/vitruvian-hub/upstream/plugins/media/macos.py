@@ -67,7 +67,6 @@ return (player state as text) & sep & (name of tr as text) & sep & (artist of tr
 
 
 def music_artwork():
-    """Read the current track's public artwork property into a private temp file."""
     if "Music" not in running():
         return None
     with tempfile.TemporaryDirectory(prefix="dashhub-art-") as tmp:
@@ -120,8 +119,6 @@ def media_key(operation):
 
 
 class Backend:
-    """See the module docstring for the order. `options` returns the media extension's settings."""
-
     CLI_CHECK = 60  # how often PATH is searched again for nowplaying-cli
     CLI_IDLE = 3  # nothing in Now Playing: ask again after this many seconds
 
@@ -156,7 +153,6 @@ class Backend:
         return self.cli if self.cli and now >= self.cli_next else None
 
     def _helper(self):
-        """The MediaRemote source while its setting is on; stopped when the setting goes off."""
         wanted = bool((self.options() or {}).get("mediaremote"))
         if wanted and self.helper is None:
             self.helper = MediaRemoteSource(Helper(), nowplaying)
@@ -166,7 +162,6 @@ class Backend:
         return self.helper if self.helper and self.helper.usable() else None
 
     def _system(self, state):
-        """The system source a reading came from, to send controls and ask for artwork."""
         source = (state or {}).get("source")
         return self.helper if source == MEDIAREMOTE else self.cli if source == NOWPLAYING else None
 
@@ -276,7 +271,7 @@ class Backend:
                 self.reset()
                 return
             except (OSError, RuntimeError, subprocess.SubprocessError):
-                pass  # the player's own AppleScript, or a media key, below
+                pass
         if state and state.get("app") in PLAYERS:
             app = state["app"]
             if operation == "seek":

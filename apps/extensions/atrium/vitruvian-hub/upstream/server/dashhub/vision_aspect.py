@@ -1,4 +1,3 @@
-"""Small shared monitor aspect contract for calibration and capture workers."""
 import math
 import re
 
@@ -9,7 +8,6 @@ TOLERANCE = .002
 
 
 def aspect_key(value):
-    """Use a reduced integer ratio, not a resolution or fractional approximation."""
     if value is None:
         return None
     match = _ASPECT.fullmatch(value) if isinstance(value, str) else None

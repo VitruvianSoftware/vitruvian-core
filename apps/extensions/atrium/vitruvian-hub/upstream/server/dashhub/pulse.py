@@ -3,7 +3,7 @@ import json
 import re
 import subprocess
 
-from .xdg import arun, clean_env, which
+from .xdg import arun, clean_env, die_with_parent, which
 
 NORM = 65536
 WATCHED = re.compile(rb"on (sink|source|card) #|on server")
@@ -26,7 +26,7 @@ async def _subscribe(live):
     while True:
         try:
             proc = await asyncio.create_subprocess_exec("pactl", "subscribe", env=clean_env(), stdin=subprocess.DEVNULL,
-                                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, preexec_fn=die_with_parent)
         except OSError:
             _missing[0] = True
             await asyncio.sleep(MISSING_RECHECK)

@@ -85,8 +85,6 @@ def move(x, y, relative=False):
         user32.SetCursorPos(int(x), int(y))
 
 
-# ---- Passive listener for the keyboard and mouse triggers ----
-
 _u32 = ctypes.WinDLL("user32", use_last_error=True)
 _u32.CreateWindowExW.restype = wintypes.HWND
 _u32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD] + [ctypes.c_int] * 4 + [wintypes.HWND] * 2 + [ctypes.c_void_p] * 2
@@ -96,6 +94,13 @@ _u32.GetRawInputBuffer.restype = wintypes.UINT
 _u32.GetRawInputBuffer.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.UINT), wintypes.UINT]
 _u32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
 _u32.DestroyWindow.argtypes = [wintypes.HWND]
+_u32.GetForegroundWindow.restype = wintypes.HWND
+_u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.c_void_p]
+_u32.GetWindowThreadProcessId.restype = wintypes.DWORD
+_u32.GetKeyboardLayout.argtypes = [wintypes.DWORD]
+_u32.GetKeyboardLayout.restype = ctypes.c_void_p
+_u32.MapVirtualKeyExW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p]
+_u32.MapVirtualKeyExW.restype = wintypes.UINT
 _k32 = ctypes.WinDLL("kernel32")
 
 WM_INPUT, WM_QUIT, RID_INPUT, RIDEV_INPUTSINK, HWND_MESSAGE = 0x00FF, 0x0012, 0x10000003, 0x100, -3
@@ -116,7 +121,22 @@ class _Device(ctypes.Structure):
     _fields_ = [("page", wintypes.USHORT), ("usage", wintypes.USHORT), ("flags", wintypes.DWORD), ("hwnd", wintypes.HWND)]
 
 
-def key_name(code):
+def foreground_layout():
+    window = _u32.GetForegroundWindow()
+    thread = _u32.GetWindowThreadProcessId(window, None) if window else 0
+    return _u32.GetKeyboardLayout(thread)
+
+
+def key_name(code, scan=0, flags=0):
+    # Keep special keys as Raw Input reports them (including Num Lock semantics).
+    if code not in NAMES and not 0x60 <= code <= 0x87:
+        layout = foreground_layout()
+        if scan and layout and not flags & 6:  # no E0/E1 extended keys
+            mapped = _u32.MapVirtualKeyExW(scan, 3, layout)  # MAPVK_VSC_TO_VK_EX
+            if 0x30 <= mapped <= 0x39 or 0x41 <= mapped <= 0x5A or 0xBA <= mapped <= 0xE2:
+                code = mapped
+    else:
+        layout = None
     if code in NAMES:
         return NAMES[code]
     if 0x30 <= code <= 0x39 or 0x41 <= code <= 0x5A:
@@ -125,7 +145,10 @@ def key_name(code):
         return f"numpad{code - 0x60}"
     if 0x70 <= code <= 0x87:
         return f"f{code - 0x6F}"
-    char = chr(_u32.MapVirtualKeyW(code, 2) & 0xFFFF).lower()
+    value = _u32.MapVirtualKeyExW(code, 2, layout) if layout else _u32.MapVirtualKeyW(code, 2)
+    if value & 0x80000000:  # dead key
+        return None
+    char = chr(value & 0xFFFF).lower()
     return char if char.isprintable() and not char.isspace() else None
 
 
@@ -156,14 +179,15 @@ class Watch:
                     if flags & bit:
                         self.emit(mods, "mouse:" + name)
             return
-        _, flags, _, code = _keyboard.unpack_from(buf, at + HEADER)
+        scan, flags, _, code = _keyboard.unpack_from(buf, at + HEADER)
         if code >= 0xFF or not (self.injected or any(buf[at + 8:at + HEADER // 2 + 4])):
             return
+        physical = (scan, flags & 6) if scan else (0, code)
         if flags & 1:
-            self.down.discard(code)
-        elif code not in self.down:
-            self.down.add(code)
-            name = None if code in MODIFIER_CODES else key_name(code)
+            self.down.discard(physical)
+        elif physical not in self.down:
+            self.down.add(physical)
+            name = None if code in MODIFIER_CODES else key_name(code, scan, flags)
             if name:
                 self.emit(self._mods(), name)
 

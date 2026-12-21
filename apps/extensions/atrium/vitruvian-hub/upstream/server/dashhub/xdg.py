@@ -16,6 +16,15 @@ ALIASES = {"spotify-launcher": "spotify", "steam-runtime": "steam"}
 WRAPPERS = {"env", "sh", "bash", "exec", "nohup", "setsid", "gamemoderun", "prime-run", "mangohud"}
 
 
+def die_with_parent():
+    """For a helper that runs as long as DashHub: it ends with it, even when DashHub is killed. A `pactl subscribe` left
+    behind keeps a PulseAudio connection, and past about 64 PipeWire refuses every new client of the session."""
+    import ctypes
+    import signal
+
+    ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+
+
 def clean_env():
     env = dict(os.environ)
     for key in ("LD_LIBRARY_PATH", "LD_PRELOAD"):

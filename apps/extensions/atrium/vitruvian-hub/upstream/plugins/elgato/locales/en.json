@@ -19,5 +19,6 @@
   "elgato.color": "Color",
   "elgato.pick_a_light": "Pick a light.",
   "elgato.pick_a_color": "Pick a color, or enter a code such as #ff8800.",
-  "elgato.only_the_light_strip": "Only the Light Strip shows colors. Set the white temperature instead."
+  "elgato.only_the_light_strip": "Only the Light Strip shows colors. Set the white temperature instead.",
+  "elgato.detected": "Detected lights"
 }

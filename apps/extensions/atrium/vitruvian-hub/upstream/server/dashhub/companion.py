@@ -1,4 +1,3 @@
-"""Explicitly paired Android screens and revisioned, bounded native preferences."""
 import asyncio
 import hashlib
 import hmac
@@ -7,7 +6,9 @@ import secrets
 import time
 
 from .cast import SHOW
+from .deck import SAVERS
 from .paths import read_json, write_json
+from .screens import _slug
 
 TICKET_TTL = 120
 ONLINE_TTL = 45
@@ -15,9 +16,10 @@ ACTION_TTL = 20
 AUDIO_TTL = 600
 ACTIONS = ("open_companion_settings", "open_android_settings")
 MAX_DEVICES = 24
+MAX_LUX = 200_000
 TOKEN = re.compile(r"[A-Za-z0-9_-]{32,64}", re.ASCII)
 SCREEN_DEFAULTS = {"can": "view", "commands": True, "show": ""}
-SCREEN_KEYS = (*SCREEN_DEFAULTS, "side", "size")
+SCREEN_KEYS = (*SCREEN_DEFAULTS, "side", "size", "saver")
 
 
 def digest(value):
@@ -59,7 +61,6 @@ def clean_settings(body, *, strict=False):
 
 
 def clean_screen(body):
-    """What a paired screen may do and shows, the same fields a browser or Cast screen has."""
     if not isinstance(body, dict):
         raise ValueError("screen")
     out = {}
@@ -68,7 +69,8 @@ def clean_screen(body):
                  type(value) is bool if key == "commands" else
                  value == "" or (isinstance(value, str) and SHOW.fullmatch(value)) if key == "show" else
                  value in SIDES if key == "side" else
-                 integer(value, 40, 120) if key == "size" else False)
+                 integer(value, 40, 120) if key == "size" else
+                 value in ("", *SAVERS) if key == "saver" else False)
         if not valid:
             raise ValueError(key)
         out[key] = value
@@ -138,6 +140,15 @@ def clean_state(body):
     }
 
 
+def clean_sensors(body):
+    if not isinstance(body, dict):
+        raise ValueError("sensors")
+    for key, value in body.items():
+        if not (integer(value, 0, MAX_LUX) if key == "light" else type(value) is bool if key in ("near", "moving") else False):
+            raise ValueError(key)
+    return dict(body)
+
+
 class Companions:
     def __init__(self, path, *, clock=time.time):
         self.path, self.clock = path, clock
@@ -148,6 +159,7 @@ class Companions:
         self.actions = {}
         self.last_warning = {}
         self.waiters = {}
+        self.sensors = {}
 
     def log(self, event, uid=None, *, transport=None, reason=None):
         # Use the existing DashHub log, and never write ADB serials, URLs, credentials or user labels.
@@ -171,12 +183,12 @@ class Companions:
     def save(self):
         write_json(self.path, self.devices)
 
-    def issue(self, *, link="", serial="", transport="wifi"):
+    def issue(self, *, link="", serial="", transport="wifi", profile=""):
         now = self.clock()
         self.tickets = {k: v for k, v in self.tickets.items() if v["expires"] > now}
         ticket = secrets.token_urlsafe(24)
         self.tickets[link] = {"ticket": ticket, "expires": now + TICKET_TTL,
-                              "binding": digest(serial) if serial else "", "transport": transport}
+                              "binding": digest(serial) if serial else "", "transport": transport, "profile": profile}
         self.log("pairing code created", transport=transport)
         return self.tickets[link]
 
@@ -209,7 +221,8 @@ class Companions:
                              "transport": entry["transport"], "binding": binding, "hash": digest(token),
                              "revision": old.get("revision", 0), "settings": old.get("settings", {}),
                              "pendingAudio": old.get("pendingAudio", []), "audioAt": old.get("audioAt", 0),
-                             "screen": old.get("screen", {})}
+                             "screen": old.get("screen", {}), "usbWake": old.get("usbWake", False),
+                             "profile": entry.get("profile", "")}
         self.tickets.pop(link)
         self.actions.pop(uid, None)
         now = self.clock()
@@ -235,7 +248,6 @@ class Companions:
         return None
 
     def screen_for(self, ip):
-        """The fallback when there is no explicit browser policy at this address."""
         uid = self.wifi_devices().get(ip)
         return self.screen(uid) if uid else None
 
@@ -251,7 +263,6 @@ class Companions:
                     future.set_result(None)
 
     async def wait(self, uid, seconds):
-        """Hold a sync until the PC changes something for this device, so a change shows on the screen at once."""
         future = asyncio.get_running_loop().create_future()
         self.waiters.setdefault(uid, set()).add(future)
         try:
@@ -274,6 +285,7 @@ class Companions:
             expired = now - live["lastSeen"] > ONLINE_TTL
             if live["online"] and (closed or expired):
                 live["online"] = False
+                self.sensors.pop(uid, None)
                 self.log("disconnected", uid, reason="tunnel_closed" if closed else "no_heartbeat")
             self.expire_action(uid)
 
@@ -318,7 +330,6 @@ class Companions:
             device["pendingAudio"] = []
             changed = True
         if (ack == current or current == 0) and isinstance(body.get("settings"), dict):
-            # Display preferences are persistent; ringer and media changes are one-shot.
             reported = clean_settings(body["settings"])
             new = {**device["settings"], **{k: v for k, v in reported.items() if k not in ("ringer", "mediaVolume")}}
             if new != device["settings"]:
@@ -334,6 +345,23 @@ class Companions:
         return {"revision": current, "settings": outgoing,
                 **({"action": dict(action)} if action and action["status"] == "pending" else {})}
 
+    def sense(self, uid, body):
+        self.sensors[uid] = clean_sensors(body)
+
+    def phones(self, link=None):
+        now, out = self.clock(), {}
+        for uid, values in sorted(self.sensors.items()):
+            live = self.live.get(uid, {})
+            offline = now - live.get("lastSeen", -1e20) > ONLINE_TTL or (live.get("link") and live["link"] != link)
+            if uid not in self.devices or not values or offline:
+                continue
+            base = _slug(self.devices[uid]["name"]) or "phone"
+            key, n = base, 2
+            while key in out:
+                key, n = f"{base}_{n}", n + 1
+            out[key] = values
+        return out
+
     def view(self, uid, *, link=None, clients=()):
         d, live = self.devices[uid], self.live.get(uid, {})
         seen = live.get("lastSeen")
@@ -346,7 +374,7 @@ class Companions:
                 "online": online, "address": live.get("ip") if not live.get("link") else None,
                 "state": clean_state(live.get("state")), "ack": live.get("ack", -1),
                 "connectedSince": live.get("connectedSince") if online else None, "action": self.actions.get(uid),
-                "screen": self.screen(uid, clients)}
+                "screen": self.screen(uid, clients), "usbWake": d.get("usbWake", False)}
 
     def patch(self, uid, patch, screen=None):
         if not patch and not screen:
@@ -363,10 +391,21 @@ class Companions:
         self.save()
         self.notify(uid)
 
+    def set_usb_wake(self, uid, on):
+        if type(on) is not bool or (on and self.devices[uid].get("transport") != "usb"):
+            raise ValueError("usbWake")
+        self.devices[uid]["usbWake"] = on
+        self.save()
+
+    def usb_wakes(self):
+        return [(uid, d["binding"], d.get("profile", "")) for uid, d in self.devices.items()
+                if d.get("usbWake") and d.get("transport") == "usb" and d.get("binding")]
+
     def forget(self, uid):
         self.log("forgotten", uid)
         self.actions.pop(uid, None)
         del self.devices[uid]
         self.live.pop(uid, None)
+        self.sensors.pop(uid, None)
         self.save()
         self.notify(uid)

@@ -1,0 +1,22 @@
+{
+  "meetings.name": "Video calls",
+  "meetings.description": "Mute, camera, raised hand and leave in Microsoft Teams, Zoom and Google Meet. DashHub sends each app's keyboard shortcut to its window and sees a call from the apps using the microphone and the camera.",
+  "meetings.app": "App",
+  "meetings.the_current_call": "The current call",
+  "meetings.teams": "Microsoft Teams",
+  "meetings.zoom": "Zoom",
+  "meetings.meet": "Google Meet",
+  "meetings.call_controls": "Call controls",
+  "meetings.mute_short": "Mute",
+  "meetings.camera_short": "Camera",
+  "meetings.hand_short": "Hand",
+  "meetings.leave_short": "Leave",
+  "meetings.no_call_found": "No call found. Start one in Teams, Zoom or Meet, or pick the app.",
+  "meetings.no_shortcut": "{app} has no shortcut for this.",
+  "meetings.bring_the_window_to_the_front": "Bring the {app} window to the front, then try again.",
+  "meetings.mute_or_unmute": "Mute or unmute in a call",
+  "meetings.camera_on_or_off": "Turn the camera on or off in a call",
+  "meetings.raise_or_lower_hand": "Raise or lower your hand in a call",
+  "meetings.leave_the_call": "Leave the call",
+  "meetings.not_in_a_call": "Not in a call"
+}

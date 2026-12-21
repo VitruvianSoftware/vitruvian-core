@@ -136,7 +136,6 @@ async def pick_screen_color(req):
 
 @routes.post("/api/admin/vision/calibrate")
 async def calibrate(req):
-    """Return only the derived result of a deliberate sample."""
     try:
         body = await req.json()
         if not isinstance(body, dict):
@@ -221,7 +220,6 @@ def _store_reference(folder, encoded):
     folder.mkdir(parents=True, exist_ok=True)
     if (folder / name).is_file():
         return name
-    # Bounded by count and by fixed maximum decoded image dimensions.
     if sum(1 for _ in folder.glob("*.png")) >= 64:
         raise ValueError("too_many_references")
     tmp = None

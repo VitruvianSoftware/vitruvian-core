@@ -66,8 +66,6 @@ function describe(id, e) {
   return label(s);
 }
 
-// Home Assistant entities as shared home things
-
 function alertOf(domain, e) {
   if (e.state === "unavailable") return KINDS[domain] === "sensor" ? undefined : "offline";
   if (e.cls === "battery") return (domain === "binary_sensor" ? e.on : typeof e.state === "number" && e.state <= 15) ? "battery" : undefined;
@@ -186,7 +184,7 @@ function watch(id) {
   fetch(`/p/homeassistant/watch?entity=${encodeURIComponent(id)}`).catch(() => asked.delete(id));
 }
 
-let memo = [];
+let memo = [null, null, {}];
 function rooms() {
   const raw = state.value.homeassistant_rooms;
   const all = state.value.homeassistant_entities;
@@ -257,10 +255,8 @@ home.register(provider, {
   remote: "homeassistant.remote", alarm: "homeassistant.alarm", energy: "homeassistant.energy",
 });
 
-// Cameras, lists and the activity feed
-
 function Missing({ picked, icon, pick }) {
-  if (!link().connected) return html`<${Empty} ...${provider.offline()} />`;
+  if (!link().connected) return html`<span class="hm-off" title=${provider.offline().hint}><${Icon} name="wifi-off" size=${16} />${provider.offline().title}</span>`;
   if (!picked) return html`<${Empty} icon=${icon} title=${pick} hint=${t("homeassistant.in_the_editor")} />`;
   return html`<${Empty} icon=${icon} title=${t("homeassistant.not_found")} hint=${picked} />`;
 }

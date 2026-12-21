@@ -58,11 +58,9 @@ class RpcError(RuntimeError):
 
 
 class LoginRefused(Exception):
-    """Cancelled, not approved in time, or the code exchange refused: asking again can't help until something changes."""
-
     def __init__(self, message, prompt=False):
         super().__init__(message)
-        self.prompt = prompt  # the approval window itself was declined or left unanswered
+        self.prompt = prompt
 
 
 class NotRunning(ConnectionError):
@@ -74,7 +72,6 @@ class TokenError(RuntimeError):
 
 
 def backoff(failures):
-    """5 s after the first failure, doubling up to 30 s while Discord stays unreachable."""
     return min(30, 5 * 2 ** max(0, failures - 1))
 
 
@@ -165,7 +162,7 @@ class Discord:
         self.on_notification = on_notification
         self.creds = {"client_id": ""}
         self.token = None
-        self.declined, self.declined_for = set(), None  # optional scopes declined, and for which app
+        self.declined, self.declined_for = set(), None
         try:
             self.token = json.loads(path.read_text("utf-8")) or None
         except (OSError, ValueError):
@@ -179,10 +176,11 @@ class Discord:
                       "output": 100, "channel": None, "members": [], "channels": {}, "messages": False,
                       "notifications": False, "declined": []}
         self.transport = None
+        self._writer = None  # the unix socket's StreamWriter: it has to stay referenced while the connection is in use
         self.pending = {}
         self.channel_id = None
         self.guild_id = None
-        self.speaking_for = None  # the channel whose SPEAKING_* events count; None while switching
+        self.speaking_for = None
         self.me = {}
         self.granted = []
         self.extras = set()
@@ -192,10 +190,10 @@ class Discord:
         self.notes_on = False
         self.ptt_key = True
         self.watched = []
-        self.followed = []  # channels subscribed to for messages, oldest first
-        self.names = {}  # channel id -> name, for <#id>
+        self.followed = []
+        self.names = {}
         self.sound_list, self.sounds_at, self.sounds_error, self.sounds_error_until = [], 0, None, 0
-        self.guild_chans = {}  # guild id -> (read at, voice channels)
+        self.guild_chans = {}
         self.rooms, self.room_asked = {}, {}
         self.restart = asyncio.Event()
 
@@ -256,7 +254,6 @@ class Discord:
         return list(self.granted)
 
     def wanted_scopes(self):
-        """The optional scopes to ask for: those the settings want now, minus the declined ones."""
         if self.configured() and self.declined_for != self._key():
             saved_for = (self.token or {}).get("client_id")
             if self.declined_for is not None or saved_for not in (None, self.creds["client_id"]):
@@ -269,7 +266,6 @@ class Discord:
         return any(s not in self.granted for s in self.wanted_scopes())
 
     def want(self, extras):
-        """The optional scopes the settings want. A newly wanted one that the login lacks reconnects to ask for it."""
         extras = {s for s in extras if s in EXTRAS}
         if extras == self.extras:
             return
@@ -322,7 +318,7 @@ class Discord:
     def _cleanup(self):
         if self.transport:
             self.transport.close()
-        self.transport = None
+        self.transport = self._writer = None
         self.channel_id = self.guild_id = self.speaking_for = None
         self.followed = []
         self.granted = []
@@ -351,6 +347,7 @@ class Discord:
                     transport, _ = await loop.create_pipe_connection(lambda: asyncio.StreamReaderProtocol(reader), path)
                     return reader, transport
                 reader, writer = await asyncio.open_unix_connection(path)
+                self._writer = writer  # only its transport is used, but a StreamWriter that is collected closes the socket
                 return reader, writer.transport
             except OSError:
                 continue
@@ -447,7 +444,6 @@ class Discord:
 
 
     async def _exchange(self, scope=None, **fields):
-        """The token endpoint as a public client (no secret): None when it refuses the code or refresh token (HTTP 400/401)."""
         data = {"client_id": self.creds["client_id"], **fields}
         async with self.http.post(TOKEN_URL, data=data) as r:
             if r.status in (400, 401):
@@ -469,7 +465,7 @@ class Discord:
         scopes = r.get("scopes")
         self.granted = [s for s in scopes if isinstance(s, str)] if isinstance(scopes, list) else saved
         if isinstance(scopes, list) and any(s not in self.granted for s in saved):
-            self._save({**tok, "scope": " ".join(self.granted)})  # taken back in Discord: asked again when wanted
+            self._save({**tok, "scope": " ".join(self.granted)})
         elif new:
             self._save(tok)
         else:
@@ -509,7 +505,6 @@ class Discord:
         tok = self._load()
         user = None
         if tok and any(s not in (tok.get("scope") or "").split() for s in wanted):
-            # an optional scope is wanted that the saved login lacks: ask for it; declined, only its feature stays off
             try:
                 user = await self._login(wanted)
             except LoginRefused as e:
@@ -555,7 +550,6 @@ class Discord:
             self.on_change()
 
     async def sync_notes(self):
-        """NOTIFICATION_CREATE only while the setting is on and Discord granted it."""
         want = NOTIFS in self.extras and NOTIFS in self.granted and self.state["status"] == "ready"
         if want == self.notes_on or not self.transport:
             return
@@ -638,7 +632,6 @@ class Discord:
 
     @staticmethod
     def _marks(chan):
-        """The newest message from someone else, and the newest that mentions me: the widget's unread and @ badges."""
         chan["latest"] = next((m["id"] for m in reversed(chan["messages"]) if not m.get("self")), None)
         chan["mention"] = next((m["id"] for m in reversed(chan["messages"]) if m.get("mention")), None)
         return chan
@@ -653,7 +646,6 @@ class Discord:
             self.followed.remove(cid)
 
     async def watch(self, channel_ids):
-        """Follows these channels' messages, at most FOLLOW_MAX: past that, the oldest followed is dropped."""
         self.watched = list(dict.fromkeys(channel_ids))
         if not self.transport or self.state["status"] != "ready" or MESSAGES not in self.granted:
             return
@@ -732,7 +724,6 @@ class Discord:
 
 
     async def sounds(self):
-        """The soundboard sounds: read only while in a voice channel, kept SOUNDS_CACHE seconds."""
         now = time.monotonic()
         if self.sounds_error and now < self.sounds_error_until:
             raise RpcError(self.sounds_error)

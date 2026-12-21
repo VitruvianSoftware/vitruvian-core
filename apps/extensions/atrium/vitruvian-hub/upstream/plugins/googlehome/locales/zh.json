@@ -1,5 +1,6 @@
 {
   "googlehome.name": "Google Home",
+  "googlehome.detected": "检测到的设备",
   "googlehome.description": "控制 Google Home 中的设备：灯、插座、窗帘、温控器、电视和音箱。Nest 温控器会显示真实状态，你网络中的音箱和屏幕可以立即播放、暂停和调节音量。",
   "googlehome.find_speakers": "查找音箱和屏幕",
   "googlehome.find_speakers_help": "在你的网络中查找 Nest 音箱、Nest Hub、Chromecast 和 Google TV。它们无需登录即可使用。",

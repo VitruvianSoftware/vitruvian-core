@@ -42,7 +42,6 @@
   object-fit: cover;
 }
 
-/* Tile: a header with the Spotify mark, then the list. */
 .sp-tile {
   position: absolute;
   inset: 0;
@@ -102,9 +101,8 @@ button.sp-title:active {
 }
 
 .sp-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  text-wrap: balance;
 }
 
 .sp-count {
@@ -135,7 +133,6 @@ button.sp-title:active {
   color: var(--on-accent);
 }
 
-/* Rows: one line each, the current song on the accent fill. */
 .sp-rows {
   display: flex;
   flex-direction: column;
@@ -215,9 +212,11 @@ button.sp-title:active {
 
 .sp-t,
 .sp-s {
+  display: -webkit-box;
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .sp-t {
@@ -302,7 +301,6 @@ button.sp-title:active {
   margin: 10px auto 4px;
 }
 
-/* Cards: covers in a grid that scrolls, or a single row that the header opens in full. */
 .sp-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
@@ -349,22 +347,6 @@ button.sp-title:active {
   color: var(--text-2);
 }
 
-.l-shelf .sp-cards {
-  display: flex;
-  flex-wrap: wrap;
-  overflow: hidden;
-  gap: 12px;
-}
-
-.l-shelf .sp-card {
-  width: min(160px, calc(100cqh - 124px));
-}
-
-.l-shelf .sp-card .sp-art {
-  width: 100%;
-}
-
-/* Skeleton while the first page loads: still blocks, nothing moves. */
 .sp-skeleton {
   display: flex;
   flex-direction: column;
@@ -383,7 +365,6 @@ button.sp-title:active {
   width: 82%;
 }
 
-/* Not connected */
 .sp-gate {
   position: absolute;
   inset: 0;
@@ -412,7 +393,6 @@ button.sp-title:active {
   margin-top: 6px;
 }
 
-/* Up next */
 .sp-next {
   position: absolute;
   inset: 0;
@@ -462,7 +442,6 @@ button.sp-title:active {
   scrollbar-width: none;
 }
 
-/* Spotify Connect */
 .sp-devicon {
   display: grid;
   flex: none;
@@ -509,7 +488,6 @@ button.sp-title:active {
   text-align: right;
 }
 
-/* Search */
 .sp-search {
   display: flex;
   flex: 1;
@@ -591,7 +569,6 @@ button.sp-title:active {
   font-size: calc(22px * var(--ts, 1));
 }
 
-/* Sheet */
 .sp-sheet .sp-mark .sp-title {
   padding-right: 60px;
   font-size: 22px;
@@ -636,22 +613,23 @@ button.sp-title:active {
 }
 
 .sp-herotext h3 {
+  display: -webkit-box;
   margin: 0;
+  min-width: 0;
   overflow: hidden;
   font-size: 22px;
   font-weight: 500;
   letter-spacing: -0.01em;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .sp-herotext p {
   margin: 0;
-  overflow: hidden;
   color: var(--text-2);
   font-size: 14px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  text-wrap: balance;
 }
 
 .sp-herotext .sp-desc {
@@ -702,7 +680,6 @@ button.sp-title:active {
   background: var(--ground);
 }
 
-/* Panels beside the lyrics in the player sheet. */
 .sp-panel {
   position: absolute;
   inset: 0;
@@ -715,7 +692,6 @@ button.sp-title:active {
   background: rgb(255 255 255 / 0.12);
 }
 
-/* Small tiles: fewer words, same targets. */
 @container (max-height: 150px) {
   .sp-tile {
     flex-direction: row;
@@ -728,14 +704,8 @@ button.sp-title:active {
     max-width: 45%;
   }
 
-  .sp-cards {
-    display: flex;
-    overflow: hidden;
-  }
-
-  .sp-card {
-    width: calc(100cqh - 16px);
-    flex: none;
+  .sp-tile > :is(.sp-cards, .sp-rows, .sp-queue) {
+    align-self: stretch;
   }
 
   .sp-card :is(.sp-t, .sp-s) {
@@ -810,16 +780,15 @@ button.sp-title:active {
   align-items: center;
   gap: 5px;
   max-width: 100%;
-  height: 26px;
-  padding: 0 10px;
-  overflow: hidden;
-  border-radius: 999px;
+  min-height: 26px;
+  padding: 4px 10px;
+  border-radius: 13px;
   background: color-mix(in oklch, var(--warn) 22%, var(--raise));
   color: var(--text);
   font-size: calc(12px * var(--ts, 1));
   font-weight: 600;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 .sp-badge > .icon {
@@ -853,7 +822,6 @@ button.sp-title:active {
   display: none;
 }
 
-/* A narrow widget keeps its title: the badge drops the time, then its words (the tooltip keeps them). */
 @container (max-width: 440px) {
   .sp-mark .sp-badge .sp-long,
   .sp-kicker .sp-badge .sp-long {
@@ -874,6 +842,601 @@ button.sp-title:active {
   }
 
   :is(.sp-mark, .sp-kicker, .mp, .ps) .sp-badge :is(.sp-long, .sp-short) {
+    display: none;
+  }
+}
+
+.sp-jamidle {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 8px;
+  min-height: 0;
+  padding: 4px 8px;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: calc(13px * var(--ts, 1));
+  text-align: center;
+}
+
+.sp-jamidle b {
+  color: var(--text);
+  font-size: calc(17px * var(--ts, 1));
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+.sp-jamidle span:not(.sp-jamring) {
+  max-width: 32ch;
+  text-wrap: pretty;
+}
+
+.sp-jamidle .sp-pill {
+  margin-top: 6px;
+  white-space: nowrap;
+}
+
+.sp-jamring {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  background: color-mix(in oklch, var(--accent) 18%, var(--raise));
+  color: var(--accent);
+}
+
+.sp-jam {
+  display: grid;
+  flex: 1;
+  grid-template: "list" 1fr "foot" auto / 1fr;
+  gap: 10px;
+  min-height: 0;
+}
+
+.sp-jam.coded {
+  grid-template: "code list" 1fr "foot foot" auto / auto 1fr;
+  column-gap: 14px;
+}
+
+.sp-qr {
+  grid-area: code;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  min-height: 0;
+  color: var(--text-2);
+  font-size: calc(12px * var(--ts, 1));
+  transition: transform 120ms var(--ease);
+}
+
+.sp-qr:active {
+  transform: scale(0.97);
+}
+
+.sp-qr img {
+  flex: 1;
+  min-height: 0;
+  max-height: 168px;
+  aspect-ratio: 1;
+  padding: 6px;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.25);
+}
+
+.sp-members {
+  grid-area: list;
+}
+
+.sp-member {
+  min-height: 52px;
+}
+
+.sp-jamfoot {
+  grid-area: foot;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sp-jamend {
+  margin-left: auto;
+}
+
+.sp-jamshow {
+  display: none;
+  width: 44px;
+  padding: 0;
+}
+
+.sp-jamsheet {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 0;
+  padding: 12px;
+}
+
+.sp-qr.big {
+  margin: 0;
+  height: auto;
+  font-size: calc(15px * var(--ts, 1));
+}
+
+.sp-qr.big img {
+  width: min(72vmin, 420px);
+  max-height: none;
+  padding: 14px;
+  border-radius: 20px;
+}
+
+@container (max-width: 380px) {
+  .sp-jam.coded {
+    grid-template: "list" 1fr "foot" auto / 1fr;
+  }
+
+  .sp-jam .sp-qr {
+    display: none;
+  }
+
+  .sp-jamshow {
+    display: inline-flex;
+  }
+
+  .sp-jamfoot .sp-pill:not(.sp-jamend) {
+    width: 44px;
+    padding: 0;
+    font-size: 0;
+  }
+}
+
+@container (max-width: 300px) {
+  .sp-jamend {
+    width: 44px;
+    padding: 0;
+    font-size: 0;
+  }
+}
+
+@container (max-width: 240px) {
+  .sp-jamfoot .sp-pill:not(.sp-jamend, .sp-jamshow) {
+    display: none;
+  }
+}
+
+@container (max-height: 300px) {
+  .sp-jamring {
+    display: none;
+  }
+}
+
+@container (max-height: 200px) {
+  .sp-jamidle span {
+    display: none;
+  }
+}
+
+@container (max-width: 220px) {
+  .sp-jamidle .sp-pill {
+    height: auto;
+    min-height: 44px;
+    padding: 6px 12px;
+    white-space: normal;
+  }
+}
+
+.sp-taste {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.sp-identity {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0 4px;
+  overflow-y: auto;
+  color: var(--text-2);
+  font-size: calc(17px * var(--ts, 1));
+  line-height: 1.5;
+  text-wrap: pretty;
+  scrollbar-width: none;
+  touch-action: pan-y;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
+
+.sp-identity b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.sp-faces {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+  list-style: none;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+
+.sp-face {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 76px;
+  padding: 6px 2px;
+  border-radius: 12px;
+  transition: background 180ms var(--ease), transform 120ms var(--ease);
+}
+
+.sp-face:active {
+  background: var(--raise);
+  transform: scale(0.96);
+}
+
+.sp-face .sp-s {
+  max-width: 100%;
+  font-size: calc(12px * var(--ts, 1));
+}
+
+@container (max-height: 240px) {
+  .sp-identity {
+    font-size: calc(15px * var(--ts, 1));
+  }
+
+  .sp-faces {
+    display: none;
+  }
+}
+
+.sp-about {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.sp-abouthead,
+.sp-aboutartist {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 4px;
+  border-radius: 12px;
+  color: inherit;
+  text-align: left;
+  transition: background 180ms var(--ease), transform 120ms var(--ease);
+}
+
+.sp-abouthead:active,
+.sp-aboutartist:active {
+  background: var(--raise);
+  transform: scale(0.98);
+}
+
+.sp-abouthead .sp-t {
+  display: -webkit-box;
+  font-size: calc(18px * var(--ts, 1));
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.sp-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.sp-tags .sp-e {
+  margin: 0;
+}
+
+.sp-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in oklch, var(--accent) 22%, transparent);
+  color: var(--accent-hi, var(--accent));
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.sp-stats {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sp-stat {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--raise);
+}
+
+.sp-stat b {
+  font-size: calc(18px * var(--ts, 1));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.sp-stat span {
+  color: var(--text-2);
+  font-size: calc(12px * var(--ts, 1));
+  white-space: nowrap;
+}
+
+.sp-verified {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  vertical-align: -2px;
+}
+
+.sp-bio {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0 4px;
+  overflow-y: auto;
+  color: var(--text-2);
+  font-size: calc(14px * var(--ts, 1));
+  line-height: 1.5;
+  text-wrap: pretty;
+  scrollbar-width: none;
+  touch-action: pan-y;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+}
+
+@container (max-width: 280px) {
+  .sp-abouthead .sp-art {
+    --s: 56px !important;
+  }
+
+  .sp-stat.sp-key {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+
+@container (max-width: 170px) {
+  .sp-abouthead .sp-art {
+    display: none;
+  }
+}
+
+@container (max-height: 330px) {
+  .sp-bio {
+    display: none;
+  }
+}
+
+@container (max-height: 250px) {
+  .sp-aboutartist {
+    display: none;
+  }
+}
+
+@container (max-height: 180px) {
+  .sp-abouthead .sp-art {
+    --s: 48px !important;
+  }
+
+  .sp-tags {
+    display: none;
+  }
+}
+
+@container (max-height: 150px) {
+  .sp-jamidle {
+    flex-direction: row;
+    justify-content: flex-end;
+  }
+
+  .sp-jamidle b {
+    display: none;
+  }
+
+  .sp-jamidle .sp-pill {
+    margin: 0;
+  }
+
+  .sp-jam,
+  .sp-jam.coded {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+  }
+
+  .sp-jam :is(.sp-qr, .sp-members) {
+    display: none;
+  }
+
+  .sp-jamfoot {
+    flex-wrap: nowrap;
+  }
+
+  .sp-jamshow {
+    display: inline-flex;
+  }
+
+  .sp-jamfoot .sp-pill {
+    width: 44px;
+    padding: 0;
+    font-size: 0;
+  }
+
+  .sp-jamend {
+    margin-left: 0;
+  }
+
+  .sp-tile:has(.sp-about) .sp-mark {
+    display: none;
+  }
+
+  .sp-about {
+    flex-direction: row;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .sp-abouthead {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .sp-abouthead .sp-t {
+    -webkit-line-clamp: 1;
+  }
+
+  .sp-stats {
+    flex-wrap: nowrap;
+  }
+
+  .sp-stat {
+    padding: 6px 10px;
+  }
+
+  .sp-stat.sp-key {
+    order: 0;
+    flex-basis: auto;
+  }
+
+  .sp-identity {
+    display: none;
+  }
+
+  .sp-taste {
+    min-width: 0;
+  }
+
+  .sp-faces {
+    display: flex;
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .sp-face {
+    width: auto;
+    padding: 2px;
+  }
+
+  .sp-face .sp-s {
+    display: none;
+  }
+}
+
+@container (max-height: 150px) and (max-width: 420px) {
+  .sp-jamfoot .sp-pill:not(.sp-jamend, .sp-jamshow) {
+    display: none;
+  }
+}
+
+@container (max-height: 150px) and (max-width: 220px) {
+  .sp-jamshow {
+    display: none;
+  }
+}
+
+@container (51px <= height <= 150px) and (max-width: 160px) {
+  .sp-tile:has(> :is(.sp-jam, .sp-jamidle)) .sp-mark {
+    display: none;
+  }
+
+  .sp-tile > :is(.sp-jam, .sp-jamidle) {
+    justify-content: center;
+  }
+}
+
+@container (max-height: 150px) and (max-width: 300px) {
+  .sp-jamidle .sp-pill {
+    width: 44px;
+    padding: 0;
+    font-size: 0;
+  }
+
+  .sp-tile:has(> :is(.sp-rows, .sp-queue)) .sp-mark {
+    display: none;
+  }
+}
+
+@container (max-height: 74px) {
+  .sp-tile > :is(.sp-jamidle, .sp-jam, .sp-about, .sp-taste) {
+    display: flex;
+  }
+
+  .sp-tile:has(> :is(.sp-jamidle, .sp-jam, .sp-about, .sp-taste)) .sp-mark {
+    flex: 0 1 auto;
+  }
+
+  .sp-abouthead {
+    padding: 0;
+  }
+
+  .sp-abouthead .sp-art {
+    --s: 40px !important;
+  }
+
+  .sp-face .sp-art {
+    --s: 40px !important;
+  }
+}
+
+@container (max-height: 150px) and (max-width: 560px) {
+  .sp-stat:not(.sp-key, :first-child) {
+    display: none;
+  }
+}
+
+@container (max-height: 150px) and (max-width: 400px) {
+  .sp-stats {
+    display: none;
+  }
+}
+
+@container (max-height: 50px) {
+  .sp-tile > :is(.sp-jamidle, .sp-jam, .sp-taste) {
+    display: none;
+  }
+
+  .sp-tile:has(> :is(.sp-jamidle, .sp-jam, .sp-taste)) .sp-mark {
+    flex: 1;
+  }
+
+  .sp-abouthead :is(.sp-art, .sp-s, .sp-tags),
+  .sp-about .sp-stats {
     display: none;
   }
 }

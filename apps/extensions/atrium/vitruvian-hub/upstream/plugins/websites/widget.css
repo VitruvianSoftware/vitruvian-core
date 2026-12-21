@@ -38,12 +38,13 @@
 }
 
 .websites-big {
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   font-size: calc(22px * var(--ts, 1));
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -52,12 +53,10 @@
 }
 
 .websites-small {
-  flex: none;
-  overflow: hidden;
+  min-width: 0;
   color: var(--text-2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: calc(13px * var(--ts, 1));
+  text-wrap: balance;
 }
 
 .websites-list {
@@ -74,7 +73,6 @@
   list-style: none;
 }
 
-/* A row that does not fit whole wraps out of view instead of being cut. */
 .websites-row {
   display: flex;
   align-items: center;
@@ -87,9 +85,7 @@
 .websites-name {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
 }
 
 .websites-ms {
@@ -107,7 +103,6 @@
   color: var(--accent-hi);
 }
 
-/* Failing but not down yet: a hollow mark. */
 .is-shaky .websites-dot {
   background: none;
   box-shadow: inset 0 0 0 1.5px var(--accent-hi);
@@ -160,7 +155,6 @@
   flex: none;
 }
 
-/* Small tile: the summary only, centered. */
 @container (max-width: 220px) or (max-height: 130px) {
   .websites-list,
   .websites-calm {
@@ -186,14 +180,12 @@
   }
 }
 
-/* One button wide: less padding, the figure keeps the room. */
 @container (max-width: 150px) {
   .websites-in {
     padding: 8px 10px;
   }
 }
 
-/* Half-button tile: the mark beside the figure on one line. */
 @container (max-height: 74px) {
   .websites-in {
     padding: 0 10px;
@@ -222,7 +214,6 @@
   }
 }
 
-/* Sheet */
 .websites-sheet-head {
   display: flex;
   align-items: center;

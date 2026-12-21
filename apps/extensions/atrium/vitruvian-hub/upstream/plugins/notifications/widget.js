@@ -31,7 +31,7 @@ function Item({ w, n }) {
         else slide(e.currentTarget, 0);
       }}
       onPointerCancel=${(e) => { drag.current = null; slide(e.currentTarget, 0); }}>
-      <span class="nl-app">${n.app}</span>
+      <span class="nl-app" data-fit="0.8">${n.app}</span>
       <span class="nl-time">${hour(n.time)}</span>
       <span class="nl-title">${n.title}</span>
       ${n.body && html`<span class="nl-body">${n.body}</span>`}

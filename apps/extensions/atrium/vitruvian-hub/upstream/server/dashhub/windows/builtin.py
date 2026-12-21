@@ -14,6 +14,7 @@ from ..appwatch import AppWatch
 from ..capture import Capture
 from ..deck import all_actions
 from ..api import Plugin, action, button, control, field, slider
+from ..pc.integration import SETTINGS as PC_SETTINGS, PcIntegration
 
 
 def running_processes():
@@ -226,19 +227,20 @@ def default_devices(switch=None):
         comtypes.CoUninitialize()
 
 
-class Windows(Capture, Plugin):
+class Windows(PcIntegration, Capture, Plugin):
     id = "windows"
     name = "core.computer"
     icon = "monitor"
     description = "core.apps_volume_power_system_shortcuts_and"
     interval = 2
+    settings = PC_SETTINGS
     presets = [
-        slider("core.pc_volume", "volume", "windows.volume"),
+        slider("core.pc_volume", "volume", "windows.volume", keywords=["son", "volume", "audio", "sound"]),
         button("core.shut_down", "power", "windows.power", what="shutdown"),
         button("core.restart", "power", "windows.power", what="restart"),
         button("core.sign_out", "user", "windows.power", what="signout"),
-        button("core.volume", "volume", "windows.volume_step", step=5),
-        button("core.volume_2", "volume", "windows.volume_step", step=-5),
+        button("core.volume", "volume", "windows.volume_step", step=5, keywords=["son", "volume", "augmenter", "plus fort", "sound", "louder"]),
+        button("core.volume_2", "volume", "windows.volume_step", step=-5, keywords=["son", "volume", "baisser", "moins fort", "sound", "quieter"]),
         button("core.sound_output", "headphones", "windows.audio_device", device="", other=""),
         button("core.app", "app", "windows.app", mode="toggle", path="", process=""),
         button("core.folder_or_website", "folder", "windows.open", target=""),
@@ -249,6 +251,7 @@ class Windows(Capture, Plugin):
         self.apps = AppWatch(process_of, running_processes)
         self.audio_deck = self.audio_used = None
         elevate.watch(self.host.deck)
+        await self.pc_start()
 
     async def poll(self):
         elevate.watch(self.host.deck)
@@ -272,10 +275,13 @@ class Windows(Capture, Plugin):
                 out["audio"] = dict.fromkeys(await asyncio.to_thread(default_devices), True)
             except Exception:
                 pass
-        return out
+        return await self.pc_poll(out)
+
+    async def stop(self):
+        await self.pc_stop()
 
     def routes(self):
-        return [("GET", "audio_devices", self._audio_devices)]
+        return [("GET", "audio_devices", self._audio_devices), *self.pc_routes()]
 
     async def _audio_devices(self, req):
         return web.json_response(await self.audio_devices(req.query.get("kind")))
@@ -294,12 +300,14 @@ class Windows(Capture, Plugin):
     async def volume(self, value):
         await asyncio.to_thread(master_volume, value)
 
-    @action("mute", "core.mute_or_unmute_the_pc", icon="volume", icon_on="volume-off", short="core.pc_sound", active="windows.muted")
+    @action("mute", "core.mute_or_unmute_the_pc", icon="volume", icon_on="volume-off", short="core.pc_sound", active="windows.muted",
+            keywords=["muet", "mute", "couper le son", "son", "volume", "silence", "sound", "audio"])
     async def mute(self):
         _, muted = await asyncio.to_thread(master_volume)
         await asyncio.to_thread(master_volume, None, not muted)
 
-    @action("mic_mute", "core.mute_or_unmute_the_pc_mic", icon="mic", icon_on="mic-off", short="core.pc_microphone", active="windows.mic_muted")
+    @action("mic_mute", "core.mute_or_unmute_the_pc_mic", icon="mic", icon_on="mic-off", short="core.pc_microphone", active="windows.mic_muted",
+            keywords=["micro", "muet", "mute", "couper le micro", "mic", "microphone"])
     async def mic_mute(self):
         _, muted = await asyncio.to_thread(master_volume, microphone=True)
         await asyncio.to_thread(master_volume, mute=not muted, microphone=True)

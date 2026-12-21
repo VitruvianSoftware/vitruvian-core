@@ -1,8 +1,6 @@
-diff --git a/server/dashhub/cast.py b/server/dashhub/cast.py
-index ebd7e3f..4700440 100644
 --- a/server/dashhub/cast.py
 +++ b/server/dashhub/cast.py
-@@ -19,10 +19,14 @@ TOUCH = re.compile(r"hub|smart display|link view|wk9", re.I)
+@@ -20,10 +20,14 @@
  SHOW = re.compile(r"profile:[\w-]{1,64}|pages:[\w-]{1,64}(,[\w-]{1,64}){0,99}")
  
  
@@ -20,43 +18,39 @@ index ebd7e3f..4700440 100644
  
  
  def shown(query):
-diff --git a/server/dashhub/routes/preferences.py b/server/dashhub/routes/preferences.py
-index 729a03a..fd339f3 100644
 --- a/server/dashhub/routes/preferences.py
 +++ b/server/dashhub/routes/preferences.py
-@@ -12,6 +12,7 @@ from aiohttp import web
+@@ -11,6 +11,7 @@
  from ..android import SCREEN_PREFIX
  from .. import i18n, whatsnew
  from ..cast import SHOW, CastKeeper, cast_url
 +from .. import screen_key
+ from ..deck import SAVERS
  from ..market import app_version
  from ..updates import ACTIONS
- from ..paths import KEYBOARDS, LOG, local_ip, port_free, raw_settings, save_settings
-@@ -72,7 +73,7 @@ def _casts(value, errors):
+@@ -73,7 +74,7 @@
  
  def _keepers(app):
      settings, page = app["settings"], app["shown"].get
--    return {cast["ip"]: CastKeeper(cast["ip"], cast_url(settings["hub_url"], cast["show"]), cast["show"], cast.get("patient", False), page)
-+    return {cast["ip"]: CastKeeper(cast["ip"], cast_url(settings["hub_url"], cast["show"], screen_key.key(cast["ip"])), cast["show"], cast.get("patient", False), page)
+-    return {cast["ip"]: CastKeeper(cast["ip"], cast_url(hub_url(settings, cast["ip"]), cast["show"]), cast["show"], cast.get("patient", False), page)
++    return {cast["ip"]: CastKeeper(cast["ip"], cast_url(hub_url(settings, cast["ip"]), cast["show"], screen_key.key(cast["ip"])), cast["show"], cast.get("patient", False), page)
              for cast in settings["casts"]}
  
  
-diff --git a/server/dashhub/web.py b/server/dashhub/web.py
-index 192a1ba..cfa3c2d 100644
 --- a/server/dashhub/web.py
 +++ b/server/dashhub/web.py
-@@ -10,7 +10,7 @@ from urllib.parse import urlencode, urlsplit
+@@ -13,7 +13,7 @@
  
  from aiohttp import web
  
--from . import i18n, overlay, power
-+from . import i18n, overlay, power, screen_key
+-from . import deck, devices, i18n, overlay, photos, power, screens
++from . import deck, devices, i18n, overlay, photos, power, screen_key, screens
  from .android import AndroidBridge
  from .automations import Automations
  from .cast import shown
-@@ -78,7 +78,7 @@ async def events(req):
-     queue.editing = urlsplit(req.headers.get("Referer", "")).path.startswith(EDITORS)
+@@ -112,7 +112,7 @@
      host.clients.add(queue)
+     _viewers_changed(req.app)
      viewers[req.remote] = viewers.get(req.remote, 0) + 1
 -    req.app["shown"][req.remote] = shown(req.query)
 +    req.app["shown"][req.remote] = screen_key.mark(req.remote, req.query, shown(req.query))

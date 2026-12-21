@@ -29,5 +29,7 @@
   "soundboard.cant_play_this_file": "Ses panosu {name} dosyasını çalamıyor.",
   "soundboard.myinstants_unreachable": "MyInstants yanıt vermiyor. Biraz sonra tekrar dene.",
   "soundboard.too_big": "Bu ses çok büyük (en fazla 10 MB).",
-  "soundboard.name_taken": "Bu adda zaten bir ses var."
+  "soundboard.name_taken": "Bu adda zaten bir ses var.",
+  "soundboard.only_the_sounds_folder_can_cast": "Ekranlarda ve hoparlörlerde yalnızca ses klasöründeki sesler çalınabilir.",
+  "soundboard.this_output_is_not_available": "Bu çıkış kullanılamıyor. Uzantısının açık olduğunu kontrol et."
 }

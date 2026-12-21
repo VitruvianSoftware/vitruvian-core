@@ -2,7 +2,6 @@
   "calendar.name": "カレンダー",
   "calendar.description": "カレンダーの非公開 ICS アドレスから、Google、Outlook、iCloud の予定をサインインなしで表示します。",
   "calendar.calendars": "カレンダー",
-  "calendar.calendars_help": "1 行に 1 つ入力します。カレンダーの非公開リンク、または 名前 | リンク の形で書きます (例: Work | https://…)。Google カレンダー: [Settings] を開き、カレンダーをクリックして、[Integrate calendar] の [Secret address in iCal format] をコピーします。Outlook: [Settings] > [Calendar] > [Shared calendars] > [Publish a calendar] の順に進み、ICS リンクをコピーします。iCloud: カレンダーを公開カレンダーとして共有し、そのリンクをコピーします。この PC にあるカレンダーファイルも使えます。サインインは不要で、DashHub があなたのカレンダーを変更することもありません。リンクを知っている人は誰でもカレンダーを読めるので、他の人には見せないでください。漏れてしまったら、カレンダーの設定で新しいリンクを作り直してください。リンクはこの PC の中だけに保存され、画面には表示されません。",
   "calendar.days_ahead": "表示する日数",
   "calendar.hide_all_day": "終日の予定を隠す",
   "calendar.notify_before": "予定の前にバナーを表示 (分)",
@@ -48,5 +47,10 @@
   "calendar.then_title_at": "次: {title}、{time}",
   "calendar.one_event": "今日の予定 1 件",
   "calendar.n_events": "今日の予定 {n} 件",
-  "calendar.free_today": "今日は予定なし"
+  "calendar.free_today": "今日は予定なし",
+  "calendar.setup_help": "Google カレンダー: 設定を開き、「マイカレンダーの設定」でカレンダーをクリックし、「カレンダーの統合」を開いて「iCal 形式の非公開 URL」をコピーします。Outlook: 設定、カレンダー、共有カレンダー、「カレンダーを公開する」で、カレンダーと「すべての詳細を表示できる」を選び、ICS リンクをコピーします。iCloud: カレンダーでカレンダーの横にある共有アイコンをクリックし、「公開カレンダー」にチェックを入れてリンクをコピーします。サインインは不要で、DashHub は何も変更できません。リンクを知っている人は誰でもカレンダーを読めるため、他人には教えないでください。漏れた場合は、カレンダーの設定で新しいものを作成してください。",
+  "calendar.link": "リンク",
+  "calendar.entry_name": "名前",
+  "calendar.rows_help": "カレンダーごとに 1 行: 必要なら名前と、非公開リンク。この PC 上の .ics ファイルも使えます。",
+  "calendar.agenda_unreachable": "カレンダーに接続できません"
 }

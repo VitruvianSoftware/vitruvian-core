@@ -2,7 +2,6 @@
   "calendar.name": "Kalender",
   "calendar.description": "Menampilkan agenda Google, Outlook, atau iCloud Anda dari alamat ICS pribadi kalender, tanpa login.",
   "calendar.calendars": "Kalender",
-  "calendar.calendars_help": "Satu per baris: tautan pribadi kalender, atau nama, tanda | lalu tautannya, seperti Work | https://…. Google Kalender: Settings, klik kalender, Integrate calendar, lalu salin Secret address in iCal format. Outlook: Settings, Calendar, Shared calendars, Publish a calendar, lalu salin tautan ICS. iCloud: bagikan kalender sebagai Kalender Publik dan salin tautannya. File kalender di PC ini juga bisa. Anda tidak perlu login, dan DashHub tidak dapat mengubah kalender Anda. Siapa pun yang memiliki tautan dapat membaca kalender, jadi jangan dibagikan. Jika bocor, buat yang baru di pengaturan kalender. Tautan tetap di PC ini dan tidak pernah tampil di layar.",
   "calendar.days_ahead": "Hari yang ditampilkan",
   "calendar.hide_all_day": "Sembunyikan acara sepanjang hari",
   "calendar.notify_before": "Banner sebelum acara (menit)",
@@ -48,5 +47,10 @@
   "calendar.then_title_at": "Lalu {title}, {time}",
   "calendar.one_event": "1 acara hari ini",
   "calendar.n_events": "{n} acara hari ini",
-  "calendar.free_today": "Tidak ada acara hari ini"
+  "calendar.free_today": "Tidak ada acara hari ini",
+  "calendar.setup_help": "Google Kalender: buka Pengaturan, klik kalendermu di bawah “Pengaturan untuk kalender saya”, lalu “Integrasikan kalender” dan salin “Alamat rahasia dalam format iCal”. Outlook: Pengaturan, Kalender, Kalender bersama, “Publikasikan kalender”, pilih kalendermu dan “Dapat melihat semua detail”, lalu salin tautan ICS. iCloud: di Kalender, klik ikon bagikan di samping kalender, centang “Kalender Publik” dan salin tautannya. Kamu tidak perlu masuk dan DashHub tidak bisa mengubah apa pun. Siapa pun yang punya tautan bisa membaca kalendermu, jadi jangan bagikan ke siapa pun. Jika bocor, buat yang baru di pengaturan kalender.",
+  "calendar.link": "Tautan",
+  "calendar.entry_name": "Nama",
+  "calendar.rows_help": "Satu baris per kalender: nama jika mau, dan tautan privatnya. File .ics di PC ini juga bisa.",
+  "calendar.agenda_unreachable": "Kalender tidak terjangkau"
 }

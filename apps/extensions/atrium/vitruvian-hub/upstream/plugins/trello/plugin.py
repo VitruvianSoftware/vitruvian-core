@@ -15,7 +15,7 @@ from urllib.parse import quote, urlsplit
 import aiohttp
 from aiohttp import web
 
-from dashhub import xdg
+from dashhub import keyart, xdg
 from dashhub.api import Plugin, action, field, preset
 
 API = "https://api.trello.com/1"
@@ -34,7 +34,6 @@ BLANK = {"connected": False, "cards": [], "overdue": 0, "due_today": 0, "this_we
 
 
 def open_url(url):
-    """Opens an address in the PC's default browser."""
     if sys.platform == "win32":
         os.startfile(url)
     else:
@@ -69,7 +68,6 @@ def parse_due(value):
 
 
 def group_of(due, now):
-    """overdue, today, week (the next 7 days) or later, on the PC's clock."""
     if due < now:
         return "overdue"
     midnight = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -88,9 +86,10 @@ class TrelloError(Exception):
 
 class Trello(Plugin):
     id = "trello"
+    scope = "network"
     name = "trello.name"
     description = "trello.description"
-    icon = "list"
+    icon = "trello"
     opt_in = True
     on_demand = True
     setup_help = "trello.token_help"
@@ -111,6 +110,7 @@ class Trello(Plugin):
             field("where", "trello.show_board_and_list", kind="bool", default=True),
         ]),
     ]
+    stream_deck_support = {"trello.board": "simple"}
     presets = [
         preset("trello.overdue_cards", "alert", "value", w=2, h=2, label="trello.overdue_cards", icon="alert", text="{trello.overdue}"),
         preset("trello.due_today_cards", "clock", "value", w=2, h=2, label="trello.due_today_cards", icon="clock", text="{trello.due_today}"),
@@ -179,8 +179,6 @@ class Trello(Plugin):
             raise web.HTTPServiceUnavailable(text=self.t("trello.status_offline"))
         return sorted(({"value": b["id"], "label": fold(b.get("name"), 80) or "…"} for b in boards
                        if isinstance(b, dict) and b.get("id") and not b.get("closed")), key=lambda b: b["label"].lower())
-
-    # Polling
 
     async def poll(self):
         key, token = self._auth()
@@ -287,7 +285,7 @@ class Trello(Plugin):
     def _announce(self, cards):
         overdue = {c["id"]: c for c in cards if c["overdue"]}
         if self.overdue_seen is None:
-            self.overdue_seen = set(overdue)  # already late when DashHub started: no banner
+            self.overdue_seen = set(overdue)
             return
         fresh = [c for i, c in overdue.items() if i not in self.overdue_seen]
         self.overdue_seen = set(overdue)
@@ -300,7 +298,22 @@ class Trello(Plugin):
         else:
             self.notify(self.t("trello.n_cards_are_due", n=len(fresh)), ", ".join(c["name"] for c in fresh[:3]))
 
-    # Actions
+    def stream_deck(self, w, wide, high):
+        s = self.host.state.get("trello") or {}
+        if not s.get("connected"):
+            return keyart.away("list")
+        cards, now = ((s.get("by_board") or {}).get(w["board"]) if w.get("board") else s.get("cards")) or [], time.time()
+        tomorrow = (datetime.now().replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).timestamp()
+        late, today = sum(c["due"] < now for c in cards), sum(now <= c["due"] < tomorrow for c in cards)
+        if wide * high == 1:
+            return {"faces": [keyart.big(str(late), icon="alert", fill=keyart.ALERT) if late else keyart.big(str(today), icon="clock")]}
+
+        def due(c):
+            at = datetime.fromtimestamp(c["due"])
+            return at.strftime("%H:%M") if at.date() == datetime.now().date() else f"{at.day}/{at.month:02}"
+
+        return {"faces": [keyart.big(str(late), icon="alert", fill=keyart.ALERT if late else None), keyart.big(str(today), icon="clock")]
+                + [{"t": "words", "text": c["name"], "top": due(c), "fill": keyart.ALERT if c["due"] < now else None} for c in cards]}
 
     @action("open_card", "trello.open_a_card_on_the_pc", hidden=True, fields=[field("id", "trello.card")])
     async def open_card(self, id=""):

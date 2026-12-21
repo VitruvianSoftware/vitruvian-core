@@ -19,5 +19,6 @@
   "elgato.color": "色",
   "elgato.pick_a_light": "ライトを選んでください。",
   "elgato.pick_a_color": "色を選ぶか、#ff8800 のようなコードを入力してください。",
-  "elgato.only_the_light_strip": "色を表示できるのは Light Strip だけです。代わりに色温度を設定してください。"
+  "elgato.only_the_light_strip": "色を表示できるのは Light Strip だけです。代わりに色温度を設定してください。",
+  "elgato.detected": "検出されたライト"
 }

@@ -1,4 +1,3 @@
-"""Optional Android Platform Tools and a non-admin dashboard transport."""
 import asyncio
 import hmac
 import ipaddress
@@ -18,12 +17,14 @@ from urllib.parse import urlencode
 import aiohttp
 from aiohttp import web
 
+from .companion import digest
 from .net import client_session
 
 SCREEN_PREFIX = "android-usb:"
 COOKIE = "dashhub_usb"
 PACKAGE = "com.dashhub.companion"
 ACTIVITY = f"{PACKAGE}/.MainActivity"
+WAKE_ACTIVITY = f"{PACKAGE}/.UsbWake"
 RELEASE = "https://api.github.com/repos/alexistb2904/DashHub/releases/latest"
 DOWNLOADS = "https://github.com/alexistb2904/DashHub/releases/download/"
 APK_LIMIT = 80 * 1024 * 1024
@@ -131,7 +132,6 @@ class AndroidBridge:
         self.installer = asyncio.create_task(self._install(serial, self.install))
 
     async def _install(self, serial, state):
-        """Fetch the companion APK from the latest GitHub release and push it with adb install."""
         path = None
         try:
             timeout = aiohttp.ClientTimeout(total=600, connect=15, sock_read=30)
@@ -207,7 +207,6 @@ class AndroidBridge:
         return req.clone(remote=self.screen)
 
     async def stop(self, settings):
-        # Revoke existing SSE listeners before touching adb.
         settings.pop("_android_usb", None)
         self.bootstrap = self.session = self.screen = ""
         if self.site:
@@ -221,7 +220,7 @@ class AndroidBridge:
             except AdbError:
                 pass
 
-    async def start(self, settings, serial, profile, issue=None):
+    async def start(self, settings, serial, profile, issue=None, wake=False):
         if not self.runner:
             raise AdbError("unavailable")
         if not isinstance(serial, str) or not SERIAL.fullmatch(serial):
@@ -252,10 +251,19 @@ class AndroidBridge:
             url = f"http://127.0.0.1:{self.port}/?{urlencode(params)}"
             extra = ()
             if issue:
-                ticket = issue(link=self.screen, serial=serial, transport="adb-wifi" if device["wireless"] else "usb")
+                ticket = issue(link=self.screen, serial=serial, transport="adb-wifi" if device["wireless"] else "usb", profile=profile)
                 extra = ("--es", "dashhub_companion_ticket", ticket["ticket"])
-            result = await self.adb("-s", serial, "shell", "am", "start", "-W", "-n", ACTIVITY,
-                                    "--es", "dashhub_url", shlex.quote(url), *extra)
+            extra = ("--es", "dashhub_url", shlex.quote(url), *extra)
+            result = None
+            if wake:
+                # Lights the screen only: Android's lock screen stays in place.
+                await self.adb("-s", serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP")
+                try:
+                    result = await self.adb("-s", serial, "shell", "am", "start", "-n", WAKE_ACTIVITY, *extra)
+                except AdbError:
+                    pass
+            if result is None:
+                result = await self.adb("-s", serial, "shell", "am", "start", "-W", "-n", ACTIVITY, *extra)
             if "Error type" in result or "does not exist" in result:
                 raise AdbError("app")
         except BaseException as error:
@@ -264,3 +272,31 @@ class AndroidBridge:
             if isinstance(error, OSError):
                 raise AdbError("unavailable") from None
             raise
+
+    async def wake_usb(self, settings, companions, tries=18, pause=10):
+        """At start, reopens the first opted-in USB tablet that is plugged in and still trusts this PC."""
+        for attempt in range(tries):
+            if attempt:
+                await asyncio.sleep(pause)
+            wanted = companions.usb_wakes()
+            if not wanted or self.serial:
+                return
+            async with self.lock:
+                if self.serial:
+                    return
+                try:
+                    found = [d for d in parse_devices(await self.adb("devices", "-l")) if d["state"] == "device" and not d["wireless"]]
+                except AdbError as error:
+                    if str(error) == "missing":
+                        return
+                    continue
+                for uid, binding, profile in wanted:
+                    serial = next((d["serial"] for d in found if hmac.compare_digest(digest(d["serial"]), binding)), None)
+                    if serial:
+                        try:
+                            await self.start(settings, serial, profile, companions.issue, wake=True)
+                        except AdbError as error:
+                            companions.log("USB wake failed", uid, reason=str(error))
+                            break
+                        companions.log("USB wake succeeded", uid)
+                        return

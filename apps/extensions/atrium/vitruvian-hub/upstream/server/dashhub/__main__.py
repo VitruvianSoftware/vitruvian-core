@@ -60,6 +60,27 @@ def run_script():
     runpy.run_path(str(path), run_name="__main__")
 
 
+def admin_command(args):
+    from .admin_auth import AdminAuth
+    from .paths import DATA
+
+    auth = AdminAuth(DATA / "server" / "admin.json")
+    if args[:1] == ["reset"]:
+        code = auth.reset()
+        path = DATA / "server" / "setup-code.txt"
+        path.write_text(code + "\n", "ascii")
+        path.chmod(0o600)
+        print(f"The editor's password and sessions are erased. Setup code: {code}")
+        print("Open the editor and enter this code to choose a new password. No restart needed.")
+        return 0
+    if args[:1] == ["sessions"]:
+        auth.close_all()
+        print("Every signed-in browser is signed out.")
+        return 0
+    print("Usage: python -m dashhub --server admin reset | sessions")
+    return 2
+
+
 def main():
     from multiprocessing import freeze_support
 
@@ -70,6 +91,8 @@ def main():
         return run_stdio()
     if "--script" in sys.argv:
         return run_script()
+    if "admin" in sys.argv[1:]:
+        return sys.exit(admin_command(sys.argv[sys.argv.index("admin") + 1:]))
     managed = "--managed" in sys.argv
     if managed:
         LOG.parent.mkdir(parents=True, exist_ok=True)
@@ -86,7 +109,8 @@ def main():
             print(f"The previous server stopped: {os.environ.pop('DASHHUB_LAST_EXIT')}.")
     from .web import serve
 
-    serve(managed)
+    if serve(managed) == "failed":
+        sys.exit(1)
 
 
 if __name__ == "__main__":

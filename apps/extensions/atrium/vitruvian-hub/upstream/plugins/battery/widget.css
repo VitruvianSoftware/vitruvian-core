@@ -43,6 +43,9 @@
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .bt-off,
@@ -98,8 +101,6 @@
   font-size: 11px;
 }
 
-/* Row: icon, name and level over a bar. */
-
 .bt-row .bt-item {
   display: grid;
   grid-template: "icon name level" auto "bar bar bar" auto / auto minmax(0, 1fr) auto;
@@ -153,8 +154,6 @@
   }
 }
 
-/* Ring: name above an arc with the level inside. */
-
 .bt-ring .bt-item {
   display: grid;
   grid-template: "name" auto "arc" auto / minmax(0, 1fr);
@@ -193,8 +192,6 @@
 .bt-ring .bt-bolt {
   color: var(--text-2);
 }
-
-/* Chip: the device icon over its level. */
 
 .bt-chip .bt-item {
   display: flex;

@@ -27,12 +27,17 @@
 
 .dv-name {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   color: var(--text);
   font-size: calc(15px * var(--ts, 1));
   font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .dv-count {
@@ -120,28 +125,57 @@
 }
 
 .dv-compact {
-  flex-flow: row wrap;
-  align-content: center;
-  justify-content: center;
   gap: 8px;
   padding: 8px;
 }
 
-.dv-face {
+.dv-faces {
   display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  transition: background 180ms var(--ease), opacity 180ms var(--ease), transform 120ms var(--ease);
+  flex: 1;
+  place-items: safe center;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  touch-action: pan-y;
 }
 
-.dv-face.speaking {
+.dv-face-set {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.dv-face {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  transition: opacity 180ms var(--ease), transform 120ms var(--ease);
+}
+
+.dv-ring {
+  display: grid;
+  border-radius: 50%;
+  transition: background 180ms var(--ease);
+}
+
+.dv-face.speaking .dv-ring {
   background: var(--accent-hi);
 }
 
 .dv-face.quiet {
   opacity: 0.45;
+}
+
+.dv-face-name {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 500;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dc-msg.dc-line {
@@ -353,28 +387,40 @@
   align-items: center;
   flex: none;
   gap: 6px;
-  max-width: 180px;
-  height: 36px;
-  padding: 0 12px;
-  border-radius: 10px;
+  max-width: 220px;
+  min-height: 36px;
+  padding: 2px 14px;
+  border-radius: 18px;
   color: var(--text-2);
   font-size: calc(14px * var(--ts, 1));
   transition: background 180ms var(--ease), color 180ms var(--ease);
 }
 
-.dc-tab > span {
+.dc-hash {
+  flex: none;
+  font-style: normal;
+  opacity: 0.55;
+}
+
+.dc-label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  text-align: left;
+}
+
+.dc-label > b,
+.dc-label > small {
   overflow: hidden;
+  font-weight: 400;
+  line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.dc-tab > small {
-  overflow: hidden;
-  max-width: 7em;
+.dc-label > small {
   opacity: 0.6;
   font-size: calc(12px * var(--ts, 1));
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .dc-tabs {
@@ -411,6 +457,11 @@
 .dc-tab.on {
   background: var(--raise);
   color: var(--text);
+}
+
+.dc-bar.one .dc-tab.on {
+  padding-left: 8px;
+  background: none;
 }
 
 .dc-extra {
@@ -550,8 +601,7 @@
 
 .dv-design-grid .dv-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-  align-content: start;
+  align-content: safe center;
   gap: 4px;
 }
 
@@ -567,17 +617,13 @@
 .dv-design-grid .dv-who {
   flex: none;
   max-width: 100%;
-  font-size: calc(13px * var(--ts, 1));
+  font-weight: 500;
+  line-height: 1.25;
 }
 
 .dv-pic {
   position: relative;
   display: grid;
-}
-
-.dv-pic .dv-avatar {
-  width: 56px;
-  height: 56px;
 }
 
 .dv-badge {
@@ -643,13 +689,18 @@
 }
 
 .dv-star-name {
+  min-width: 0;
   max-width: 100%;
   overflow: hidden;
   font-size: calc(22px * var(--ts, 1));
   font-weight: 500;
   line-height: 1.15;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .dv-star-state {
@@ -662,6 +713,7 @@
 }
 
 .dv-star-state > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -672,11 +724,6 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: 2px;
-}
-
-.dv-row .dv-face {
-  width: 44px;
-  height: 44px;
 }
 
 @container (max-height: 200px) {
@@ -779,11 +826,16 @@
 
 .dk-name {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   font-size: calc(15px * var(--ts, 1));
   font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .dk-keys {
@@ -810,11 +862,16 @@
 }
 
 .dk-key > span {
-  max-width: 100%;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  max-width: 100%;
   padding: 0 6px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-align: center;
+  text-wrap: balance;
 }
 
 .dk-key:active {
@@ -896,11 +953,14 @@
 }
 
 .dl-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
   font-size: calc(15px * var(--ts, 1));
   font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .dl-key.idle .dl-name {
@@ -959,7 +1019,6 @@
   min-height: 0;
 }
 
-/* Push to talk without a key: nobody hears the owner, so it takes the full accent fill */
 .dv-warn {
   display: flex;
   flex: none;
@@ -983,9 +1042,8 @@
 .dv-warn > span {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 .dv-warn > b {
@@ -994,7 +1052,6 @@
 }
 
 .dv-compact .dv-warn {
-  flex-basis: 100%;
   margin: 0;
 }
 
@@ -1063,7 +1120,6 @@
   font-weight: 600;
 }
 
-/* a message that mentions the owner: a tint of the one accent, no side bar */
 .dc-msg.dc-mentioned {
   margin: 0 -8px;
   padding-right: 8px;
@@ -1119,11 +1175,14 @@
 }
 
 .ds-name {
-  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  min-width: 0;
   font-size: calc(14px * var(--ts, 1));
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 @container (max-width: 300px) {

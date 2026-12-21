@@ -2,6 +2,8 @@ import asyncio
 from collections import OrderedDict
 import importlib.util
 import inspect
+import json
+import re
 import sys
 import time
 import traceback
@@ -9,22 +11,49 @@ from contextvars import ContextVar
 
 import aiohttp
 
-from . import appearance, deck, i18n, market
+from . import appearance, deck, devices, i18n, market, permissions, photos, tiles, videos
 from .api import Plugin
 from .audio import AudioFeatures
 from .vision import VisionService
 from .logic import OPS
-from .usage import Usage
-from .paths import DATA, PLUGINS, USER_PLUGINS, raw_settings, read_json, save_disabled, write_json
+from .profiles import ASK_FIRST
+from .relay import asset_folder
+from .usage import HOLD, Usage
+from .paths import DATA, PLUGINS, USER_PLUGINS, bundled, raw_settings, read_json, save_disabled, write_json
 
 _depth = ContextVar("depth", default=0)
 _budget = ContextVar("budget", default=None)
 MAX_ACTIONS = 500
+PIN_TRIES, PIN_LOCK = 5, 60
+PIN_ANSWERS = ("unset", "ask", "locked", "wrong")
+CONFIRMS = {"actions": "confirm", "holdActions": "holdConfirm", "doubleActions": "doubleConfirm"}
 VARS = DATA / "vars.json"
 STATES = DATA / "states.json"
 
 # Bundled extensions DashHub no longer ships. An update can leave their folder behind.
-RETIRED = {"http"}
+RETIRED = {"http", "steam"}
+GAME_LAUNCHERS = ("epic", "gog", "xbox", "heroic", "lutris")
+
+
+def split_games(disabled, folder=None):
+    """Before 0.4.4 the Steam extension held the whole game library. What it kept out stays out: every launcher when it
+    was off, else those its `sources` setting left unticked. Its covers setting moves to the library. Runs once, a file
+    of its own is the mark: games.json may be what a marketplace extension with that id left."""
+    folder = folder or DATA / "plugins"
+    mark = folder / "games-split.json"
+    if mark.exists():
+        return False
+    old = _dict(read_json(folder / "steam.json", {}))
+    sources = old.get("sources") if isinstance(old.get("sources"), list) else None
+    off = {"games", *GAME_LAUNCHERS} if "steam" in disabled else {s for s in GAME_LAUNCHERS if sources is not None and s not in sources}
+    if sources is not None and "shortcut" not in sources:
+        write_json(folder / "steam.json", {**old, "shortcuts": False})
+    cdn = old.get("cdn", _dict(read_json(folder / "games.json", {})).get("cdn"))
+    write_json(folder / "games.json", {} if cdn is None else {"cdn": cdn})
+    write_json(mark, True)
+    disabled |= off
+    return bool(off)
+
 
 class Host:
     def __init__(self, settings):
@@ -38,11 +67,14 @@ class Host:
         self.actions = {}
         self.controls = {}
         self.tasks = {}
+        self.running = set()
+        self.syncing = asyncio.Lock()
+        self.recheck = None
         self.state_observers = {}
         self.private_state_ids = set()
         self.kicks = {}
         self.disabled = set(settings.get("disabled", []))
-        self.opted = set(settings.get("opted", []))  # opt-in extensions the owner turned on
+        self.opted = set(settings.get("opted", []))
         self.notify_sink = None
         self.managed = False
         self.http = None
@@ -51,20 +83,32 @@ class Host:
         self.audio = AudioFeatures(self._audio_track)
         self.vision = VisionService()
         self.usage = Usage(self)
+        self.mirror = None  # on a PC linked to a server: the server's pages on this PC's screens
+        self.hub = None  # on a DashHub server: its linked PCs
+        self.pin_fails = 0
+        self.pin_locked = 0
 
     def _audio_track(self):
         media = self.state.get("media") or {}
         return f"{media.get('title') or ''}|{media.get('artist') or ''}", bool(media.get("has") and media.get("playing"))
 
     def discover(self):
-        from .builtin import BUILTIN
+        from .builtin import BUILTIN, SESSION_ONLY
+        from .paths import SERVER
 
+        if split_games(self.disabled):
+            save_disabled(self.disabled, self.opted)
         for cls in BUILTIN:
             self._add(cls, None)
         folders = [f for root in (PLUGINS, USER_PLUGINS) if root.exists() for f in sorted(root.iterdir()) if not (root == PLUGINS and f.name in RETIRED)]
         for folder in folders:
             file = folder / "plugin.py"
+            if SERVER and folder.parent == PLUGINS and folder.name in SESSION_ONLY:
+                continue
             if folder.name.startswith(("_", ".")) or not file.exists() or any(p.folder and p.folder.name == folder.name for p in self.plugins.values()):
+                continue
+            if folder.parent == USER_PLUGINS and bundled(folder.name).exists():
+                print(f"Extension {folder.name} skipped: DashHub now ships its own. {folder} can be deleted.", flush=True)
                 continue
             try:
                 name = f"dashhub_ext_{folder.name}"
@@ -89,7 +133,7 @@ class Host:
     def _add(self, cls, folder):
         plugin = cls(self, folder)
         plugin.builtin = folder is None
-        plugin.config = {f["key"]: f.get("default") for f in cls.settings}
+        plugin.config = {f["key"]: f.get("default") for f in plugin.settings}
         stored = read_json(DATA / "plugins" / f"{cls.id}.json", {})
         if [k for k in cls.retired if stored.pop(k, None) is not None]:
             write_json(DATA / "plugins" / f"{cls.id}.json", stored)
@@ -113,8 +157,9 @@ class Host:
         self.usage.refresh()
         self.appearance = asyncio.create_task(self._follow_appearance())
         for plugin in self.plugins.values():
-            if self.enabled(plugin):
+            if self.enabled(plugin) and not self.on_call(plugin):
                 await self._start(plugin)
+        await self.sync_running()
 
     async def stop(self):
         self.appearance.cancel()
@@ -123,8 +168,60 @@ class Host:
         await self.vision.close()
         await self.http.close()
 
+    def on_call(self, plugin):
+        """On a server, a network extension runs only while its pages use it or someone just asked for it. One that works
+        with no screen at all (`always`: webhooks, reminders, alerts) runs as usual."""
+        return bool(self.hub) and not plugin.builtin and plugin.scope == "network" and not plugin.always
+
+    def resync(self):
+        if not self.hub:
+            return
+        try:
+            asyncio.get_running_loop().create_task(self.sync_running())
+        except RuntimeError:
+            pass
+
+    async def sync_running(self):
+        """Start the network extensions a server's pages came to use, stop those nobody used for a while. The first use
+        turns an opt-in one on, unless an admin turned it off or a linked PC already serves it to these pages."""
+        if not self.hub:
+            return
+        async with self.syncing:
+            now, changed, later = time.monotonic(), False, False
+            offered = self.hub.offers()
+            for plugin in list(self.plugins.values()):
+                if not self.on_call(plugin):
+                    continue
+                held = self.usage.holds.get(plugin.id, 0) > now
+                wanted = plugin.id in self.usage.used or held
+                if wanted and plugin.opt_in and plugin.id not in self.opted | self.disabled and plugin.id not in offered:
+                    self.opted.add(plugin.id)
+                    save_disabled(self.disabled, self.opted)
+                if wanted and self.enabled(plugin) and plugin.id not in self.running:
+                    await self._start(plugin)
+                    changed = True
+                elif not wanted and plugin.id in self.running and not self.usage.editing():
+                    await self._stop(plugin)
+                    changed = True
+                later = later or held or (plugin.id in self.running and not wanted)
+            if self.recheck:
+                self.recheck.cancel()
+            # Holds end and editors close without telling anyone: look again once a hold has passed.
+            self.recheck = asyncio.get_running_loop().call_later(HOLD, self.resync) if later else None
+            if changed:
+                self.publish("manifest", {})
+
+    async def wake(self, pid):
+        plugin = self.plugins.get(pid)
+        if not plugin or not self.on_call(plugin) or plugin.id in self.running or not self.enabled(plugin):
+            return False
+        self.usage.holds[pid] = time.monotonic() + HOLD
+        await self.sync_running()
+        return plugin.id in self.running
+
     async def _start(self, plugin):
         plugin.error = None
+        self.running.add(plugin.id)
         try:
             await plugin.start()
         except Exception as e:
@@ -139,7 +236,6 @@ class Host:
             self.tasks[plugin.id] = asyncio.create_task(self._poll(plugin))
 
     async def _follow_appearance(self):
-        # The PC's accent and light or dark choice, for the editor and the screens that follow them.
         while True:
             try:
                 self.set_state("appearance", await asyncio.to_thread(appearance.read))
@@ -148,6 +244,7 @@ class Host:
             await asyncio.sleep(10)
 
     async def _stop(self, plugin):
+        self.running.discard(plugin.id)
         task = self.tasks.pop(plugin.id, None)
         if task:
             task.cancel()
@@ -163,11 +260,14 @@ class Host:
             self._state_observed(key, None)
             self._publish_state(key, None)
 
+    def watched(self):
+        return any(not getattr(c, "idle", False) for c in self.clients)
+
     async def _poll(self, plugin):
         kick = self.kicks[plugin.id]
         task = asyncio.current_task()
         while True:
-            if (plugin.always or self.clients) and self.usage.wants(plugin):
+            if (plugin.always or self.watched()) and self.usage.wants(plugin):
                 try:
                     state = await plugin.poll()
                     if task.cancelling():
@@ -199,6 +299,11 @@ class Host:
         self.disabled.discard(plugin_id)
         save_disabled(self.disabled, self.opted)
 
+    def off_on_start(self, plugin_id):
+        self.opted.discard(plugin_id)
+        self.disabled.add(plugin_id)
+        save_disabled(self.disabled, self.opted)
+
     async def remove_extension(self, plugin_id):
         plugin = self.plugins.pop(plugin_id, None)
         if plugin and self.enabled(plugin):
@@ -213,12 +318,19 @@ class Host:
         plugin = self.plugins[plugin_id]
         if plugin.builtin or on == self.enabled(plugin):
             return
-        if plugin.opt_in:
-            (self.opted.add if on else self.opted.discard)(plugin_id)
+        # Off is written in both sets: on a server, a first use must not turn back on what an admin turned off.
+        if on:
+            if plugin.opt_in:
+                self.opted.add(plugin_id)
+            self.disabled.discard(plugin_id)
         else:
-            (self.disabled.discard if on else self.disabled.add)(plugin_id)
+            self.opted.discard(plugin_id)
+            self.disabled.add(plugin_id)
         save_disabled(self.disabled, self.opted)
-        await (self._start(plugin) if on else self._stop(plugin))
+        if not on and plugin.id in self.running:
+            await self._stop(plugin)
+        elif on and not self.on_call(plugin):
+            await self._start(plugin)
         self.usage.changed()
         self.publish("manifest", {})
 
@@ -229,7 +341,7 @@ class Host:
             if key in values and not (f["kind"] == "secret" and values[key] == ""):
                 plugin.config[key] = values[key]
         write_json(DATA / "plugins" / f"{plugin_id}.json", plugin.config)
-        if self.enabled(plugin):
+        if self.enabled(plugin) and not await self.wake(plugin_id):
             await plugin.configure()
             self.usage.changed()
             self.kick(plugin_id)
@@ -244,9 +356,11 @@ class Host:
                 icon = meta.get("icon") or plugin.icon
                 widget = {"type": "button", "w": 2, "h": 2, "label": meta["short"], "icon": icon,
                           "actions": [{"do": f"{plugin.id}.{key}", **defaults}]}
+                if f"{plugin.id}.{key}" in ASK_FIRST:
+                    widget["confirm"] = "tap"
                 if meta.get("iconOn"):
                     widget["iconOn"] = meta["iconOn"]
-                out.append({"label": meta["short"], "icon": icon, "kind": "button", "widget": widget})
+                out.append({"label": meta["short"], "icon": icon, "kind": "button", "keywords": meta.get("keywords") or [], "widget": widget})
         return out + [dict(p) for p in plugin.presets]
 
     @staticmethod
@@ -256,22 +370,89 @@ class Host:
             out["short"] = i18n.t(meta["short"], folder)
         return out
 
+    def _status(self, p):
+        # One extension's faulty status must not take the manifest of every screen down with it.
+        try:
+            s = p.status() if self.enabled(p) else None
+        except Exception as e:
+            # An asleep on-demand extension never ran start(), so its status may read attributes it does not have yet.
+            s = ("error", str(e) or type(e).__name__) if p.id in self.running else None
+        level, text, field = (*s, None, None, None)[:3] if isinstance(s, (tuple, list)) else (None, s, None)
+        text = text if isinstance(text, str) and text else None
+        return {"status": text, "status_level": level if text and level in ("ok", "warn", "error") else None,
+                "status_field": field if text and isinstance(field, str) else None}
+
+    def relayed(self):
+        offers = getattr(self.hub, "offers", None)
+        return dict(offers()) if offers else {}
+
+    def offered(self):
+        if self.hub:
+            return {pid: o["machines"] for pid, o in self.relayed().items()}
+        return dict(self.mirror.offers) if self.mirror and self.mirror.on else {}
+
+    def bound(self):
+        return permissions.MACHINE_PLUGINS | set(self.offered())
+
+    def relay_target(self, pid, target, pinned):
+        """(machine, asked, relayed) for a tile aimed at `target`: the machine that runs a relayed
+        extension, None when none does, and the target the pages name ("" for Auto). `pinned` is the machine the tile or
+        its page names, "" for Auto: Auto wins when its machine offers the extension, else falls to the one that does. A machine's own extension (media, steam) aimed at a PC that
+        doesn't offer it stays there: that PC's catalogue and status answer."""
+        here, plugin, machines = target == self.me, self.plugins.get(pid), self.offered().get(pid)
+        if machines is None or (here and plugin and self.enabled(plugin)) or not (here or target in machines or pid not in permissions.MACHINE_PLUGINS):
+            return target, target, False
+        asked = target if target in machines or pinned else ""
+        if self.hub:
+            return self.hub.machine_for(pid, asked), asked, True
+        return (asked if asked in machines else machines[0] if not asked and len(machines) == 1 else None), asked, True
+
+    def relay_folder(self, pid, offer):
+        """The server's own copy of a relayed extension, where its widget code comes from. Never the PC's."""
+        own = self.plugins.get(pid)
+        return own.folder if own else asset_folder(pid, (offer.get("meta") or {}).get("version"))
+
+    def _relayed_entry(self, pid, offer, admin, served=None):
+        meta, folder = offer.get("meta") or {}, self.relay_folder(pid, offer)
+        loc = folder / "locales" if folder and _first(served, folder) else None
+        widgets = [{"fields": [], **w} for w in meta.get("widgets") or []]
+        presets = list(meta.get("presets") or [])
+        entry = {"id": pid, "name": meta.get("name") or pid, "icon": meta.get("icon") or "puzzle", "description": meta.get("description") or "",
+                 "category": meta.get("category") or pid, "builtin": False, "enabled": True, "relayed": True, "machines": offer["machines"],
+                 "status": None, "status_level": None, "status_field": None, "version": meta.get("version"),
+                 "actions": [], "controls": [], "widgets": widgets, "presets": presets,
+                 "strings": i18n.catalog(loc) if loc else {}, "credits": [], "setup_help": None,
+                 "script": f"/ext/{pid}/widget.js" if loc and (folder / "widget.js").exists() else None,
+                 "style": f"/ext/{pid}/widget.css" if loc and (folder / "widget.css").exists() else None,
+                 "adds": {"widgets": len(widgets), "presets": len(presets), "actions": 0, "controls": 0}}
+        if not folder:
+            entry["needs_install"] = "update" if (USER_PLUGINS / pid).is_dir() else "install"
+        if admin:
+            entry.update(removable=False, settings=[], config={}, secrets_set=[], missing=list(meta.get("missing") or []))
+        return entry
+
     def manifest(self, admin):
         out = []
+        served = set()
+        mirror = self.mirror if self.mirror and self.mirror.on else None
+        offers = self.relayed()
         for p in self.plugins.values():
-            on = self.enabled(p)
+            on = self.enabled(p) or bool(mirror and mirror.shows(p))
+            offer = None if self.enabled(p) else offers.pop(p.id, None)
+            shown = on or bool(offer)
             loc = p.folder / "locales" if p.folder else None
+            files = shown and p.folder and _first(served, p.folder)
             entry = {
                 "id": p.id, "name": i18n.t(p.name, loc), "icon": p.icon, "description": i18n.t(p.description, loc),
-                "category": p.category or p.id, "builtin": p.builtin, "enabled": on, "status": p.status() if on else None,
+                "category": p.category or p.id, "builtin": p.builtin, "system": p.builtin or p.system, "enabled": on, **self._status(p),
                 "version": None if p.builtin or not p.folder else market.installed_tag(p.folder),
                 "actions": [{**self._meta(m, loc), "id": f"{p.id}.{k}"} for k, (m, _) in p.declared("action").items()] if on else [],
                 "controls": [{**self._meta(m, loc), "id": f"{p.id}.{k}"} for k, (m, _) in p.declared("control").items()] if on else [],
-                "widgets": [{"fields": [], **i18n.translate_widget(w, loc)} for w in p.widgets] if on or admin else [],
-                "presets": [i18n.translate_widget(x, loc) for x in self._presets(p)] if on or admin else [],
-                "strings": i18n.catalog(loc) if on and loc else {},
-                "script": f"/ext/{p.id}/widget.js" if on and p.folder and (p.folder / "widget.js").exists() else None,
-                "style": f"/ext/{p.id}/widget.css" if on and p.folder and (p.folder / "widget.css").exists() else None,
+                "widgets": [{"fields": [], **i18n.translate_widget(w, loc)} for w in p.widgets] if shown or admin else [],
+                "presets": [i18n.translate_widget(x, loc) for x in self._presets(p)] if shown or admin else [],
+                "strings": i18n.catalog(loc) if files else {},
+                "script": f"/ext/{p.id}/widget.js" if files and (p.folder / "widget.js").exists() else None,
+                "style": f"/ext/{p.id}/widget.css" if files and (p.folder / "widget.css").exists() else None,
                 "credits": [{"name": name, "url": url} for name, url in p.credits],
                 "setup_help": i18n.t(p.setup_help, loc) if p.setup_help else None,
                 "adds": {
@@ -287,7 +468,15 @@ class Host:
                 entry["config"] = {f["key"]: ("" if f["kind"] == "secret" else p.config.get(f["key"])) for f in p.settings}
                 entry["secrets_set"] = [f["key"] for f in p.settings if f["kind"] == "secret" and p.config.get(f["key"])]
                 entry["missing"] = p.missing_settings()
+            if offer:
+                # Blocked on the server and run by a PC: its widgets draw from the server's copy, its data from the PC.
+                entry.update(enabled=True, relayed=True, blocked=True, machines=offer["machines"])
+            elif self.hub and on:
+                entry["machines"] = ["server"]
+            if self.hub and admin and self.on_call(p):
+                entry.update(on_call=True, running=p.id in self.running, used=self.usage.places(p.id), turned_off=p.id in self.disabled)
             out.append(entry)
+        out += [self._relayed_entry(pid, offer, admin, served) for pid, offer in sorted(offers.items())]
         if admin:
             for pid, error in self.extension_errors.items():
                 out.append({"id": pid, "name": pid, "icon": "puzzle", "description": "", "category": pid,
@@ -325,6 +514,26 @@ class Host:
         item = dict(item)
         safe = item.pop("safe", None)
         return {**item, "body": safe} if safe is not None and not commands else item
+
+    def screen_addresses(self):
+        casts = {c["ip"] for c in self.settings["casts"] if isinstance(c, dict) and c.get("ip")}
+        return casts | {q.ip for q in self.clients if getattr(q, "ip", None)}
+
+    def speaker_choices(self, addresses, label=None):
+        names = {c["ip"]: c["name"] for c in (*self.settings["clients"], *self.settings["casts"]) if isinstance(c, dict) and c.get("ip") and c.get("name")}
+        label = label or (lambda ip: f"{ip} ({names[ip]})" if ip in names else ip)
+        out = [{"value": "screens", "label": i18n.t("core.every_screen"), "icon": "monitor"}]
+        out += [{"value": f"screen:{ip}", "label": label(ip), "group": i18n.t("core.one_screen"), "icon": "tv"}
+                for ip in sorted(set(addresses) - {"127.0.0.1", "::1"})]
+        for plugin in self.plugins.values():
+            if not self.enabled(plugin) or type(plugin).speakers is Plugin.speakers:
+                continue
+            group = i18n.t(plugin.name, plugin.folder / "locales" if plugin.folder else None)
+            try:
+                out += [{"icon": "speaker", **s, "value": f"{plugin.id}:{s['value']}", "group": group} for s in plugin.speakers()]
+            except Exception as e:
+                print(f"{plugin.id}.speakers() failed: {e!r}", flush=True)
+        return out
 
     def publish(self, event, data, ips=None):
         for queue in self.clients:
@@ -417,16 +626,68 @@ class Host:
         self.chimes.add(task)
         task.add_done_callback(self.chimes.discard)
 
+    def deck_for(self, device):
+        return self.mirror.deck if self.mirror and self.mirror.serves(device) else self.deck
+
+    @property
+    def me(self):
+        """This machine as the pages name it: "server", "pc:<id>" on a linked PC, None on a PC alone."""
+        return "server" if self.hub else self.mirror.me if self.mirror else None
+
+    def pinned_of(self, widget, device):
+        page = next((p for p in self.deck_for(device).get("pages") or [] if any(w.get("id") == widget.get("id") for w in tiles.of(p))), {})
+        target = str(widget.get("machine") or page.get("machine") or "")
+        return target if devices.MACHINE.fullmatch(target) else ""
+
+    def auto_of(self, device, by=None):
+        if devices.MACHINE.fullmatch(str(by or "")):
+            return str(by)
+        cid = self.hub.piloted(device) if self.hub else ""
+        return f"pc:{cid}" if cid and cid != "server" else self.me
+
+    def aimed(self, name):
+        """Where an action or a control of a machine goes for the press being run: (its name there, "server" when the
+        server runs it for this PC, or None here). None when it runs as usual. It never falls back to another machine."""
+        target, pid = devices.aim.get(), str(name or "").partition(".")[0]
+        if not target or pid not in self.bound():
+            return None
+        pinned = devices.pinned.get()
+        if not (target := self.relay_target(pid, target, target if pinned is None else pinned)[0]):
+            return None
+        if target == self.me:
+            return name, None
+        named = name if target == "server" else f"pc-{target[3:]}.{name}"
+        return named, None if self.hub else "server"
+
+    def profiles(self):
+        mine = ("", "any", self.me)
+        theirs = self.mirror.server_deck if self.mirror and self.mirror.server_deck and self.mirror.client.config["permissions"].get("status") else {}
+        return [p for cfg in (self.deck, theirs) for p in cfg.get("profiles") or [] if p.get("machine", "") in mine]
+
+    def seen_by(self, widget, device):
+        pinned = self.pinned_of(widget, device)
+        target = pinned or self.auto_of(device)
+        pid = str(widget.get("type") or "").partition(".")[0]
+        target, asked, relayed = self.relay_target(pid, target, pinned)
+        if relayed:
+            return Aimed(self, target, pid, asked) if target != self.me else self
+        return Aimed(self, target) if target and target != self.me else self
+
     def set_deck(self, cfg):
         cfg = deck.clean(cfg)
         deck.save(cfg)
         self.deck = cfg
+        self.set_state("share_updates", market.share_updates(cfg, self.state.get("share_updates") or []))
         self.usage.changed()
         automations = getattr(self, "automations", None)
         if automations:
             automations.wake.set()
         self.publish("deck", cfg)
+        if self.mirror:
+            self.mirror.apply()
         self.kick()
+        photos.prune(force=True)
+        videos.prune(force=True)
 
 
     async def run(self, actions):
@@ -446,9 +707,32 @@ class Host:
                 if left[0] < 0:
                     out["errors"].append(i18n.t("core.too_many_actions_at_once_max", max=MAX_ACTIONS))
                     break
+                aimed = self.aimed(a.get("do"))
+                if aimed:
+                    a, where = {**a, "do": aimed[0]}, aimed[1]
+                else:
+                    where = self.mirror.route(a.get("do"), self.mirror.serves(devices.acting.get())) if self.mirror and self.mirror.on else None
+                if where == "server":
+                    result = await self.mirror.forward([a])
+                    out["client"] += result["client"]
+                    out["errors"] += result["errors"]
+                    continue
+                if where == "self":
+                    a = {**a, "do": a["do"].partition(".")[2]}
+                guard = devices.guard.get()
+                if guard and (refusal := guard(a)):
+                    out["errors"].append(refusal)
+                    continue
                 entry = self.actions.get(a.get("do"))
+                if not entry and await self.wake(str(a.get("do") or "").partition(".")[0]):
+                    entry = self.actions.get(a.get("do"))
                 if not entry:
-                    out["errors"].append(i18n.t("core.action_unavailable_action", action=a.get("do")))
+                    if aimed and self.hub:
+                        who = ((self.hub.clients.get(a["do"][3:11]) or {}).get("name") or "PC" if a["do"].startswith("pc-")
+                               else self.hub.app["settings"].get("server_name") or "DashHub Server")
+                        out["errors"].append(i18n.t("core.pc_lacks_action", name=who))
+                    else:
+                        out["errors"].append(i18n.t("core.action_unavailable_action", action=a.get("do")))
                     continue
                 meta, fn = entry
                 self.usage.touch(a["do"].partition(".")[0])
@@ -467,7 +751,7 @@ class Host:
                         print(f"Action {a['do']} failed: " + (f"{type(e).__name__}: {e}" if expected else traceback.format_exc()), flush=True)
                     plugin = self.plugins.get(a["do"].split(".")[0])
                     loc = plugin.folder / "locales" if plugin and plugin.folder else None
-                    out["errors"].append(f"{i18n.t(meta['label'], loc)}: {plain(e, a['do'])}")
+                    out["errors"].append(i18n.t("core.action_failed", label=i18n.t(meta['label'], loc), error=plain(e, a['do'])))
         finally:
             _depth.reset(token)
             if budget is not None:
@@ -477,8 +761,46 @@ class Host:
             self.kick()
         return out
 
+    async def press(self, widget, gesture="tap", only=0, pin=None):
+        key = {"hold": "holdActions", "double": "doubleActions"}.get(gesture, "actions")
+        key = key if not only and widget.get(key) else "actions"
+        if widget.get(CONFIRMS[key]) == "pin" and (refused := await self.pin_refusal(pin)):
+            return {"client": [], "errors": [refused[1]], "pin": refused[0]}
+        if only:
+            # A Custom HTML page asks for one action of its own list by its number, never for anything outside it.
+            return await self.run((widget.get("actions") or [])[only - 1:only] if widget.get("type") == "html" else [])
+        if gesture == "tap" and widget.get("cycle"):
+            self.advance(widget)
+        return await self.run(widget.get(key))
+
+    async def pin_refusal(self, pin):
+        if not deck.has_pin():
+            return "unset", i18n.t("core.pin_unset")
+        wait = self.pin_locked - time.monotonic()
+        if wait > 0:
+            return "locked", i18n.t("core.pin_locked", seconds=int(wait) + 1)
+        if pin is None or pin == "":
+            return "ask", i18n.t("core.pin_needed")
+        if await asyncio.to_thread(deck.pin_matches, pin):
+            self.pin_fails = 0
+            return None
+        self.pin_fails += 1
+        if self.pin_fails >= PIN_TRIES:
+            self.pin_fails, self.pin_locked = 0, time.monotonic() + PIN_LOCK
+            return "locked", i18n.t("core.pin_locked", seconds=PIN_LOCK)
+        return "wrong", i18n.t("core.pin_wrong")
+
     async def set_control(self, widget, value):
-        meta, fn = self.controls[widget.get("control")]
+        name = widget.get("control")
+        aimed = self.aimed(name)
+        if aimed and aimed[1] == "server":
+            return await self.mirror.control({**widget, "control": aimed[0]}, value)
+        name = aimed[0] if aimed else name
+        if name not in self.controls and not aimed and self.mirror and self.mirror.on:
+            return await self.mirror.control(widget, value)
+        if name not in self.controls:
+            raise OSError(i18n.t("core.not_available_on_this_pc"))
+        meta, fn = self.controls[name]
         params = {f["key"]: widget[f["key"]] for f in meta["fields"] if f["key"] in widget}
         await fn(value=min(max(float(value), 0.0), 1.0), **params)
 
@@ -489,7 +811,16 @@ class Host:
     def widget_may(self, widget, do):
         """A widget calls only the actions its declaration lists in `may`, or any action of its plugin when it lists none (older extensions)."""
         owner = do.split(".")[0]
-        if do not in self.actions or widget.get("review"):
+        if widget.get("review"):
+            return False
+        pid = str(widget.get("type")).partition(".")[0]
+        if do not in self.actions and (offer := self.relayed().get(pid)):
+            # A relayed widget: what the PC declared, checked again by the PC's rights when it runs there.
+            meta = next((w for w in (offer.get("meta") or {}).get("widgets") or [] if w.get("type") == widget["type"]), None)
+            return do in meta["may"] if meta and "may" in meta else owner == pid
+        if do not in self.actions and self.mirror and self.mirror.on and self.mirror.route(do, self.mirror.serves(devices.acting.get())) == "server":
+            return owner == str(widget.get("type")).split(".")[0]
+        if do not in self.actions:
             return False
         if widget["type"] in self.plugins[owner].extends:
             return True
@@ -497,8 +828,91 @@ class Host:
         return do in meta["may"] if meta and "may" in meta else owner == widget["type"].split(".")[0]
 
 
+GESTURES = ("actions", "holdActions", "doubleActions", "leftActions", "rightActions")
+
+
+def machine_use(w, bound):
+    """(acts on a machine, shows its readings, shows only its system readings), like machineUse in deck/Deck.tsx."""
+    plugin = lambda value: str(value or "").partition(".")[0]  # noqa: E731
+    acts = any(plugin(a.get("do")) in bound for k in GESTURES for a in w.get(k) or [] if isinstance(a, dict)) \
+        or any(plugin(name) in bound for name in deck.widget_controls(w))
+    rest = json.dumps({k: v for k, v in w.items() if k not in GESTURES}, default=str)
+    own = plugin(w.get("type")) in bound and plugin(w.get("type")) != "system"
+    reads = own or w.get("type") == "rings" or bool(re.search(r"\b(system|media|windows)\.", rest))
+    return acts, reads, not own and not re.search(r"\b(media|windows)\.", rest)
+
+
+class _Named:
+    def __init__(self, base, prefix, bound):
+        self.base, self.prefix, self.bound = base, prefix, bound
+
+    def get(self, name, default=None):
+        if self.prefix and str(name or "").partition(".")[0] in self.bound:
+            return self.base.get(self.prefix + name, default)
+        return self.base.get(name, default)
+
+    def __contains__(self, name):
+        return self.get(name) is not None
+
+
+class Aimed:
+    """The host as a widget aimed at another machine sees it: that machine's readings, its actions and levels.
+    A machine that can't answer shows nothing of its own, except the system readings, which come from the server."""
+
+    def __init__(self, host, target, pid=None, asked=None):
+        self._host, self.target, self.pid, self.asked = host, target, pid, asked
+        self.source = (host.state.get("server" if target == "server" else f"pc-{target[3:]}") or {}) if target else {}
+        self.live = bool(self.source.get("online") and self.source.get("state"))
+        state = dict(host.state)
+        for key in permissions.SHARED_STATE:
+            state[key] = self.source["state"].get(key) if self.live else None
+        if not self.live and target != "server":
+            state["system"] = host.state.get("system") if host.hub else ((host.state.get("server") or {}).get("state") or {}).get("system")
+        if target and target != "server":
+            mine = f"pc-{target[3:]}_"
+            state.update({k[len(mine):]: v for k, v in host.state.items() if k.startswith(mine)})
+        self.state = state
+        self._bound = host.bound()
+        prefix = "" if target in ("server", None) else f"pc-{target[3:]}."
+        self.actions, self.controls = _Named(host.actions, prefix, self._bound), _Named(host.controls, prefix, self._bound)
+
+    def __getattr__(self, name):
+        return getattr(self._host, name)
+
+    def blocked(self, w):
+        if self.pid:
+            return self._relay_blocked()
+        if self.live:
+            return None
+        acts, reads, only_system = machine_use(w, self._bound)
+        if (not acts and not reads) or (self.source.get("online") and not reads) or (not acts and only_system and self.target != "server"):
+            return None
+        return self.source.get("name") or ("DashHub Server" if self.target == "server" else "PC")
+
+    def _relay_blocked(self):
+        host = self._host
+        if host.hub:
+            kind, name = host.hub.ext_status(self.pid, self.asked) or (None, None)
+        else:
+            kind, name = ("no_machine", None) if not self.target else (None if self.source.get("online") else "offline", self.source.get("name") or "PC")
+        if kind == "not_shared":
+            meta = (host.relayed().get(self.pid) or {}).get("meta") or {}
+            return i18n.t("core.pc_not_sharing", name=name, extension=meta.get("name") or self.pid)
+        return {"offline": name, "no_machine": i18n.t("core.pick_a_pc"), "install": i18n.t("core.install_on_server")}.get(kind)
+
+
+
 def _dict(value):
     return value if isinstance(value, dict) else {}
+
+
+def _first(served, folder):
+    """The extensions of one folder share its widget code and its texts: a manifest gives them once, with the first one shown."""
+    if served is None:
+        return True
+    first = folder not in served
+    served.add(folder)
+    return first
 
 
 def plain(e, what=""):

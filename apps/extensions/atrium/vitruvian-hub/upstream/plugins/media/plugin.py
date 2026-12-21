@@ -68,7 +68,6 @@ def _unquote(value):
     return value
 
 def parse_lyricsfile(text):
-    """Read the timed lines of a Lyricsfile (YAML), indented or not under "lines:"."""
     lines = []
     line = word = None
     in_lines = False
@@ -143,7 +142,6 @@ def _seconds(clock):
     return seconds
 
 def parse_ttml(text, voices=None):
-    """Read Apple Music style TTML, as lrc.red and Unison send it."""
     out = []
     lead_singer = None
     paragraphs = list(ET.fromstring(text).iter(TTML + "p"))
@@ -260,7 +258,7 @@ class Media(Plugin):
         ("lrcmux", "https://lrcmux.dev"),
     ]
     settings = [
-        field("prefer", "media.preferred_app", default="Music", kind="select", choices=[["Music", "Apple Music"], ["Spotify", "Spotify"]], help="media.if_several_apps_are_playing_sound") if sys.platform == "darwin" else field("prefer", "media.preferred_app", default="Spotify", help="media.if_several_apps_are_playing_sound"),
+        field("prefer", "media.preferred_app", default="Music", kind="select", choices=[["Music", "Apple Music"], ["Spotify", "Spotify"]], quick=True, help="media.if_several_apps_are_playing_sound") if sys.platform == "darwin" else field("prefer", "media.preferred_app", default="Spotify", quick=True, help="media.if_several_apps_are_playing_sound"),
         *([field("mediaremote", "media.system_now_playing_helper", kind="bool", default=False,
                  help="media.system_now_playing_helper_help")] if sys.platform == "darwin" else []),
         field("ambient", "media.tint_the_whole_interface_to_match", kind="bool", default=False, quick=True),
@@ -298,7 +296,8 @@ class Media(Plugin):
         ),
     ]
     widgets = [
-        player("media.player", "media.now_playing_any_app", may=["media.toggle", "media.next", "media.prev", "media.seek"]),
+        player("media.player", "media.now_playing_any_app", may=["media.toggle", "media.next", "media.prev", "media.seek"],
+               keywords=["musique", "music", "lecture", "titre", "morceau", "song", "player", "média", "media", "spotify"]),
         dict(type="media.lyrics", may=[], label="media.lyrics_text", icon="type", w=6, h=4, fields=[LYRICS_STYLE]),
     ]
 

@@ -233,7 +233,6 @@ class VisionService:
             gate[1] -= 1
             if not gate[1]:
                 del self._gates[plugin.id]
-                # Keep the hot path constant-time during normal polling.
                 if len(self._last) > 256:
                     before = time.monotonic() - IDLE_SECONDS
                     self._last = {key: value for key, value in self._last.items() if value >= before}

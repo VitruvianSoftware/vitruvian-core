@@ -3,13 +3,15 @@
 }
 
 .hm-state {
+  display: -webkit-box;
+  min-width: 0;
   position: relative;
   max-width: 100%;
   overflow: hidden;
   color: var(--text-2);
   font-size: calc(12px * var(--ts, 1));
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .hm-value .value-text {
@@ -141,15 +143,14 @@
 
 .hm-range-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
-  white-space: nowrap;
+  gap: 0 8px;
 }
 
 .hm-range-head > :first-child {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-wrap: balance;
 }
 
 .hm-range-head > :last-child {
@@ -218,6 +219,9 @@
 }
 
 .hm-target-now {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
   font-size: calc(clamp(22px, 34cqh, 44px) * var(--ts, 1));
   font-weight: 500;
   letter-spacing: -0.02em;
@@ -268,9 +272,8 @@
 }
 
 .hm-thermo-name > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  text-wrap: balance;
 }
 
 .hm-thermo-mode {
@@ -339,19 +342,16 @@
   gap: 8px;
   min-width: 0;
   text-align: left;
-  overflow: hidden;
   font-size: calc(16px * var(--ts, 1));
   font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
 }
 
 .hm-room-name > span,
 .hm-alarm-name,
 .hm-alarm-word {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  text-wrap: balance;
 }
 
 .hm-room-list {
@@ -382,9 +382,15 @@
 
 .hm-chip-name,
 .hm-chip-state {
+  min-width: 0;
+  text-wrap: balance;
+}
+
+.hm-chip-state {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .hm-chip-name {
@@ -524,9 +530,8 @@
 }
 
 .hm-remote-name > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  text-wrap: balance;
 }
 
 .hm-remote-pads {
@@ -593,8 +598,6 @@
   }
 }
 
-/* Appliance */
-
 .hm-scenes {
   position: absolute;
   inset: 0;
@@ -631,12 +634,9 @@
 }
 
 .hm-scene > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  text-wrap: balance;
 }
-
-/* Home status */
 
 .hm-energy-total {
   display: flex;
@@ -694,9 +694,7 @@
 .hm-energy-name {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
 }
 
 .hm-value {
@@ -763,8 +761,6 @@
   gap: 4px;
 }
 
-/* Rooms */
-
 .hm-room-lights {
   display: flex;
   align-items: center;
@@ -792,8 +788,6 @@
     display: none;
   }
 }
-
-/* The whole home */
 
 .hm-home {
   position: absolute;
@@ -884,12 +878,11 @@
 }
 
 .hm-room-tile-name {
-  overflow: hidden;
   max-width: 100%;
   font-size: calc(15px * var(--ts, 1));
   font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  text-wrap: balance;
 }
 
 .hm-room-tile-sub {
@@ -909,8 +902,6 @@
   gap: 3px;
 }
 
-/* Lists of lights and blinds */
-
 .hm-list {
   position: absolute;
   inset: 0;
@@ -929,19 +920,17 @@
 }
 
 .hm-list-title {
-  overflow: hidden;
   font-size: calc(15px * var(--ts, 1));
   font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  text-wrap: balance;
 }
 
 .hm-list-sub {
   color: var(--text-2);
   font-size: calc(13px * var(--ts, 1));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  text-wrap: balance;
 }
 
 .hm-list-actions {
@@ -1004,11 +993,9 @@
   flex-direction: column;
   min-width: 0;
   padding-left: 8px;
-  overflow: hidden;
   font-size: calc(14px * var(--ts, 1));
   text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
 }
 
 .hm-line-name small {
@@ -1054,8 +1041,6 @@
     display: none;
   }
 }
-
-/* Sensors at a glance */
 
 .hm-glance {
   position: absolute;
@@ -1105,19 +1090,15 @@
   color: var(--text);
   font-size: calc(18px * var(--ts, 1));
   font-weight: 500;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .hm-glance-name {
-  overflow: hidden;
   max-width: 100%;
   font-size: calc(12px * var(--ts, 1));
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  text-wrap: balance;
 }
-
-/* Alarm */
 
 .hm-alarm {
   position: absolute;
@@ -1170,8 +1151,6 @@
   align-content: end;
 }
 
-/* Energy */
-
 .hm-energy {
   position: absolute;
   inset: 0;
@@ -1195,8 +1174,6 @@
     display: none;
   }
 }
-
-/* Small sizes */
 
 .hm-energy-total .hm-list-sub {
   max-width: 100%;
@@ -1692,4 +1669,17 @@
     display: flex;
     opacity: 0;
   }
+}
+
+.hm-off {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  padding: 6px 10px;
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: center;
 }

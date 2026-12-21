@@ -13,7 +13,8 @@ from urllib.parse import quote, urlsplit
 import aiohttp
 from aiohttp import web
 
-from dashhub.api import Plugin, action, button, field, preset
+from dashhub import keyart
+from dashhub.api import Plugin, action, button, field, preset, read_capped
 
 LOCAL = {"127.0.0.1", "::1"}
 BAD = (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError, TypeError, AttributeError, LookupError)
@@ -59,7 +60,6 @@ def server_url(text):
 
 
 def clean_id(value):
-    """A Jellyfin id (a GUID, with or without dashes) as 32 lowercase hex digits, or None."""
     text = str(value or "").strip().lower().replace("-", "")
     return text if re.fullmatch(r"[0-9a-f]{32}", text) else None
 
@@ -78,7 +78,6 @@ def tag_ok(tag):
 
 
 def shape(node, overview=False):
-    """A film, an episode or a song as the widgets show it. An episode shows its series' poster."""
     if not isinstance(node, dict) or not (item_id := clean_id(node.get("Id"))):
         return None
     kind = node.get("Type") or ""
@@ -109,7 +108,6 @@ def shape(node, overview=False):
 
 
 def session_of(node, at):
-    """A session that plays something, without its address."""
     item = shape(node.get("NowPlayingItem"))
     sid = clean(node.get("Id"), 100)
     if not item or not sid:
@@ -129,9 +127,10 @@ def session_of(node, at):
 
 class Jellyfin(Plugin):
     id = "jellyfin"
+    scope = "network"
     name = "jellyfin.name"
     description = "jellyfin.description"
-    icon = "film"
+    icon = "jellyfin"
     opt_in = True
     setup_help = "jellyfin.api_key_help"
     on_demand = True
@@ -139,7 +138,7 @@ class Jellyfin(Plugin):
     settings = [
         field("url", "jellyfin.address", setup=True, default="http://localhost:8096", help="jellyfin.address_help"),
         field("key", "jellyfin.api_key", kind="secret", required=True, help="jellyfin.api_key_help"),
-        field("user", "jellyfin.user", kind="remote", url="/p/jellyfin/users", custom=True, help="jellyfin.user_help"),
+        field("user", "jellyfin.user", kind="remote", url="/p/jellyfin/users", custom=True, setup=True, help="jellyfin.user_help"),
         field("notify", "jellyfin.banner_when_playback_starts", kind="bool", default=False, help="jellyfin.banner_help"),
     ]
     widgets = [
@@ -153,6 +152,7 @@ class Jellyfin(Plugin):
             field("titles", "jellyfin.show_titles", kind="bool", default=True),
         ]),
     ]
+    stream_deck_support = {"jellyfin.now": "keys", "jellyfin.shelf": "keys"}
     presets = [
         preset("jellyfin.latest_additions", "film", "jellyfin.shelf", w=8, h=4, list="latest"),
         button("jellyfin.next_on_jellyfin", "next", "jellyfin.command", command="next", session=""),
@@ -197,8 +197,6 @@ class Jellyfin(Plugin):
             return {**value, "devices": [], "sessions": [{k: v for k, v in s.items() if k not in HIDE_FROM_VIEW} for s in value.get("sessions", [])]}
         return value
 
-    # Requests
-
     def _base(self):
         text = str(self.config.get("url") or "").strip()
         base = server_url(text)
@@ -230,7 +228,7 @@ class Jellyfin(Plugin):
                     kind = r.headers.get("Content-Type", "").split(";")[0].strip().lower()
                     if kind not in POSTER_TYPES or (r.content_length or 0) > MAX_POSTER:
                         raise JellyfinError("server")
-                    body = await r.content.read(MAX_POSTER + 1)
+                    body = await read_capped(r, MAX_POSTER)
                     if len(body) > MAX_POSTER:
                         raise JellyfinError("server")
                     return body, kind
@@ -252,7 +250,6 @@ class Jellyfin(Plugin):
         return [(uid, name) for u in users if isinstance(u, dict) and (uid := clean_id(u.get("Id"))) and (name := clean(u.get("Name"), 100))]
 
     async def _user(self):
-        """The chosen user's id, from an id or a name typed in the settings."""
         chosen = str(self.config.get("user") or "").strip()
         if not chosen:
             self.user_problem = "none"
@@ -283,8 +280,6 @@ class Jellyfin(Plugin):
         if not isinstance(nodes, list):
             raise JellyfinError("not_jellyfin")
         return [i for n in nodes if (i := shape(n, overview=True))][:MAX_ITEMS]
-
-    # Polling
 
     async def poll(self):
         try:
@@ -362,8 +357,6 @@ class Jellyfin(Plugin):
         })
         self.publish(self.shelf, part="shelf")
 
-    # Routes
-
     def routes(self):
         return [("GET", "users", self._users_route), ("GET", "sessions", self._sessions_route), ("GET", "poster", self._poster)]
 
@@ -405,8 +398,6 @@ class Jellyfin(Plugin):
             self.cache[key] = body
         body, kind = self.cache[key]
         return web.Response(body=body, content_type=kind, headers={"Cache-Control": "private, max-age=86400"})
-
-    # Actions
 
     def _session_for(self, session):
         session = str(session or "").strip()
@@ -463,3 +454,56 @@ class Jellyfin(Plugin):
         except JellyfinError as e:
             raise self._fail(e) from None
         self.refresh()
+
+    def _deck_poster(self, item):
+        # Through the poster route, like the screens: the server's address and key stay in this extension.
+        return keyart.image(f"http://127.0.0.1:{self.host.settings['port']}/p/jellyfin/poster?id={item['poster']}&tag={item['tag']}&h=240"
+                            if item.get("poster") else None)
+
+    def stream_deck(self, w, wide, high):
+        j = self.host.state.get("jellyfin") or {}
+        if not j.get("connected"):
+            return keyart.away("film")
+        if w.get("type") == "jellyfin.shelf":
+            return self._deck_shelf(j, w, wide * high)
+        s = next(iter(j.get("sessions") or []), None)
+        if not s:
+            return keyart.away("film")
+        item, keys = s["item"], wide * high
+
+        def key(icon, command):
+            return {"t": "icon", "icon": icon, "off": not s.get("control"),
+                    "do": [{"do": "jellyfin.command", "command": command, "session": s["id"]}] if s.get("control") else None}
+
+        toggle, back, on = key("play" if s.get("paused") else "pause", "play_pause"), key("prev", "previous"), key("next", "next")
+        cover = {"t": "cover", "src": self._deck_poster(item), "icon": "film", "do": toggle["do"]}
+        both = {**cover, "over": toggle["icon"]}
+        code = self.t("jellyfin.season_episode", season=item["season"], episode=item["episode"]) \
+            if item.get("season") is not None and item.get("episode") is not None else ""
+        sub = " ".join(str(x) for x in (code, item.get("name") or ("" if code else item.get("year") or "")) if x)
+
+        def names(room):
+            return (keyart.say(item.get("title") or "", max(room - 1, 1)) + [{**f, "off": True} for f in keyart.say(sub, 1)])[:max(room, 0)]
+
+        if w.get("dial"):
+            return {"faces": [both] + names(1)}
+        if 1 in (wide, high):
+            line = [[both], [both, on], [back, both, on]][keys - 1] if keys < 4 else [cover, back, toggle, on] + names(keys - 4)
+            return {"faces": [{**face, "at": [i, 0] if high == 1 else [0, i]} for i, face in enumerate(line)]}
+        dur = keyart.number(s.get("dur"))
+        spent = min(max(keyart.number(s.get("pos")) + (0 if s.get("paused") else time.time() - keyart.number(s.get("at"))), 0), dur)
+        clock = [keyart.big(keyart.span(spent), foot=keyart.span(dur), bar=keyart.part(spent / dur))] if dur and s.get("pos") is not None else []
+        low = ([toggle, on] if wide == 2 else [back, toggle, on] + clock)[:wide]
+        return {"faces": [{**face, "at": [i, 0]} for i, face in enumerate([cover] + names(wide - 1))]
+                + [{**face, "at": [i, high - 1]} for i, face in enumerate(low)]}
+
+    def _deck_shelf(self, j, w, keys):
+        items = (self.host.state.get("jellyfin_shelf") or {}).get("latest" if w.get("list") == "latest" else "resume") or []
+        if j.get("user_problem") or not items:
+            return keyart.away("user" if j.get("user_problem") else "film")
+        devices, faces = j.get("devices") or [], []
+        for i in items[:keys]:
+            src = self._deck_poster(i)
+            face = {"t": "cover", "src": src, "icon": "film"} if src else {**keyart.say(i.get("title") or "?", 1)[0], "icon": "film"}
+            faces.append({**face, "do": [{"do": "jellyfin.play_item", "item": i["id"], "session": devices[0]["id"]}] if len(devices) == 1 else None})
+        return {"faces": faces}

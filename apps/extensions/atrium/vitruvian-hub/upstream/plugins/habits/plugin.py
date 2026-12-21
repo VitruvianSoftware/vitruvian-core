@@ -2,6 +2,7 @@ import datetime as dt
 
 from aiohttp import web
 
+from dashhub import keyart
 from dashhub.api import Plugin, action, field
 
 WEEKS = 21
@@ -13,7 +14,6 @@ def _key(name):
 
 
 def _run(days, today):
-    """Days in a row up to today, or up to yesterday while today is still open."""
     day = today if today in days else today - dt.timedelta(days=1)
     n = 0
     while day in days:
@@ -34,6 +34,7 @@ def _best(days):
 
 class Habits(Plugin):
     id = "habits"
+    scope = "network"
     name = "habits.name"
     description = "habits.description"
     icon = "fire"
@@ -41,7 +42,7 @@ class Habits(Plugin):
     private_storage = True
 
     settings = [
-        field("habits", "habits.habits", kind="list", default=[], help="habits.habits_help"),
+        field("habits", "habits.habits", kind="list", default=[], quick=True, help="habits.habits_help"),
     ]
 
     widgets = [
@@ -52,7 +53,7 @@ class Habits(Plugin):
             field("icon", "habits.icon", kind="icon", default="check"),
         ]),
     ]
-
+    stream_deck_support = {"habits.calendar": "simple", "habits.today": "keys", "habits.habit": "keys"}
 
     async def start(self):
         await self.storage.transaction(self._migrate)
@@ -124,3 +125,26 @@ class Habits(Plugin):
             "best": max((_best(d) for d in days.values()), default=0),
             "today": today.isoformat(),
         })
+
+    def stream_deck(self, w, wide, high):
+        h = self.host.state.get("habits") or {}
+        items, keys = h.get("list") or [], wide * high
+        tick = lambda x: [{"do": "habits.tick", "habit": x["id"]}]  # noqa: E731
+        if w.get("type") == "habits.calendar":
+            days = h.get("calendar") or []
+            heat = {"t": "heat", "cells": days + [-1] * (-len(days) % 7)}
+            return {"faces": [] if keys == 1 else [keyart.big(str(h.get("best", 0)), icon="trophy")], "body": heat} if days else keyart.away("fire")
+        if not items:
+            return keyart.away("fire")
+        if w.get("type") == "habits.habit":
+            x = next((x for x in items if x["id"] == w.get("habit")), None if w.get("habit") else items[0])
+            if not x:
+                return keyart.away("fire")
+            face = {"t": "icon", "icon": "check" if x["done"] else w.get("icon") or "check", "foot": x["label"], "fill": "on" if x["done"] else None, "do": tick(x)}
+            return {"faces": [face] + ([keyart.big(str(x["streak"]), icon="fire", do=tick(x))] if keys > 1 else [])}
+        done = sum(x["done"] for x in items)
+        ring = {"t": "ring", "ratio": keyart.part(done / len(items)), "text": f"{done}/{len(items)}"}
+        if keys == 1:
+            return {"faces": [ring]}
+        return {"faces": [ring] + [{"t": "words", "text": x["label"], "top": str(x["streak"]), "icon": "fire", "fill": "on" if x["done"] else None,
+                                    "do": tick(x)} for x in items[:keys - 1]]}

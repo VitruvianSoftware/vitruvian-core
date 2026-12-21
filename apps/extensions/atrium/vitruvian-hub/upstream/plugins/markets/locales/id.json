@@ -1,0 +1,23 @@
+{
+  "markets.name": "Pasar",
+  "markets.description": "Pantau harga kripto dan saham beserta perubahannya dalam 24 jam dan grafik kecil.",
+  "markets.currency": "Mata uang",
+  "markets.currency_help": "Mata uang untuk harga kripto. Saham tetap memakai mata uang pasarnya.",
+  "markets.stock_key": "Kunci API Twelve Data (untuk saham)",
+  "markets.stock_key_help": "Opsional, hanya untuk saham. Buat kunci gratis di twelvedata.com. Paket gratis cukup untuk sekitar 4 saham yang diperbarui setiap 15 menit. Saham yang Anda pilih dikirim ke Twelve Data.",
+  "markets.watch": "Harga pasar",
+  "markets.assets": "Aset yang dipantau",
+  "markets.assets_help": "Ketik nama kripto, atau saham setelah kunci Twelve Data diisi. Harga kripto berasal dari CoinGecko, yang hanya menerima aset yang Anda pilih.",
+  "markets.crypto_prices": "Harga kripto",
+  "markets.slow_down": "Layanan harga meminta DashHub memperlambat permintaan. Harga kembali dalam beberapa menit.",
+  "markets.key_refused": "Twelve Data menolak kunci API. Periksa di pengaturan ekstensi.",
+  "markets.unreachable": "{name} tidak menjawab. Harga kembali begitu layanan menjawab.",
+  "markets.crypto": "Kripto",
+  "markets.stocks": "Saham",
+  "markets.price_over_time": "Harga {name} dari waktu ke waktu",
+  "markets.over_24_hours": "Perubahan dalam 24 jam",
+  "markets.needs_a_key": "Tambahkan kunci Twelve Data di pengaturan ekstensi untuk memantau saham.",
+  "markets.turn_it_on": "Nyalakan ekstensi Pasar untuk memantau harga.",
+  "markets.nothing_to_follow": "Tidak ada yang dipantau",
+  "markets.pick_assets": "Pilih aset di pengaturan widget."
+}

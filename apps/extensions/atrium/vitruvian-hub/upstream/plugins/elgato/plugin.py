@@ -9,10 +9,12 @@ from zeroconf import IPVersion, ServiceStateChange
 from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo, AsyncZeroconf
 
 from dashhub.api import Plugin, action, button, control, field, slider
+from dashhub.interfaces import interface_of, networks, refresh_allowed
 
 PORT = 9123
 SERVICE = "_elg._tcp.local."
 MDNS = True
+SETTLE = 2
 TIMEOUT = aiohttp.ClientTimeout(total=3)
 BAD = (aiohttp.ClientError, OSError, ValueError, LookupError, TypeError, AttributeError)
 MODES = [["toggle", "elgato.toggle"], ["on", "elgato.turn_on"], ["off", "elgato.turn_off"]]
@@ -41,13 +43,17 @@ def rgb(color):
 
 class Elgato(Plugin):
     id = "elgato"
+    scope = "network"
     opt_in = True
     name = "elgato.name"
     description = "elgato.description"
-    icon = "sun"
+    icon = "elgato"
     interval = 3
     on_demand = True
-    settings = [field("addresses", "elgato.addresses", kind="list", help="elgato.addresses_help")]
+    settings = [
+        field("detected", "elgato.detected", kind="devices", url="/p/elgato/detected"),
+        field("addresses", "elgato.addresses", kind="list", help="elgato.addresses_help"),
+    ]
     presets = [
         button("elgato.light_action", "sun", "elgato.light", mode="toggle"),
         slider("elgato.brightness", "sun", "elgato.brightness"),
@@ -58,20 +64,47 @@ class Elgato(Plugin):
         self.ids = {}
         self.found = {}
         self.missing = []
+        self.addresses = []
         self.zc = None
+        self.scanning = False
+        self.lock = asyncio.Lock()
         self.publish(self._state())
-        if MDNS:
+        await self._listen()
+
+    async def stop(self):
+        await self._unlisten()
+
+    async def _nets(self):
+        try:
+            return await asyncio.to_thread(networks)
+        except Exception as e:
+            print(f"elgato: can't list the network interfaces: {e!r}", flush=True)
+            return []
+
+    async def _listen(self):
+        if not MDNS:
+            return
+        ips = list(dict.fromkeys(n["ip"] for n in await self._nets()))
+        for options in ({"interfaces": ips}, {}) if ips else ({},):
             try:
-                self.zc = AsyncZeroconf()
+                self.zc = AsyncZeroconf(**options)
                 self.browser = AsyncServiceBrowser(self.zc.zeroconf, SERVICE, handlers=[self._seen])
-            except OSError as e:
+                return
+            except (OSError, RuntimeError, ValueError) as e:
                 print(f"elgato: mDNS unavailable: {e!r}", flush=True)
                 self.zc = None
 
-    async def stop(self):
-        if self.zc:
+    async def _unlisten(self):
+        zc, self.zc = self.zc, None
+        if zc:
             await self.browser.async_cancel()
-            await self.zc.async_close()
+            await zc.async_close()
+
+    async def _rescan(self):
+        await self._unlisten()
+        await self._listen()
+        await asyncio.sleep(SETTLE)
+        await self.poll()
 
     def status(self):
         if self.missing:
@@ -79,13 +112,33 @@ class Elgato(Plugin):
         return None if self.lights else self.t("elgato.no_light_found")
 
     def routes(self):
-        return [("GET", "lights", self.lights_route)]
+        return [("GET", "lights", self.lights_route), ("GET", "detected", self.detected_route)]
 
     async def lights_route(self, _):
         return web.json_response(sorted(({"value": k, "label": v["name"], "icon": "sun"} for k, v in self.lights.items()),
                                         key=lambda i: i["label"]))
 
-    # Lights
+    async def detected_route(self, req):
+        if req.query.get("refresh") and not self.scanning and refresh_allowed(self, req):
+            self.scanning = True
+            try:
+                await asyncio.wait_for(self._rescan(), 6)
+            except asyncio.TimeoutError:
+                pass
+            finally:
+                self.scanning = False
+        nets = await self._nets()
+
+        def via(address):
+            n = interface_of(address.rsplit(":", 1)[0], nets)
+            return n["name"] if n else ""
+
+        devices = [{"id": k, "label": v["name"], "detail": v.get("model", ""), "icon": "sun", "address": v["address"],
+                    "via": via(v["address"]), "online": bool(v.get("state"))} for k, v in self.lights.items()]
+        devices += [{"id": a, "label": a, "detail": "", "icon": "sun", "address": a, "via": via(a), "online": False}
+                    for a in self.addresses if a not in self.ids]
+        return web.json_response({"devices": sorted(devices, key=lambda d: d["label"]), "scanning": self.scanning,
+                                  "scanned": [{"name": n["name"], "ip": n["ip"], "kind": n["kind"]} for n in nets]})
 
     def _seen(self, zeroconf, service_type, name, state_change):
         if state_change is ServiceStateChange.Removed:
@@ -94,13 +147,18 @@ class Elgato(Plugin):
             self.found[name] = None
 
     async def poll(self):
+        async with self.lock:
+            return await self._poll()
+
+    async def _poll(self):
         for name, address in list(self.found.items()):
             if address is None:
                 info = AsyncServiceInfo(SERVICE, name)
-                if await info.async_request(self.zc.zeroconf, 1000) and info.parsed_addresses(IPVersion.V4Only):
+                if self.zc and await info.async_request(self.zc.zeroconf, 1000) and info.parsed_addresses(IPVersion.V4Only):
                     self.found[name] = f"{info.parsed_addresses(IPVersion.V4Only)[0]}:{info.port}"
         typed = [str(a).strip() for a in self.config.get("addresses") or [] if str(a).strip()]
         addresses = list(dict.fromkeys([a if ":" in a else f"{a}:{PORT}" for a in typed] + [a for a in self.found.values() if a]))
+        self.addresses = addresses
         answered = await asyncio.gather(*(self._read(a) for a in addresses))
         self.missing = list(dict.fromkeys(self.lights[self.ids[a]]["name"] if a in self.ids else a
                                           for a, ok in zip(addresses, answered) if not ok))
@@ -118,7 +176,8 @@ class Elgato(Plugin):
                     info = await r.json(content_type=None)
                 key = re.sub(r"[^\w-]", "-", str(info.get("serialNumber") or address))
                 product = str(info.get("productName") or "")
-                self.lights[key] = {"name": str(info.get("displayName") or product or address), "strip": "strip" in product.lower()}
+                self.lights[key] = {"name": str(info.get("displayName") or product or address), "model": product,
+                                    "strip": "strip" in product.lower()}
                 self.ids[address] = key
         except BAD:
             return None
@@ -150,8 +209,6 @@ class Elgato(Plugin):
                 r.raise_for_status()
         except (aiohttp.ClientError, OSError) as e:
             raise ConnectionError(self.t("elgato.isnt_answering", name=target["name"])) from e
-
-    # Actions
 
     @action("light", "elgato.light_action", icon="sun", active="elgato.on.{light}", fields=[
         LIGHT, field("mode", "elgato.what_to_do", kind="select", default="toggle", choices=MODES),

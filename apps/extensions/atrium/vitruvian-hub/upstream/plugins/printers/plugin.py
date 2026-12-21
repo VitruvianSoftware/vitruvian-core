@@ -15,10 +15,11 @@ from urllib.parse import quote, urlsplit
 
 import aiohttp
 
+from dashhub import keyart
 from dashhub.api import Plugin, field, preset
 from dashhub.net import ssl_context
 
-from .mqtt import MqttClient
+from dashhub.mqtt import MqttClient
 
 SLOTS = (1, 2, 3)
 LABELS = {1: "printers.printer_1", 2: "printers.printer_2", 3: "printers.printer_3"}
@@ -49,11 +50,7 @@ class BadAnswer(Exception):
     pass
 
 
-# Reading the answers. Pure functions, so the test feeds them saved answers.
-
-
 def num(value):
-    """A finite number from a JSON number or a numeric text ("45"), else None."""
     if isinstance(value, bool):
         return None
     if isinstance(value, str):
@@ -90,7 +87,6 @@ def text(value, limit=120):
 
 
 def file_name(path):
-    """What the screen shows of a file: no folders and no .gcode or .3mf."""
     name = text(path, 255)
     if not name:
         return None
@@ -108,7 +104,6 @@ def blank():
 
 
 def klipper_job(status, meta=None):
-    """The job from Moonraker's /printer/objects/query result.status, and the file's metadata when there is some."""
     if not isinstance(status, dict):
         raise BadAnswer("no status")
     ps = obj(status, "print_stats")
@@ -149,7 +144,6 @@ def klipper_job(status, meta=None):
 
 
 def octoprint_state(state, completion, has_file):
-    """OctoPrint's state text in the plugin's words, or None while OctoPrint has no connection to the printer."""
     s = (state or "").lower()
     if s.startswith("error") or "after error" in s:
         return "error"
@@ -165,7 +159,6 @@ def octoprint_state(state, completion, has_file):
 
 
 def octoprint_job(job, printer):
-    """The job from /api/job and, when OctoPrint is connected to the printer, /api/printer. None: not connected."""
     if not isinstance(job, dict) or "state" not in job:
         raise BadAnswer("no state")
     progress, file = obj(job, "progress"), obj(job, "job", "file")
@@ -278,16 +271,13 @@ class BambuReport:
         return job
 
 
-# Addresses
-
-
 def split_host(host, port):
     """(host, port) from "192.168.1.20", "printer.lan:7125", "[fd00::2]:80" or an http(s) address."""
     host = (host or "").strip().rstrip("/")
     if "://" in host:
         host = urlsplit(host).netloc
     if host.count(":") > 1 and not host.startswith("["):
-        return host, port  # a bare IPv6 address
+        return host, port
     try:
         parts = urlsplit(f"http://{host}")
         return parts.hostname or "", parts.port or port
@@ -296,7 +286,6 @@ def split_host(host, port):
 
 
 def base_url(host, kind):
-    """The HTTP address of a Klipper or OctoPrint server. An address typed with https:// keeps it, with the usual checks."""
     typed = (host or "").strip().rstrip("/")
     if typed.lower().startswith(("http://", "https://")):
         return typed
@@ -334,7 +323,7 @@ class Printer:
         self.online = False
         self.problem = None
         self.job = blank()
-        self.seen = None  # last state read while online, to tell a print that ends
+        self.seen = None
         self.meta_file = self.meta = None
         self.meta_retry = 0
         self.report = BambuReport()
@@ -358,6 +347,7 @@ class Printer:
 
 class Printers(Plugin):
     id = "printers"
+    scope = "network"
     name = "printers.name"
     description = "printers.description"
     icon = "layers"
@@ -365,7 +355,7 @@ class Printers(Plugin):
     opt_in = True
     on_demand = True
     setup_help = "printers.type_help"
-    printers = ()  # the configured slots, set up by start()
+    printers = ()
     _flush_handle = None
 
     def wanted(self):
@@ -393,6 +383,29 @@ class Printers(Plugin):
         preset("printers.one_printer", "layers", "printers.status", w=4, h=2, printer="1"),
     ]
 
+    stream_deck_support = {"printers.status": "simple"}
+
+    def stream_deck(self, w, wide, high):
+        rows = [r for r in (self.host.state.get("printers") or {}).get("list") or [] if not w.get("printer") or str(r["slot"]) == str(w["printer"])]
+        if not rows:
+            return keyart.away("layers")
+
+        def ring(r):
+            kind, n = r["state"] if r["online"] else "offline", r.get("progress")
+            shown = kind == "printing" and n is not None
+            return {"t": "ring", "ratio": 1 if kind == "finished" else keyart.part(n or 0), "foot": r["name"], "alert": kind == "error", "off": kind in ("offline", "idle"),
+                    **({"text": f"{int(n * 100)} %"} if shown else {"icon": {"paused": "pause", "finished": "check", "error": "alert", "offline": "wifi-off"}.get(kind, "layers")})}
+
+        if len(rows) > 1:
+            return {"faces": [ring(r) for r in rows[:wide * high]]}
+        r = rows[0]
+        left = max(0, r["eta"] - time.time()) if r["state"] == "printing" and r.get("eta") else r.get("remaining")
+        temps = [(r.get(k), r.get(f"{k}_target"), icon) for k, icon in (("nozzle", "fire"), ("bed", "thermometer"))] if w.get("temps") is not False else []
+        more = ([keyart.big(keyart.fmt(left, "minutes"), icon="timer")] if r["state"] in ACTIVE and left is not None else []) + (
+            [keyart.big(f"{r['layer']}/{r['layers']}", icon="layers")] if r.get("layer") is not None and r.get("layers") else []) + [
+            keyart.big(f"{round(now)}°", icon=icon, foot=f"/{round(goal)}°" if goal else "") for now, goal, icon in temps if now is not None]
+        return {"faces": [ring(r), *(more if r["online"] else [])][:wide * high]}
+
     async def start(self):
         self.printers = []
         self._flush_handle = None
@@ -418,8 +431,6 @@ class Printers(Plugin):
                 return self.t("printers.name_problem", name=self._name(p), problem=self.t(PROBLEMS[p.problem]))
         return self.error
 
-    # Settings
-
     def _name(self, p):
         return p.name or self.t("printers.printer_n", n=p.slot)
 
@@ -432,7 +443,7 @@ class Printers(Plugin):
                 continue
             was = old.pop(n, None)
             if was and was.signature == p.signature:
-                was.name = p.name  # a new name changes nothing else
+                was.name = p.name
                 p = was
             else:
                 if was:
@@ -459,8 +470,6 @@ class Printers(Plugin):
             except (asyncio.CancelledError, Exception):  # noqa: BLE001 - it is stopping
                 pass
 
-    # State
-
     def _state(self, now=None):
         now = time.time() if now is None else now
         rows = []
@@ -474,7 +483,6 @@ class Printers(Plugin):
                 "any_printing": printing > 0, "list": rows}
 
     def _track(self, p, job):
-        """Tells the owner when a print finishes or fails: once, on the change from printing (or paused)."""
         if not p.online:
             return
         state = job["state"]
@@ -484,8 +492,6 @@ class Printers(Plugin):
                         job.get("file") or "", kind="done" if done else "error", sticky=not done)
         p.seen = state
 
-    # Klipper and OctoPrint
-
     async def poll(self):
         http = [p for p in self.printers if p.kind in HTTP_TYPES and not p.missing()]
         await asyncio.gather(*(self._read(p) for p in http))
@@ -494,7 +500,6 @@ class Printers(Plugin):
         return self._state()
 
     async def _get(self, p, path):
-        """(HTTP status, JSON body of a 200 answer or None)."""
         headers = {"X-Api-Key": p.secret} if p.secret else {}
         async with self.http.get(base_url(p.host, p.kind) + path, headers=headers, timeout=TIMEOUT, allow_redirects=False) as r:
             if r.status in (401, 403):
@@ -552,13 +557,10 @@ class Printers(Plugin):
         status, printer = await self._get(p, "/api/printer?exclude=sd,history")
         parsed = octoprint_job(job, printer if status == 200 else None)
         if parsed is None or status == 409:
-            # OctoPrint runs, but has no connection to the printer
             p.online, p.problem, p.job = False, "no_printer", blank()
             return
         p.job = parsed
         p.online, p.problem = True, None
-
-    # Bambu Lab
 
     async def _bambu(self, p):
         host, port = split_host(p.host, PORTS["bambu"])
@@ -570,7 +572,6 @@ class Printers(Plugin):
             addresses = [a[4][0] for a in found]
             if addresses:
                 break
-            # A name that does not resolve now may later: try again in a minute.
             p.problem = "unreachable"
             self._soon()
             await asyncio.sleep(60)

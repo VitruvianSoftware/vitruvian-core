@@ -1,4 +1,3 @@
-"""Local screen-based automation sources, independent of the normal automation tick."""
 import asyncio
 import hashlib
 import json
@@ -179,7 +178,6 @@ def synthetic_plugin(host, name, folder=None):
 
 
 def monitor_context(monitor):
-    # Fresh and bounded outside the capture hot path; only read after grant.
     from .vision import check_capture_backend
     check_capture_backend()
     import mss

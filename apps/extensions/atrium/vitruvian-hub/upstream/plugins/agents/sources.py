@@ -1,5 +1,3 @@
-"""Session files written by Copilot CLI and Gemini CLI, read only."""
-
 import glob
 import hashlib
 import json

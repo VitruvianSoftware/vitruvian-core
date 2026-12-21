@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import aiohttp
 from aiohttp import web
 
+from dashhub import keyart
 from dashhub.api import Plugin, action, button, control, field, player, preset, slider
 from dashhub.net import client_session
 
@@ -83,6 +84,22 @@ OPTION_LABELS = {"option": "homeassistant.option", "mode": "homeassistant.mode",
 HEX = re.compile(r"#?([0-9a-f]{3}|[0-9a-f]{6})", re.I)
 CANDIDATE = re.compile(r"(?=(?<![a-z0-9_])([a-z_]+\.[a-z0-9_]+))")
 GAP = 0.5
+
+
+ALERT_KINDS = {"moisture": "leak", "smoke": "smoke", "gas": "smoke", "carbon_monoxide": "smoke", "door": "open", "window": "open", "opening": "open",
+               "garage_door": "open", "motion": "motion", "occupancy": "motion", "presence": "motion"}
+TOGGLES = ("light", "switch", "fan", "input_boolean", "siren", "humidifier", "cover", "valve", "vacuum", "timer")
+RUNS = ("script", "scene", "button", "input_button")
+PASSIVE = ("sensor", "binary_sensor", "person", "device_tracker", "zone", "sun", "weather", "todo", "event", "input_text", "text",
+           "input_datetime", "calendar", "camera")
+SHOWN = ("sensor", "input_select", "select", "input_text", "text")
+STEPS = {"cover": [("open", "chevron-up"), ("stop", "stop"), ("close", "chevron-down")], "valve": [("open", "chevron-up"), ("stop", "stop"), ("close", "chevron-down")],
+         "media_player": [("previous", "prev"), ("play_pause", "play"), ("next", "next")], "vacuum": [("start", "play"), ("pause", "pause"), ("dock", "home")],
+         "counter": [("decrement", "minus"), ("increment", "plus"), ("reset", "refresh")], "timer": [("start", "play"), ("pause", "pause"), ("cancel", "x")],
+         "lock": [("lock", "lock")], "automation": [("trigger", "play")]}
+ARMS = {"arm_home": "home", "arm_away": "shield", "arm_night": "moon", "arm_vacation": "plane"}
+DECK_ICONS = {"player": "speaker", "entity": "home", "thermostat": "thermometer", "room": "sofa", "home": "home", "lights": "lightbulb", "covers": "window",
+              "sensors": "chart", "scenes": "star", "remote": "tv", "alarm": "shield", "energy": "bolt", "todo": "list", "activity": "bell"}
 
 
 HOME_ACTIONS = ["homeassistant.entity", "homeassistant.set_level", "homeassistant.color", "homeassistant.temperature", "homeassistant.option", "homeassistant.oscillate", "homeassistant.command", "homeassistant.area", "homeassistant.area_lights"]
@@ -177,6 +194,30 @@ def nest(flat):
     return out
 
 
+def alert_of(entity_id, e):
+    domain, state = entity_id.split(".", 1)[0], e.get("state")
+    if state == "unavailable":
+        return None if domain in ("sensor", "binary_sensor") else "offline"
+    if e.get("cls") == "battery":
+        low = e.get("on") if domain == "binary_sensor" else isinstance(state, (int, float)) and state <= 15
+        return "battery" if low else None
+    if domain == "binary_sensor" and e.get("on"):
+        return ALERT_KINDS.get(e.get("cls"))
+    return "unlocked" if domain == "lock" and state in ("unlocked", "open") else None
+
+
+def degrees(n):
+    return "…" if n is None else f"{keyart.fmt(round(n, 1))}°"
+
+
+def watts(n):
+    return f"{round(n)} W" if abs(n) < 1000 else f"{keyart.fmt(n / 1000)} kW"
+
+
+def picked(value):
+    return value.get("value") if isinstance(value, dict) else value
+
+
 def entities_field(key, label, domains=None, **extra):
     query = "all=1" if domains is None else "d=" + ",".join(domains)
     return field(key, label, kind="remote", url=f"/p/homeassistant/entities?{query}", **extra)
@@ -184,17 +225,18 @@ def entities_field(key, label, domains=None, **extra):
 
 class HomeAssistant(Plugin):
     id = "homeassistant"
+    scope = "network"
     opt_in = True
     interval = 30
     always = True
     name = "homeassistant.name"
     description = "homeassistant.description"
     setup_help = "homeassistant.setup_help"
-    icon = "home"
+    icon = "homeassistant"
     settings = [
         field("url", "homeassistant.address", default="http://homeassistant.local:8123", help="homeassistant.address_help", required=True),
         field("token", "homeassistant.token", kind="secret", help="homeassistant.token_help", required=True),
-        field("event", "homeassistant.banner_event", default="dashhub_notify", help="homeassistant.banner_event_help"),
+        field("event", "homeassistant.banner_event", default="dashhub_notify", help="homeassistant.banner_event_help", advanced=True),
         field("persistent", "homeassistant.show_notifications", kind="bool", default=False, help="homeassistant.show_notifications_help"),
         field("alarm_code", "homeassistant.alarm_code", kind="secret", help="homeassistant.alarm_code_help", advanced=True),
     ]
@@ -279,6 +321,7 @@ class HomeAssistant(Plugin):
         button("homeassistant.ask_assist", "chat", "homeassistant.assist"),
         preset("homeassistant.lights_on", "lightbulb", "value", text="{homeassistant.lights_on}", label="homeassistant.lights_on", icon="lightbulb"),
     ]
+    stream_deck_support = {f"homeassistant.{kind}": "simple" if kind in ("sensors", "energy", "activity") else "keys" for kind in DECK_ICONS}
 
     async def start(self):
         self.ws = None
@@ -332,19 +375,18 @@ class HomeAssistant(Plugin):
         self._flush()
 
     def status(self):
-        return {
+        text = {
             "ready": None, "connecting": self.t("homeassistant.connecting"), "address": self.t("homeassistant.check_the_address"),
             "auth": self.t("homeassistant.wrong_token" if self.config.get("token") else "homeassistant.paste_a_token"),
             "off": self.t("homeassistant.isnt_answering"),
         }.get(self.problem, self.problem)
+        return text and ("warn" if self.problem == "connecting" else "error", text)
 
     def routes(self):
         return [*[("GET", domain, self._list(domain)) for domain in ("light", "scene", "script")], ("GET", "entities", self._list(None)),
                 ("GET", "areas", self._areas), ("GET", "commands", self._commands), ("GET", "options", self._options),
                 ("GET", "notifiers", self._notifiers), ("GET", "voices", self._voices), ("GET", "watch", self._watch),
                 ("GET", "camera", self._camera), ("GET", "art", self._art)]
-
-    # Routes
 
     def _list(self, domain):
         async def route(req):
@@ -418,8 +460,6 @@ class HomeAssistant(Plugin):
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
             raise web.HTTPBadGateway() from None
         return web.Response(body=body, content_type=kind, headers={"Cache-Control": "no-store"})
-
-    # Connection
 
     async def _keep(self):
         wait = 2
@@ -586,8 +626,6 @@ class HomeAssistant(Plugin):
         self.problem = problem
         self._flush()
 
-    # State
-
     def _later(self):
         if self.timer is None:
             self.timer = asyncio.get_running_loop().call_later(max(0.0, GAP - (time.monotonic() - self.last)), self._flush)
@@ -737,8 +775,6 @@ class HomeAssistant(Plugin):
                                  "done": i.get("status") == "completed"} for i in items[:60]]
         self._later()
 
-    # Calls
-
     async def _service(self, domain, service, entity_id=None, response=False, timeout=10, **data):
         result = await self.call("call_service", timeout=timeout, domain=domain, service=service,
                                  **({"target": {"entity_id": entity_id}} if entity_id else {}),
@@ -806,8 +842,6 @@ class HomeAssistant(Plugin):
                 await self._service("humidifier", "set_humidity", entity_id, humidity=round(target))
             else:
                 await self._service(domain, "set_value", entity_id, value=target)
-
-    # Actions
 
     @action("light", "homeassistant.light_action", icon="lightbulb", active="homeassistant_entities.0.{light}.on", fields=[
         field("light", "homeassistant.light", kind="remote", url="/p/homeassistant/light"),
@@ -992,7 +1026,6 @@ class HomeAssistant(Plugin):
         field("area", "homeassistant.area"), field("percent", "homeassistant.level", kind="number"), field("color", "homeassistant.color"),
     ])
     async def area_lights(self, area="", percent=None, color=""):
-        """The room card's slider and swatches: brightness, or a color for the lights that take one."""
         if not area:
             raise ValueError(self.t("homeassistant.pick_an_area"))
         if self.ws is None:
@@ -1105,3 +1138,269 @@ class HomeAssistant(Plugin):
         target = {**({"entity_id": ids[0] if len(ids) == 1 else ids} if ids else {}), **({"area_id": area} if area else {})}
         await self.call("call_service", domain=domain, service=name, **({"target": target} if target else {}),
                         **({"service_data": extra} if extra else {}))
+
+    def stream_deck(self, w, wide, high):
+        kind, state = str(w.get("type")).partition(".")[2], self.host.state
+        view = getattr(self, f"_deck_{kind}", None)
+        if view is None:
+            return None
+        if kind != "activity" and not (state.get("homeassistant") or {}).get("connected"):
+            return keyart.away(DECK_ICONS[kind])
+        out = view(w, ((state.get("homeassistant_entities") or [{}])[0] or {}), wide * high, wide, high)
+        return out if isinstance(out, dict) else {"faces": out} if out else keyart.away(DECK_ICONS[kind])
+
+    def _deck_text(self, entity_id, e):
+        domain, s = entity_id.split(".", 1)[0], e.get("state")
+        if s in ("unavailable", "unknown"):
+            return ""
+        if isinstance(s, (int, float)):
+            unit = e.get("unit") or ""
+            return degrees(s) if unit in ("°C", "°F") else keyart.fmt(s, "percent") if unit == "%" else keyart.fmt(s, None, unit)
+        if domain in ("climate", "humidifier") and e.get("current") is not None:
+            return degrees(e["current"]) if domain == "climate" else keyart.fmt(e["current"], "percent")
+        if domain in ("light", "cover", "valve", "fan") and e.get("on") and e.get("level") is not None and e.get("dim", True):
+            return keyart.fmt(round(e["level"] * 100), "percent")
+        if domain == "timer" and s == "active" and e.get("ends"):
+            return keyart.span(max(0, e["ends"] - time.time()))
+        return str(s) if domain in SHOWN and e.get("cls") != "timestamp" else ""
+
+    def _deck_press(self, w, entity_id, e):
+        domain, s, tap = entity_id.split(".", 1)[0], e.get("state"), w.get("tap") or "auto"
+        if tap in ("none", "sheet") or s == "unavailable" or domain in PASSIVE:
+            return None
+        if tap == "toggle" or domain in TOGGLES:
+            return [{"do": "homeassistant.entity", "entity": entity_id, "mode": "toggle"}]
+        if domain in RUNS or (domain == "media_player" and s == "off"):
+            return [{"do": "homeassistant.entity", "entity": entity_id, "mode": "on"}]
+        command = {"media_player": "play_pause", "counter": "increment"}.get(domain) or ("lock" if domain == "lock" and s != "locked" else None)
+        if command:
+            return [{"do": "homeassistant.command", "entity": entity_id, "command": command}]
+        options = e.get("options") or []
+        if s in options:
+            return [{"do": "homeassistant.option", "entity": entity_id, "option": f"option:{options[(options.index(s) + 1) % len(options)]}"}]
+        return None
+
+    def _deck_face(self, w, entity_id, e, name=""):
+        text, icon, name = self._deck_text(entity_id, e), w.get("icon") or e.get("icon") or "home", name or e.get("name") or entity_id
+        alert = alert_of(entity_id, e) not in (None, "motion", "offline")
+        face = {"t": "big", "text": text, "icon": icon, "foot": name} if text else {"t": "icon", "icon": icon, "foot": name}
+        return {**face, "off": e.get("state") == "unavailable", "do": self._deck_press(w, entity_id, e),
+                "fill": keyart.ALERT if alert else "on" if e.get("on") and not entity_id.startswith("sensor.") else None}
+
+    def _deck_command(self, entity_id, command, icon, **more):
+        return {"t": "icon", "icon": icon, "do": [{"do": "homeassistant.command", "entity": entity_id, "command": command}], **more}
+
+    def _deck_word(self, value):
+        key = f"homeassistant.s_{value}"
+        word = self.t(key)
+        return str(value) if word == key else word
+
+    def _deck_arms(self, entity_id, e):
+        s = e.get("state")
+        return [self._deck_command(entity_id, m, ARMS[m], foot=self.t(COMMAND_LABELS[m]), fill="on" if s == f"armed_{m[4:]}" else None)
+                for m in e.get("arms") or ["arm_home", "arm_away", "arm_night"]] + \
+            [self._deck_command(entity_id, "disarm", "lock-open", foot=self.t(COMMAND_LABELS["disarm"]), fill="on" if s == "disarmed" else None)]
+
+    def _deck_steps(self, entity_id, e):
+        domain = entity_id.split(".", 1)[0]
+        if domain == "light" and e.get("dim"):
+            now = round((e.get("level") or 0) * 100) if e.get("on") else 0
+            return [{"t": "icon", "icon": icon, "do": [{"do": "homeassistant.set_level", "entity": entity_id, "percent": max(0, min(100, now + by))}]}
+                    for icon, by in (("minus", -10), ("plus", 10))]
+        if domain == "climate":
+            step = e.get("step") or 0.5
+            return [{"t": "icon", "icon": icon, "do": [{"do": "homeassistant.temperature", "entity": entity_id, "kind": "step", "value": by}]}
+                    for icon, by in (("minus", -step), ("plus", step))]
+        if domain == "alarm_control_panel":
+            return self._deck_arms(entity_id, e)
+        steps = [(c, "pause" if c == "play_pause" and e.get("state") == "playing" else icon) for c, icon in STEPS.get(domain, [])
+                 if not (c in ("previous", "next") and e.get("skip") is False) and not (c == "stop" and e.get("stop") is False)]
+        return [self._deck_command(entity_id, c, icon) for c, icon in steps]
+
+    def _deck_pool(self, w, recs, domains):
+        chosen = [picked(d) for d in w.get("entities") or []]
+        if chosen:
+            return [eid for eid in chosen if eid in recs]
+        rooms, area = self.host.state.get("homeassistant_rooms") or {}, picked(w.get("area"))
+        pool = [rooms[area]] if area in rooms else [] if area else rooms.values()
+        found = dict.fromkeys(eid for r in pool for eid in r["things"] + r["sensors"] + r["alerts"])
+        return [eid for eid in found if eid in recs and eid.split(".", 1)[0] in domains]
+
+    def _deck_player(self, w, recs, keys, wide, high):
+        eid = picked(w.get("entity"))
+        m = (self.host.state.get("homeassistant_media") or {}).get(eid)
+        if not m:
+            return None
+        has, playing = bool(m.get("title")), bool(m.get("playing"))
+
+        def key(icon, command):
+            return {**self._deck_command(eid, command, icon), "off": not has}
+
+        toggle, back, on = key("pause" if playing else "play", "play_pause"), key("prev", "previous"), key("next", "next")
+        cover = {"t": "cover", "src": self._deck_art(eid) if has and m.get("art") else "", "icon": "music", "do": toggle["do"]}
+        both = {**cover, "over": toggle["icon"]}
+
+        def names(room):
+            return (keyart.say(m["title"], max(room - 1, 1)) + [{**f, "off": True} for f in keyart.say(m.get("artist") or "", 1)])[:room] if has else []
+
+        if w.get("dial"):
+            return {"faces": [both] + ([{**face, "do": toggle["do"]} for face in names(2)[:1]] or [{"t": "icon", "icon": "music", "off": True}])}
+        if 1 in (wide, high):
+            line = [[both], [both, on], [back, both, on]][keys - 1] if keys < 4 else [cover, back, toggle, on] + names(keys - 4)
+            return {"faces": [{**face, "at": [i, 0] if high == 1 else [0, i]} for i, face in enumerate(line)]}
+        dur = keyart.number(m.get("dur"))
+        spent = min(max(keyart.number(m.get("pos")) + (time.time() - keyart.number(m.get("at")) if playing and m.get("at") else 0), 0), dur)
+        clock = keyart.big(keyart.span(spent), foot=keyart.span(dur), bar=keyart.part(spent / dur)) if has and dur else None
+        low = ([toggle, on] if wide == 2 else [back, toggle, on] + ([clock] if clock else []))[:wide]
+        return {"faces": [{**face, "at": [i, 0]} for i, face in enumerate([cover] + names(wide - 1))]
+                + [{**face, "at": [i, high - 1]} for i, face in enumerate(low)]}
+
+    def _deck_art(self, entity_id):
+        path, base = str(((self.raw.get(entity_id) or {}).get("attributes") or {}).get("entity_picture") or ""), http_url(self.config.get("url"))
+        # Home Assistant signs the picture's address with its own token, so the plain address is enough.
+        return keyart.image(base + path if path.startswith("/") and base else path if urlsplit(path).scheme in ("http", "https") else "")
+
+    def _deck_entity(self, w, recs, keys, wide, high):
+        eid = picked(w.get("entity"))
+        e = recs.get(eid)
+        if not e:
+            return None
+        return [self._deck_face(w, eid, e, w.get("name"))] + (self._deck_steps(eid, e) if w.get("tap") != "none" else [])
+
+    def _deck_thermostat(self, w, recs, keys, wide, high):
+        eid = picked(w.get("entity"))
+        e = recs.get(eid)
+        if not e or not eid.startswith("climate."):
+            return None
+        busy = e.get("doing") in ("heating", "cooling")
+        head = {"t": "big", "text": degrees(e.get("target", e.get("current"))), "icon": "thermometer", "foot": degrees(e.get("current")), "fill": "on" if busy else None}
+        steps = self._deck_steps(eid, e)
+        modes = [{"t": "words", "text": self._deck_word(m), "fill": "on" if m == e.get("state") else None,
+                  "do": [{"do": "homeassistant.option", "entity": eid, "option": f"mode:{m}"}]} for m in e.get("modes") or []]
+        return [head] + (steps[1:] if keys == 2 else steps) + modes
+
+    def _deck_room(self, w, recs, keys, wide, high):
+        room = (self.host.state.get("homeassistant_rooms") or {}).get(picked(w.get("area")))
+        if not room:
+            return None
+        lights = [eid for eid in room["lights"] if eid in recs]
+        lit = sum(1 for eid in lights if recs[eid].get("on"))
+        temp, humidity = ((recs.get(room.get(k)) or {}).get("state") for k in ("temp", "humidity"))
+        head = [{"t": "big", "text": f"{lit}/{len(lights)}", "icon": "lightbulb", "foot": w.get("name") or room["name"], "fill": "on" if lit else None,
+                 "do": [{"do": "homeassistant.area", "area": picked(w.get("area")), "what": "lights", "mode": "toggle"}]}] if lights else []
+        air = [{"t": "big", "text": degrees(temp), "icon": "thermometer", "foot": keyart.fmt(humidity, "percent") if isinstance(humidity, (int, float)) else ""}] \
+            if isinstance(temp, (int, float)) else []
+        chosen = [picked(d) for d in w.get("devices") or []] or [eid for eid in room["things"] if eid not in lights or len(lights) == 1]
+        return head + air + [self._deck_face(w, eid, recs[eid]) for eid in chosen if eid in recs]
+
+    def _deck_home(self, w, recs, keys, wide, high):
+        rooms = self.host.state.get("homeassistant_rooms") or {}
+        areas = [a for a in [picked(r) for r in w.get("rooms") or []] or rooms if a in rooms]
+        if not areas:
+            return None
+
+        def alerts(r):
+            ids = dict.fromkeys(r["things"] + r["sensors"] + r["alerts"])
+            return [k for eid in ids if eid in recs and (k := alert_of(eid, recs[eid])) and (k != "motion" or w.get("motion"))]
+
+        found = [k for a in areas for k in alerts(rooms[a])]
+        head = [{"t": "big", "text": str(len(found)), "icon": "alert", "fill": keyart.ALERT} if found else {"t": "icon", "icon": "shield"}] \
+            if w.get("summary") is not False else []
+        faces = []
+        for a in areas:
+            r = rooms[a]
+            lights = [eid for eid in r["lights"] if eid in recs]
+            lit, temp = any(recs[eid].get("on") for eid in lights), (recs.get(r.get("temp")) or {}).get("state")
+            warn = any(k not in ("motion", "offline") for k in alerts(r))
+            faces.append({"t": "words", "text": r["name"], "icon": "lightbulb" if lit else None, "top": degrees(temp) if isinstance(temp, (int, float)) else "",
+                          "fill": keyart.ALERT if warn else "on" if lit else None,
+                          "do": [{"do": "homeassistant.area", "area": a, "what": "lights", "mode": "toggle"}] if lights else None})
+        return head + faces
+
+    def _deck_lights(self, w, recs, keys, wide, high):
+        ids = self._deck_pool(w, recs, ("light",))
+        if not ids:
+            return None
+        lit = [eid for eid in ids if recs[eid].get("on")]
+        head = {"t": "big", "text": str(len(lit)), "icon": "lightbulb", "foot": w.get("name") or "", "fill": "on" if lit else None,
+                "do": [{"do": "homeassistant.light", "light": eid, "mode": "off" if lit else "on"} for eid in lit or ids]}
+        return [head] + [self._deck_face({}, eid, recs[eid]) for eid in ids]
+
+    def _deck_covers(self, w, recs, keys, wide, high):
+        ids = self._deck_pool(w, recs, ("cover", "valve"))
+        if not ids:
+            return None
+        every = [{"t": "icon", "icon": icon, "do": [{"do": "homeassistant.command", "entity": eid, "command": c} for eid in ids]}
+                 for c, icon in (("open", "chevron-up"), ("close", "chevron-down"))] if keys > 2 else []
+        return every + [self._deck_face({}, eid, recs[eid]) for eid in ids]
+
+    def _deck_sensors(self, w, recs, keys, wide, high):
+        return [self._deck_face({}, eid, recs[eid]) for eid in self._deck_pool(w, recs, ("sensor", "binary_sensor"))]
+
+    def _deck_scenes(self, w, recs, keys, wide, high):
+        return [self._deck_face({}, eid, recs[eid]) for eid in self._deck_pool(w, recs, ("scene", "script"))]
+
+    def _deck_remote(self, w, recs, keys, wide, high):
+        eid = picked(w.get("entity"))
+        e = recs.get(eid)
+        if not e or not eid.startswith("media_player."):
+            return None
+        play = self._deck_command(eid, "play_pause", "pause" if e.get("state") == "playing" else "play")
+        if keys == 1:
+            return [play]
+        level, muted = e.get("level"), e.get("muted")
+        volume = {"t": "big" if level is not None else "icon", "text": str(round((level or 0) * 100)), "icon": "volume-off" if muted else "volume",
+                  "fill": "on" if muted else None, "do": self._deck_command(eid, "mute", "")["do"] if e.get("mute") is not False else None}
+        skip = [self._deck_command(eid, "previous", "prev"), play, self._deck_command(eid, "next", "next")] if e.get("skip") is not False else [play]
+        power = {"t": "icon", "icon": "power", "fill": "on" if e.get("on") else None,
+                 "do": [{"do": "homeassistant.entity", "entity": eid, "mode": "on" if e.get("state") == "off" else "off"}]}
+        sources = [{"t": "words", "text": src, "fill": "on" if src == e.get("source") else None,
+                    "do": [{"do": "homeassistant.option", "entity": eid, "option": f"source:{src}"}]} for src in e.get("sources") or []]
+        if keys == 2:
+            return [power, play]
+        return [power] + skip + [self._deck_command(eid, "volume_down", "minus"), volume, self._deck_command(eid, "volume_up", "plus")] + sources
+
+    def _deck_alarm(self, w, recs, keys, wide, high):
+        eid = picked(w.get("entity"))
+        e = recs.get(eid)
+        if not e or not eid.startswith("alarm_control_panel."):
+            return None
+        s = str(e.get("state"))
+        head = {"t": "icon", "icon": "siren" if s == "triggered" else "shield" if s.startswith("armed") else "lock-open", "foot": self._deck_word(s),
+                "fill": keyart.ALERT if s == "triggered" else "on" if s.startswith("armed") else None}
+        return [head] + self._deck_arms(eid, e)
+
+    def _deck_energy(self, w, recs, keys, wide, high):
+        chosen = [picked(d) for d in w.get("entities") or []]
+        meters = []
+        for eid in chosen or self.host.state.get("homeassistant_meters") or []:
+            e = recs.get(eid) or {}
+            if e.get("cls") == "power" and isinstance(e.get("state"), (int, float)):
+                meters.append((e["state"] * 1000 if e.get("unit") == "kW" else e["state"], e.get("name") or eid))
+        if not meters:
+            return None
+        meters.sort(key=lambda m: -m[0])
+        top = max(1, meters[0][0])
+        head = [{"t": "big", "text": watts(sum(max(0, v) for v, _ in meters)), "icon": "bolt", "foot": w.get("name") or ""}] if chosen else []
+        return head + [keyart.big(watts(v), name, bar=keyart.part(v / top)) for v, name in meters]
+
+    def _deck_todo(self, w, recs, keys, wide, high):
+        eid = picked(w.get("entity"))
+        items = (self.host.state.get("homeassistant_todo") or {}).get(eid)
+        if eid not in recs or items is None:
+            return None
+        head = {"t": "big", "text": str(sum(1 for i in items if not i["done"])), "icon": "list", "foot": w.get("name") or recs[eid].get("name") or ""}
+        return [head] + [{"t": "words", "text": i["summary"], "off": i["done"],
+                          "do": [{"do": "homeassistant.todo_check", "entity": eid, "uid": i["uid"], "done": not i["done"]}]}
+                         for i in items if w.get("done") or not i["done"]]
+
+    def _deck_activity(self, w, recs, keys, wide, high):
+        last = (self.host.state.get("homeassistant_feed") or [None])[-1]
+        if not last:
+            return None
+        if keys == 1:
+            return [{**keyart.say(last["title"], 1)[0], "icon": last.get("icon")}]
+        if keys == 2:
+            return [{"t": "icon", "icon": last.get("icon") or "bell"}, *keyart.say(last["title"], 1)]
+        return [{"t": "icon", "icon": last.get("icon") or "bell"}, *keyart.say(last["title"], 1)] + \
+            [{**f, "off": True} for f in keyart.say(last.get("body") or "", min(keys - 2, 2))]

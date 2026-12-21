@@ -25,7 +25,7 @@
   "push.set_a_value": "Definir um valor de webhook",
   "push.value": "Valor",
   "push.clear_a_value": "Remover um valor de webhook",
-  "push.bad_key": "Uma chave usa só letras, números, - e _, com até 64 caracteres.",
+  "push.bad_key": "O nome do valor usa só letras, dígitos, - e _, até 64 caracteres.",
   "push.too_many_keys": "Demasiados valores de webhook ({max} no máximo). Remove alguns com DELETE /api/push/<chave>.",
   "push.bad_number": "\"add\" aceita um número.",
   "push.bad_batch": "Envie um objeto como {\"cpu\": 41, \"ram\": 63}.",

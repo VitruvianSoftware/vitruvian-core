@@ -1,0 +1,22 @@
+{
+  "meetings.name": "视频通话",
+  "meetings.description": "在 Microsoft Teams、Zoom 和 Google Meet 中静音、开关摄像头、举手和离开。DashHub 会把每个应用的快捷键发送到它的窗口，并根据正在使用麦克风和摄像头的应用判断通话。",
+  "meetings.app": "应用",
+  "meetings.the_current_call": "当前通话",
+  "meetings.teams": "Microsoft Teams",
+  "meetings.zoom": "Zoom",
+  "meetings.meet": "Google Meet",
+  "meetings.call_controls": "通话控制",
+  "meetings.mute_short": "静音",
+  "meetings.camera_short": "摄像头",
+  "meetings.hand_short": "举手",
+  "meetings.leave_short": "离开",
+  "meetings.no_call_found": "未找到通话。请在 Teams、Zoom 或 Meet 中发起通话，或选择应用。",
+  "meetings.no_shortcut": "{app} 没有这个操作的快捷键。",
+  "meetings.bring_the_window_to_the_front": "请把 {app} 窗口切到最前面，然后重试。",
+  "meetings.mute_or_unmute": "在通话中静音或取消静音",
+  "meetings.camera_on_or_off": "在通话中打开或关闭摄像头",
+  "meetings.raise_or_lower_hand": "在通话中举手或放下手",
+  "meetings.leave_the_call": "离开通话",
+  "meetings.not_in_a_call": "未在通话中"
+}

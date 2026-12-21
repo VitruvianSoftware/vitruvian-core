@@ -1,8 +1,6 @@
-diff --git a/server/dashhub/routes/base.py b/server/dashhub/routes/base.py
-index dd3b74e..d2ee400 100644
 --- a/server/dashhub/routes/base.py
 +++ b/server/dashhub/routes/base.py
-@@ -260,7 +260,14 @@ def guard(settings):
+@@ -408,7 +408,14 @@
          if usb:
              req = bridge.request(req)
          role = access(settings, req.remote)
@@ -18,8 +16,8 @@ index dd3b74e..d2ee400 100644
              # A webhook sender is a program, not a screen: no Host or Origin of ours to check, the key is the proof.
              req["role"] = req["see"] = "webhook"
              req["webhook"] = level
-@@ -300,7 +307,7 @@ def guard(settings):
-         if role == "view" and req.method not in READ_ONLY:
+@@ -464,7 +471,7 @@
+         if role == "view" and req.method not in READ_ONLY and req.path != "/api/screen":
              raise web.HTTPForbidden()
          req["role"] = role
 -        req["see"], req["commands"] = lens(settings, req.remote)
@@ -27,11 +25,9 @@ index dd3b74e..d2ee400 100644
          try:
              return await handler(req)
          except (web.HTTPException, ConnectionError):
-diff --git a/server/dashhub/web.py b/server/dashhub/web.py
-index 8c261fe..192a1ba 100644
 --- a/server/dashhub/web.py
 +++ b/server/dashhub/web.py
-@@ -106,7 +106,10 @@ async def events(req):
+@@ -143,7 +143,10 @@
                  if held[0] != "state":
                      break
                  data, held = {**data, **held[1]}, None
@@ -40,27 +36,33 @@ index 8c261fe..192a1ba 100644
 +                see, commands = "control", True
 +            else:
 +                see, commands = lens(settings, req.remote)
-             if event is None or see == "none":
+             if event is None or see == "none" or not _session_alive(req):
                  break
-             visible = (host.visible(data, see, commands) if event == "state" else _screen_deck(data, see, req) if event == "deck"
-@@ -155,7 +158,7 @@ async def audio_events(req):
+             if event == "deck":
+@@ -230,7 +233,7 @@
      await resp.prepare(req)
      try:
          async with host.audio.listen() as frames:
--            while access(req.app["settings"], req.remote) != "none":
-+            while req.get("phone_client") or access(req.app["settings"], req.remote) != "none":
+-            while access(req.app["settings"], req.remote) != "none" and _session_alive(req):
++            while (req.get("phone_client") or access(req.app["settings"], req.remote) != "none") and _session_alive(req):
                  try:
                      async with asyncio.timeout(2):
                          frame = await frames.get()
-@@ -220,10 +223,22 @@ async def ping(_):
+@@ -306,7 +309,7 @@
  
  @routes.get("/api/manifest")
  async def manifest(req):
 -    role = access(req.app["settings"], req.remote)
 +    role = req.get("role") or access(req.app["settings"], req.remote)
-     return web.json_response({**_host(req).manifest(admin=role == "admin"), "access": role})
- 
- 
+     hosting = "server" if req.app["settings"].get("_server") else "local"
+     host = _host(req)
+     client = req.app.get("link_client")
+@@ -402,6 +405,18 @@
+         raise web.HTTPNotFound()
+     return web.json_response({"photos": [n for n in names if isinstance(n, str) and photos.FOLDER_NAME.fullmatch(n)][:photos.MAX_FOLDER]},
+                              headers=NO_CACHE)
++
++
 +@routes.get("/api/client/meta")
 +async def client_meta(req):
 +    role = req.get("role") or access(req.app["settings"], req.remote)
@@ -71,8 +73,6 @@ index 8c261fe..192a1ba 100644
 +        "profiles": [{"id": p["id"], "name": p["name"]} for p in d.get("profiles", []) if "id" in p and "name" in p],
 +        "pages": [{"id": p["id"], "name": p["name"], "icon": p.get("icon", "grid")} for p in d.get("pages", []) if "id" in p and "name" in p],
 +    })
-+
-+
+ 
+ 
  @routes.post("/api/press/{wid}")
- async def press(req):
-     host, widget = _host(req), _widget(req)

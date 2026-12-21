@@ -16,8 +16,6 @@ def _reverse_name(ip):
 
 
 class DeviceNames:
-    """Resolve observed LAN addresses in the background, with a bounded cache."""
-
     def __init__(self):
         self.cache = {}
         self.pending = {}

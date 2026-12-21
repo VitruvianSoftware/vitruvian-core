@@ -32,5 +32,6 @@
   "hue.pick_a_color": "Velg en farge, eller skriv inn en kode som #ff8800.",
   "hue.no_colors": "Dette lyset viser bare hvitt. Still inn hvittemperaturen i stedet.",
   "hue.no_white_temperature": "Dette lyset kan ikke endre hvittemperaturen.",
-  "hue.setup_help": "DashHub finner Hue Bridge på nettverket av seg selv. Første gang trykker du på den runde knappen på broen når statuslinjen spør."
+  "hue.setup_help": "DashHub finner Hue Bridge på nettverket av seg selv. Første gang trykker du på den runde knappen på broen når statuslinjen spør.",
+  "hue.detected": "Oppdagede brigder"
 }

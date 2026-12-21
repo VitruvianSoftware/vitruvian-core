@@ -35,24 +35,6 @@ _SERVER_DIR = Path(__file__).resolve().parent.parent / "upstream" / "server"
 def _load_routes_modules():
     """Import dashhub.routes.base and dashhub.routes.extensions with stdlib stubs."""
     saved = {}
-    stub_names = (
-        "aiohttp",
-        "aiohttp.web",
-        "psutil",
-        "yarl",
-        "quickjs",
-        "objc",
-        "AppKit",
-        "Quartz",
-        "ApplicationServices",
-        "pychromecast",
-        "pychromecast.config",
-        "pychromecast.controllers",
-        "pychromecast.controllers.dashcast",
-        "pychromecast.discovery",
-    )
-    for name in stub_names:
-        saved[name] = sys.modules.get(name)
 
     class _HTTPException(Exception):
         pass
@@ -94,6 +76,7 @@ def _load_routes_modules():
     aiohttp_web.middleware = lambda fn: fn
     aiohttp_web.HTTPException = _HTTPException
     aiohttp_web.HTTPForbidden = _HTTPForbidden
+    aiohttp_web.HTTPInternalServerError = _HTTPException
     aiohttp_web.HTTPBadRequest = _HTTPBadRequest
     aiohttp_web.HTTPNotFound = _HTTPNotFound
     aiohttp_web.HTTPNotAcceptable = _HTTPNotAcceptable
@@ -110,6 +93,7 @@ def _load_routes_modules():
     aiohttp_mod.ClientSession = object
     aiohttp_mod.ClientError = Exception
     aiohttp_mod.ClientResponseError = Exception
+    aiohttp_mod.WSMsgType = object
 
     psutil_mod = types.ModuleType("psutil")
     yarl_mod = types.ModuleType("yarl")
@@ -137,6 +121,43 @@ def _load_routes_modules():
     pychromecast_discovery = types.ModuleType("pychromecast.discovery")
     pychromecast_discovery.discover_chromecasts = lambda timeout=5: ([], None)
 
+    pil_mod = types.ModuleType("PIL")
+    pil_mod.UnidentifiedImageError = Exception
+    pil_submods = {}
+    for attr in (
+        "Image",
+        "ImageChops",
+        "ImageColor",
+        "ImageDraw",
+        "ImageEnhance",
+        "ImageFilter",
+        "ImageFont",
+        "ImageOps",
+        "ImageGrab",
+    ):
+        sub = types.ModuleType(f"PIL.{attr}")
+        setattr(pil_mod, attr, sub)
+        pil_submods[f"PIL.{attr}"] = sub
+
+    sd_mod = types.ModuleType("StreamDeck")
+    sd_dev_mgr = types.ModuleType("StreamDeck.DeviceManager")
+    sd_dev_mgr.DeviceManager = object
+    sd_devs = types.ModuleType("StreamDeck.Devices")
+    sd_dev_base = types.ModuleType("StreamDeck.Devices.StreamDeck")
+    sd_dev_base.DialEventType = object
+    sd_dev_base.TouchscreenEventType = object
+    sd_img_helpers = types.ModuleType("StreamDeck.ImageHelpers")
+    sd_img_helpers.PILHelper = object
+    sd_transport_pkg = types.ModuleType("StreamDeck.Transport")
+    sd_transport = types.ModuleType("StreamDeck.Transport.Transport")
+
+    class _TransportStub:
+        class Device:
+            pass
+
+    sd_transport.Transport = _TransportStub
+    sd_transport.TransportError = Exception
+
     stubs = {
         "aiohttp": aiohttp_mod,
         "aiohttp.web": aiohttp_web,
@@ -152,7 +173,28 @@ def _load_routes_modules():
         "pychromecast.controllers": pychromecast_controllers,
         "pychromecast.controllers.dashcast": pychromecast_dashcast,
         "pychromecast.discovery": pychromecast_discovery,
+        "PIL": pil_mod,
+        **pil_submods,
+        "StreamDeck": sd_mod,
+        "StreamDeck.DeviceManager": sd_dev_mgr,
+        "StreamDeck.Devices": sd_devs,
+        "StreamDeck.Devices.StreamDeck": sd_dev_base,
+        "StreamDeck.ImageHelpers": sd_img_helpers,
+        "StreamDeck.Transport": sd_transport_pkg,
+        "StreamDeck.Transport.Transport": sd_transport,
     }
+    for mod_name in (
+        "StreamDeckMini",
+        "StreamDeckNeo",
+        "StreamDeckOriginalV2",
+        "StreamDeckPlus",
+        "StreamDeckPlusXL",
+        "StreamDeckXL",
+    ):
+        sub = types.ModuleType(f"StreamDeck.Devices.{mod_name}")
+        setattr(sub, mod_name, object)
+        stubs[f"StreamDeck.Devices.{mod_name}"] = sub
+    saved = {name: sys.modules.get(name) for name in stubs}
     inserted = False
     try:
         sys.modules.update(stubs)
@@ -369,6 +411,8 @@ class SecurityPatchesTest(unittest.TestCase):
         class _StubHost:
             def __init__(self):
                 self.plugins = {}
+                self.mirror = None
+                self.me = None
                 self.deck = {
                     "profiles": [{"id": "work", "name": "Work"}],
                     "pages": [

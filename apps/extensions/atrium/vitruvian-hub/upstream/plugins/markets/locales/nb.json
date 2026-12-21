@@ -1,0 +1,23 @@
+{
+  "markets.name": "Markeder",
+  "markets.description": "Følg kryptopriser og aksjekurser med endringen siste 24 timer og en liten graf.",
+  "markets.currency": "Valuta",
+  "markets.currency_help": "Valutaen kryptoprisene vises i. Aksjer beholder valutaen til markedet sitt.",
+  "markets.stock_key": "API-nøkkel for Twelve Data (for aksjer)",
+  "markets.stock_key_help": "Valgfritt, bare for aksjer. Lag en gratis nøkkel på twelvedata.com. Gratisplanen holder til omtrent 4 aksjer som oppdateres hvert 15. minutt. Aksjene du velger, sendes til Twelve Data.",
+  "markets.watch": "Markedskurser",
+  "markets.assets": "Verdier å følge",
+  "markets.assets_help": "Skriv navnet på en kryptovaluta, eller en aksje når en Twelve Data-nøkkel er lagt inn. Kryptoprisene kommer fra CoinGecko, som bare får verdiene du velger.",
+  "markets.crypto_prices": "Kryptopriser",
+  "markets.slow_down": "Pristjenesten ba DashHub om å senke farten. Prisene kommer tilbake om noen minutter.",
+  "markets.key_refused": "Twelve Data avviste API-nøkkelen. Sjekk den i innstillingene for utvidelsen.",
+  "markets.unreachable": "{name} svarer ikke. Prisene kommer tilbake så snart den svarer.",
+  "markets.crypto": "Krypto",
+  "markets.stocks": "Aksjer",
+  "markets.price_over_time": "Prisen på {name} over tid",
+  "markets.over_24_hours": "Endring siste 24 timer",
+  "markets.needs_a_key": "Legg inn en Twelve Data-nøkkel i innstillingene for utvidelsen for å følge aksjer.",
+  "markets.turn_it_on": "Slå på Markeder-utvidelsen for å følge priser.",
+  "markets.nothing_to_follow": "Ingenting å følge",
+  "markets.pick_assets": "Velg verdier i innstillingene for widgeten."
+}

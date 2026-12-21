@@ -71,9 +71,12 @@
 
 .ag-project,
 .ag-status {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .ag-project {
@@ -1134,11 +1137,10 @@
 }
 
 .au-label {
-  overflow: hidden;
   color: var(--text-2);
   font-size: calc(12px * var(--ts, 1));
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .au-pct {
@@ -1174,11 +1176,10 @@
 
 .au-note {
   grid-column: 1 / -1;
-  overflow: hidden;
   color: var(--text-2);
   font-size: calc(12px * var(--ts, 1));
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .au-note.soon {
@@ -1200,9 +1201,9 @@
 }
 
 .au-resets span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .au-top {
@@ -1335,6 +1336,9 @@
   }
 
   .au-top b {
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
     font-size: calc(18px * var(--ts, 1));
     font-weight: 500;
     font-variant-numeric: tabular-nums;
@@ -1929,7 +1933,6 @@
   font-size: 13px;
 }
 
-/* Session details: a small label over each value, as many to a row as fit. */
 .as-facts {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
@@ -1956,7 +1959,6 @@
   white-space: nowrap;
 }
 
-/* What a session does right now, or how its last test run went. */
 .ag-doing {
   display: inline-flex;
   margin-left: 8px;
@@ -1974,7 +1976,6 @@
   color: var(--accent-hi);
 }
 
-/* The share of the window gone by, as a thin mark across the usage bar. */
 .au-track,
 .us-track {
   position: relative;
@@ -1996,12 +1997,11 @@
 
 .au-cost {
   grid-column: 1 / -1;
-  overflow: hidden;
   color: var(--text-2);
   font-size: calc(12px * var(--ts, 1));
   font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 @container (max-width: 150px) {
@@ -2010,7 +2010,6 @@
   }
 }
 
-/* Reply to Claude at the end of a turn. */
 .as-reply {
   display: flex;
   flex-direction: column;

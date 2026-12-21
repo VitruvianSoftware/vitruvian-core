@@ -2,7 +2,6 @@
   "calendar.name": "Calendario",
   "calendar.description": "Mostra la tua agenda Google, Outlook o iCloud tramite l'indirizzo ICS privato del calendario, senza accedere.",
   "calendar.calendars": "Calendari",
-  "calendar.calendars_help": "Uno per riga: il link privato del calendario, oppure un nome, un | e il link, come Work | https://…. Google Calendar: Settings, fai clic sul calendario, Integrate calendar, poi copia Secret address in iCal format. Outlook: Settings, Calendar, Shared calendars, Publish a calendar, poi copia il link ICS. iCloud: condividi il calendario come Calendario pubblico e copia il suo link. Funziona anche un file di calendario su questo PC. Non devi accedere a niente e DashHub non può modificare il tuo calendario. Chiunque abbia il link può leggere il calendario, quindi tienilo per te. Se finisce in mani sbagliate, creane uno nuovo nelle impostazioni del calendario. I link restano su questo PC e non compaiono mai sugli schermi.",
   "calendar.days_ahead": "Giorni mostrati",
   "calendar.hide_all_day": "Nascondi gli eventi di tutto il giorno",
   "calendar.notify_before": "Banner prima di un evento (minuti)",
@@ -48,5 +47,10 @@
   "calendar.then_title_at": "Poi {title}, {time}",
   "calendar.one_event": "1 evento oggi",
   "calendar.n_events": "{n} eventi oggi",
-  "calendar.free_today": "Niente oggi"
+  "calendar.free_today": "Niente oggi",
+  "calendar.setup_help": "Google Calendar: apri Impostazioni, clicca il tuo calendario sotto «Impostazioni dei miei calendari», poi «Integra calendario» e copia l'«Indirizzo segreto in formato iCal». Outlook: Impostazioni, Calendario, Calendari condivisi, «Pubblica un calendario», scegli il tuo calendario e «Può visualizzare tutti i dettagli», poi copia il link ICS. iCloud: in Calendario, clicca l'icona di condivisione accanto al calendario, seleziona «Calendario pubblico» e copia il link. Non accedi e DashHub non può modificare nulla. Chiunque abbia il link può leggere il tuo calendario, quindi tienilo per te. Se trapela, creane uno nuovo nelle impostazioni del calendario.",
+  "calendar.link": "Link",
+  "calendar.entry_name": "Nome",
+  "calendar.rows_help": "Una riga per calendario: un nome se vuoi e il suo link privato. Funziona anche un file .ics su questo PC.",
+  "calendar.agenda_unreachable": "Calendario irraggiungibile"
 }

@@ -188,7 +188,6 @@ function Shelf({ w }) {
   if (s.user_problem) return html`<${Empty} icon="user" title=${title} hint=${t(s.user_problem === "none" ? "jellyfin.pick_a_user" : "jellyfin.user_not_found")} />`;
   if (!items.length) return html`<${Empty} icon="film" title=${title} hint=${t(w.list === "latest" ? "jellyfin.nothing_new" : "jellyfin.nothing_to_continue")} />`;
   const titles = w.titles !== false;
-  // posters that don't fit whole wrap out of view; the heading opens the whole list
   return html`
     <div class=${`jellyfin-shelf${titles ? " titles" : ""}`} role="group" aria-label=${title}>
       <button class="jellyfin-shelf-title" onClick=${() => !editing.value && openSheet(ListSheet, { w })}>

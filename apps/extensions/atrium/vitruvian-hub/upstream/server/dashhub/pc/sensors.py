@@ -1,0 +1,206 @@
+"""What the PC is doing that the system extension does not show: microphone and camera use, and the owner's command sensors."""
+import asyncio
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+FLAGS = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+CONSENT = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore"
+MAX_COMMANDS = 20
+MAX_OUTPUT = 200
+OWN = {Path(sys.executable).stem.lower(), "dashhub"}
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9]+", "_", str(text).lower()).strip("_")[:40]
+
+
+def parse_commands(text):
+    """One sensor a line, `name = command`. Blank lines and lines starting with # are skipped."""
+    out = {}
+    for line in str(text or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, sep, cmd = line.partition("=")
+        name, cmd = slug(name), cmd.strip()
+        if sep and name and cmd and name not in out and len(out) < MAX_COMMANDS:
+            out[name] = cmd
+    return out
+
+
+def value_of(output):
+    text = output.strip()[:MAX_OUTPUT]
+    try:
+        number = float(text.replace(",", "."))
+    except ValueError:
+        return text
+    if number != number or number in (float("inf"), float("-inf")):
+        return text
+    return int(number) if number.is_integer() and "." not in text and "," not in text else number
+
+
+async def run_command(cmd, timeout):
+    env = None
+    if sys.platform.startswith("linux"):
+        from dashhub.xdg import clean_env
+
+        env = clean_env()
+    proc = await asyncio.create_subprocess_shell(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                                 stderr=subprocess.DEVNULL, env=env, creationflags=FLAGS)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return None
+    except BaseException:
+        if proc.returncode is None:
+            proc.kill()
+        raise
+    return value_of(out.decode("oem" if sys.platform == "win32" else "utf-8", errors="replace"))
+
+
+# Windows keeps, for each app allowed to use the microphone or the camera, when it last started and stopped.
+# An app whose last stop is 0 is using the device now.
+
+def package_label(name):
+    return name.split("_")[0].rsplit(".", 1)[-1]
+
+
+def exe_label(name):
+    return Path(name.replace("#", "\\").replace("\\", "/")).stem
+
+
+def _windows_apps(kind):
+    import winreg
+
+    def children(key):
+        index = 0
+        while True:
+            try:
+                yield winreg.EnumKey(key, index)
+            except OSError:
+                return
+            index += 1
+
+    def active(parent, name):
+        try:
+            with winreg.OpenKey(parent, name) as key:
+                return winreg.QueryValueEx(key, "LastUsedTimeStop")[0] == 0 and winreg.QueryValueEx(key, "LastUsedTimeStart")[0] > 0
+        except OSError:
+            return False
+
+    apps = set()
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            base = winreg.OpenKey(root, f"{CONSENT}\\{kind}")
+        except OSError:
+            continue
+        with base:
+            for name in list(children(base)):
+                if name == "NonPackaged":
+                    with winreg.OpenKey(base, name) as exes:
+                        apps.update(exe_label(exe) for exe in list(children(exes)) if active(exes, exe))
+                elif active(base, name):
+                    apps.add(package_label(name))
+    return sorted(a for a in apps if a.lower() not in OWN)
+
+
+def recording_apps(outputs, sources):
+    """The apps recording from a microphone, from `pactl -f json list source-outputs` and `... sources`.
+    A stream that reads a speaker's monitor, or that is paused, is not a microphone in use."""
+    monitors = {s.get("index") for s in sources if s.get("monitor_of_sink") not in (None, "", "n/a")
+                or str(s.get("name", "")).endswith(".monitor")}
+    apps = set()
+    for out in outputs:
+        props = out.get("properties") or {}
+        if out.get("source") in monitors or out.get("corked") or str(props.get("application.process.id")) == str(os.getpid()):
+            continue
+        apps.add(props.get("application.name") or props.get("application.process.binary") or "?")
+    return sorted(apps)
+
+
+def camera_pids(proc=Path("/proc")):
+    """The programs holding a /dev/video device open. Only our own user's processes can be read, which is what matters."""
+    apps = set()
+    for pid in proc.iterdir():
+        if not pid.name.isdigit() or pid.name == str(os.getpid()):
+            continue
+        try:
+            fds = list((pid / "fd").iterdir())
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            if target.startswith("/dev/video"):
+                try:
+                    apps.add((pid / "comm").read_text().strip())
+                except OSError:
+                    apps.add(pid.name)
+                break
+    return sorted(apps)
+
+
+async def _linux_mic():
+    from dashhub.xdg import arun, which
+
+    if not which("pactl"):
+        return None
+    outputs = json.loads(await arun("pactl", "-f", "json", "list", "source-outputs") or "[]")
+    if not outputs:
+        return []
+    sources = json.loads(await arun("pactl", "-f", "json", "list", "sources") or "[]")
+    return recording_apps(outputs, sources)
+
+
+def _mac_mic():
+    from dashhub.macos import activity, coreaudio as ca
+
+    h = ca.hal()
+    pids = ca.process_pids(ca.RECORDING, h)
+    if pids is not None:
+        return activity.app_names(pids)
+    device = ca.default_device(True, h)
+    if not device:
+        return None
+    running = h.u32(device, ca.RUNNING_SOMEWHERE)
+    return None if running is None else ([""] if running else [])
+
+
+def _mac_camera():
+    from dashhub.macos import activity
+
+    on = activity.camera_on()
+    return None if on is None else ([""] if on else [])
+
+
+async def microphone():
+    """The apps using a microphone, [""] when one is in use by an app that cannot be named, None when unknown."""
+    try:
+        if sys.platform == "win32":
+            return await asyncio.to_thread(_windows_apps, "microphone")
+        if sys.platform == "darwin":
+            return await asyncio.to_thread(_mac_mic)
+        return await _linux_mic()
+    except (OSError, RuntimeError, ValueError, ImportError):
+        return None
+
+
+async def camera():
+    try:
+        if sys.platform == "win32":
+            return await asyncio.to_thread(_windows_apps, "webcam")
+        if sys.platform == "darwin":
+            return await asyncio.to_thread(_mac_camera)
+        if sys.platform.startswith("linux"):
+            return await asyncio.to_thread(camera_pids)
+    except (OSError, RuntimeError, ImportError):
+        pass
+    return None

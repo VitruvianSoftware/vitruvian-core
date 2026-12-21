@@ -30,7 +30,7 @@ function Today() {
         <circle cx="50" cy="50" r=${R} class="hb-track" />
         <circle cx="50" cy="50" r=${R} class="hb-arc" stroke-dasharray=${`${(C * done) / all} ${C}`} transform="rotate(-90 50 50)" />
       </svg>
-      <span class="hb-count"><b>${done}</b><span>${t("habits.of_n", { n: all })}</span></span>
+      <span class="hb-count"><b data-fit>${done}</b><span>${t("habits.of_n", { n: all })}</span></span>
       <span class="hb-sub">${done === all ? t("habits.all_done_today") : t("habits.done_today")}</span>
     </div>`;
 }

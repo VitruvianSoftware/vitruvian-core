@@ -2,14 +2,12 @@
   "weather.weather": "Clima",
   "weather.temperature_and_conditions_for_your_city": "Temperatura e condições para sua cidade.",
   "weather.city": "Cidade",
-  "weather.example_lyon_the_name_is_sent": "Exemplo: Curitiba. O nome é enviado ao Open-Meteo para encontrar as coordenadas.",
   "weather.unit": "Unidade de temperatura",
   "weather.celsius": "Celsius (°C)",
   "weather.fahrenheit": "Fahrenheit (°F)",
   "weather.open_the_forecast_on_tap": "Abrir a previsão ao tocar",
   "weather.enter_a_city_to_turn_on": "Informe uma cidade para ativar o clima.",
   "weather.error_error": "Erro: {error}",
-  "weather.city_not_found_city": "cidade não encontrada: {city}",
   "weather.clear_sky": "Céu limpo",
   "weather.partly_cloudy": "Parcialmente nublado",
   "weather.overcast": "Encoberto",
@@ -121,5 +119,9 @@
   "weather.from_S": "Do sul",
   "weather.from_SW": "Do sudoeste",
   "weather.from_W": "Do oeste",
-  "weather.from_NW": "Do noroeste"
+  "weather.from_NW": "Do noroeste",
+  "weather.city_help": "Digite um nome e depois escolha uma cidade da lista.",
+  "weather.city_not_found_status": "Não foi possível encontrar “{city}”. Escolha uma cidade da lista nas configurações.",
+  "weather.city_not_found_title": "Cidade não encontrada",
+  "weather.city_not_found_hint": "“{city}” não existe. Escolha outra cidade nas configurações."
 }

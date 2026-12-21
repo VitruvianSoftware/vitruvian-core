@@ -1,3 +1,4 @@
+import ipaddress
 import os
 import re
 import socket
@@ -30,22 +31,47 @@ def cast_url(hub_url, show, key=""):
 
 
 def shown(query):
-    """What a page shows, from its address: the inverse of cast_url."""
     for kind in ("profile", "pages"):
         if query.get(kind):
             return f"{kind}:{query[kind]}"
     return ""
 
 
-def discover(timeout=5):
+HOME_NETWORKS = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
+
+
+def scan_targets(addresses):
+    """Every other host of the /24 around each home network address given: mDNS doesn't cross a VPN such as WireGuard."""
+    nets = set()
+    for address in addresses:
+        try:
+            ip = ipaddress.IPv4Address(address)
+        except ValueError:
+            continue
+        if any(ip in net for net in HOME_NETWORKS):
+            nets.add(ipaddress.IPv4Network(f"{ip}/24", strict=False))
+    return [str(h) for net in nets for h in net.hosts() if str(h) not in addresses]
+
+
+def discover(timeout=5, addresses=()):
+    from concurrent.futures import ThreadPoolExecutor
+
     from pychromecast.discovery import discover_chromecasts
 
-    devices, browser = discover_chromecasts(timeout=timeout)
+    targets = scan_targets(addresses)
+    with ThreadPoolExecutor(128) as pool:
+        known = [ip for ip, cast in zip(targets, pool.map(_casts, targets)) if cast]
+    devices, browser = discover_chromecasts(timeout=timeout, known_hosts=known or None)
     browser.stop_discovery()
     found = [{"name": d.friendly_name, "model": d.model_name or "", "ip": d.host,
               "screen": d.cast_type not in ("audio", "group"), "touch": bool(TOUCH.search(d.model_name or ""))}
              for d in devices if d.host]
     return sorted(found, key=lambda d: (not d["touch"], not d["screen"], d["name"].lower()))
+
+
+def _casts(ip):
+    # pychromecast asks each known host in turn for 15 s: a host without its info port would stall the search.
+    return reachable(ip, timeout=0.5) and (reachable(ip, 8443, 0.5) or reachable(ip, 8008, 0.5))
 
 
 def reachable(ip, port=8009, timeout=2):
@@ -96,7 +122,6 @@ class CastKeeper:
             self.phase, self.since = phase, time.time()
 
     def snapshot(self):
-        """Cast state for the editor: phase, last error, failures in a row, last success (epoch seconds)."""
         return {"phase": self.phase, "error": self.last_error, "failures": self.failures, "last_ok": self.last_ok,
                 "since": self.since, "auto": self.auto, "reason": self.reason, "busy": self.busy}
 
@@ -144,8 +169,6 @@ class CastKeeper:
         self.loaded_at = time.time()
 
     def cast(self, force=False):
-        """Show the page. A forced cast takes the screen from anything else, a patient one waits until the Hub is free.
-        Either way a DashHub page that shows the right pages and is connected is left alone."""
         with self.lock:
             if self.phase not in ("showing", "waiting"):
                 self._phase("connecting")

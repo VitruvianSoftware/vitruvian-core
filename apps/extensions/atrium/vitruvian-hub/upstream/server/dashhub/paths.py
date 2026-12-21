@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import os
 import random
@@ -35,16 +36,30 @@ def _data_dir():
     return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / APP_ID
 
 
+def _server_mode():
+    return "--server" in sys.argv or os.environ.get("DASHHUB_MODE", "").strip().lower() == "server"
+
+
+# "Where to host": this computer (the default, nothing changes) or a DashHub server that runs without a screen.
+SERVER = _server_mode()
+SERVER_PORT = 8770
 DATA = _data_dir()
 PLUGINS = BUNDLE / "plugins"
 USER_PLUGINS = DATA / "extensions"
+# bundled extensions whose folder is not their id
+FOLDERS = dict.fromkeys(("games", "steam", "epic", "gog", "xbox", "heroic", "lutris"), "game_launcher")
+
+
+def bundled(pid):
+    return PLUGINS / FOLDERS.get(pid, pid)
 WEB = BUNDLE / "web" / "dist"
 ICONS = DATA / "icons"
 SETTINGS = DATA / "settings.json"
 LOG = DATA / "dashhub.log"
 
-DEFAULTS = {"hub_ip": "", "pc_ip": "auto", "port": 0, "language": "en", "onboarded": False, "autostart": True, "disabled": [], "opted": [],
-            "clients": [], "others": "none", "casts": [], "keyboard": "auto", "api_limits": {}, "seen_version": "", "editor_accent": "system"}
+DEFAULTS = {"hub_ip": "", "pc_ip": "auto", "port": 0, "language": "auto", "onboarded": False, "autostart": True, "disabled": [], "opted": [],
+            "clients": [], "others": "none", "casts": [], "keyboard": "auto", "api_limits": {}, "seen_version": "",
+            "interfaces": []}
 KEYBOARDS = ("auto", "azerty", "qwerty", "qwertz")
 PORTS = range(40000, 49000)
 
@@ -63,9 +78,25 @@ def write_json(path, value):
     tmp.replace(path)
 
 
+def _env_port(name, fallback):
+    try:
+        port = int(os.environ.get(name, "") or _arg("--" + name.lower().removeprefix("dashhub_").replace("_", "-")) or fallback)
+    except ValueError:
+        return fallback
+    return port if 0 < port < 65536 else fallback
+
+
+def server_ports(settings):
+    return settings["port"], _env_port("DASHHUB_TLS_PORT", settings["port"] + 1)
+
+
 def raw_settings():
     stored = read_json(SETTINGS, None)
     settings = {**DEFAULTS, **(stored or {})}
+    if SERVER:
+        settings["onboarded"] = True
+        settings["autostart"] = False
+        settings["port"] = _env_port("DASHHUB_PORT", stored.get("port") if stored and stored.get("port") else SERVER_PORT)
     if stored is not None and "onboarded" not in stored:
         settings["onboarded"] = bool(stored.get("hub_ip"))
     if stored is not None and "casts" not in stored:
@@ -85,8 +116,11 @@ def save_settings(patch):
 
 def load_settings():
     settings = raw_settings()
-    if settings["pc_ip"] in ("", "auto"):
-        settings["pc_ip"] = local_ip(settings["hub_ip"] or "192.168.0.1")
+    settings["_pc_choice"] = settings["pc_ip"]
+    if SERVER and os.environ.get("DASHHUB_ADDRESS", "").strip():
+        settings["_pc_choice"] = os.environ["DASHHUB_ADDRESS"].strip()
+    settings["_server"] = SERVER
+    settings.update(locate(settings))
     return settings
 
 
@@ -99,6 +133,72 @@ def local_ip(toward):
             except OSError:
                 continue
     return "127.0.0.1"
+
+
+def up_addresses():
+    import psutil
+
+    stats = psutil.net_if_stats()
+    out = {}
+    for name, addrs in psutil.net_if_addrs().items():
+        ips = [a.address for a in addrs if a.family == socket.AF_INET and not a.address.startswith(("127.", "169.254."))]
+        if ips and (name not in stats or stats[name].isup):
+            out[name] = ips
+    return out
+
+
+def locate(settings, up=None):
+    """The addresses this PC gives out, from the choice in settings: a fixed address, some interfaces, or automatic.
+    `pc_ip` is the preferred one, `_addresses` those a device may be given (empty: any of `_local`, the route decides)."""
+    up = up_addresses() if up is None else up
+    local = sorted({ip for ips in up.values() for ip in ips})
+    fixed = [c.strip() for c in str(settings.get("_pc_choice", settings["pc_ip"])).split(",") if c.strip() not in ("", "auto")]
+    route = local_ip(settings["hub_ip"] or "192.168.0.1")
+    if fixed:
+        chosen = list(dict.fromkeys(fixed))
+    else:
+        # A chosen interface that is down or has lost its address gives none: the others, or the route, take over.
+        chosen = list(dict.fromkeys(ip for name in settings.get("interfaces") or () for ip in up.get(name, ())))
+    primary = route if not chosen or route in chosen else chosen[0]
+    return {"pc_ip": primary, "_addresses": chosen, "_local": local, "hub_url": f"http://{primary}:{settings['port']}/"}
+
+
+def address_for(settings, peer):
+    try:
+        if ipaddress.ip_address(peer).version != 4:
+            return settings["pc_ip"]
+    except ValueError:
+        return settings["pc_ip"]
+    route = local_ip(peer)
+    given, local = offered(settings), settings.get("_local") or ()
+    if route in (settings.get("_addresses") or local):
+        return route
+    if set(given) & set(local):
+        return settings["pc_ip"]
+    # Behind Docker's bridge the addresses given are the host's and the route only shows the container's: the closest to the device wins.
+    best = max(given, key=lambda ip: _shared_bits(ip, peer))
+    return best if _shared_bits(best, peer) >= 8 else settings["pc_ip"]
+
+
+def _shared_bits(a, b):
+    try:
+        diff = int(ipaddress.IPv4Address(a)) ^ int(ipaddress.IPv4Address(b))
+    except ValueError:
+        return -1
+    return 32 - diff.bit_length()
+
+
+def hub_url(settings, peer=""):
+    return f"http://{address_for(settings, peer) if peer else settings['pc_ip']}:{settings['port']}/"
+
+
+def offered(settings):
+    return list(dict.fromkeys([settings["pc_ip"], *(settings.get("_addresses") or ())]))
+
+
+def page_url(settings, *wanted):
+    ip = next((w for w in wanted if w in offered(settings)), settings["pc_ip"])
+    return f"http://{ip}:{settings['port']}/"
 
 
 def port_free(port):

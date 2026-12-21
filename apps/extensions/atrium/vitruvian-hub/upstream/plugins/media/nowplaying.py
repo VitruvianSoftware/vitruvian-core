@@ -37,7 +37,6 @@ COMMANDS = {"toggle": ["togglePlayPause"], "stop": ["pause"], "next": ["next"], 
 
 
 def find(path=None):
-    """Absolute path of an executable nowplaying-cli on PATH or in the Homebrew prefixes, else None."""
     search = os.pathsep.join([p for p in (path if path is not None else os.environ.get("PATH", "")).split(os.pathsep) if p]
                              + list(EXTRA_PATHS))
     found = shutil.which(NAME, path=search)
@@ -241,7 +240,6 @@ class NowPlayingCli:
         return state
 
     def artwork(self):
-        """Artwork of the last reading (JSON mode carries it), else asked for separately."""
         encoded = self.art
         if not encoded:
             encoded = self.runner(self.exe, "get", "artworkData").strip()

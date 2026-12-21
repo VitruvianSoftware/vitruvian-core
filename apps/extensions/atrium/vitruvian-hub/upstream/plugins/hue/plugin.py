@@ -6,10 +6,14 @@ import socket
 
 import aiohttp
 from aiohttp import web
+from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo, AsyncZeroconf
 
 from dashhub.api import Plugin, action, button, control, field, slider
+from dashhub.interfaces import interface_of, networks, refresh_allowed
 
 DISCOVERY = "https://discovery.meethue.com"
+SERVICE = "_hue._tcp.local."
+SETTLE = 2
 PAIR_EVERY = 3
 PAIR_TRIES = 100
 TIMEOUT = aiohttp.ClientTimeout(total=3)
@@ -45,16 +49,43 @@ def xy(color):
     return [round(x / total, 4), round(y / total, 4)] if total else None
 
 
+async def browse(net):
+    names = set()
+    zc = None
+    try:
+        zc = AsyncZeroconf(interfaces=[net["ip"]])
+        browser = AsyncServiceBrowser(zc.zeroconf, SERVICE, handlers=[
+            lambda zeroconf, service_type, name, state_change: names.add(name)])
+        await asyncio.sleep(SETTLE)
+        await browser.async_cancel()
+        found = []
+        for name in names:
+            info = AsyncServiceInfo(SERVICE, name)
+            if await info.async_request(zc.zeroconf, 1000) and info.parsed_addresses():
+                found.append(info.parsed_addresses()[0])
+        return found
+    except Exception as e:
+        print(f"hue: mDNS unavailable on {net['name']}: {e!r}", flush=True)
+        return []
+    finally:
+        if zc:
+            await zc.async_close()
+
+
 class Hue(Plugin):
     id = "hue"
+    scope = "network"
     opt_in = True
     name = "hue.name"
     description = "hue.description"
     setup_help = "hue.setup_help"
-    icon = "sun"
+    icon = "hue"
     interval = 2
     on_demand = True
-    settings = [field("bridge", "hue.bridge_address", help="hue.bridge_address_help")]
+    settings = [
+        field("detected", "hue.detected", kind="devices", url="/p/hue/detected"),
+        field("bridge", "hue.bridge_address", help="hue.bridge_address_help"),
+    ]
     presets = [
         button("hue.light_action", "sun", "hue.light", mode="toggle"),
         slider("hue.brightness", "sun", "hue.brightness"),
@@ -63,6 +94,7 @@ class Hue(Plugin):
     async def start(self):
         self.lights, self.groups = {}, {}
         self.pairing = None
+        self.found, self.scanned = [], False
         try:
             self.saved = json.loads(self._token().read_text("utf-8"))
         except (OSError, ValueError):
@@ -87,7 +119,8 @@ class Hue(Plugin):
         }.get(self.problem, "hue.isnt_answering"))
 
     def routes(self):
-        return [("GET", "lights", self.lights_route), ("GET", "scenes", self.scenes_route)]
+        return [("GET", "lights", self.lights_route), ("GET", "scenes", self.scenes_route),
+                ("GET", "detected", self.detected_route)]
 
     async def lights_route(self, _):
         if not self.lights:
@@ -108,7 +141,54 @@ class Hue(Plugin):
                  for k, s in scenes.items() if not s.get("recycle")]
         return web.json_response(sorted(items, key=lambda i: (i["group"], i["label"])))
 
-    # Pairing
+    async def _nets(self):
+        try:
+            return await asyncio.to_thread(networks)
+        except Exception as e:
+            print(f"hue: can't list the network interfaces: {e!r}", flush=True)
+            return []
+
+    async def _cloud(self):
+        try:
+            async with self.http.get(DISCOVERY, timeout=TIMEOUT) as r:
+                return [str(b["internalipaddress"]) for b in await r.json(content_type=None)]
+        except BAD:
+            return []
+
+    async def _mdns(self, nets):
+        found = await asyncio.gather(*(browse(n) for n in nets))
+        return [a for part in found for a in part]
+
+    async def _scan(self):
+        cloud, local = await asyncio.gather(self._cloud(), self._mdns(await self._nets()))
+        self.found, self.scanned = list(dict.fromkeys(cloud + local)), True
+
+    async def _probe(self, address):
+        try:
+            async with self.http.get(f"http://{address}/api/config", timeout=TIMEOUT) as r:
+                info = await r.json(content_type=None)
+            return {"id": str(info["bridgeid"]), "label": str(info.get("name") or ""), "detail": str(info.get("modelid") or "")}
+        except BAD:
+            return None
+
+    async def detected_route(self, req):
+        if not self.scanned or (req.query.get("refresh") and refresh_allowed(self, req)):
+            try:
+                await asyncio.wait_for(self._scan(), 6)
+            except asyncio.TimeoutError:
+                self.scanned = True
+        nets = await self._nets()
+        addresses = [a for a in dict.fromkeys([str(self.config.get("bridge") or "").strip(), self.saved.get("bridge", ""),
+                                               *self.found]) if a]
+        probes = await asyncio.gather(*(self._probe(a) for a in addresses))
+        devices = {}
+        for address, probe in zip(addresses, probes):
+            n = interface_of(address.rsplit(":", 1)[0], nets)
+            device = {"id": address, "label": self.t("hue.name"), "detail": "", **(probe or {}), "icon": "sun",
+                      "address": address, "via": n["name"] if n else "", "online": probe is not None}
+            devices.setdefault(device["id"], device)
+        return web.json_response({"devices": list(devices.values()), "scanning": False,
+                                  "scanned": [{"name": n["name"], "ip": n["ip"], "kind": n["kind"]} for n in nets]})
 
     def _token(self):
         return self.data_dir / "hue.token.json"
@@ -131,12 +211,11 @@ class Hue(Plugin):
         address = str(self.config.get("bridge") or "").strip()
         if not address:
             self.problem = "find"
-            try:
-                async with self.http.get(DISCOVERY, timeout=TIMEOUT) as r:
-                    address = (await r.json(content_type=None))[0]["internalipaddress"]
-            except BAD:
+            found = await self._cloud() or await self._mdns(await self._nets())
+            if not found:
                 self.problem = "none"
                 return
+            address = found[0]
         for _ in range(PAIR_TRIES):
             try:
                 async with self.http.post(f"http://{address}/api", timeout=TIMEOUT,
@@ -153,8 +232,6 @@ class Hue(Plugin):
                 self.problem = "off"
             await asyncio.sleep(PAIR_EVERY)
         self.problem = "late"
-
-    # Bridge
 
     async def _call(self, method, path, body=None):
         if not self.saved.get("username"):
@@ -219,8 +296,6 @@ class Hue(Plugin):
     @staticmethod
     def _can(members, key):
         return any(key in (m.get("state") or {}) for m in members)
-
-    # Actions
 
     @action("light", "hue.light_action", icon="sun", active="hue.on.{light}", fields=[
         LIGHT, field("mode", "hue.what_to_do", kind="select", default="toggle", choices=MODES),

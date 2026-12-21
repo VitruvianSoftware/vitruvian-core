@@ -29,5 +29,7 @@
   "soundboard.cant_play_this_file": "사운드보드에서 {name}을(를) 재생할 수 없어요.",
   "soundboard.myinstants_unreachable": "MyInstants가 응답하지 않아요. 잠시 후 다시 시도하세요.",
   "soundboard.too_big": "소리가 너무 커요(최대 10MB).",
-  "soundboard.name_taken": "같은 이름의 소리가 이미 있어요."
+  "soundboard.name_taken": "같은 이름의 소리가 이미 있어요.",
+  "soundboard.only_the_sounds_folder_can_cast": "사운드 폴더에 있는 소리만 화면과 스피커에서 재생할 수 있습니다.",
+  "soundboard.this_output_is_not_available": "이 출력은 사용할 수 없습니다. 확장 기능이 켜져 있는지 확인하세요."
 }

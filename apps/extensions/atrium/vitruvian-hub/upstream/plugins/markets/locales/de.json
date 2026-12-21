@@ -1,0 +1,23 @@
+{
+  "markets.name": "Märkte",
+  "markets.description": "Verfolge Krypto- und Aktienkurse mit ihrer Änderung über 24 Stunden und einem kleinen Diagramm.",
+  "markets.currency": "Währung",
+  "markets.currency_help": "Die Währung der Kryptopreise. Aktien behalten die Währung ihres Marktes.",
+  "markets.stock_key": "Twelve-Data-API-Schlüssel (für Aktien)",
+  "markets.stock_key_help": "Optional, nur für Aktien. Erstelle einen kostenlosen Schlüssel auf twelvedata.com. Der kostenlose Tarif reicht für etwa 4 Aktien, die alle 15 Minuten aktualisiert werden. Die gewählten Aktien werden an Twelve Data gesendet.",
+  "markets.watch": "Marktkurse",
+  "markets.assets": "Werte zum Verfolgen",
+  "markets.assets_help": "Gib den Namen einer Kryptowährung ein, oder einer Aktie, sobald ein Twelve-Data-Schlüssel eingetragen ist. Kryptopreise kommen von CoinGecko, das nur die gewählten Werte erhält.",
+  "markets.crypto_prices": "Kryptopreise",
+  "markets.slow_down": "Der Kursdienst hat DashHub gebeten, langsamer zu machen. Die Preise kommen in ein paar Minuten zurück.",
+  "markets.key_refused": "Twelve Data hat den API-Schlüssel abgelehnt. Prüfe ihn in den Einstellungen der Erweiterung.",
+  "markets.unreachable": "{name} antwortet nicht. Die Preise kommen zurück, sobald es wieder antwortet.",
+  "markets.crypto": "Krypto",
+  "markets.stocks": "Aktien",
+  "markets.price_over_time": "Preis von {name} im Verlauf",
+  "markets.over_24_hours": "Änderung über 24 Stunden",
+  "markets.needs_a_key": "Trag in den Einstellungen der Erweiterung einen Twelve-Data-Schlüssel ein, um Aktien zu verfolgen.",
+  "markets.turn_it_on": "Schalte die Erweiterung Märkte ein, um Preise zu verfolgen.",
+  "markets.nothing_to_follow": "Nichts zu verfolgen",
+  "markets.pick_assets": "Wähle Werte in den Einstellungen des Widgets."
+}

@@ -35,7 +35,6 @@
   transition: color 180ms var(--ease);
 }
 
-/* An account that failed: a small mark on the envelope. */
 .mail-alert {
   position: absolute;
   top: -2px;
@@ -84,7 +83,6 @@
   list-style: none;
 }
 
-/* A row that does not fit whole wraps out of view instead of being cut. */
 .mail-list li {
   display: flex;
   align-items: center;
@@ -130,7 +128,6 @@
   white-space: nowrap;
 }
 
-/* One button: the envelope over the count, nothing else. */
 @container (max-width: 220px) or (max-height: 130px) {
   .mail-list,
   .mail-title,
@@ -165,7 +162,6 @@
   }
 }
 
-/* Half-button tile: the envelope beside the count. */
 @container (max-height: 74px) {
   .mail-in {
     padding: 0 10px;

@@ -1,8 +1,8 @@
 --- a/server/dashhub/power.py
 +++ b/server/dashhub/power.py
-@@ -7,7 +7,17 @@
- PBT_APMRESUMESUSPEND = 0x0007
- PBT_APMRESUMEAUTOMATIC = 0x0012
+@@ -11,7 +11,17 @@
+ SM_SHUTTINGDOWN = 0x2000
+ END_WAIT = 4  # seconds the server gets to stop its extensions once Windows ends the session
  
 +IOKIT_FRAMEWORK = "/System/Library/Frameworks/IOKit.framework/IOKit"
 +COREFOUNDATION_FRAMEWORK = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
@@ -16,11 +16,11 @@
 +
 +
  _listener = None
- 
- 
-@@ -17,41 +27,14 @@
-     _listener = on_event
+ asleep = False  # True from a sleep or shutdown notice until the wake: a program started in between fails
+ ending = False  # True once Windows asks to end the session, until it says the shutdown was cancelled
+@@ -63,42 +73,14 @@
      if sys.platform == "win32" and not started:
+         guard_spawns()
          threading.Thread(target=_pump, daemon=True, name="power").start()
 -    elif sys.platform == "darwin":
 -        import asyncio
@@ -41,13 +41,14 @@
 -    # slice so NSWorkspace can deliver native sleep/wake notifications.
 -    import asyncio
 -    import objc
--    from AppKit import NSWorkspace, NSWorkspaceWillSleepNotification, NSWorkspaceDidWakeNotification
+-    from AppKit import NSWorkspace, NSWorkspaceWillSleepNotification, NSWorkspaceDidWakeNotification, NSWorkspaceWillPowerOffNotification
 -    from Foundation import NSDate, NSRunLoop
 -
 -    center = NSWorkspace.sharedWorkspace().notificationCenter()
 -    tokens = []
 -    try:
--        for name, event in ((NSWorkspaceWillSleepNotification, "sleep"), (NSWorkspaceDidWakeNotification, "wake")):
+-        for name, event in ((NSWorkspaceWillSleepNotification, "sleep"), (NSWorkspaceDidWakeNotification, "wake"),
+-                            (NSWorkspaceWillPowerOffNotification, "sleep")):
 -            tokens.append(center.addObserverForName_object_queue_usingBlock_(name, None, None,
 -                           lambda _notification, event=event: _emit(event)))
 -        while True:
@@ -62,7 +63,7 @@
  async def _logind():
      from . import dbus
  
-@@ -95,3 +78,122 @@
+@@ -162,3 +144,122 @@
      win32gui.RegisterClass(wc)
      win32gui.CreateWindow(wc.lpszClassName, "DashHub", 0, 0, 0, 0, 0, 0, 0, wc.hInstance, None)
      win32gui.PumpMessages()

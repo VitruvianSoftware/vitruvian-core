@@ -1,7 +1,6 @@
 // The Webhook value widget. Values arrive under state.push.<key>, sent by POST /api/push/<key>.
 const { html, hooks, state, registerWidget, Icon, Empty, t, now } = window.DashHub;
 
-// One hue: a value only stands out (in --accent-hi) when its level asks for attention.
 const ALERT = new Set(["warn", "error"]);
 const alertClass = (level) => (ALERT.has(level) ? " is-alert" : "");
 
@@ -54,12 +53,12 @@ function PushedValue({ w }) {
   const style = w.style || "value";
   const alert = alertClass(v.level);
   const stale = w.stale !== false ? html`<span class="push-age">${age(v.at)}</span>` : null;
-  const head = html`<div class="push-head">${v.icon ? html`<${Icon} name=${v.icon} />` : null}<span class="push-title">${title}</span>${stale}</div>`;
+  const head = html`<div class="push-head">${v.icon ? html`<${Icon} name=${v.icon} />` : null}<span class="push-title" data-fit="0.8">${title}</span>${stale}</div>`;
 
   if (style === "list" && Array.isArray(v.items)) {
     return html`<div class=${`push push-list${alert}`} role="group" aria-label=${title}>
       ${head}
-      <ul>${v.items.map((it) => html`<li class=${alertClass(it.level).trim()}><span>${it.label}</span>${it.value != null ? html`<b>${shown(it.value)}</b>` : null}</li>`)}</ul>
+      <ul>${v.items.map((it) => html`<li class=${alertClass(it.level).trim()}><span data-fit="0.8">${it.label}</span>${it.value != null ? html`<b>${shown(it.value)}</b>` : null}</li>`)}</ul>
     </div>`;
   }
   const ratio = typeof v.progress === "number" ? v.progress : null;
@@ -69,8 +68,8 @@ function PushedValue({ w }) {
     ${gauge ? html`<${Ring} ratio=${ratio} />` : null}
     <div class="push-body">
       ${head}
-      <div class="push-big"><span class="push-num">${shown(v.value)}</span>${v.unit ? html`<span class="push-unit">${v.unit}</span>` : null}</div>
-      ${v.sub ? html`<div class="push-sub">${v.sub}</div>` : null}
+      <div class="push-big"><span class="push-num" data-fit>${shown(v.value)}</span>${v.unit ? html`<span class="push-unit">${v.unit}</span>` : null}</div>
+      ${v.sub ? html`<div class="push-sub" data-fit="0.8">${v.sub}</div>` : null}
       ${chart ? html`<${Spark} series=${v.series} />` : null}
       ${!gauge && !chart && ratio != null ? html`<div class="push-bar"><i style=${{ width: `${Math.round(ratio * 100)}%` }}></i></div>` : null}
     </div>

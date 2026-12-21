@@ -46,25 +46,6 @@ def _load_power_module():
 
 def _load_web_on_power():
     """Import the real dashhub.web._on_power with stdlib stubs for optional runtime deps."""
-    saved = {}
-    stub_names = (
-        "aiohttp",
-        "aiohttp.web",
-        "psutil",
-        "yarl",
-        "quickjs",
-        "objc",
-        "AppKit",
-        "Quartz",
-        "ApplicationServices",
-        "pychromecast",
-        "pychromecast.config",
-        "pychromecast.controllers",
-        "pychromecast.controllers.dashcast",
-        "pychromecast.discovery",
-    )
-    for name in stub_names:
-        saved[name] = sys.modules.get(name)
 
     class _RouteTableDef:
         def _reg(self, *_args, **_kwargs):
@@ -80,6 +61,7 @@ def _load_web_on_power():
     aiohttp_mod.web = aiohttp_web
     aiohttp_mod.ClientTimeout = lambda **kw: kw
     aiohttp_mod.ClientSession = object
+    aiohttp_mod.WSMsgType = object
 
     psutil_mod = types.ModuleType("psutil")
     yarl_mod = types.ModuleType("yarl")
@@ -108,6 +90,43 @@ def _load_web_on_power():
     pychromecast_discovery = types.ModuleType("pychromecast.discovery")
     pychromecast_discovery.discover_chromecasts = lambda timeout=5: ([], None)
 
+    pil_mod = types.ModuleType("PIL")
+    pil_mod.UnidentifiedImageError = Exception
+    pil_submods = {}
+    for attr in (
+        "Image",
+        "ImageChops",
+        "ImageColor",
+        "ImageDraw",
+        "ImageEnhance",
+        "ImageFilter",
+        "ImageFont",
+        "ImageOps",
+        "ImageGrab",
+    ):
+        sub = types.ModuleType(f"PIL.{attr}")
+        setattr(pil_mod, attr, sub)
+        pil_submods[f"PIL.{attr}"] = sub
+
+    sd_mod = types.ModuleType("StreamDeck")
+    sd_dev_mgr = types.ModuleType("StreamDeck.DeviceManager")
+    sd_dev_mgr.DeviceManager = object
+    sd_devs = types.ModuleType("StreamDeck.Devices")
+    sd_dev_base = types.ModuleType("StreamDeck.Devices.StreamDeck")
+    sd_dev_base.DialEventType = object
+    sd_dev_base.TouchscreenEventType = object
+    sd_img_helpers = types.ModuleType("StreamDeck.ImageHelpers")
+    sd_img_helpers.PILHelper = object
+    sd_transport_pkg = types.ModuleType("StreamDeck.Transport")
+    sd_transport = types.ModuleType("StreamDeck.Transport.Transport")
+
+    class _TransportStub:
+        class Device:
+            pass
+
+    sd_transport.Transport = _TransportStub
+    sd_transport.TransportError = Exception
+
     stubs = {
         "aiohttp": aiohttp_mod,
         "aiohttp.web": aiohttp_web,
@@ -123,7 +142,28 @@ def _load_web_on_power():
         "pychromecast.controllers": pychromecast_controllers,
         "pychromecast.controllers.dashcast": pychromecast_dashcast,
         "pychromecast.discovery": pychromecast_discovery,
+        "PIL": pil_mod,
+        **pil_submods,
+        "StreamDeck": sd_mod,
+        "StreamDeck.DeviceManager": sd_dev_mgr,
+        "StreamDeck.Devices": sd_devs,
+        "StreamDeck.Devices.StreamDeck": sd_dev_base,
+        "StreamDeck.ImageHelpers": sd_img_helpers,
+        "StreamDeck.Transport": sd_transport_pkg,
+        "StreamDeck.Transport.Transport": sd_transport,
     }
+    for mod_name in (
+        "StreamDeckMini",
+        "StreamDeckNeo",
+        "StreamDeckOriginalV2",
+        "StreamDeckPlus",
+        "StreamDeckPlusXL",
+        "StreamDeckXL",
+    ):
+        sub = types.ModuleType(f"StreamDeck.Devices.{mod_name}")
+        setattr(sub, mod_name, object)
+        stubs[f"StreamDeck.Devices.{mod_name}"] = sub
+    saved = {name: sys.modules.get(name) for name in stubs}
     inserted_path = False
     try:
         sys.modules.update(stubs)

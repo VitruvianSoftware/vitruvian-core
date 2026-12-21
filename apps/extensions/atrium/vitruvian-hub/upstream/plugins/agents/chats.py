@@ -1,5 +1,3 @@
-"""Conversations of agents that keep them somewhere other than a Claude or Codex transcript: OpenCode (SQLite) and Copilot (events.jsonl)."""
-
 import json
 import os
 import sqlite3
@@ -30,7 +28,6 @@ def _connect(path):
 
 
 def opencode(session, cwd=""):
-    """Entries of an OpenCode session, from its database (read only). Newest messages first, then put back in order."""
     db = opencode_db()
     if not db or not session:
         return None
@@ -159,7 +156,6 @@ def gemini(path, cwd=""):
 
 
 def copilot(path, cwd=""):
-    """Entries of a Copilot session from its events.jsonl."""
     size = os.path.getsize(path)
     with open(path, "rb") as f:
         if size > conversation.MAX_BYTES:

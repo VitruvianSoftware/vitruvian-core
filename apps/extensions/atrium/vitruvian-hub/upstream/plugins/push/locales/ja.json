@@ -25,7 +25,7 @@
   "push.set_a_value": "Webhook の値を設定",
   "push.value": "値",
   "push.clear_a_value": "Webhook の値を削除",
-  "push.bad_key": "キーには英字、数字、-、_ のみを使い、64 文字以内にしてください。",
+  "push.bad_key": "値の名前に使えるのは英字、数字、- と _ のみで、64 文字までです。",
   "push.too_many_keys": "Webhook の値が多すぎます (最大 {max})。DELETE /api/push/<キー> で削除してください。",
   "push.bad_number": "\"add\" には数値を指定してください。",
   "push.bad_batch": "{\"cpu\": 41, \"ram\": 63} のようなオブジェクトを送信してください。",

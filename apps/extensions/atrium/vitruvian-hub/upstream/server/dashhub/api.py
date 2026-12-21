@@ -4,10 +4,21 @@ import itertools
 import re
 import time
 
-from . import i18n
+from . import i18n, tiles
 from .storage import Storage
 
 _ids = itertools.count(1)
+
+
+async def read_capped(r, limit):
+    """The whole body of an aiohttp response or request, or a little past limit when it is longer.
+    content.read(n) stops at the first chunk that arrives, so it cut pictures and pages short."""
+    data = bytearray()
+    async for chunk in r.content.iter_chunked(65536):
+        data += chunk
+        if len(data) > limit:
+            break
+    return bytes(data)
 
 
 def field(key, label, kind="text", default=None, choices=None, help=None, **extra):
@@ -33,8 +44,8 @@ PLAYER_DESIGNS = [
 
 
 # `designs` keeps only some layouts, for a source whose artwork must stay whole (no crop, no veil over it).
-def player(type, label, icon="music", fields=(), may=(), designs=None):
-    return dict(type=type, label=label, icon=icon, w=8, h=4, may=list(may), fields=[
+def player(type, label, icon="music", fields=(), may=(), designs=None, keywords=()):
+    return dict(type=type, label=label, icon=icon, w=8, h=4, may=list(may), keywords=list(keywords), fields=[
         *fields,
         field("design", "shared.player_layout", kind="variant", default=(designs or ["ambient"])[0],
               choices=[c for c in PLAYER_DESIGNS if designs is None or c[0] in designs]),
@@ -45,27 +56,27 @@ def player(type, label, icon="music", fields=(), may=(), designs=None):
     ])
 
 
-def action(id, label, fields=(), active=None, icon=None, short=None, icon_on=None, hidden=False, select=False):
+def action(id, label, fields=(), active=None, icon=None, short=None, icon_on=None, hidden=False, select=False, keywords=()):
     def wrap(fn):
         fn._dh = {"kind": "action", "id": id, "label": label, "fields": list(fields), "active": active, "icon": icon,
-                  "short": short, "iconOn": icon_on, "hidden": hidden, "select": select}
+                  "short": short, "iconOn": icon_on, "hidden": hidden, "select": select, "keywords": list(keywords)}
         return fn
     return wrap
 
 
-def button(label, icon, do, icon_on=None, **params):
+def button(label, icon, do, icon_on=None, keywords=(), **params):
     widget = {"type": "button", "w": 2, "h": 2, "label": label, "icon": icon, "actions": [{"do": do, **params}]}
     if icon_on:
         widget["iconOn"] = icon_on
-    return {"label": label, "icon": icon, "kind": "button", "widget": widget}
+    return {"label": label, "icon": icon, "kind": "button", "keywords": list(keywords), "widget": widget}
 
 
-def preset(title, glyph, type, /, w=2, h=2, **props):
-    return {"label": title, "icon": glyph, "kind": "widget", "widget": {"type": type, "w": w, "h": h, **props}}
+def preset(title, glyph, type, /, w=2, h=2, keywords=(), **props):
+    return {"label": title, "icon": glyph, "kind": "widget", "keywords": list(keywords), "widget": {"type": type, "w": w, "h": h, **props}}
 
 
-def slider(label, icon, control, w=2, h=6, **params):
-    return {"label": label, "icon": icon, "kind": "slider",
+def slider(label, icon, control, w=2, h=6, keywords=(), **params):
+    return {"label": label, "icon": icon, "kind": "slider", "keywords": list(keywords),
             "widget": {"type": "slider", "w": w, "h": h, "label": label, "icon": icon, "control": control, **params}}
 
 
@@ -88,6 +99,7 @@ class Plugin:
     private_storage = False
     private_state = False  # Internal automation data must not be sent to remote screens.
     category = None
+    system = False  # True: listed with DashHub's own extensions in the Extensions dialog
     presets = ()
     settings = ()
     credits = ()
@@ -95,6 +107,7 @@ class Plugin:
     extends = ()
     vision_zones = {}  # Optional named zones; the owner calibrates rectangles separately.
     on_demand = False  # True: the extension only publishes state, so it stops polling while no widget, automation or sequence reads it
+    scope = "local"  # "network": the extension only needs the network, so a server can run it once for every screen. "local" needs this machine
     reads = None  # ids of the extensions whose state this one reads, ("*",) for any. None means none for a bundled extension and any for an installed one
     setup_help = None  # locale key: what to do before the extension works (where to get a token...), shown when a widget is added
     retired = ()  # setting keys the extension dropped: erased from its saved settings when it loads
@@ -121,17 +134,18 @@ class Plugin:
     def wanted(self):
         return False
 
+    def watching(self):
+        """State words this extension reads by itself, like a screen would: what it sends elsewhere stays computed."""
+        return ()
+
     def deck_widgets(self, *types):
-        """The widgets of this extension placed on the deck, optionally only the given types (with or without the id prefix)."""
         wanted = {t if "." in t else f"{self.id}.{t}" for t in types}
-        for page in (getattr(self.host, "deck", None) or {}).get("pages", []):
-            for widget in page.get("widgets", []):
-                kind = widget.get("type")
-                if isinstance(kind, str) and kind.startswith(self.id + ".") and (not wanted or kind in wanted):
-                    yield widget
+        for widget in tiles.every(getattr(self.host, "deck", None)):
+            kind = widget.get("type")
+            if isinstance(kind, str) and kind.startswith(self.id + ".") and (not wanted or kind in wanted):
+                yield widget
 
     def missing_settings(self):
-        """Keys of the settings marked required=True, or named by a widget's needs, that are still empty."""
         named = {k for w in self.widgets for k in w.get("needs", ())}
         out = []
         for f in self.settings:

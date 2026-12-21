@@ -63,25 +63,29 @@ elif sys.platform.startswith("linux"):
 
         return lambda: proc.returncode is None and proc.kill(), asyncio.ensure_future(wait())
 
+elif sys.platform == "darwin":
+    from dashhub.macos.player import play_file as play
+
 else:
-    raise ImportError("The soundboard needs Windows or Linux")
+    raise ImportError("The soundboard needs Windows, macOS or Linux")
 
 
 class Soundboard(Plugin):
     id = "soundboard"
     name = "soundboard.name"
     category = "sound"
+    system = True
     icon = "megaphone"
     description = "soundboard.description"
     settings = [
-        field("device", "soundboard.output", kind="remote", url=OUTPUTS + "mic", default="mic", help="soundboard.output_help"),
-        field("monitor", "soundboard.also_play_on", kind="remote", url=OUTPUTS + "pc", default="pc", help="soundboard.also_play_on_help"),
-        field("folder", "soundboard.folder", default="", help="soundboard.folder_help"),
+        field("device", "soundboard.output", kind="remote", url=OUTPUTS + "mic", default="mic", quick=True, help="soundboard.output_help"),
+        field("monitor", "soundboard.also_play_on", kind="remote", url=OUTPUTS + "pc", default="pc", quick=True, help="soundboard.also_play_on_help"),
+        field("folder", "soundboard.folder", default="", quick=True, help="soundboard.folder_help"),
     ]
     presets = [button("soundboard.soundboard_sound", "megaphone", "soundboard.play", sound="", device="", volume=100, again="stop")]
 
     async def start(self):
-        self.playing = {}
+        self.playing, self.cast = {}, set()
         self.folder_path().mkdir(parents=True, exist_ok=True)
         self._publish()
 
@@ -195,7 +199,27 @@ class Soundboard(Plugin):
         head = {"same": [{"value": "", "label": self.t("soundboard.the_output_of_the_extension")}, *entries.values()],
                 "mic": [entries["mic"], entries["pc"]],
                 "pc": [entries["pc"], {"value": "none", "label": self.t("soundboard.nowhere_else")}]}[first]
-        return web.json_response([*head, *await self.host.plugins["windows"].audio_devices("output")])
+        far = [] if first == "mic" else self.host.speaker_choices(self.host.screen_addresses())
+        return web.json_response([*head, *await self.host.plugins["windows"].audio_devices("output"), *far])
+
+    def _far(self, value):
+        owner, _, target = value.partition(":")
+        if owner in ("screens", "screen"):
+            return owner, target
+        plugin = self.host.plugins.get(owner)
+        return (owner, target) if plugin and target and type(plugin).speakers is not Plugin.speakers else None
+
+    async def _cast(self, path, level, owner, target):
+        if path.parent != self.folder_path():
+            raise ValueError(self.t("soundboard.only_the_sounds_folder_can_cast"))
+        link = f"p/soundboard/file?name={quote(path.name)}"
+        if owner in ("screens", "screen"):
+            self.host.publish("sound", {"url": "/" + link, "channel": "soundboard", "volume": level}, ips=[target] if target else None)
+            return
+        plugin = self.host.plugins[owner]
+        if not self.host.enabled(plugin):
+            raise ValueError(self.t("soundboard.this_output_is_not_available"))
+        await plugin.play_sound(target, self.host.settings["hub_url"] + link)
 
     async def _target(self, value):
         if value == "mic":
@@ -225,6 +249,10 @@ class Soundboard(Plugin):
         handles = self.playing.setdefault(sound, [])
         try:
             for output in outputs:
+                if far := self._far(output):
+                    await self._cast(path, level, *far)
+                    self.cast.add(sound)
+                    continue
                 handles.append(await play(path, output, level))
                 asyncio.ensure_future(self._watch(sound, handles[-1]))
         finally:
@@ -248,12 +276,16 @@ class Soundboard(Plugin):
     def _stop(self, sound):
         for stop, _ in self.playing.pop(sound, []):
             stop()
+        if sound in self.cast:
+            self.cast.discard(sound)
+            self.host.publish("sound", {"channel": "soundboard", "stop": True})
         self._publish()
 
     @action("stop", "soundboard.stop_every_sound", icon="stop", short="soundboard.stop_sounds", active="soundboard.busy")
     async def stop_all(self):
         for sound in list(self.playing):
             self._stop(sound)
+        self.host.publish("sound", {"channel": "soundboard", "stop": True})
 
     @action("folder", "soundboard.open_the_sounds_folder", icon="folder", short="soundboard.sounds_folder")
     async def open_folder(self):

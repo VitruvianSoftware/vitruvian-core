@@ -1,0 +1,22 @@
+{
+  "meetings.name": "화상 통화",
+  "meetings.description": "Microsoft Teams, Zoom, Google Meet에서 음소거, 카메라, 손들기, 나가기를 제어합니다. DashHub는 각 앱의 단축키를 해당 창으로 보내고, 마이크와 카메라를 쓰는 앱으로 통화를 알아냅니다.",
+  "meetings.app": "앱",
+  "meetings.the_current_call": "현재 통화",
+  "meetings.teams": "Microsoft Teams",
+  "meetings.zoom": "Zoom",
+  "meetings.meet": "Google Meet",
+  "meetings.call_controls": "통화 제어",
+  "meetings.mute_short": "음소거",
+  "meetings.camera_short": "카메라",
+  "meetings.hand_short": "손들기",
+  "meetings.leave_short": "나가기",
+  "meetings.no_call_found": "통화를 찾을 수 없습니다. Teams, Zoom 또는 Meet에서 통화를 시작하거나 앱을 고르세요.",
+  "meetings.no_shortcut": "{app}에는 이 작업의 단축키가 없습니다.",
+  "meetings.bring_the_window_to_the_front": "{app} 창을 맨 앞으로 가져온 다음 다시 시도하세요.",
+  "meetings.mute_or_unmute": "통화 중 음소거 또는 음소거 해제",
+  "meetings.camera_on_or_off": "통화 중 카메라 켜기 또는 끄기",
+  "meetings.raise_or_lower_hand": "통화 중 손 들기 또는 내리기",
+  "meetings.leave_the_call": "통화에서 나가기",
+  "meetings.not_in_a_call": "통화 중이 아님"
+}

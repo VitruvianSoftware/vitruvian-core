@@ -20,7 +20,6 @@ function span(seconds) {
 
 const mood = (site) => (site.up === false ? "down" : site.failing ? "shaky" : site.up ? "up" : "wait");
 
-// Latencies as a line; a failed check breaks the line and leaves a red tick at the bottom.
 function Spark({ history }) {
   const points = history ?? [];
   if (points.length < 2) return html`<svg class="websites-spark" viewBox="0 0 60 16" aria-hidden="true"></svg>`;
@@ -60,7 +59,7 @@ function Row({ site, graph }) {
   return html`
     <li class=${`websites-row is-${kind}`}>
       <span class="websites-dot" aria-hidden="true"></span>
-      <span class="websites-name">${site.name}</span>
+      <span class="websites-name" data-fit="0.8">${site.name}</span>
       ${cert && html`<span class="websites-cert">${t("websites.cert_short", { n: site.cert_days })}</span>`}
       ${graph && html`<${Spark} history=${site.history} />`}
       <span class="websites-ms">${rowNote(site)}</span>
@@ -95,8 +94,8 @@ function Status({ w }) {
       <div class="websites-in">
         <div class="websites-head">
           <span class="websites-led" aria-hidden="true"></span>
-          <span class="websites-big">${head.big}</span>
-          <span class="websites-small">${head.small}</span>
+          <span class="websites-big" data-fit>${head.big}</span>
+          <span class="websites-small" data-fit="0.8">${head.small}</span>
         </div>
         ${rows.length
           ? html`<ul class="websites-list">${rows.map((site) => html`<${Row} key=${site.name} site=${site} graph=${w.graph !== false} />`)}</ul>`
@@ -129,7 +128,7 @@ function Sheet({ w }) {
             <li key=${site.name} class=${`websites-card is-${mood(site)}`}>
               <div class="websites-card-top">
                 <span class="websites-dot" aria-hidden="true"></span>
-                <span class="websites-name">${site.name}</span>
+                <span class="websites-name" data-fit="0.8">${site.name}</span>
                 <span class="websites-ms">${rowNote(site)}</span>
               </div>
               <${Spark} history=${site.history} />

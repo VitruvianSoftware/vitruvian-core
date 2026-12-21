@@ -25,7 +25,7 @@
   "push.set_a_value": "Angi en webhook-verdi",
   "push.value": "Verdi",
   "push.clear_a_value": "Fjern en webhook-verdi",
-  "push.bad_key": "En nøkkel bruker kun bokstaver, sifre, - og _, opptil 64 tegn.",
+  "push.bad_key": "Navnet på verdien bruker bare bokstaver, sifre, - og _, opptil 64 tegn.",
   "push.too_many_keys": "For mange webhook-verdier (maks {max}). Fjern noen med DELETE /api/push/<key>.",
   "push.bad_number": "\"add\" tar et tall.",
   "push.bad_batch": "Send et objekt som {\"cpu\": 41, \"ram\": 63}.",

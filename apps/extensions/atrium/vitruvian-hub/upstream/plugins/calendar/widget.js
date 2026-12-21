@@ -28,7 +28,6 @@ function wait(seconds) {
   return t("calendar.n_days", { n: Math.round(seconds / 86400) });
 }
 
-// Events grouped by day; an event that began before today shows under today.
 function byDay(list) {
   const today = todayIso();
   const days = new Map();
@@ -49,7 +48,10 @@ function useTick(ms) {
 }
 
 const notSetUp = () => html`<${Empty} icon="calendar" title=${t("calendar.no_calendar")} hint=${t("calendar.add_one_in_extensions")} />`;
-const nothing = () => html`<${Empty} icon="check" title=${t("calendar.nothing_coming_up")} hint=${t("calendar.free_for_n_days", { n: cal().days ?? 7 })} />`;
+const failed = () => (cal().calendars ?? []).length > 0 && cal().calendars.every((s) => !s.ok);
+const nothing = () => failed()
+  ? html`<${Empty} icon="wifi-off" title=${t("calendar.agenda_unreachable")} hint=${cal().problem} />`
+  : html`<${Empty} icon="check" title=${t("calendar.nothing_coming_up")} hint=${t("calendar.free_for_n_days", { n: cal().days ?? 7 })} />`;
 const ready = () => cal().configured === true;
 
 function frame(w, cls, label, body) {
@@ -93,7 +95,7 @@ function Agenda({ w }) {
   if (!ready()) return notSetUp();
   const list = events(w);
   const body = html`
-    <span class="cal-head"><${Icon} name="calendar" size=${18} /><span>${t("calendar.agenda")}</span>
+    <span class="cal-head"><${Icon} name="calendar" size=${18} /><span data-fit>${t("calendar.agenda")}</span>
       ${cal().offline && html`<${Icon} name="wifi-off" size=${15} />`}</span>
     ${list.length ? html`<ol class="cal-list"><${Days} list=${list} where=${w.location !== false} /></ol>` : nothing()}`;
   return frame(w, "cal-agenda", t("calendar.agenda"), body);
@@ -145,11 +147,11 @@ function Month({ w }) {
   const month = w.calendar ? c.months?.[w.calendar] : c.month;
   const body = html`
     <span class="cal-head"><${Icon} name="calendar" size=${18} />
-      <span>${first.toLocaleDateString(locale(), { month: "long", year: "numeric", timeZone: "UTC" })}</span></span>
+      <span data-fit>${first.toLocaleDateString(locale(), { month: "long", year: "numeric", timeZone: "UTC" })}</span></span>
     <span class="cal-mini">
-      <span class="cal-mini-day">${new Date(`${today}T12:00:00Z`).toLocaleDateString(locale(), { weekday: "short", timeZone: "UTC" })}</span>
-      <b>${day}</b>
-      <span class="cal-mini-count">${todays ? t(todays === 1 ? "calendar.one_event" : "calendar.n_events", { n: todays }) : t("calendar.free_today")}</span>
+      <span class="cal-mini-day" data-fit>${new Date(`${today}T12:00:00Z`).toLocaleDateString(locale(), { weekday: "short", timeZone: "UTC" })}</span>
+      <b data-fit>${day}</b>
+      <span class="cal-mini-count" data-fit>${todays ? t(todays === 1 ? "calendar.one_event" : "calendar.n_events", { n: todays }) : t("calendar.free_today")}</span>
     </span>
     <div class="cal-grid">
       ${names.map((n, i) => html`<span class="cal-wd" key=${`w${i}`}>${n}</span>`)}

@@ -6,11 +6,11 @@ from urllib.parse import urlencode
 from aiohttp import web
 
 from ..companion import clean_screen, clean_settings, integer
-from ..paths import save_settings
+from ..paths import page_url, save_settings
 
 routes = web.RouteTableDef()
 NO_STORE = {"Cache-Control": "no-store"}
-NATIVE = {"/api/companion/pair", "/api/companion/sync"}
+NATIVE = {"/api/companion/pair", "/api/companion/sync", "/api/companion/sensors"}
 
 
 def reply(body, status=200):
@@ -56,13 +56,24 @@ async def pair(req):
     return reply(result)
 
 
-@routes.post("/api/companion/sync")
-async def sync(req):
+def _device(req):
     service = req.app["companion"]
     auth = req.headers.get("Authorization", "")
     uid = service.authenticate(auth.removeprefix("Bearer ") if auth.startswith("Bearer ") else "", _link(req))
     if uid is None:
         service.rejected("not_paired", _link(req))
+    return uid
+
+
+def publish_phones(app):
+    if app.get("host"):
+        app["host"].set_state("phones", app["companion"].phones(app["android"].screen))
+
+
+@routes.post("/api/companion/sync")
+async def sync(req):
+    service, uid = req.app["companion"], _device(req)
+    if uid is None:
         return reply({"error": "not_paired"}, 401)
     body = await json_body(req)
     result = service.sync(uid, body, _link(req), req.remote)
@@ -75,8 +86,21 @@ async def sync(req):
     return reply(result)
 
 
+@routes.post("/api/companion/sensors")
+async def sensors(req):
+    uid = _device(req)
+    if uid is None:
+        return reply({"error": "not_paired"}, 401)
+    try:
+        req.app["companion"].sense(uid, await json_body(req))
+    except ValueError:
+        return reply({"error": "sensors"}, 400)
+    publish_phones(req.app)
+    return reply({"ok": True})
+
+
 def _url(req, ticket):
-    return req.app["settings"]["hub_url"] + "?" + urlencode({"companion_pair": ticket["ticket"]})
+    return page_url(req.app["settings"], req.query.get("ip"), req.url.host) + "?" + urlencode({"companion_pair": ticket["ticket"]})
 
 
 @routes.post("/api/admin/companion/pair")
@@ -127,16 +151,18 @@ async def patch(req):
     if uid not in service.devices:
         raise web.HTTPNotFound()
     try:
+        wake = body.pop("usbWake", None)
         screen = clean_screen(body.pop("screen")) if "screen" in body else None
         native = clean_settings(body, strict=True)
-        if not native and not screen:
+        if not native and not screen and wake is None:
             raise ValueError("settings")
+        if wake is not None:
+            service.set_usb_wake(uid, wake)
     except ValueError:
         return reply({"error": "settings"}, 400)
     settings = app["settings"]
     client = service.browser_client(uid, settings["clients"]) if screen else None
     if client is not None:
-        # The explicit IP policy already decides what the browser can see and do.
         clients = [{**c, **screen} if c is client else c for c in settings["clients"]]
         settings["clients"] = save_settings({"clients": clients})["clients"]
     if native or (screen and client is None):

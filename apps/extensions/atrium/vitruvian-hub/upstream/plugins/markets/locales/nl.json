@@ -1,0 +1,23 @@
+{
+  "markets.name": "Markten",
+  "markets.description": "Volg koersen van crypto en aandelen met hun verandering over 24 uur en een kleine grafiek.",
+  "markets.currency": "Valuta",
+  "markets.currency_help": "De valuta van cryptoprijzen. Aandelen houden de valuta van hun markt.",
+  "markets.stock_key": "Twelve Data-API-sleutel (voor aandelen)",
+  "markets.stock_key_help": "Optioneel, alleen voor aandelen. Maak een gratis sleutel aan op twelvedata.com. Het gratis abonnement is genoeg voor ongeveer 4 aandelen die elke 15 minuten worden bijgewerkt. De aandelen die je kiest gaan naar Twelve Data.",
+  "markets.watch": "Marktkoersen",
+  "markets.assets": "Te volgen waarden",
+  "markets.assets_help": "Typ de naam van een crypto, of van een aandeel zodra er een Twelve Data-sleutel is. Cryptoprijzen komen van CoinGecko, dat alleen de gekozen waarden ontvangt.",
+  "markets.crypto_prices": "Cryptoprijzen",
+  "markets.slow_down": "De prijsdienst vroeg DashHub het rustiger aan te doen. De prijzen komen over een paar minuten terug.",
+  "markets.key_refused": "Twelve Data weigerde de API-sleutel. Controleer hem in de instellingen van de extensie.",
+  "markets.unreachable": "{name} antwoordt niet. De prijzen komen terug zodra het weer antwoordt.",
+  "markets.crypto": "Crypto",
+  "markets.stocks": "Aandelen",
+  "markets.price_over_time": "Prijs van {name} door de tijd",
+  "markets.over_24_hours": "Verandering over 24 uur",
+  "markets.needs_a_key": "Voeg een Twelve Data-sleutel toe in de instellingen van de extensie om aandelen te volgen.",
+  "markets.turn_it_on": "Zet de extensie Markten aan om koersen te volgen.",
+  "markets.nothing_to_follow": "Niets te volgen",
+  "markets.pick_assets": "Kies waarden in de instellingen van de widget."
+}

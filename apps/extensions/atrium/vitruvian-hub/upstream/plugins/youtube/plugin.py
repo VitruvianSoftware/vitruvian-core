@@ -27,11 +27,12 @@ def number(value):
 
 class YouTube(Plugin):
     id = "youtube"
+    scope = "network"
     opt_in = True
     name = "youtube.name"
     description = "youtube.description"
     setup_help = "youtube.setup_help"
-    icon = "video"
+    icon = "youtube"
     interval = INTERVAL
     on_demand = True
     settings = [
@@ -62,8 +63,6 @@ class YouTube(Plugin):
             "bad_client": self.t("youtube.google_refused_the_client"), "offline": self.t("youtube.cant_reach_youtube"),
             "limited": self.t("youtube.too_many_requests"), "quota": self.t("youtube.quota_used_up"),
         }.get(self.problem, self.problem)
-
-    # Sign-in
 
     @property
     def file(self):
@@ -154,8 +153,6 @@ class YouTube(Plugin):
         self._save()
         return True
 
-    # Requests
-
     async def _call(self, method, path, **kw):
         for retry in (True, False):
             if not self.token:
@@ -216,8 +213,6 @@ class YouTube(Plugin):
             "subscribers": None if stats.get("hiddenSubscriberCount") else number(stats.get("subscriberCount")),
             "likes": number((video.get("statistics") or {}).get("likeCount")) if broadcast else None,
         }
-
-    # Actions
 
     @action("chat", "youtube.send_a_chat_message", icon="chat", fields=[field("text", "youtube.message")])
     async def chat(self, text=""):

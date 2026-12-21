@@ -19,5 +19,6 @@
   "elgato.color": "색상",
   "elgato.pick_a_light": "조명을 선택하세요.",
   "elgato.pick_a_color": "색상을 선택하거나 #ff8800 같은 코드를 입력하세요.",
-  "elgato.only_the_light_strip": "색상은 Light Strip만 표시할 수 있어요. 대신 흰색 색온도를 설정하세요."
+  "elgato.only_the_light_strip": "색상은 Light Strip만 표시할 수 있어요. 대신 흰색 색온도를 설정하세요.",
+  "elgato.detected": "감지된 조명"
 }

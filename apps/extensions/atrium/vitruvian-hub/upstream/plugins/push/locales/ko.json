@@ -25,7 +25,7 @@
   "push.set_a_value": "웹훅 값 설정",
   "push.value": "값",
   "push.clear_a_value": "웹훅 값 삭제",
-  "push.bad_key": "키에는 영문자, 숫자, -, _만 쓸 수 있고 최대 64자예요.",
+  "push.bad_key": "값 이름에는 영문자, 숫자, - 와 _ 만 쓸 수 있고 최대 64자예요.",
   "push.too_many_keys": "웹훅 값이 너무 많습니다(최대 {max}개). DELETE /api/push/<키>로 일부를 지우세요.",
   "push.bad_number": "\"add\"에는 숫자가 필요해요.",
   "push.bad_batch": "{\"cpu\": 41, \"ram\": 63} 같은 객체를 보내세요.",

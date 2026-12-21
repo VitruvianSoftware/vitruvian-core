@@ -1,0 +1,22 @@
+{
+  "meetings.name": "Videogesprekken",
+  "meetings.description": "Dempen, camera, hand opsteken en vertrekken in Microsoft Teams, Zoom en Google Meet. DashHub stuurt de sneltoets van elke app naar het venster ervan en herkent een gesprek aan de apps die de microfoon en de camera gebruiken.",
+  "meetings.app": "App",
+  "meetings.the_current_call": "Het huidige gesprek",
+  "meetings.teams": "Microsoft Teams",
+  "meetings.zoom": "Zoom",
+  "meetings.meet": "Google Meet",
+  "meetings.call_controls": "Gespreksknoppen",
+  "meetings.mute_short": "Dempen",
+  "meetings.camera_short": "Camera",
+  "meetings.hand_short": "Hand",
+  "meetings.leave_short": "Verlaten",
+  "meetings.no_call_found": "Geen gesprek gevonden. Start er een in Teams, Zoom of Meet, of kies de app.",
+  "meetings.no_shortcut": "{app} heeft hier geen sneltoets voor.",
+  "meetings.bring_the_window_to_the_front": "Zet het venster van {app} op de voorgrond en probeer het opnieuw.",
+  "meetings.mute_or_unmute": "Dempen of dempen opheffen in een gesprek",
+  "meetings.camera_on_or_off": "Camera aan- of uitzetten in een gesprek",
+  "meetings.raise_or_lower_hand": "Hand opsteken of laten zakken in een gesprek",
+  "meetings.leave_the_call": "Gesprek verlaten",
+  "meetings.not_in_a_call": "Niet in gesprek"
+}

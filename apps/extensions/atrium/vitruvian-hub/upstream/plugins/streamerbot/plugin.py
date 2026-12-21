@@ -8,6 +8,7 @@ import re
 import aiohttp
 from aiohttp import web
 
+from dashhub import keyart
 from dashhub.api import Plugin, action, field
 from dashhub.net import client_session
 
@@ -55,13 +56,18 @@ class Streamerbot(Plugin):
     description = "streamerbot.description"
     icon = "bot"
     settings = [
-        field("host", "streamerbot.address", default="127.0.0.1", help="streamerbot.address_help"),
-        field("port", "streamerbot.port", kind="number", default=8080),
-        field("password", "streamerbot.password", kind="secret", help="streamerbot.password_help"),
+        field("host", "streamerbot.address", default="127.0.0.1", required=True, help="streamerbot.address_help"),
+        field("port", "streamerbot.port", kind="number", default=8080, setup=True),
+        field("password", "streamerbot.password", kind="secret", setup=True, help="streamerbot.password_help"),
         field("events", "streamerbot.events_to_follow", kind="remote", multi=True, url="/p/streamerbot/events", help="streamerbot.events_to_follow_help"),
         field("banners", "streamerbot.show_events_as_banners", kind="bool", default=True, help="streamerbot.show_events_as_banners_help"),
     ]
     widgets = [dict(type="streamerbot.events", may=[], label="streamerbot.event_history", icon="bell", w=6, h=6, fields=[])]
+    stream_deck_support = {"streamerbot.events": "simple"}
+
+    def stream_deck(self, w, wide, high):
+        feed = (self.host.state.get("streamerbot_feed") or [])[::-1][:wide * high]
+        return {"faces": [{"t": "words", "text": e.get("title") or "", "icon": e.get("icon")} for e in feed]} if feed else keyart.away("bell")
 
     async def start(self):
         self.ws, self.problem, self.info, self.available = None, "connecting", {}, {}

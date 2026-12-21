@@ -42,8 +42,6 @@ function notReady() {
     : { icon: "home", title: t("googlehome.not_set_up"), hint: t("googlehome.not_set_up_hint") };
 }
 
-// What DashHub knows about each device: the home list, widget settings, the last command sent, Cast and Nest
-
 function describe(kind, d) {
   switch (kind) {
     case "scene":
@@ -294,8 +292,6 @@ home.register(provider, {
 });
 home.register({ ...provider, key: (w) => keyOf(w, "thermostat") }, { thermostat: "googlehome.thermostat" });
 
-// Speakers, screens and groups on the network
-
 function castLine(c) {
   if (c.online === false) return t("googlehome.offline");
   if (c.hub) return t("googlehome.showing_dashhub");
@@ -346,8 +342,6 @@ player.register("googlehome.player", {
   lyrics: (m) => `/p/media/lyrics?${new URLSearchParams({ title: m.title, artist: m.artist ?? "", dur: m.dur ?? 0 })}`,
   hint: () => t("googlehome.cast_something"),
 });
-
-// Talking to Google Assistant
 
 function Assistant({ w }) {
   const [text, setText] = useState("");

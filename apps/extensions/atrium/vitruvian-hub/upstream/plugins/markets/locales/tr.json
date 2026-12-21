@@ -1,0 +1,23 @@
+{
+  "markets.name": "Piyasalar",
+  "markets.description": "Kripto ve hisse fiyatlarını 24 saatlik değişimleri ve küçük bir grafikle takip et.",
+  "markets.currency": "Para birimi",
+  "markets.currency_help": "Kripto fiyatlarının para birimi. Hisseler kendi piyasalarının para birimini korur.",
+  "markets.stock_key": "Twelve Data API anahtarı (hisseler için)",
+  "markets.stock_key_help": "İsteğe bağlı, yalnızca hisseler için. twelvedata.com'da ücretsiz bir anahtar oluştur. Ücretsiz plan, 15 dakikada bir güncellenen yaklaşık 4 hisseye yeter. Seçtiğin hisseler Twelve Data'ya gönderilir.",
+  "markets.watch": "Piyasa fiyatları",
+  "markets.assets": "Takip edilecek varlıklar",
+  "markets.assets_help": "Bir kripto adı yaz, Twelve Data anahtarı eklediysen bir hisse adı da yazabilirsin. Kripto fiyatları CoinGecko'dan gelir, ona yalnızca seçtiğin varlıklar gönderilir.",
+  "markets.crypto_prices": "Kripto fiyatları",
+  "markets.slow_down": "Fiyat servisi DashHub'dan yavaşlamasını istedi. Fiyatlar birkaç dakika içinde geri gelir.",
+  "markets.key_refused": "Twelve Data API anahtarını reddetti. Eklenti ayarlarından kontrol et.",
+  "markets.unreachable": "{name} yanıt vermiyor. Yanıt verir vermez fiyatlar geri gelir.",
+  "markets.crypto": "Kripto",
+  "markets.stocks": "Hisseler",
+  "markets.price_over_time": "{name} fiyatının zaman içindeki seyri",
+  "markets.over_24_hours": "24 saatlik değişim",
+  "markets.needs_a_key": "Hisse takip etmek için eklenti ayarlarına bir Twelve Data anahtarı ekle.",
+  "markets.turn_it_on": "Fiyatları takip etmek için Piyasalar eklentisini aç.",
+  "markets.nothing_to_follow": "Takip edilecek bir şey yok",
+  "markets.pick_assets": "Widget ayarlarından varlık seç."
+}

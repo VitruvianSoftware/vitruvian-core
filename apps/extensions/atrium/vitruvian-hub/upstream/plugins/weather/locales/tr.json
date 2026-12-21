@@ -2,14 +2,12 @@
   "weather.weather": "Hava durumu",
   "weather.temperature_and_conditions_for_your_city": "Şehrin için sıcaklık ve hava koşulları.",
   "weather.city": "Şehir",
-  "weather.example_lyon_the_name_is_sent": "Örnek: İzmir. Koordinatlarını bulmak için ad Open-Meteo'ya gönderilir.",
   "weather.unit": "Sıcaklık birimi",
   "weather.celsius": "Celsius (°C)",
   "weather.fahrenheit": "Fahrenheit (°F)",
   "weather.open_the_forecast_on_tap": "Dokununca tahmini aç",
   "weather.enter_a_city_to_turn_on": "Hava durumunu açmak için bir şehir gir.",
   "weather.error_error": "Hata: {error}",
-  "weather.city_not_found_city": "şehir bulunamadı: {city}",
   "weather.clear_sky": "Açık",
   "weather.partly_cloudy": "Parçalı bulutlu",
   "weather.overcast": "Kapalı",
@@ -121,5 +119,9 @@
   "weather.from_S": "Güneyden",
   "weather.from_SW": "Güneybatıdan",
   "weather.from_W": "Batıdan",
-  "weather.from_NW": "Kuzeybatıdan"
+  "weather.from_NW": "Kuzeybatıdan",
+  "weather.city_help": "Bir ad yaz, sonra listeden bir şehir seç.",
+  "weather.city_not_found_status": "“{city}” bulunamadı. Ayarlardaki listeden bir şehir seç.",
+  "weather.city_not_found_title": "Şehir bulunamadı",
+  "weather.city_not_found_hint": "“{city}” yok. Ayarlardan başka bir şehir seç."
 }

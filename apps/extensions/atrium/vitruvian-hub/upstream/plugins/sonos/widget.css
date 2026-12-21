@@ -1,0 +1,120 @@
+.sonos-rooms {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+
+.sonos-room {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--r);
+  background: var(--raise);
+}
+
+.sonos-room.on {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.sonos-room-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sonos-art {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: calc(var(--r) * 0.6);
+  object-fit: cover;
+}
+
+.sonos-art-icon {
+  display: grid;
+  place-items: center;
+  background: var(--bg, rgb(0 0 0 / 0.2));
+  color: var(--text-2);
+}
+
+.sonos-room-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sonos-room-name,
+.sonos-room-state {
+  min-width: 0;
+  text-wrap: balance;
+}
+
+.sonos-room-name {
+  font-size: calc(15px * var(--ts, 1));
+}
+
+.sonos-room-state {
+  color: var(--text-2);
+  font-size: calc(12px * var(--ts, 1));
+}
+
+.sonos-round {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--bg, rgb(0 0 0 / 0.2));
+  transition: transform 120ms var(--ease);
+}
+
+.sonos-round:active {
+  transform: scale(0.96);
+}
+
+.sonos-room-volume {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.sonos-room-volume .hm-range {
+  flex: 1;
+}
+
+.sonos-mute {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--text-2);
+}
+
+.sonos-mute.on {
+  color: var(--accent-hi);
+}
+
+.sonos-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 520px;
+}
+
+@container (max-width: 260px) {
+  .sonos-room-head .sonos-round:not(:last-child) {
+    display: none;
+  }
+}

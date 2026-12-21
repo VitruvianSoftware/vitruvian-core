@@ -22,9 +22,9 @@ REFUSED = (LookupError, ValueError, TypeError, PermissionError, RuntimeError, ai
 
 # The widgets the web app draws itself (web/src/core/registry.ts): default width, default height, fields.
 CORE = {
-    "button": (2, 2, "label, icon, iconOn, iconSize s|m|l|fill, actions, holdActions, doubleActions, cycle (bool: each tap moves to the next rule), "
+    "button": (2, 2, "label, icon, iconOn, iconSize s|m|l|fill, iconFit cover|contain, actions, holdActions, doubleActions, cycle (bool: each tap moves to the next rule), "
                      "rules [{name, conds: [{path, op, value}], join and|or, label, icon, color, active}]"),
-    "slider": (2, 6, "control (a control id from list_actions), label, icon, design fill|glass|rail|seg, direction auto|v|h, showValue"),
+    "slider": (2, 6, "control (a control id from list_actions), label, icon, design fill|glass|rail|seg, direction auto|v|h, showValue, swipePages (vertical: sideways swipe changes page, default true)"),
     "clock": (4, 2, "design digital|analog|hour|words|binary, zone (IANA name, empty for local time), label, seconds, date, hours 24|12"),
     "worldclock": (4, 4, "zones [IANA names], hours 24|12"),
     "timer": (4, 2, "label, mode down|up, minutes"),
@@ -43,6 +43,8 @@ CORE = {
     "heatmap": (8, 3, "label, icon, path (list), labelKey (the date field), valueKey, weeks, format, unit"),
     "rings": (4, 2, "metrics [cpu, ram, gpu, disk], design ring|card"),
     "web": (6, 4, "url, zoom, reload (minutes), interactive"),
+    "stack": (4, 4, "mode swipe|rotate|first (first: the first child whose showWhen holds), every (seconds, for rotate), "
+                    "children [widgets without x, y, w, h, each with an optional showWhen {path, op, value} or {conds, join}]"),
 }
 
 GUIDE = """DashHub turns a spare screen into a touch deck for this PC. This server lets you read that deck, use it and rebuild it.
@@ -246,8 +248,6 @@ class Mcp(Plugin):
             raise LookupError(f"No extension has the id {pid}. Call list_extensions.")
         return found
 
-    # Reading
-
     async def tool_get_deck(self):
         cfg = self.host.deck
 
@@ -258,6 +258,8 @@ class Mcp(Plugin):
                     out[key] = w[key]
             if w.get("actions"):
                 out["runs"] = [a.get("do") for a in deck.walk(w["actions"])]
+            if w.get("children"):
+                out["children"] = [short(c) for c in w["children"]]
             return out
 
         return {"access": LEVELS[self._level()],
@@ -341,15 +343,15 @@ class Mcp(Plugin):
         return {"id": p["id"], "name": p["name"], "does": p["description"], "on": p["enabled"], "status": p["status"], "always_on": p["builtin"],
                 "settings": [brief(f) for f in p.get("settings") or []], "values": p.get("config") or {}, "secrets_set": p.get("secrets_set") or []}
 
-    # Using
-
     def _ran(self, out, done):
         if out["errors"]:
             raise RuntimeError(" / ".join(out["errors"]))
         return done + (" Steps that only run on a screen (page change, sound on the screen) were skipped." if out.get("client") else "")
 
     async def tool_press_button(self, id, gesture="tap"):
-        _, widget = where(self.host.deck, id)
+        widget = deck.find(self.host.deck, id)
+        if not widget:
+            raise LookupError(f"No widget has the id {id}. Call get_deck for the current ones.")
         chosen = widget.get(PRESSES.get(gesture, "actions")) or widget.get("actions")
         if not chosen or widget.get("review"):
             raise LookupError("This widget runs nothing on a press.")
@@ -388,8 +390,6 @@ class Mcp(Plugin):
     async def tool_run_actions(self, actions):
         self._known(actions)
         return self._ran(await self.host.run(actions), "Done.")
-
-    # Changing the deck
 
     def _save(self, cfg):
         if self.host.deck is not self.saved:
@@ -488,8 +488,6 @@ class Mcp(Plugin):
         self.host.set_deck(self.undone.pop())
         self.saved = self.host.deck
         return f"Undone. {len(self.undone)} more to undo."
-
-    # Extensions
 
     async def tool_configure_extension(self, id, enabled=None, settings=None):
         plugin = self.host.plugins.get(id)

@@ -1,4 +1,3 @@
-/* One hue: a reminder that is due takes the accent fill, like a key that is on. */
 .rm,
 .rm-empty {
   position: absolute;
@@ -21,9 +20,8 @@
 }
 
 .rm-head > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  text-wrap: balance;
 }
 
 .rm-head svg {
@@ -93,11 +91,10 @@
 }
 
 .rm-text {
-  overflow: hidden;
   color: var(--text);
   font-size: calc(15px * var(--ts, 1));
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  text-wrap: balance;
 }
 
 .key.on .rm-text,
@@ -140,7 +137,6 @@
   flex: 1;
 }
 
-/* Sheet */
 .rm-field {
   font-size: calc(16px * var(--ts, 1));
 }
@@ -188,7 +184,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Tight tiles */
 @container (max-width: 240px) {
   .key.rm-item {
     grid-template-columns: 22px minmax(0, 1fr);

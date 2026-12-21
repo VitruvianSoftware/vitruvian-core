@@ -1,0 +1,23 @@
+{
+  "markets.name": "マーケット",
+  "markets.description": "暗号資産と株価を、24 時間の変動と小さなグラフで確認できます。",
+  "markets.currency": "通貨",
+  "markets.currency_help": "暗号資産の価格を表示する通貨です。株価は市場の通貨のままです。",
+  "markets.stock_key": "Twelve Data の API キー（株価用）",
+  "markets.stock_key_help": "任意で、株価にのみ使います。twelvedata.com で無料のキーを作成してください。無料プランでは 15 分ごとの更新で約 4 銘柄まで追えます。選んだ銘柄は Twelve Data に送信されます。",
+  "markets.watch": "相場",
+  "markets.assets": "追う銘柄",
+  "markets.assets_help": "暗号資産の名前を入力してください。Twelve Data のキーを設定すると株も検索できます。暗号資産の価格は CoinGecko から取得し、送信されるのは選んだ銘柄だけです。",
+  "markets.crypto_prices": "暗号資産の価格",
+  "markets.slow_down": "価格サービスから DashHub にアクセスを減らすよう求められました。数分で価格が戻ります。",
+  "markets.key_refused": "Twelve Data が API キーを拒否しました。拡張機能の設定で確認してください。",
+  "markets.unreachable": "{name} が応答しません。応答が戻りしだい価格を表示します。",
+  "markets.crypto": "暗号資産",
+  "markets.stocks": "株",
+  "markets.price_over_time": "{name} の価格の推移",
+  "markets.over_24_hours": "24 時間の変動",
+  "markets.needs_a_key": "株を追うには、拡張機能の設定で Twelve Data のキーを追加してください。",
+  "markets.turn_it_on": "価格を見るには「マーケット」拡張機能をオンにしてください。",
+  "markets.nothing_to_follow": "追う銘柄がありません",
+  "markets.pick_assets": "ウィジェットの設定で銘柄を選んでください。"
+}

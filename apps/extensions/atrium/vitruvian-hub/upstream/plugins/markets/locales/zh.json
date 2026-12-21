@@ -1,0 +1,23 @@
+{
+  "markets.name": "行情",
+  "markets.description": "查看加密货币和股票的价格、24 小时涨跌和小图表。",
+  "markets.currency": "货币",
+  "markets.currency_help": "加密货币价格使用的货币。股票保持其市场的货币。",
+  "markets.stock_key": "Twelve Data API 密钥（用于股票）",
+  "markets.stock_key_help": "可选，仅用于股票。在 twelvedata.com 创建免费密钥。免费套餐大约够跟踪 4 只每 15 分钟更新一次的股票。你选择的股票会发送给 Twelve Data。",
+  "markets.watch": "市场行情",
+  "markets.assets": "要关注的资产",
+  "markets.assets_help": "输入加密货币名称；填写 Twelve Data 密钥后也可以搜索股票。加密货币价格来自 CoinGecko，它只会收到你选择的资产。",
+  "markets.crypto_prices": "加密货币价格",
+  "markets.slow_down": "价格服务要求 DashHub 降低请求频率，几分钟后价格会恢复。",
+  "markets.key_refused": "Twelve Data 拒绝了 API 密钥。请在扩展设置中检查。",
+  "markets.unreachable": "{name} 没有响应。一旦恢复，价格就会回来。",
+  "markets.crypto": "加密货币",
+  "markets.stocks": "股票",
+  "markets.price_over_time": "{name} 价格走势",
+  "markets.over_24_hours": "24 小时涨跌",
+  "markets.needs_a_key": "在扩展设置中添加 Twelve Data 密钥即可关注股票。",
+  "markets.turn_it_on": "开启“行情”扩展即可查看价格。",
+  "markets.nothing_to_follow": "没有要关注的资产",
+  "markets.pick_assets": "请在小组件设置中选择资产。"
+}

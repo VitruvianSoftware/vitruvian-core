@@ -61,7 +61,31 @@ def _load_plugin_module(name, path, extra_stubs=None):
     aiohttp_mod.ClientConnectorDNSError = Exception
     aiohttp_mod.ClientSession = object
 
-    stubs = {"aiohttp": aiohttp_mod, "aiohttp.web": aiohttp_web}
+    pil_mod = types.ModuleType("PIL")
+    pil_mod.UnidentifiedImageError = Exception
+    pil_submods = {}
+    for attr in (
+        "Image",
+        "ImageChops",
+        "ImageColor",
+        "ImageDraw",
+        "ImageEnhance",
+        "ImageFilter",
+        "ImageFont",
+        "ImageOps",
+        "ImageGrab",
+    ):
+        sub = types.ModuleType(f"PIL.{attr}")
+        setattr(pil_mod, attr, sub)
+        pil_submods[f"PIL.{attr}"] = sub
+
+    stubs = {
+        "aiohttp": aiohttp_mod,
+        "aiohttp.web": aiohttp_web,
+        "psutil": types.ModuleType("psutil"),
+        "PIL": pil_mod,
+        **pil_submods,
+    }
     if extra_stubs:
         stubs.update(extra_stubs)
 

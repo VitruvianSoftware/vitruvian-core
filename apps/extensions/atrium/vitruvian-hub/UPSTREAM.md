@@ -2,8 +2,8 @@
 
 - **Upstream repository:** https://github.com/alexistb2904/DashHub
 - **License:** MIT (Copyright (c) 2026 Alexis Thierry-Bellefond)
-- **Pinned commit:** `7a808a5cbe27565c6ee5d3a033adfe545494866c` (2026-12-13, `v0.4.0`)
-- **Last synced:** `2026-12-14`
+- **Pinned commit:** `cd0c63086773fdbd566b5f25556719198cb6f634` (2026-12-21, `Refactor documentation components to use DocCodeBlock and DocTable for improved code presentation`, after `0.4.5`)
+- **Last synced:** `2026-12-21`
 - **Local changes ledger:** [`local-changes.tsv`](./local-changes.tsv)
 - **Sync runbook:** [`SYNC.md`](./SYNC.md)
 - **Daily watch workflow:** [`.github/workflows/vitruvian-hub-upstream-watch.yaml`](../../../../.github/workflows/vitruvian-hub-upstream-watch.yaml)

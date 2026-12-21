@@ -1,13 +1,18 @@
 import asyncio
+import base64
+import binascii
+import contextlib
 import copy
 import hashlib
+import json
 import os
 import re
+import struct
+from urllib.parse import urlencode
 
 from aiohttp import web
 
-from .. import i18n, profiles
-from ..api import Plugin
+from .. import deck, devices, fonts, i18n, photos, profiles, themes, widget_code
 from ..builtin.sound import SOUNDS, wav
 from ..paths import ICONS, raw_settings
 from ..apps import app_icon, browse_program, process_for, process_list, running_apps
@@ -51,18 +56,173 @@ async def agents_install(req):
     return web.json_response({"ok": not errors, "hooks": hooks, "errors": errors})
 
 
+@routes.get("/api/admin/agents/remote")
+async def agents_remote(req):
+    plugin = _agents_plugin(req)
+    return web.json_response({"pcs": plugin.remote_list()})
+
+
+@routes.post("/api/admin/agents/remote")
+async def agents_remote_add(req):
+    plugin = _agents_plugin(req)
+    try:
+        body = await req.json()
+        name = body["name"]
+        if not isinstance(name, str):
+            raise ValueError()
+    except (ValueError, KeyError, TypeError):
+        raise web.HTTPBadRequest()
+    running = req.app["settings"]
+    try:
+        added = plugin.remote_add(name, f"{running['pc_ip']}:{running['port']}")
+    except ValueError as error:
+        raise web.HTTPBadRequest(text=str(error))
+    return web.json_response({**added, "pcs": plugin.remote_list()})
+
+
+@routes.delete("/api/admin/agents/remote/{pid}")
+async def agents_remote_remove(req):
+    plugin = _agents_plugin(req)
+    plugin.remote_remove(req.match_info["pid"])
+    return web.json_response({"pcs": plugin.remote_list()})
+
+
+@routes.get("/api/admin/agents/wsl")
+async def agents_wsl(req):
+    plugin = _agents_plugin(req)
+    return web.json_response({"distros": await asyncio.to_thread(plugin.wsl_status, raw_settings()["port"])})
+
+
+@routes.post("/api/admin/agents/wsl")
+async def agents_wsl_change(req):
+    plugin = _agents_plugin(req)
+    try:
+        body = await req.json()
+        distro, remove = body["distro"], body.get("remove", False)
+        if not isinstance(distro, str) or not isinstance(remove, bool):
+            raise ValueError()
+    except (ValueError, KeyError, TypeError):
+        raise web.HTTPBadRequest()
+    port = raw_settings()["port"]
+    errors = await asyncio.to_thread(plugin.wsl_change, distro, port, remove)
+    return web.json_response({"ok": not errors, "errors": errors, "distros": await asyncio.to_thread(plugin.wsl_status, port)})
+
+
 @routes.put("/api/admin/deck")
 async def put_deck(req):
+    host = _host(req)
+    cfg = await req.json()
+    base = cfg.pop("rev", None) if isinstance(cfg, dict) else None
     try:
-        _host(req).set_deck(await req.json())
+        if req.query.get("deck") == "server":
+            if not (host.mirror and host.mirror.editable):
+                raise web.HTTPForbidden(text=i18n.t("core.edit_not_allowed"))
+            rev = await host.mirror.save(cfg, base)
+        else:
+            if base and base != deck.revision(host.deck):
+                raise deck.Conflict
+            host.set_deck(cfg)
+            rev = deck.revision(host.deck)
+    except deck.Conflict:
+        raise web.HTTPConflict(text=i18n.t("core.deck_changed_elsewhere")) from None
     except ValueError as e:
         raise web.HTTPBadRequest(text=str(e))
-    return web.json_response({"ok": True})
+    except PermissionError as e:
+        raise web.HTTPForbidden(text=str(e)) from None
+    except (ConnectionError, TimeoutError):
+        raise web.HTTPServiceUnavailable(text=i18n.t("core.server_no_answer")) from None
+    return web.json_response({"ok": True, "rev": rev})
+
+
+@routes.get("/api/admin/pin")
+async def pin_state(req):
+    return web.json_response({"set": deck.has_pin()})
+
+
+@routes.put("/api/admin/pin")
+async def set_pin(req):
+    try:
+        body = await req.json()
+    except ValueError:
+        raise web.HTTPBadRequest() from None
+    code = body.get("pin") if isinstance(body, dict) else None
+    if not isinstance(code, str):
+        raise web.HTTPBadRequest()
+    try:
+        await asyncio.to_thread(deck.set_pin, code)
+    except ValueError as e:
+        raise web.HTTPBadRequest(text=str(e)) from None
+    return web.json_response({"set": deck.has_pin()})
 
 
 @routes.get("/api/admin/sequences")
 async def sequences(req):
-    return web.json_response([{"value": s["id"], "label": s["name"], "icon": "play"} for s in _host(req).deck.get("sequences", [])])
+    cfg = _server_deck(req) or _host(req).deck
+    return web.json_response([{"value": s["id"], "label": s["name"], "icon": "play"} for s in cfg.get("sequences", [])])
+
+
+@routes.get("/api/admin/profiles")
+async def profile_choices(req):
+    cfg = _server_deck(req) or _host(req).deck
+    return web.json_response([{"value": p["id"], "label": p.get("name") or p["id"], "icon": p.get("icon") or "layers"} for p in cfg.get("profiles") or []])
+
+
+@routes.get("/api/admin/themes")
+async def theme_list(req):
+    return web.json_response(themes.BUILTIN)
+
+
+@routes.get("/api/admin/theme-choices")
+async def theme_choices(req):
+    cfg = _server_deck(req) or _host(req).deck
+    return web.json_response([{"value": "usual", "label": i18n.t("core.usual_theme"), "icon": "undo"},
+                              *({"value": t["id"], "label": t.get("name") or t["id"], "icon": "palette"} for t in themes.every(cfg))])
+
+
+@routes.get("/api/admin/fonts")
+async def font_list(req):
+    found = await asyncio.to_thread(fonts.installed)
+    return web.json_response([{"value": name, "label": name} for name in sorted(found, key=str.casefold)])
+
+
+@routes.post("/api/admin/fonts")
+async def font_upload(req):
+    data = await req.clone(client_max_size=photos.MAX_BYTES + 1).read()
+    try:
+        found = fonts.names(data)
+        # A WOFF keeps its names compressed: its family is the file name the editor sends.
+        if not found and photos.kind(data) not in ("woff", "woff2"):
+            raise ValueError
+        name = await asyncio.to_thread(photos.store, data)
+    except photos.TooLarge:
+        raise web.HTTPRequestEntityTooLarge(photos.MAX_BYTES, len(data), text=i18n.t("core.font_too_large")) from None
+    except photos.Full:
+        raise web.HTTPInsufficientStorage(text=i18n.t("core.photo_too_many")) from None
+    except (ValueError, struct.error):
+        raise web.HTTPUnsupportedMediaType(text=i18n.t("core.font_not_a_font")) from None
+    return web.json_response({"name": name, "family": found[0] if found else None})
+
+
+@routes.post("/api/admin/fonts/use")
+async def font_use(req):
+    try:
+        family = (await req.json())["family"]
+        name = await asyncio.to_thread(fonts.store, family)
+    except (ValueError, KeyError, TypeError, LookupError, OSError):
+        raise web.HTTPNotFound(text=i18n.t("core.font_not_installed")) from None
+    except photos.TooLarge:
+        raise web.HTTPRequestEntityTooLarge(photos.MAX_BYTES, 0, text=i18n.t("core.font_too_large")) from None
+    except photos.Full:
+        raise web.HTTPInsufficientStorage(text=i18n.t("core.photo_too_many")) from None
+    return web.json_response({"name": name, "family": fonts.find(family)})
+
+
+@routes.get("/api/admin/server-actions")
+async def server_actions(req):
+    mirror = _host(req).mirror
+    if not (mirror and mirror.editable):
+        raise web.HTTPNotFound()
+    return web.json_response({"actions": sorted(mirror.actions), **mirror.catalog})
 
 
 @routes.get("/api/admin/screens")
@@ -77,21 +237,9 @@ async def screens(req):
 @routes.get("/api/admin/speakers")
 async def speakers(req):
     app = req.app
-    host = _host(req)
     addresses = {cast["ip"] for cast in app["settings"]["casts"]} | app["viewers"].keys()
     names = known_names(app, addresses)
-    out = [{"value": "screens", "label": i18n.t("core.every_screen"), "icon": "monitor"}]
-    out += [{"value": f"screen:{ip}", "label": address_label(ip, names), "group": i18n.t("core.one_screen"), "icon": "tv"}
-            for ip in sorted(addresses - LOCAL)]
-    for plugin in host.plugins.values():
-        if not host.enabled(plugin) or type(plugin).speakers is Plugin.speakers:
-            continue
-        group = i18n.t(plugin.name, plugin.folder / "locales" if plugin.folder else None)
-        try:
-            out += [{"icon": "speaker", **s, "value": f"{plugin.id}:{s['value']}", "group": group} for s in plugin.speakers()]
-        except Exception as e:
-            print(f"{plugin.id}.speakers() failed: {e!r}", flush=True)
-    return web.json_response(out)
+    return web.json_response(_host(req).speaker_choices(addresses, lambda ip: address_label(ip, names)))
 
 
 @routes.get("/sounds/{name}.wav")
@@ -103,22 +251,67 @@ async def builtin_sound(req):
                         headers={"Cache-Control": "max-age=86400"})
 
 
+def _server_deck(req):
+    host = _host(req)
+    if req.query.get("deck") != "server":
+        return None
+    if not (host.mirror and host.mirror.editable and host.mirror.server_deck):
+        raise web.HTTPForbidden(text=i18n.t("core.edit_not_allowed"))
+    return host.mirror.editor_deck()
+
+
 @routes.get("/api/admin/export")
 async def export_profile(req):
     host = _host(req)
     try:
-        data = profiles.export(host.deck, host, req.query.get("profile") or None)
+        data = profiles.export(_server_deck(req) or host.deck, host, req.query.get("profile") or None)
     except KeyError:
         raise web.HTTPNotFound()
+    remote = req.query.get("deck") == "server"
+    # The file carries its photos: imported later or on another machine, its pages find them again.
+    data["photos"] = {}
+    for name in sorted(photos.named(json.dumps(data))):
+        path = photos.find(name)
+        if path is None and remote:
+            with contextlib.suppress(ConnectionError, TimeoutError, ValueError):
+                path = await host.mirror.fetch_photo(name)
+        if path:
+            data["photos"][name] = base64.b64encode(path.read_bytes()).decode()
     name = re.sub(r"[^\w-]+", "-", data["profile"]["name"]).strip("-").lower() or "profile"
     return web.json_response(data, headers={"Content-Disposition": f'attachment; filename="dashhub-{name}.json"', "Cache-Control": "no-store"})
 
 
+IMPORT_BYTES = 200_000_000
+
+
 async def _import_body(req):
     try:
-        return await req.json()
+        return await req.clone(client_max_size=IMPORT_BYTES).json()
     except ValueError:
         raise web.HTTPBadRequest(text=i18n.t("core.this_file_isnt_a_dashhub_profile")) from None
+
+
+async def _import_photos(host, data, remote):
+    """The photos an exported file carries, each kept only if its bytes hash to its name and the pages use it."""
+    carried = data.pop("photos", None) if isinstance(data, dict) else None
+    if not isinstance(carried, dict):
+        return
+    wanted = photos.named(json.dumps(data))
+    for name, raw in carried.items():
+        if name not in wanted or not isinstance(raw, str):
+            continue
+        try:
+            body = base64.b64decode(raw, validate=True)
+            if photos.name_of(body) != name:
+                continue
+        except (ValueError, binascii.Error):
+            continue
+        try:
+            await asyncio.to_thread(photos.store, body)
+        except photos.Full:
+            raise ValueError(i18n.t("core.photo_too_many")) from None
+        if remote:
+            await host.mirror.push_photo(body)
 
 
 @routes.post("/api/admin/import/preview")
@@ -132,13 +325,61 @@ async def import_preview(req):
 @routes.post("/api/admin/import")
 async def import_profile(req):
     host = _host(req)
-    cfg = copy.deepcopy(host.deck)
+    remote = _server_deck(req)
+    cfg = copy.deepcopy(remote or host.deck)
+    body = await _import_body(req)
     try:
-        pid = profiles.apply(cfg, await _import_body(req), host)
-        host.set_deck(cfg)
+        await _import_photos(host, body, bool(remote))
+        pid = profiles.apply(cfg, body, host)
+        if remote:
+            rev = await host.mirror.save(cfg)
+        else:
+            host.set_deck(cfg)
+            rev = deck.revision(host.deck)
     except ValueError as e:
         raise web.HTTPBadRequest(text=str(e)) from None
-    return web.json_response({"ok": True, "profile": pid, "deck": host.deck})
+    except PermissionError as e:
+        raise web.HTTPForbidden(text=str(e)) from None
+    except (ConnectionError, TimeoutError):
+        raise web.HTTPServiceUnavailable(text=i18n.t("core.server_no_answer")) from None
+    return web.json_response({"ok": True, "profile": pid, "deck": cfg if remote else host.deck, "rev": rev})
+
+
+async def _widget_code_body(req):
+    try:
+        body = await req.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise web.HTTPBadRequest(text=i18n.t("core.widget_code_invalid"))
+    return body
+
+
+@routes.post("/api/admin/widget-code/export")
+async def widget_code_export(req):
+    body = await _widget_code_body(req)
+    try:
+        return web.json_response(widget_code.export(body.get("widget"), _host(req), body.get("name")))
+    except ValueError as e:
+        raise web.HTTPBadRequest(text=str(e)) from None
+
+
+@routes.post("/api/admin/widget-code/check")
+async def widget_code_check(req):
+    body = await _widget_code_body(req)
+    try:
+        return web.json_response(widget_code.check(body.get("code"), _host(req)))
+    except ValueError as e:
+        raise web.HTTPBadRequest(text=str(e)) from None
+
+
+@routes.post("/api/admin/widget-code/actions")
+async def widget_code_actions(req):
+    body = await _widget_code_body(req)
+    try:
+        return web.json_response(widget_code.review_actions(body.get("actions"), _host(req)))
+    except ValueError as e:
+        raise web.HTTPBadRequest(text=str(e)) from None
 
 
 @routes.post("/api/admin/run")
@@ -151,8 +392,25 @@ async def automation_choices(req):
     return web.json_response([{"value": a["id"], "label": a.get("name") or a["id"], "icon": "bolt"} for a in _host(req).deck.get("automations", [])])
 
 
+async def _server_automations(req, message, timeout):
+    mirror, client = _host(req).mirror, req.app.get("link_client")
+    if not (mirror and mirror.editable and client is not None):
+        raise web.HTTPForbidden(text=i18n.t("core.edit_not_allowed"))
+    try:
+        answer = await client.request({"t": "automation", **message}, timeout)
+    except (ConnectionError, TimeoutError):
+        raise web.HTTPServiceUnavailable(text=i18n.t("core.server_no_answer")) from None
+    if answer.get("refused"):
+        raise web.HTTPForbidden(text=answer.get("error") or i18n.t("core.edit_not_allowed"))
+    if answer.get("missing"):
+        raise web.HTTPNotFound()
+    return web.json_response(answer.get("data") if isinstance(answer.get("data"), dict) else {"errors": [i18n.t("core.server_no_answer")]})
+
+
 @routes.post("/api/admin/automation/{aid}/run")
 async def automation_run(req):
+    if req.query.get("deck") == "server":
+        return await _server_automations(req, {"op": "run", "aid": req.match_info["aid"]}, 120)
     auto = req.app["automations"].find(req.match_info["aid"])
     if not auto:
         raise web.HTTPNotFound()
@@ -161,6 +419,8 @@ async def automation_run(req):
 
 @routes.get("/api/admin/automations/activity")
 async def automation_activity(req):
+    if req.query.get("deck") == "server":
+        return await _server_automations(req, {"op": "activity"}, 10)
     return web.json_response(req.app["automations"].activity())
 
 
@@ -175,6 +435,52 @@ async def put_plugin(req):
     if "enabled" in body:
         await host.set_enabled(pid, bool(body["enabled"]))
     return web.json_response({"ok": True})
+
+
+async def _server_plugins(req, message):
+    client = req.app.get("link_client")
+    if client is None or not client.linked:
+        raise web.HTTPNotFound()
+    try:
+        answer = await client.request(message, 15)
+    except (ConnectionError, TimeoutError):
+        raise web.HTTPServiceUnavailable(text=i18n.t("core.server_no_answer")) from None
+    if answer.get("refused"):
+        raise web.HTTPForbidden(text=answer.get("error") or i18n.t("core.server_extensions_admin_only"))
+    if answer.get("missing"):
+        raise web.HTTPNotFound()
+    if message.get("op") == "fetch":
+        if answer.get("status") != 200:
+            raise web.HTTPServiceUnavailable(text=i18n.t("core.server_no_answer"))
+        return web.json_response(answer.get("data"))
+    if not answer.get("ok"):
+        raise web.HTTPBadRequest(text=answer.get("error") or i18n.t("core.manage_not_allowed"))
+    return web.json_response({**(answer.get("data") or {}), "server": client.server_name()})
+
+
+@routes.get("/api/admin/server-plugins")
+async def server_plugins(req):
+    return await _server_plugins(req, {"t": "plugins", "op": "list"})
+
+
+@routes.put("/api/admin/server-plugins/{pid}")
+async def put_server_plugin(req):
+    body, pid = await req.json(), req.match_info["pid"]
+    if not isinstance(body, dict):
+        raise web.HTTPBadRequest()
+    cleared = []
+    if "config" in body:
+        cleared = json.loads((await _server_plugins(req, {"t": "plugins", "op": "config", "pid": pid, "values": body["config"]})).text).get("cleared") or []
+    if "enabled" in body:
+        await _server_plugins(req, {"t": "plugins", "op": "enable", "pid": pid, "on": bool(body["enabled"])})
+    return web.json_response({"ok": True, "cleared": cleared})
+
+
+@routes.get("/api/admin/server-plugins/p/{pid}/{name}")
+async def server_plugin_route(req):
+    query = urlencode([(k, v) for k, v in req.query.items() if k != "deck"])
+    url = f"/p/{req.match_info['pid']}/{req.match_info['name']}" + (f"?{query}" if query else "")
+    return await _server_plugins(req, {"t": "plugins", "op": "fetch", "url": url})
 
 
 @routes.get("/api/admin/apps")
@@ -239,3 +545,56 @@ async def upload_icon(req):
         raise web.HTTPBadRequest(text=i18n.t("core.image_too_large_1_mb_max"))
     (ICONS / name).write_bytes(data)
     return web.json_response({"name": name})
+
+
+@routes.post("/api/admin/photo")
+async def upload_photo(req):
+    host = _host(req)
+    data = await req.clone(client_max_size=photos.MAX_BYTES + 1).read()
+    try:
+        name = await asyncio.to_thread(photos.store, data)
+        if req.query.get("deck") == "server":
+            if not (host.mirror and host.mirror.editable):
+                raise web.HTTPForbidden(text=i18n.t("core.edit_not_allowed"))
+            await host.mirror.push_photo(data)
+    except photos.TooLarge:
+        raise web.HTTPRequestEntityTooLarge(photos.MAX_BYTES, len(data), text=i18n.t("core.photo_too_large")) from None
+    except photos.Full:
+        raise web.HTTPInsufficientStorage(text=i18n.t("core.photo_too_many")) from None
+    except PermissionError as e:
+        raise web.HTTPForbidden(text=str(e)) from None
+    except ValueError:
+        raise web.HTTPUnsupportedMediaType(text=i18n.t("core.unsupported_image_format")) from None
+    except (ConnectionError, TimeoutError):
+        raise web.HTTPServiceUnavailable(text=i18n.t("core.server_no_answer")) from None
+    return web.json_response({"name": name})
+
+
+@routes.get("/photos/{name}")
+async def photo(req):
+    name = req.match_info["name"]
+    path = photos.find(name)
+    host = _host(req)
+    # The first time a screen asks, a linked PC gets the server's photos, and the server those of the pages a PC shares.
+    hub = req.app.get("link_hub")
+    if path is None and photos.FOLDER_NAME.fullmatch(name):
+        path = photos.cached(name) or await asyncio.to_thread(photos.folder_file, name, photos.folders(host.deck))
+    if path is None and (photos.NAME.fullmatch(name) or photos.FOLDER_NAME.fullmatch(name)):
+        with contextlib.suppress(ConnectionError, TimeoutError, ValueError):
+            if host.mirror:
+                path = await host.mirror.fetch_photo(name)
+            elif hub:
+                path = await hub.pc_photo(name, devices.for_ip(req.app, req.remote))
+    if path is None:
+        raise web.HTTPNotFound()
+    # A file of a folder keeps its own name, IMG_1.JPG or photo.jpeg: the type is the one its checked name says.
+    return web.FileResponse(path, headers={"Content-Type": photos.TYPES[name.rsplit(".", 1)[1]], "X-Content-Type-Options": "nosniff",
+                                           "Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@routes.get("/api/admin/folders")
+async def photo_folders(req):
+    try:
+        return web.json_response(await asyncio.to_thread(photos.browse, req.query.get("path", "")))
+    except (OSError, ValueError):
+        raise web.HTTPBadRequest(text=i18n.t("core.folder_cant_open")) from None

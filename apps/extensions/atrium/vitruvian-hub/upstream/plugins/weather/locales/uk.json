@@ -2,14 +2,12 @@
   "weather.weather": "Погода",
   "weather.temperature_and_conditions_for_your_city": "Температура й погодні умови для вашого міста.",
   "weather.city": "Місто",
-  "weather.example_lyon_the_name_is_sent": "Приклад: Київ. Назва надсилається до Open-Meteo, щоб знайти координати.",
   "weather.unit": "Одиниця температури",
   "weather.celsius": "Цельсій (°C)",
   "weather.fahrenheit": "Фаренгейт (°F)",
   "weather.open_the_forecast_on_tap": "Відкривати прогноз за дотиком",
   "weather.enter_a_city_to_turn_on": "Введіть місто, щоб увімкнути погоду.",
   "weather.error_error": "Помилка: {error}",
-  "weather.city_not_found_city": "місто не знайдено: {city}",
   "weather.clear_sky": "Ясно",
   "weather.partly_cloudy": "Мінлива хмарність",
   "weather.overcast": "Похмуро",
@@ -121,5 +119,9 @@
   "weather.from_S": "З півдня",
   "weather.from_SW": "З південного заходу",
   "weather.from_W": "Із заходу",
-  "weather.from_NW": "З північного заходу"
+  "weather.from_NW": "З північного заходу",
+  "weather.city_help": "Введіть назву, потім виберіть місто зі списку.",
+  "weather.city_not_found_status": "Не вдалося знайти «{city}». Виберіть місто зі списку в налаштуваннях.",
+  "weather.city_not_found_title": "Місто не знайдено",
+  "weather.city_not_found_hint": "«{city}» не існує. Виберіть інше місто в налаштуваннях."
 }

@@ -304,7 +304,6 @@ def _install_archive(archive, stage, target, doc, payload, signature):
 
 
 class OCRInstall:
-    """One explicit, cancellable install per application process."""
     def __init__(self, data):
         self.data = Path(data)
         self.release, self.reason = release_config()

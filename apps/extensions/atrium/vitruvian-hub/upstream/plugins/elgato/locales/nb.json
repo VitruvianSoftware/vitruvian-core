@@ -19,5 +19,6 @@
   "elgato.color": "Farge",
   "elgato.pick_a_light": "Velg et lys.",
   "elgato.pick_a_color": "Velg en farge, eller skriv inn en kode som #ff8800.",
-  "elgato.only_the_light_strip": "Bare lysstripen viser farger. Still inn hvittemperaturen i stedet."
+  "elgato.only_the_light_strip": "Bare lysstripen viser farger. Still inn hvittemperaturen i stedet.",
+  "elgato.detected": "Oppdagede lys"
 }

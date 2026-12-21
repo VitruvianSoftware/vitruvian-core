@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 import aiohttp
 from aiohttp import web
 
-from dashhub import xdg
+from dashhub import keyart, xdg
 from dashhub.api import Plugin, action, field, preset
 
 API = "https://slack.com/api/"
@@ -119,9 +119,10 @@ class SlackError(Exception):
 
 class Slack(Plugin):
     id = "slack"
+    scope = "network"
     name = "slack.name"
     description = "slack.description"
-    icon = "chat"
+    icon = "slack"
     opt_in = True
     on_demand = True
     setup_help = "slack.token_help"
@@ -142,6 +143,7 @@ class Slack(Plugin):
             field("channel", "slack.channel_filter", help="slack.channel_filter_help"),
         ]),
     ]
+    stream_deck_support = {"slack.mentions": "simple"}
     presets = [
         preset("slack.unread_mentions", "chat", "value", w=2, h=2, label="slack.unread_mentions", icon="chat", text="{slack.mentions}"),
         preset("slack.unread_dms", "send", "value", w=2, h=2, label="slack.unread_dms", icon="send", text="{slack.unread_dms}"),
@@ -158,10 +160,10 @@ class Slack(Plugin):
     def _reset(self):
         self.me = self.me_name = None
         self.extra_scopes = []
-        self.items = {}       # id -> item, the newest matches of both searches
+        self.items = {}
         self.people = {}      # user id -> name (None: Slack doesn't show that person)
         self.marks = {}       # "channel" or "channel:thread" -> last_read ts, None when Slack keeps none
-        self.checked = {}     # mark key -> poll round it was last fetched
+        self.checked = {}
         self.round = 0
         self.notified = set()
         self.since = None     # Slack time of the first successful poll: nothing older is announced
@@ -198,8 +200,6 @@ class Slack(Plugin):
         if req.query.get("format") == "json":
             return web.json_response(MANIFEST)
         return web.Response(text=manifest_yaml(), content_type="text/plain")
-
-    # Polling
 
     async def poll(self):
         token = self._token()
@@ -404,7 +404,19 @@ class Slack(Plugin):
         body = ", ".join(names[:2]) + (f" +{len(names) - 2}" if len(names) > 2 else "")
         self.notify(self.t("slack.n_new", n=len(shown)), body)
 
-    # Actions
+    def stream_deck(self, w, wide, high):
+        s = self.host.state.get("slack") or {}
+        if not s.get("connected"):
+            return keyart.away("chat")
+        where = str(w.get("channel") or "").strip().lstrip("#").lower()
+        rows = [m for m in s.get("recent") or [] if (w.get("dms", True) or m["kind"] == "mention") and (not where or m["channel"].lstrip("#").lower() == where)]
+        mentions = sum(m["kind"] == "mention" for m in rows) if where else s.get("mentions", 0)
+        dms = sum(m["kind"] != "mention" for m in rows) if where else s.get("unread_dms", 0)
+        if wide * high == 1:
+            return {"faces": [keyart.big(str(mentions + (dms if w.get("dms", True) else 0)), icon="chat", fill="on" if mentions or dms else None)]}
+        counts = [keyart.big(str(mentions), icon="chat"), *([keyart.big(str(dms), icon="send")] if w.get("dms", True) else [])]
+        return {"faces": counts + [{"t": "words", "text": m["author"], "top": "" if m["channel"] == m["author"] else m["channel"],
+                                    "icon": "send" if m["kind"] == "dm" else "chat", "off": not m["unread"]} for m in rows]}
 
     @action("open_message", "slack.open_a_message_on_the_pc", hidden=True, fields=[field("id", "slack.message")])
     async def open_message(self, id=""):

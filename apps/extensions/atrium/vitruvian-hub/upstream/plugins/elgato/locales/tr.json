@@ -19,5 +19,6 @@
   "elgato.color": "Renk",
   "elgato.pick_a_light": "Bir ışık seç.",
   "elgato.pick_a_color": "Bir renk seç veya #ff8800 gibi bir kod gir.",
-  "elgato.only_the_light_strip": "Yalnızca Light Strip renk gösterir. Bunun yerine beyaz sıcaklığını ayarla."
+  "elgato.only_the_light_strip": "Yalnızca Light Strip renk gösterir. Bunun yerine beyaz sıcaklığını ayarla.",
+  "elgato.detected": "Algılanan ışıklar"
 }

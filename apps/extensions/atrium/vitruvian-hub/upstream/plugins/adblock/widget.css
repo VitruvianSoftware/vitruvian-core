@@ -1,0 +1,113 @@
+.adblock {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: clamp(8px, 5cqmin, 14px);
+}
+
+.adblock-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: calc(13px * var(--ts, 1));
+}
+
+.adblock-led {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--text-2);
+}
+
+.adblock.is-paused .adblock-led {
+  background: var(--accent-hi);
+}
+
+.adblock-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.adblock-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.adblock-big {
+  font-size: calc(clamp(22px, 16cqmin, 48px) * var(--ts, 1));
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.adblock.is-paused .adblock-big {
+  color: var(--accent-hi);
+}
+
+.adblock-small {
+  color: var(--text-2);
+  font-size: calc(13px * var(--ts, 1));
+  font-variant-numeric: tabular-nums;
+}
+
+.adblock-button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 12px;
+  border-radius: var(--r);
+  background: var(--raise);
+  color: var(--text);
+  font-size: calc(14px * var(--ts, 1));
+  line-height: 1.2;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  transition: transform 120ms var(--ease);
+}
+
+.adblock-button:active {
+  transform: scale(0.98);
+}
+
+.adblock.is-paused .adblock-button {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+@container (max-height: 150px) {
+  .adblock-head {
+    display: none;
+  }
+}
+
+@container (max-height: 110px) {
+  .adblock-small {
+    display: none;
+  }
+
+  .adblock {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .adblock-button span {
+    display: none;
+  }
+}

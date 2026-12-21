@@ -32,5 +32,6 @@
   "hue.pick_a_color": "Pick a color, or enter a code such as #ff8800.",
   "hue.no_colors": "This light only shows white. Set its white temperature instead.",
   "hue.no_white_temperature": "This light can't change its white temperature.",
-  "hue.setup_help": "DashHub finds the Hue Bridge on your network by itself. The first time, press the round button on the bridge when the status line asks."
+  "hue.setup_help": "DashHub finds the Hue Bridge on your network by itself. The first time, press the round button on the bridge when the status line asks.",
+  "hue.detected": "Detected bridges"
 }

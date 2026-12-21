@@ -1,5 +1,3 @@
-"""Bounded monitor enumeration shared by the lightweight and optional OCR workers."""
-
 import os
 import sys
 import time

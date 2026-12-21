@@ -619,6 +619,8 @@ function mount(stage, plan, latest) {
 		if (el.matches(".page, .sheet, [inert], [aria-hidden=true]")) containers.push(el);
 	}
 	const preview = Boolean(stage.closest(".lib-peek"));
+	const track = stage.closest(".track");
+	const sliding = () => Boolean(track?.classList.contains("moving"));
 	let width = stage.clientWidth,
 		height = stage.clientHeight;
 	let intersecting = false,
@@ -701,12 +703,16 @@ function mount(stage, plan, latest) {
 	function loop(stamp) {
 		frame = 0;
 		if (!visible() || !latest.current.playing) return;
-		if (lastRAF) pressure += (Math.min(70, stamp - lastRAF) - pressure) * 0.045;
+		// A page that slides needs the frames more than the words do, and its slow frames say nothing of what the device can draw.
+		const slides = sliding();
+		if (!slides) {
+			if (lastRAF) pressure += (Math.min(70, stamp - lastRAF) - pressure) * 0.045;
+			if (quality === 2 && (pressure > 23 || work > 6)) quality = 1;
+			else if (quality === 1 && (pressure > 36 || work > 11)) quality = 0;
+			else if (quality < 2 && pressure < 18.5 && work < 3.5) quality++;
+		}
 		lastRAF = stamp;
-		if (quality === 2 && (pressure > 23 || work > 6)) quality = 1;
-		else if (quality === 1 && (pressure > 36 || work > 11)) quality = 0;
-		else if (quality < 2 && pressure < 18.5 && work < 3.5) quality++;
-		const interval = mediaQuery.matches ? 50 : quality === 2 ? 15 : 28;
+		const interval = mediaQuery.matches ? 50 : slides ? 100 : quality === 2 ? 15 : 28;
 		if (stamp - lastPaint >= interval) {
 			const before = performance.now();
 			draw(stamp);
@@ -741,6 +747,8 @@ function mount(stage, plan, latest) {
 	});
 	const intersection = new IntersectionObserver(([entry]) => {
 		intersecting = entry.isIntersecting;
+		// A page dragged into view is still inert: its phrase is laid out now, not on the frame of the release.
+		if (intersecting && sliding() && !visible() && width > 0 && height > 0) draw(performance.now());
 		refresh();
 	});
 	const activity = new MutationObserver(refresh);

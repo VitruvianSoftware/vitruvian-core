@@ -1,9 +1,6 @@
-"""The Activity catalog describes reports; all charts use the shared renderer."""
-
 from dashhub.api import field, preset
 
 
-# Each entry has a stable report ID, shown in its collection and available as a preset.
 REPORTS = {
     "general": (
         ("screen", "stat", "monitor"),

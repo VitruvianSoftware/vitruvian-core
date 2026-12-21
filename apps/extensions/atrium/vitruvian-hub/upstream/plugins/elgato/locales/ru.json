@@ -19,5 +19,6 @@
   "elgato.color": "Цвет",
   "elgato.pick_a_light": "Выберите светильник.",
   "elgato.pick_a_color": "Выберите цвет или введите код, например #ff8800.",
-  "elgato.only_the_light_strip": "Цвета показывает только Light Strip. Задайте вместо этого цветовую температуру."
+  "elgato.only_the_light_strip": "Цвета показывает только Light Strip. Задайте вместо этого цветовую температуру.",
+  "elgato.detected": "Найденные лампы"
 }

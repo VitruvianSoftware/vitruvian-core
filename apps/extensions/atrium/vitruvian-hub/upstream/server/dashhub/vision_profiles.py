@@ -1,4 +1,3 @@
-"""Owner-calibrated Vision zones. Coordinates are local to this DashHub data directory."""
 import asyncio
 import hashlib
 import json
@@ -27,11 +26,10 @@ OPTIONS = {
 
 
 class VisionCalibrationRequired(ValueError):
-    """The owner must calibrate a required slot for the active display."""
+    pass
 
 
 def declarations(plugin, *, check_recognition=True):
-    """Validate extension-owned recognition settings; the calibration only stores rectangles."""
     if not getattr(plugin, "opt_in", False):
         raise ValueError("Named Vision zones require an opt-in extension")
     if not isinstance(plugin.id, str) or not PLUGIN_ID.fullmatch(plugin.id):
@@ -52,7 +50,6 @@ def declarations(plugin, *, check_recognition=True):
             raise ValueError("Unknown named Vision zone option")
         names.append({"id": key, "kind": mode, "label": label.strip(), "required": required})
         specs[key] = {"kind": mode, **{option: slot[option] for option in OPTIONS[mode] if option in slot}}
-    # Validate active mode defaults (including any extension-relative template).
     if check_recognition:
         validate_regions({key: {**spec, "region": (0, 0, 1, 1)} for key, spec in specs.items()}, plugin.folder)
     return names, specs
@@ -78,7 +75,6 @@ def _calibration(monitor, zones, allowed=None):
 
 
 def slot_spec(plugin, slot, region):
-    """Build a deliberate owner preview sample with the extension's declared mode."""
     _, specs = declarations(plugin, check_recognition=False)
     zone = _calibration(1, {slot: region}, specs)["zones"][slot]
     return {**specs[slot], "region": zone}
@@ -100,8 +96,6 @@ def probe_monitors():
 
 
 class VisionProfiles:
-    """One bounded JSON file per plugin, loaded lazily and cached for hot reads."""
-
     def __init__(self, data):
         self.root = Path(data) / "vision" / "profiles"
         self._data = {}
