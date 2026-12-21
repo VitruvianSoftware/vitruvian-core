@@ -558,6 +558,35 @@
       ]
     },
     {
+      "id": "vitruvian-dark-themes",
+      "name": "vitruvian-dark-themes",
+      "kind": "plugin",
+      "category": "Agent Plugin",
+      "status": "in-development",
+      "summary": "Animated SVG wallpapers, subtle Home glows, and syntax palettes layered onto a #101010 / #007acc dark mode color scheme.",
+      "repo": "",
+      "mirrorRepo": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/antigravity/plugins/vitruvian-dark-themes",
+      "source": "apps/antigravity/plugins/vitruvian-dark-themes",
+      "ecosystems": [
+        "antigravity"
+      ],
+      "capabilities": [],
+      "skills": [],
+      "hooks": [],
+      "rules": [],
+      "needs": "Antigravity desktop or Claude Code CLI",
+      "note": "",
+      "installs": [
+        {
+          "tool": "Antigravity",
+          "ecosystem": "antigravity",
+          "label": "Install in Antigravity",
+          "command": "agy plugin install https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/antigravity/plugins/vitruvian-dark-themes",
+          "monorepo_command": "agy plugin install https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/antigravity/plugins/vitruvian-dark-themes"
+        }
+      ]
+    },
+    {
       "id": "vitruvian-orchestrator",
       "name": "vitruvian-orchestrator",
       "kind": "plugin",
