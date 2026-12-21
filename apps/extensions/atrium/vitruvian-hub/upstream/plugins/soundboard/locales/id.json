@@ -29,5 +29,7 @@
   "soundboard.cant_play_this_file": "Soundboard tidak dapat memutar {name}.",
   "soundboard.myinstants_unreachable": "MyInstants tidak merespons. Coba lagi sebentar lagi.",
   "soundboard.too_big": "Suara ini terlalu besar (maks. 10 MB).",
-  "soundboard.name_taken": "Sudah ada suara dengan nama ini."
+  "soundboard.name_taken": "Sudah ada suara dengan nama ini.",
+  "soundboard.only_the_sounds_folder_can_cast": "Hanya suara dari folder suara yang bisa diputar di layar dan speaker.",
+  "soundboard.this_output_is_not_available": "Output ini tidak tersedia. Pastikan ekstensinya aktif."
 }

@@ -1,0 +1,23 @@
+{
+  "markets.name": "Rynki",
+  "markets.description": "Śledź ceny kryptowalut i akcji z ich zmianą w ciągu 24 godzin i małym wykresem.",
+  "markets.currency": "Waluta",
+  "markets.currency_help": "Waluta cen kryptowalut. Akcje zachowują walutę swojego rynku.",
+  "markets.stock_key": "Klucz API Twelve Data (dla akcji)",
+  "markets.stock_key_help": "Opcjonalny, tylko dla akcji. Utwórz darmowy klucz na twelvedata.com. Darmowy plan wystarcza na około 4 akcje odświeżane co 15 minut. Wybrane akcje są wysyłane do Twelve Data.",
+  "markets.watch": "Notowania",
+  "markets.assets": "Aktywa do śledzenia",
+  "markets.assets_help": "Wpisz nazwę kryptowaluty albo akcji, gdy dodasz klucz Twelve Data. Ceny kryptowalut pochodzą z CoinGecko, który otrzymuje tylko wybrane aktywa.",
+  "markets.crypto_prices": "Ceny kryptowalut",
+  "markets.slow_down": "Serwis z cenami poprosił DashHub o zwolnienie. Ceny wrócą za kilka minut.",
+  "markets.key_refused": "Twelve Data odrzuciło klucz API. Sprawdź go w ustawieniach rozszerzenia.",
+  "markets.unreachable": "{name} nie odpowiada. Ceny wrócą, gdy tylko zacznie odpowiadać.",
+  "markets.crypto": "Kryptowaluty",
+  "markets.stocks": "Akcje",
+  "markets.price_over_time": "Cena {name} w czasie",
+  "markets.over_24_hours": "Zmiana w ciągu 24 godzin",
+  "markets.needs_a_key": "Dodaj klucz Twelve Data w ustawieniach rozszerzenia, aby śledzić akcje.",
+  "markets.turn_it_on": "Włącz rozszerzenie Rynki, aby śledzić ceny.",
+  "markets.nothing_to_follow": "Nic do śledzenia",
+  "markets.pick_assets": "Wybierz aktywa w ustawieniach widżetu."
+}

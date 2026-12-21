@@ -25,7 +25,7 @@
   "push.set_a_value": "Een webhookwaarde instellen",
   "push.value": "Waarde",
   "push.clear_a_value": "Een webhookwaarde verwijderen",
-  "push.bad_key": "Een sleutel bestaat alleen uit letters, cijfers, - en _, maximaal 64 tekens.",
+  "push.bad_key": "De naam van de waarde gebruikt alleen letters, cijfers, - en _, tot 64 tekens.",
   "push.too_many_keys": "Te veel webhookwaarden (hoogstens {max}). Verwijder er een paar met DELETE /api/push/<sleutel>.",
   "push.bad_number": "\"add\" verwacht een getal.",
   "push.bad_batch": "Stuur een object zoals {\"cpu\": 41, \"ram\": 63}.",

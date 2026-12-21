@@ -29,5 +29,7 @@
   "soundboard.cant_play_this_file": "De soundboard kan {name} niet afspelen.",
   "soundboard.myinstants_unreachable": "MyInstants reageert niet. Probeer het zo opnieuw.",
   "soundboard.too_big": "Dit geluid is te groot (max. 10 MB).",
-  "soundboard.name_taken": "Er is al een geluid met deze naam."
+  "soundboard.name_taken": "Er is al een geluid met deze naam.",
+  "soundboard.only_the_sounds_folder_can_cast": "Alleen geluiden uit de geluidenmap kunnen op schermen en luidsprekers worden afgespeeld.",
+  "soundboard.this_output_is_not_available": "Deze uitvoer is niet beschikbaar. Controleer of de extensie aanstaat."
 }

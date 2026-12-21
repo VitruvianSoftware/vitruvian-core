@@ -17,12 +17,12 @@ function register(id, about) {
           ${s.scenes.map((name) => html`
             <${Key} key=${name} label=${name} active=${name === s.scene} class="studio-scene"
               onPress=${() => run(w, `${id}.scene`, { scene: name })}>
-              <span class="studio-name">${name}</span>
+              <span class="studio-name" data-fit="0.8">${name}</span>
             <//>`)}
         </div>
         <div class="studio-marks">
-          <span class=${`studio-mark${s.streaming ? " on" : ""}`}>${t(s.streaming ? "shared.studio_live" : "shared.studio_not_live")}</span>
-          <span class=${`studio-mark${s.recording ? " on" : ""}`}>
+          <span class=${`studio-mark${s.streaming ? " on" : ""}`} data-fit="0.8">${t(s.streaming ? "shared.studio_live" : "shared.studio_not_live")}</span>
+          <span class=${`studio-mark${s.recording ? " on" : ""}`} data-fit="0.8">
             ${t(s.recording ? (s.paused ? "shared.studio_paused" : "shared.studio_recording") : "shared.studio_not_recording")}
           </span>
         </div>
@@ -39,11 +39,11 @@ function register(id, about) {
       : st.low_disk ? t("shared.studio_disk_almost_full") : "";
     const output = (on, icon, label, clock) => html`
       <div class=${`studio-out${on ? " on" : ""}`}>
-        <span class="studio-out-label"><${Icon} name=${icon} size=${14} /><span>${label}</span></span>
-        <span class="studio-out-time">${clock || "00:00"}</span>
+        <span class="studio-out-label"><${Icon} name=${icon} size=${14} /><span data-fit="0.8">${label}</span></span>
+        <span class="studio-out-time" data-fit>${clock || "00:00"}</span>
       </div>`;
     const stat = (label, value, high) => html`
-      <div class=${`studio-stat${high ? " high" : ""}`}><dt>${label}</dt><dd>${value}</dd></div>`;
+      <div class=${`studio-stat${high ? " high" : ""}`}><dt data-fit="0.8">${label}</dt><dd data-fit>${value}</dd></div>`;
     const percent = (n) => t("shared.studio_percent", { n: number(n, 1) });
     return html`
       <div class="studio-card">
@@ -52,7 +52,7 @@ function register(id, about) {
           ${output(s.recording, "record",
             t(s.recording ? (s.paused ? "shared.studio_paused" : "shared.studio_recording") : "shared.studio_not_recording"), time.record)}
         </div>
-        ${warn && html`<div class="studio-warn" role="status"><${Icon} name="alert" size=${16} /><span>${warn}</span></div>`}
+        ${warn && html`<div class="studio-warn" role="status"><${Icon} name="alert" size=${16} /><span data-fit="0.8">${warn}</span></div>`}
         <dl class="studio-stats">
           ${st.dropped_pct !== undefined && stat(t("shared.studio_dropped_frames"),
             t("shared.studio_percent_of", { n: number(st.dropped_pct, 1), count: number(st.dropped) }), st.dropping_now)}
@@ -139,7 +139,7 @@ function register(id, about) {
           }}>
           <span class="studio-fill" />
           <span class="studio-level" />
-          <span class="studio-fader-name">${name}</span>
+          <span class="studio-fader-name" data-fit="0.8">${name}</span>
           <span class="studio-fader-pct">${t(muted ? "shared.studio_muted" : "shared.studio_percent", { n: Math.round(at * 100) })}</span>
         </div>
       </div>`;
@@ -207,9 +207,9 @@ function register(id, about) {
             if (last.current && last.current !== picture) URL.revokeObjectURL(last.current);
             last.current = picture;
           }} />`}
-        <span class="studio-tag">${label}</span>
-        ${s.streaming && html`<span class="studio-tag on live">${t("shared.studio_live")}</span>`}
-        ${s.recording && html`<span class="studio-tag on rec">${t(s.paused ? "shared.studio_paused" : "shared.studio_recording")}</span>`}
+        <span class="studio-tag" data-fit="0.8">${label}</span>
+        ${s.streaming && html`<span class="studio-tag on live" data-fit="0.8">${t("shared.studio_live")}</span>`}
+        ${s.recording && html`<span class="studio-tag on rec" data-fit="0.8">${t(s.paused ? "shared.studio_paused" : "shared.studio_recording")}</span>`}
       </div>`;
   }
 

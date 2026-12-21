@@ -10,6 +10,7 @@ import time
 from dateutil import tz
 from dateutil.relativedelta import relativedelta
 
+from dashhub import keyart
 from dashhub.api import Plugin, action, button, field
 
 REPEATS = ("none", "daily", "weekdays", "weekly", "monthly")
@@ -45,7 +46,6 @@ def weekday(moment):
 
 
 def following(due, repeat, anchor, after):
-    """The first occurrence of a repeating reminder that comes after both its current time and `after`."""
     base = max(due, after)
     if repeat in ("daily", "weekdays"):
         moment = dt.datetime.combine(base.date(), due.time())
@@ -83,6 +83,7 @@ def daily_lines(lines):
 
 class Reminders(Plugin):
     id = "reminders"
+    scope = "network"
     name = "reminders.name"
     category = "calendar"
     description = "reminders.description"
@@ -108,6 +109,8 @@ class Reminders(Plugin):
                  field("snooze", "reminders.snooze_minutes", kind="number", min=1, max=1440),
              ]),
     ]
+
+    stream_deck_support = {"reminders.list": "keys"}
 
     presets = [
         button("reminders.in_10_min", "timer", "reminders.add", minutes=10, repeat="none"),
@@ -140,8 +143,6 @@ class Reminders(Plugin):
             return self.t("reminders.lines_not_understood", lines=", ".join(self.problems))
         return self.t("reminders.error", error=self.error) if self.error else None
 
-    # ------------------------------------------------------------ time
-
     def _now(self):
         now = self.clock()
         return now, dt.datetime.fromtimestamp(now, self.zone).replace(tzinfo=None, microsecond=0)
@@ -150,10 +151,7 @@ class Reminders(Plugin):
         return naive.replace(tzinfo=self.zone).timestamp()
 
     def _when(self, r):
-        """When the reminder is (or was) due: the snooze if any, otherwise its time."""
         return r["snoozed"] or self._stamp(dt.datetime.fromisoformat(r["due"]))
-
-    # ------------------------------------------------------------ actions
 
     @action("add", "reminders.add_a_reminder", icon="plus", fields=[
         field("text", "reminders.text", help="reminders.text_help"),
@@ -238,8 +236,6 @@ class Reminders(Plugin):
         self.items.remove(r)
         await self._save()
 
-    # ------------------------------------------------------------ inside
-
     def _minutes(self, minutes):
         try:
             value = float(minutes)
@@ -267,7 +263,6 @@ class Reminders(Plugin):
         return waiting[0] if waiting else None
 
     async def _sync(self):
-        """Keeps the reminders of the "Every day" setting in step with its lines."""
         _, local = self._now()
         lines = daily_lines(self.config.get("daily"))
         self.problems = [text for rid, _, text in lines if rid is None]
@@ -289,7 +284,6 @@ class Reminders(Plugin):
         await self._check(saved=True)
 
     async def _check(self, saved=False):
-        """Rings what is due, then publishes. Each due time (or snooze) rings once."""
         now, _ = self._now()
         before = len(self.items)
         self.items = [r for r in self.items if not (r["done"] and (r["done_at"] or 0) < now - KEEP_DONE)]
@@ -336,8 +330,20 @@ class Reminders(Plugin):
             "overdue": not r["done"] and when <= now, "from_list": bool(r.get("from_list")),
         }
 
+    def stream_deck(self, w, wide, high):
+        s = self.host.state.get("reminders") or {}
+        items = [i for i in s.get("items") or [] if w.get("done") or not i["done"]]
+        if not items:
+            return keyart.away("bell")
+
+        def when(i):
+            at = dt.datetime.fromtimestamp(i["when"], dt.timezone(dt.timedelta(seconds=i.get("offset") or 0)))
+            return at.strftime("%H:%M") if at.date().isoformat() == s.get("today") else f"{at.day}/{at.month:02}"
+
+        return {"faces": [{"t": "words", "text": i["text"], "top": when(i), "icon": "repeat" if i["repeat"] != "none" else None, "fill": keyart.ALERT if i["overdue"] else None,
+                           "off": i["done"], "do": None if i["done"] else [{"do": "reminders.done", "id": i["id"]}]} for i in items[:wide * high]]}
+
     def _arm(self, now):
-        """Wakes poll() right when the next reminder is due, if that comes before the next interval."""
         if self.timer:
             self.timer.cancel()
             self.timer = None

@@ -19,6 +19,8 @@ import json
 
 from aiohttp import web
 
+from .. import i18n
+from ..api import read_capped
 from .base import _host
 
 routes = web.RouteTableDef()
@@ -29,14 +31,14 @@ def _plugin(req):
     host = _host(req)
     plugin = host.plugins.get("push")
     if not plugin or not host.enabled(plugin) or not hasattr(plugin, "put"):
-        raise web.HTTPServiceUnavailable(text="Turn on the Webhooks extension in the editor first.\n")
+        raise web.HTTPServiceUnavailable(text=i18n.t("core.push_turn_on") + "\n")
     return plugin
 
 
 async def _body(req):
     if req.content_length and req.content_length > MAX_BODY:
         raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY, actual_size=req.content_length)
-    raw = await req.content.read(MAX_BODY + 1)
+    raw = await read_capped(req, MAX_BODY)
     if len(raw) > MAX_BODY:
         raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY, actual_size=len(raw))
     text = raw.decode("utf-8", "replace")
@@ -46,7 +48,7 @@ async def _body(req):
             return json.loads(text) if text.strip() else {}
         except json.JSONDecodeError:
             if "json" in kind:
-                raise web.HTTPBadRequest(text="The body is not valid JSON.\n") from None
+                raise web.HTTPBadRequest(text=i18n.t("core.push_bad_json") + "\n") from None
     if kind == "application/x-www-form-urlencoded" and "value" in (form := await _form(text)):
         return form
     return text
@@ -62,8 +64,28 @@ def _bad(e):
     return web.HTTPBadRequest(text=f"{e}\n")
 
 
+def _logged(handler):
+    """Keeps each call in the extension's short list of recent calls, refused ones too. The path has no query, so a ?token never lands there."""
+    async def wrapped(req):
+        try:
+            resp = await handler(req)
+        except web.HTTPException as e:
+            _note(req, e.status, e.text)
+            raise
+        _note(req, resp.status, "")
+        return resp
+    return wrapped
+
+
+def _note(req, status, error):
+    plugin = _host(req).plugins.get("push")
+    if plugin is not None and hasattr(plugin, "note_call"):
+        plugin.note_call(req.method, req.path, req.remote, status, error)
+
+
 @routes.post("/api/push/{key}")
 @routes.put("/api/push/{key}")
+@_logged
 async def push_value(req):
     plugin = _plugin(req)
     try:
@@ -74,6 +96,7 @@ async def push_value(req):
 
 
 @routes.post("/api/push")
+@_logged
 async def push_many(req):
     plugin = _plugin(req)
     body = await _body(req)
@@ -98,6 +121,7 @@ async def push_get(req):
 
 
 @routes.delete("/api/push/{key}")
+@_logged
 async def push_delete(req):
     if not await _plugin(req).remove(req.match_info["key"]):
         raise web.HTTPNotFound()
@@ -105,6 +129,7 @@ async def push_delete(req):
 
 
 @routes.post("/api/notify")
+@_logged
 async def push_notify(req):
     body = await _body(req)
     if isinstance(body, str):
@@ -115,6 +140,7 @@ async def push_notify(req):
 
 
 @routes.post("/api/goto/{page}")
+@_logged
 async def push_goto(req):
     _plugin(req)
     host = _host(req)
@@ -130,6 +156,7 @@ async def push_goto(req):
 
 
 @routes.post("/api/run/{sequence}")
+@_logged
 async def push_run(req):
     plugin = _plugin(req)
     host = _host(req)
@@ -145,3 +172,9 @@ async def push_run(req):
     if out.get("client"):
         host.publish("client", out["client"])
     return web.json_response({"ok": not out.get("errors"), "sequence": found, "errors": out.get("errors", [])})
+
+
+@routes.get("/api/admin/push/calls")
+async def push_calls(req):
+    plugin = _host(req).plugins.get("push")
+    return web.json_response(list(reversed(getattr(plugin, "calls", None) or [])))

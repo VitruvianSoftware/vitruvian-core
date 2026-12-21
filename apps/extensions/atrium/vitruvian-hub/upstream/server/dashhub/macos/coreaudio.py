@@ -45,6 +45,11 @@ MUTE = fourcc("mute")  # kAudioDevicePropertyMute
 # kAudioHardwareServiceDeviceProperty_VirtualMainVolume ('vmvc'): the level the
 # menu bar, System Settings and AppleScript's "output volume" show and move.
 VIRTUAL_MAIN = fourcc("vmvc")
+RUNNING_SOMEWHERE = fourcc("gone")  # kAudioDevicePropertyDeviceIsRunningSomewhere
+PROCESSES = fourcc("prs#")  # kAudioHardwarePropertyProcessObjectList, macOS 14 and later
+PROCESS_PID = fourcc("ppid")
+RECORDING = fourcc("piri")  # kAudioProcessPropertyIsRunningInput
+PLAYING = fourcc("piro")  # kAudioProcessPropertyIsRunningOutput
 
 
 class Address(ctypes.Structure):
@@ -52,8 +57,6 @@ class Address(ctypes.Structure):
 
 
 class HAL:
-    """Thin ctypes layer over AudioObject*. Every method fails soft."""
-
     def __init__(self):
         ca = ctypes.CDLL(COREAUDIO)
         cf = ctypes.CDLL(COREFOUNDATION)
@@ -177,7 +180,6 @@ _hal_lock = threading.Lock()
 
 
 def hal():
-    """The native layer, or None off macOS or when CoreAudio cannot be loaded."""
     global _hal, _hal_failed
     if sys.platform != "darwin":
         return None
@@ -221,7 +223,6 @@ def volume(device, is_input=False, h=None):
 
 
 def scale_channels(current, target):
-    """Levels for channels so their average becomes target while keeping the balance between them."""
     if not current:
         return []
     average = sum(current) / len(current)
@@ -310,6 +311,17 @@ def devices(h=None):
     return out
 
 
+def process_pids(selector=RECORDING, h=None):
+    """The processes recording (RECORDING) or playing (PLAYING) audio now, None where the system cannot say."""
+    h = h or hal()
+    if h is None:
+        return None
+    objects = h.u32_list(SYSTEM, PROCESSES)
+    if not objects and not h.has(SYSTEM, PROCESSES):
+        return None
+    return [pid for pid in (h.u32(obj, PROCESS_PID) for obj in objects if h.u32(obj, selector)) if pid]
+
+
 INPUT_PREFIX = "in:"
 
 
@@ -322,7 +334,6 @@ def device_value(uid, is_input):
 
 
 def default_values(h=None):
-    """device_value() of the default output and input (missing ones left out)."""
     h = h or hal()
     if h is None:
         return set()
@@ -336,7 +347,6 @@ def default_values(h=None):
 
 
 def set_default(value, h=None):
-    """Make the device named by a device_value() the default output or input. Returns "output", "input" or None."""
     h = h or hal()
     if h is None or not value:
         return None
@@ -350,8 +360,8 @@ def set_default(value, h=None):
     return kind if h.set_u32(SYSTEM, selector, GLOBAL, MAIN, device["id"]) else None
 
 
-SLOW_READ = 10  # seconds an AppleScript reading is kept
-SLOW_READ_CAP = 300  # longest wait after repeated empty AppleScript readings
+SLOW_READ = 10
+SLOW_READ_CAP = 300
 
 
 class SlowReading:

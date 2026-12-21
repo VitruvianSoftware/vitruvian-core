@@ -2,14 +2,12 @@
   "weather.weather": "天気",
   "weather.temperature_and_conditions_for_your_city": "あなたの都市の気温と天気。",
   "weather.city": "都市",
-  "weather.example_lyon_the_name_is_sent": "例: 東京。座標を調べるため、名前が Open-Meteo に送信されます。",
   "weather.unit": "温度の単位",
   "weather.celsius": "摂氏 (°C)",
   "weather.fahrenheit": "華氏 (°F)",
   "weather.open_the_forecast_on_tap": "タップで予報を開く",
   "weather.enter_a_city_to_turn_on": "天気をオンにするには都市を入力してください。",
   "weather.error_error": "エラー: {error}",
-  "weather.city_not_found_city": "都市が見つかりません: {city}",
   "weather.clear_sky": "快晴",
   "weather.partly_cloudy": "晴れ時々曇り",
   "weather.overcast": "曇り",
@@ -121,5 +119,9 @@
   "weather.from_S": "南から",
   "weather.from_SW": "南西から",
   "weather.from_W": "西から",
-  "weather.from_NW": "北西から"
+  "weather.from_NW": "北西から",
+  "weather.city_help": "名前を入力し、リストから都市を選んでください。",
+  "weather.city_not_found_status": "「{city}」が見つかりませんでした。設定のリストから都市を選んでください。",
+  "weather.city_not_found_title": "都市が見つかりません",
+  "weather.city_not_found_hint": "「{city}」は存在しません。設定で別の都市を選んでください。"
 }

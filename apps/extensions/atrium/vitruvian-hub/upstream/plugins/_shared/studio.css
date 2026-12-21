@@ -27,10 +27,9 @@
 
 .studio-name {
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: calc(14px * var(--ts, 1));
+  min-width: 0;
+  text-wrap: balance;
 }
 
 .studio-marks {
@@ -99,15 +98,19 @@
 }
 
 .studio-out-label > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .studio-out-time {
+  min-width: 0;
+  overflow: hidden;
   color: var(--text);
   font-size: calc(clamp(18px, 13cqh, 30px) * var(--ts, 1));
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
+  white-space: nowrap;
 }
 
 .studio-out.on .studio-out-time {
@@ -127,9 +130,7 @@
 
 .studio-warn > span {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
 }
 
 .studio-stats {
@@ -154,11 +155,10 @@
 }
 
 .studio-stat dt {
-  overflow: hidden;
   color: var(--text-2);
   font-size: calc(12px * var(--ts, 1));
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  text-wrap: balance;
 }
 
 .studio-stat dd {
@@ -166,7 +166,6 @@
   overflow: hidden;
   font-size: calc(15px * var(--ts, 1));
   font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -269,9 +268,8 @@
 
 .studio-fader-name {
   min-width: 0;
-  overflow: hidden;
   font-size: calc(14px * var(--ts, 1));
-  text-overflow: ellipsis;
+  text-wrap: balance;
 }
 
 .studio-fader-pct {
@@ -297,6 +295,8 @@
 }
 
 .studio-tag {
+  display: -webkit-box;
+  min-width: 0;
   position: absolute;
   bottom: 8px;
   left: 8px;
@@ -307,8 +307,8 @@
   background: var(--tile);
   color: var(--text-2);
   font-size: calc(12px * var(--ts, 1));
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .studio-tag.on {

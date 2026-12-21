@@ -1,0 +1,214 @@
+.proxmox {
+  padding: 0;
+}
+
+.proxmox-in {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: clamp(8px, 5cqmin, 14px);
+  text-align: left;
+}
+
+.proxmox-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.proxmox-led,
+.proxmox-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--text-2);
+}
+
+.proxmox-led {
+  align-self: center;
+}
+
+.proxmox.is-bad .proxmox-led,
+.is-bad .proxmox-dot {
+  background: var(--accent-hi);
+}
+
+.is-off .proxmox-dot {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--line);
+}
+
+.proxmox-big {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: calc(22px * var(--ts, 1));
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.proxmox.is-bad .proxmox-big,
+.is-bad .proxmox-num {
+  color: var(--accent-hi);
+}
+
+.proxmox-small {
+  color: var(--text-2);
+  font-size: calc(13px * var(--ts, 1));
+  min-width: 0;
+  text-wrap: balance;
+}
+
+.proxmox-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 2px 24px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+}
+
+.proxmox-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  font-size: calc(14px * var(--ts, 1));
+}
+
+.proxmox-row.is-off .proxmox-name {
+  color: var(--text-2);
+}
+
+.proxmox-name {
+  min-width: 0;
+  text-wrap: balance;
+}
+
+.proxmox-num {
+  color: var(--text-2);
+  font-size: calc(12px * var(--ts, 1));
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.proxmox-mem {
+  min-width: 6ch;
+}
+
+@container (max-width: 260px) {
+  .proxmox-mem {
+    display: none;
+  }
+}
+
+@container (max-width: 200px) or (max-height: 130px) {
+  .proxmox-list {
+    display: none;
+  }
+
+  .proxmox-in {
+    align-items: center;
+    justify-content: center;
+  }
+
+  .proxmox-head {
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    text-align: center;
+  }
+
+  .proxmox-big {
+    font-size: calc(clamp(20px, min(26cqh, 20cqw), 40px) * var(--ts, 1));
+  }
+}
+
+.proxmox-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  align-content: start;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+
+.proxmox-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: var(--r);
+  background: var(--tile);
+}
+
+.proxmox-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.proxmox-card .proxmox-name {
+  flex: 1;
+}
+
+.proxmox-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  color: var(--text-2);
+  font-size: calc(13px * var(--ts, 1));
+  overflow-wrap: anywhere;
+}
+
+.proxmox-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.proxmox-power {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--r);
+  background: var(--raise);
+  color: var(--text);
+  font-size: calc(14px * var(--ts, 1));
+  transition: transform 120ms var(--ease), background 180ms var(--ease);
+}
+
+.proxmox-power:active {
+  transform: scale(0.98);
+}
+
+.proxmox-power.is-armed {
+  background: var(--accent);
+  color: var(--on-accent);
+}

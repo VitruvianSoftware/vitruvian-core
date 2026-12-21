@@ -19,5 +19,6 @@
   "elgato.color": "Color",
   "elgato.pick_a_light": "Elige una luz.",
   "elgato.pick_a_color": "Elige un color o escribe un código como #ff8800.",
-  "elgato.only_the_light_strip": "Solo el Light Strip muestra colores. Ajusta la temperatura del blanco."
+  "elgato.only_the_light_strip": "Solo el Light Strip muestra colores. Ajusta la temperatura del blanco.",
+  "elgato.detected": "Luces detectadas"
 }

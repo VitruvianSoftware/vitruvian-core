@@ -1,22 +1,14 @@
-diff --git a/server/dashhub/routes/base.py b/server/dashhub/routes/base.py
-index 766879a..dd3b74e 100644
 --- a/server/dashhub/routes/base.py
 +++ b/server/dashhub/routes/base.py
-@@ -4,11 +4,13 @@ import hmac
- import html
- import ipaddress
- import json
-+import os
- import re
- import socket
+@@ -11,6 +11,7 @@
  import sys
  import time
  import traceback
 +from urllib.parse import urlencode
  
- from aiohttp import web
+ from urllib.parse import urlsplit
  
-@@ -279,6 +281,22 @@ def guard(settings):
+@@ -443,6 +444,22 @@
              raise web.HTTPForbidden()
          if role != "admin" and (req.path in PC_ONLY or req.path.startswith("/api/admin/")):
              raise web.HTTPForbidden()
@@ -36,11 +28,9 @@ index 766879a..dd3b74e 100644
 +                return resp
 +            else:
 +                raise web.HTTPForbidden()
-         if role == "view" and req.method not in READ_ONLY:
+         # A view-only screen still says what it shows: its report changes nothing on the PC but its own entry.
+         if role == "view" and req.method not in READ_ONLY and req.path != "/api/screen":
              raise web.HTTPForbidden()
-         req["role"] = role
-diff --git a/server/dashhub/routes/extensions.py b/server/dashhub/routes/extensions.py
-index 462818c..e403c9c 100644
 --- a/server/dashhub/routes/extensions.py
 +++ b/server/dashhub/routes/extensions.py
 @@ -1,6 +1,7 @@
@@ -51,7 +41,7 @@ index 462818c..e403c9c 100644
  import shutil
  import tempfile
  import time
-@@ -189,6 +190,8 @@ async def remove_extension(req):
+@@ -238,6 +239,8 @@
  
  @routes.post("/api/admin/market/install")
  async def market_install(req):
@@ -60,7 +50,7 @@ index 462818c..e403c9c 100644
      try:
          body = await req.json()
          slug, tag = market.check_slug(body.get("slug")), body.get("tag")
-@@ -210,6 +213,8 @@ async def market_install(req):
+@@ -259,6 +262,8 @@
  
  @routes.post("/api/admin/market/manual")
  async def market_manual(req):

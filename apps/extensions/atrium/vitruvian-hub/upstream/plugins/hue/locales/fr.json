@@ -32,5 +32,6 @@
   "hue.pick_a_color": "Choisis une couleur, ou saisis un code comme #ff8800.",
   "hue.no_colors": "Cette lumière n'affiche que du blanc. Règle plutôt sa température.",
   "hue.no_white_temperature": "Cette lumière ne peut pas changer la température de son blanc.",
-  "hue.setup_help": "DashHub trouve tout seul le pont Hue sur ton réseau. La première fois, appuie sur le bouton rond du pont quand la ligne d'état te le demande."
+  "hue.setup_help": "DashHub trouve tout seul le pont Hue sur ton réseau. La première fois, appuie sur le bouton rond du pont quand la ligne d'état te le demande.",
+  "hue.detected": "Ponts détectés"
 }

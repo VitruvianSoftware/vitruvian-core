@@ -25,7 +25,7 @@ LIMITS = {"timeout": (15, 1, 300), "answer_mb": (4, 1, 200), "value_kb": (150, 1
 
 
 class Safe(ValueError):
-    """An error whose text is written here, so it can go to a screen as it is."""
+    pass
 
 
 def explain(error):

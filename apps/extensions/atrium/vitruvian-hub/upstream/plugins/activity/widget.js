@@ -258,7 +258,7 @@ function Current({ w }) {
           src: `/p/activity/icon?app=${encodeURIComponent(data.icon_id)}`,
           onError: (event) => { event.currentTarget.hidden = true; } }),
         label),
-      h("span", { class: "activity-current-meta" }, formatMetric(seconds, "minutes"),
+      h("span", { class: "activity-current-meta", "data-fit": "" }, formatMetric(seconds, "minutes"),
         data.category && h("span", null, labelFor(data.category))));
   }
   return h(Box, { frame, result }, content);

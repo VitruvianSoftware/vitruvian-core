@@ -2,7 +2,6 @@
   "calendar.name": "Agenda",
   "calendar.description": "Toont je agenda van Google, Outlook of iCloud via het privé-ICS-adres van de agenda, zonder in te loggen.",
   "calendar.calendars": "Agenda's",
-  "calendar.calendars_help": "Eén per regel: de privélink van de agenda, of een naam, een | en de link, zoals Work | https://…. Google Agenda: Settings, klik op de agenda, Integrate calendar, en kopieer dan Secret address in iCal format. Outlook: Settings, Calendar, Shared calendars, Publish a calendar, en kopieer dan de ICS-link. iCloud: deel de agenda als openbare agenda en kopieer de link. Een agendabestand op deze pc werkt ook. Je hoeft nergens in te loggen en DashHub kan je agenda niet wijzigen. Iedereen met de link kan de agenda lezen, dus houd hem voor jezelf. Lekt hij uit, maak dan in de instellingen van de agenda een nieuwe aan. De links blijven op deze pc en verschijnen nooit op de schermen.",
   "calendar.days_ahead": "Getoonde dagen",
   "calendar.hide_all_day": "Hele-dagafspraken verbergen",
   "calendar.notify_before": "Banner voor een afspraak (minuten)",
@@ -48,5 +47,10 @@
   "calendar.then_title_at": "Daarna {title}, {time}",
   "calendar.one_event": "Vandaag 1 afspraak",
   "calendar.n_events": "Vandaag {n} afspraken",
-  "calendar.free_today": "Niets vandaag"
+  "calendar.free_today": "Niets vandaag",
+  "calendar.setup_help": "Google Agenda: open Instellingen, klik onder “Instellingen voor mijn agenda's” op je agenda, dan op “Agenda integreren” en kopieer het “Geheime adres in iCal-indeling”. Outlook: Instellingen, Agenda, Gedeelde agenda's, “Een agenda publiceren”, kies je agenda en “Kan alle details bekijken” en kopieer de ICS-link. iCloud: klik in Agenda op het deelicoon naast de agenda, vink “Openbare agenda” aan en kopieer de link. Je meldt je niet aan en DashHub kan niets wijzigen. Iedereen met de link kan je agenda lezen, dus houd hem voor jezelf. Lekt hij uit, maak dan een nieuwe in de agendainstellingen.",
+  "calendar.link": "Link",
+  "calendar.entry_name": "Naam",
+  "calendar.rows_help": "Eén rij per agenda: een naam als je wilt en de privélink. Een .ics-bestand op deze pc werkt ook.",
+  "calendar.agenda_unreachable": "Agenda onbereikbaar"
 }

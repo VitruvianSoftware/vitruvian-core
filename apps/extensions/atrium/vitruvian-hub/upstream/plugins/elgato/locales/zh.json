@@ -19,5 +19,6 @@
   "elgato.color": "颜色",
   "elgato.pick_a_light": "请选择灯。",
   "elgato.pick_a_color": "请选择颜色，或输入颜色代码，例如 #ff8800。",
-  "elgato.only_the_light_strip": "只有 Light Strip 能显示颜色。请改为设置白光色温。"
+  "elgato.only_the_light_strip": "只有 Light Strip 能显示颜色。请改为设置白光色温。",
+  "elgato.detected": "检测到的灯"
 }

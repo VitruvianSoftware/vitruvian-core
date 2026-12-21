@@ -1,0 +1,23 @@
+{
+  "markets.name": "Markets",
+  "markets.description": "Follow crypto and stock prices with their change over 24 hours and a small chart.",
+  "markets.currency": "Currency",
+  "markets.currency_help": "The currency crypto prices are shown in. Stocks keep the currency of their market.",
+  "markets.stock_key": "Twelve Data API key (for stocks)",
+  "markets.stock_key_help": "Optional, only for stocks. Create a free key at twelvedata.com. The free plan allows about 4 stocks refreshed every 15 minutes. The stocks you pick are sent to Twelve Data.",
+  "markets.watch": "Market prices",
+  "markets.assets": "Assets to follow",
+  "markets.assets_help": "Type a crypto name, or a stock once a Twelve Data key is set. Crypto prices come from CoinGecko: the assets you pick are sent to it, never anything else.",
+  "markets.crypto_prices": "Crypto prices",
+  "markets.slow_down": "The price service asked DashHub to slow down. Prices come back in a few minutes.",
+  "markets.key_refused": "Twelve Data refused the API key. Check it in the extension settings.",
+  "markets.unreachable": "{name} isn't answering. Prices come back as soon as it does.",
+  "markets.crypto": "Crypto",
+  "markets.stocks": "Stocks",
+  "markets.price_over_time": "{name} price over time",
+  "markets.over_24_hours": "Change over 24 hours",
+  "markets.needs_a_key": "Add a Twelve Data key in the extension settings to follow stocks.",
+  "markets.turn_it_on": "Turn on the Markets extension to follow prices.",
+  "markets.nothing_to_follow": "Nothing to follow",
+  "markets.pick_assets": "Pick assets in the widget settings."
+}

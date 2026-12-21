@@ -1,0 +1,23 @@
+{
+  "markets.name": "Mercados",
+  "markets.description": "Sigue el precio de criptomonedas y acciones con su variación en 24 horas y un pequeño gráfico.",
+  "markets.currency": "Moneda",
+  "markets.currency_help": "La moneda de los precios de las criptomonedas. Las acciones mantienen la moneda de su mercado.",
+  "markets.stock_key": "Clave de API de Twelve Data (para acciones)",
+  "markets.stock_key_help": "Opcional, solo para acciones. Crea una clave gratuita en twelvedata.com. El plan gratuito da para unas 4 acciones actualizadas cada 15 minutos. Las acciones que elijas se envían a Twelve Data.",
+  "markets.watch": "Cotizaciones",
+  "markets.assets": "Activos que seguir",
+  "markets.assets_help": "Escribe el nombre de una criptomoneda, o de una acción cuando hayas añadido una clave de Twelve Data. Los precios de las criptomonedas vienen de CoinGecko, que solo recibe los activos que eliges.",
+  "markets.crypto_prices": "Precios de criptomonedas",
+  "markets.slow_down": "El servicio de precios pidió a DashHub que vaya más despacio. Los precios vuelven en unos minutos.",
+  "markets.key_refused": "Twelve Data rechazó la clave de API. Revísala en los ajustes de la extensión.",
+  "markets.unreachable": "{name} no responde. Los precios vuelven en cuanto responda.",
+  "markets.crypto": "Criptomonedas",
+  "markets.stocks": "Acciones",
+  "markets.price_over_time": "Precio de {name} a lo largo del tiempo",
+  "markets.over_24_hours": "Variación en 24 horas",
+  "markets.needs_a_key": "Añade una clave de Twelve Data en los ajustes de la extensión para seguir acciones.",
+  "markets.turn_it_on": "Activa la extensión Mercados para seguir precios.",
+  "markets.nothing_to_follow": "Nada que seguir",
+  "markets.pick_assets": "Elige activos en los ajustes del widget."
+}

@@ -2,14 +2,12 @@
   "weather.weather": "Weather",
   "weather.temperature_and_conditions_for_your_city": "Temperature and conditions for your city.",
   "weather.city": "City",
-  "weather.example_lyon_the_name_is_sent": "Example: Lyon. The name is sent to Open-Meteo to find its coordinates.",
   "weather.unit": "Temperature unit",
   "weather.celsius": "Celsius (°C)",
   "weather.fahrenheit": "Fahrenheit (°F)",
   "weather.open_the_forecast_on_tap": "Open the forecast on tap",
   "weather.enter_a_city_to_turn_on": "Enter a city to turn on the weather.",
   "weather.error_error": "Error: {error}",
-  "weather.city_not_found_city": "city not found: {city}",
   "weather.clear_sky": "Clear sky",
   "weather.partly_cloudy": "Partly cloudy",
   "weather.overcast": "Overcast",
@@ -121,5 +119,9 @@
   "weather.from_S": "From the south",
   "weather.from_SW": "From the southwest",
   "weather.from_W": "From the west",
-  "weather.from_NW": "From the northwest"
+  "weather.from_NW": "From the northwest",
+  "weather.city_help": "Type a name, then pick a city from the list.",
+  "weather.city_not_found_status": "Could not find \"{city}\". Pick a city from the list in the settings.",
+  "weather.city_not_found_title": "City not found",
+  "weather.city_not_found_hint": "\"{city}\" does not exist. Pick another city in the settings."
 }

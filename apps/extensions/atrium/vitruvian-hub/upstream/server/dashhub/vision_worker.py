@@ -98,7 +98,6 @@ def _template_score(image, template):
     best = 0.0
     for y in range(ny):
         for start in range(y * width, y * width + nx):
-            # Reject constant/low-contrast background before scoring the sample.
             if frame[start + high_i] - frame[start + low_i] < 2:
                 continue
             values = [frame[start + offset] for offset in offsets]
@@ -208,7 +207,6 @@ def run(pipe):
 
 
 def run_stdio():
-    """Private, length-bounded stdin/stdout channel for the frozen Windows sidecar."""
     class Stdio:
         def recv(self):
             raw = sys.stdin.buffer.readline(64 * 1024 + 1)

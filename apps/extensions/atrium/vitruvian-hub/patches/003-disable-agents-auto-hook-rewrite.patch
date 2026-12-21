@@ -1,7 +1,7 @@
 --- a/plugins/agents/plugin.py
 +++ b/plugins/agents/plugin.py
-@@ -238,6 +238,8 @@
-         asyncio.get_running_loop().run_in_executor(None, self._refresh_hooks)
+@@ -310,6 +310,8 @@
+         install.EXTRA_HOMES.update(found)
  
      def _refresh_hooks(self):
 +        if os.environ.get("VITRUVIAN_HUB_AUTO_HOOKS") != "1":

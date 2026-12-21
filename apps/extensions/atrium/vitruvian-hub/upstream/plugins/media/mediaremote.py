@@ -38,7 +38,6 @@ MAX_LINE = 16_000_000
 
 
 def build(out=DYLIB, arch=None):
-    """Compile the helper with the Xcode command line tools. Returns the dylib path."""
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     args = ["clang", "-dynamiclib", "-fobjc-arc", "-O2", "-Wall", "-mmacosx-version-min=11.0",
@@ -50,8 +49,6 @@ def build(out=DYLIB, arch=None):
 
 
 class Helper:
-    """One persistent helper process shared by reads and controls. Thread-safe; every method fails soft."""
-
     TTL = 10  # a cached reading is used this long between change notifications (a liveness check after that)
     TIMEOUT = 2
 
@@ -78,7 +75,6 @@ class Helper:
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
 
     def _ensure(self):
-        """The running process, starting it if needed (with a growing pause after failures). Caller holds the lock."""
         if self.proc is not None and self.proc.poll() is None:
             return self.proc
         if self.proc is not None:
@@ -137,7 +133,6 @@ class Helper:
                 waiter[0].set()
 
     def request(self, command, value=None):
-        """The helper's reply, or None when it is unavailable or did not answer in time."""
         with self.lock:
             proc = self._ensure()
             if proc is None:
@@ -206,8 +201,6 @@ class Helper:
 
 
 class MediaRemoteSource:
-    """Same interface as nowplaying.NowPlayingCli: read(), artwork(), command()."""
-
     def __init__(self, helper, nowplaying):
         self.helper, self.np = helper, nowplaying
         self.clock = nowplaying.Clock()

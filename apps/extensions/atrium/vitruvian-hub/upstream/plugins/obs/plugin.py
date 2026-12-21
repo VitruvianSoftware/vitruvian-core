@@ -15,6 +15,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
+from dashhub import keyart
 from dashhub.api import Plugin, action, button, control, field, preset, slider
 from dashhub.net import client_session
 
@@ -86,13 +87,13 @@ class Obs(Plugin):
     name = "obs.name"
     description = "obs.description"
     setup_help = "obs.setup_help"
-    icon = "video"
+    icon = "obs"
     interval = 1
     always = True
     settings = [
-        field("host", "obs.address", default="127.0.0.1", help="obs.address_help"),
-        field("port", "obs.port", kind="number", default=4455),
-        field("password", "obs.password", kind="secret", help="obs.password_help"),
+        field("host", "obs.address", default="127.0.0.1", required=True, help="obs.address_help"),
+        field("port", "obs.port", kind="number", default=4455, setup=True),
+        field("password", "obs.password", kind="secret", setup=True, help="obs.password_help"),
         field("drop_alert", "obs.warn_above_dropped_frames", kind="number", default=2, help="obs.warn_above_dropped_frames_help"),
         field("banners", "obs.show_warnings_as_banners", kind="bool", default=True, help="obs.show_warnings_as_banners_help"),
         field("meters", "obs.level_meters", kind="bool", default=False, help="obs.level_meters_help"),
@@ -112,6 +113,7 @@ class Obs(Plugin):
         ]),
         dict(type="obs.events", may=[], label="obs.history", icon="list", w=6, h=6, fields=[]),
     ]
+    stream_deck_support = {"obs.scenes": "keys", "obs.mixer": "keys", "obs.status": "simple", "obs.events": "simple"}
     presets = [
         preset("obs.current_scene", "video", "value", w=4, h=2, label="obs.scene", icon="video", text="{obs.scene}"),
         preset("obs.stream_time", "broadcast", "value", w=4, h=2, label="obs.stream_time", icon="broadcast", text="{obs_time.stream}"),
@@ -121,7 +123,10 @@ class Obs(Plugin):
         preset("obs.disk_space", "disk", "value", w=4, h=2, label="obs.disk_space", icon="disk", text="obs.disk_space_text"),
         preset("obs.preview_monitor", "monitor", "obs.monitor", w=8, h=6, view="preview", every="1"),
         button("obs.mic", "mic", "obs.mic", icon_on="mic-off"),
-        button("obs.record", "record", "obs.record", mode="toggle"),
+        button("obs.go_live", "broadcast", "obs.stream", mode="toggle",
+               keywords=["direct", "live", "go live", "stream", "streaming", "diffusion", "lancer le direct", "start stream"]),
+        button("obs.start_recording", "record", "obs.record", mode="toggle",
+               keywords=["enregistrer", "enregistrement", "record", "recording", "rec", "lancer l'enregistrement", "start recording"]),
         button("obs.save_replay", "download", "obs.save_replay"),
         slider("obs.mic_volume", "mic", "obs.volume", input="Mic/Aux"),
     ]
@@ -170,12 +175,57 @@ class Obs(Plugin):
         self.task = asyncio.create_task(self._keep())
 
     def status(self):
-        return {
-            "ready": None, "connecting": self.t("obs.connecting"), "auth": self.t("obs.wrong_password"),
-            "off": self.t("obs.obs_isnt_answering"),
-        }.get(self.problem, self.problem)
+        if self.problem in (None, "", "ready"):
+            return None
+        if self.problem == "connecting":
+            return "warn", self.t("obs.connecting")
+        if self.problem == "auth":
+            return "error", self.t("obs.wrong_password"), "password"
+        if self.problem == "off":
+            return "warn", self.t("obs.obs_isnt_answering")
+        return "error", self.problem
 
-    # Routes
+    def stream_deck(self, w, wide, high):
+        state, kind, keys = self.host.state, str(w.get("type")).partition(".")[2], wide * high
+        s = state.get(self.id) or {}
+        if kind == "events":
+            feed = (state.get(f"{self.id}_feed") or [])[::-1][:keys]
+            return {"faces": [{"t": "words", "text": e.get("title") or "", "icon": e.get("icon")} for e in feed]} if feed else keyart.away("list")
+        if not s.get("connected"):
+            return keyart.away({"status": "pulse", "mixer": "sliders"}.get(kind, "video"))
+        if kind == "scenes":
+            scenes, now = s.get("scenes") or [], s.get("scene")
+            if not scenes:
+                return keyart.away("video")
+            if keys == 1:
+                after = scenes[(scenes.index(now) + 1) % len(scenes)] if now in scenes else scenes[0]
+                return {"faces": [{"t": "words", "text": now or "", "icon": "broadcast" if s.get("streaming") else "video",
+                                   "do": [{"do": f"{self.id}.scene", "scene": after}]}]}
+            return {"faces": [{"t": "words", "text": n, "fill": "on" if n == now else None,
+                               "do": None if n == now else [{"do": f"{self.id}.scene", "scene": n}]} for n in scenes[:keys]]}
+        if kind == "mixer":
+            volume, muted = s.get("volume") or {}, s.get("muted") or {}
+            picked = [n for n in ((x.get("value") if isinstance(x, dict) else x) for x in w.get("inputs") or []) if n in volume]
+            names = (picked or [n for n in s.get("mixer") or [] if n in volume])[:keys]
+            return {"faces": [{"t": "ring", "ratio": keyart.part(keyart.number(volume[n])), "icon": "volume-off" if muted.get(n) else "volume", "foot": n,
+                               "off": bool(muted.get(n)), "do": [{"do": f"{self.id}.mute", "input": n}]} for n in names]} if names else keyart.away("sliders")
+        if kind != "status":
+            return None
+        st, clock = state.get(f"{self.id}_stats") or {}, state.get(f"{self.id}_time") or {}
+
+        def out(on, icon, spent, alert=False):
+            return keyart.big(spent or "00:00", icon=icon, fill=keyart.ALERT if alert else "on") if on else {"t": "icon", "icon": icon, "off": True}
+
+        stream = out(s.get("streaming"), "broadcast", clock.get("stream"), s.get("reconnecting") or st.get("dropping_now"))
+        record = out(s.get("recording"), "pause" if s.get("paused") else "record", clock.get("record"))
+        stats = [keyart.big(keyart.fmt(keyart.number(st[key]), how), icon=icon, foot=self.t(unit, n="").strip() if unit else "", fill=keyart.ALERT if st.get(alert) else None)
+                 for key, icon, how, unit, alert in (("dropped_pct", "pulse", "percent", "", "dropping_now"), ("bitrate", "upload", "full", "shared.studio_kbps", ""),
+                                                     ("cpu", "cpu", "percent", "", ""), ("fps", "film", None, "shared.studio_fps", ""),
+                                                     ("disk", "disk", "full", "shared.studio_gb", "low_disk"), ("memory", "memory", "full", "shared.studio_mb", ""))
+                 if key in st]
+        if keys == 1:
+            return {"faces": [stream if s.get("streaming") or not s.get("recording") else record]}
+        return {"faces": [stream, record, *stats][:keys]}
 
     def routes(self):
         live, kinds = self.live, self.kinds
@@ -264,8 +314,6 @@ class Obs(Plugin):
             shot = self.shots[(name, width)] = (time.monotonic(), base64.b64decode(data.split(",", 1)[-1]))
         return web.Response(body=shot[1], content_type="image/jpeg" if self.image == "jpg" else "image/png",
                             headers={"Cache-Control": "no-store"})
-
-    # Connection
 
     def _password(self):
         given = self.config.get("password") or ""
@@ -606,8 +654,6 @@ class Obs(Plugin):
             "mic": self.mic, "mic_muted": bool(live["muted"].get(self.mic)) if ready and self.mic else None,
         })
 
-    # Health
-
     async def poll(self):
         self._tick()
         now = time.monotonic()
@@ -690,8 +736,6 @@ class Obs(Plugin):
             await self.call(kind, **data)
         except Refused as e:
             raise RuntimeError({UNKNOWN_REQUEST: self.t("obs.needs_a_newer_obs"), NOT_RUNNING: self.t("obs.not_recording_now")}.get(e.code, refused)) from None
-
-    # Actions
 
     @action("scene", "obs.switch_scene", icon="video", active="obs.current.{scene}", select=True, fields=[
         field("scene", "obs.scene", kind="remote", url="/p/obs/scenes"),

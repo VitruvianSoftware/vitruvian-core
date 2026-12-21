@@ -2,14 +2,12 @@
   "weather.weather": "Погода",
   "weather.temperature_and_conditions_for_your_city": "Температура и погодные условия в вашем городе.",
   "weather.city": "Город",
-  "weather.example_lyon_the_name_is_sent": "Пример: Москва. Название отправляется в Open-Meteo, чтобы найти координаты.",
   "weather.unit": "Единица температуры",
   "weather.celsius": "Цельсий (°C)",
   "weather.fahrenheit": "Фаренгейт (°F)",
   "weather.open_the_forecast_on_tap": "Открывать прогноз по нажатию",
   "weather.enter_a_city_to_turn_on": "Введите город, чтобы включить погоду.",
   "weather.error_error": "Ошибка: {error}",
-  "weather.city_not_found_city": "город не найден: {city}",
   "weather.clear_sky": "Ясно",
   "weather.partly_cloudy": "Переменная облачность",
   "weather.overcast": "Пасмурно",
@@ -121,5 +119,9 @@
   "weather.from_S": "С юга",
   "weather.from_SW": "С юго-запада",
   "weather.from_W": "С запада",
-  "weather.from_NW": "С северо-запада"
+  "weather.from_NW": "С северо-запада",
+  "weather.city_help": "Введите название, затем выберите город из списка.",
+  "weather.city_not_found_status": "Не удалось найти «{city}». Выберите город из списка в настройках.",
+  "weather.city_not_found_title": "Город не найден",
+  "weather.city_not_found_hint": "«{city}» не существует. Выберите другой город в настройках."
 }

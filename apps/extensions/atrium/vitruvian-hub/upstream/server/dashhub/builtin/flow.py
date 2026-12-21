@@ -1,6 +1,8 @@
 import asyncio
+import contextvars
+import time
 
-from .. import i18n, overlay
+from .. import devices, i18n, overlay, themes
 from ..api import Plugin, action, button, field
 from ..logic import convert, render, test_all
 
@@ -18,7 +20,12 @@ class Flow(Plugin):
         button("core.next_page", "chevron-right", "flow.page", page="next"),
         button("core.previous_page", "chevron-left", "flow.page", page="prev"),
         button("core.go_to_page", "layers", "flow.page", page=""),
+        button("core.run_a_sequence", "play", "flow.call", sequence=""),
     ]
+
+    def __init__(self, host, folder):
+        super().__init__(host, folder)
+        self.jobs = set()
 
     @action("if", "core.if_else", icon="branch", fields=[
         field("branches", "core.if_else_if", kind="branches", choices=OP_LABELS,
@@ -86,10 +93,34 @@ class Flow(Plugin):
     @action("pc_notify", "core.show_a_notification_on_the_pc", icon="monitor", fields=[
         field("title", "core.title", default=""),
         field("body", "core.message", kind="textarea", help="core.use_a_value_in_braces"),
+        field("buttons", "core.buttons", kind="buttons", help="core.pc_notify_buttons_help"),
+        field("timeout", "core.answer_within_seconds", kind="number", default=60),
     ])
-    async def pc_notify(self, title="", body=""):
+    async def pc_notify(self, title="", body="", buttons=None, timeout=60):
         state = self.host.state
-        await overlay.notify(render(title, state) or "DashHub", render(body, state))
+        title, body = render(title, state) or "DashHub", render(body, state)
+        choices = [b for b in buttons or [] if isinstance(b, dict) and str(b.get("label") or "").strip()][:3]
+        if not choices:
+            return await overlay.notify(title, body)
+        labels = [render(str(b["label"]).strip(), state)[:40] for b in choices]
+        # The chosen button's actions run as if they followed this one in its list: same screen, same rights.
+        context = contextvars.copy_context()
+
+        def chosen(index):
+            self.host.set_state("flow", {**(self.host.state.get("flow") or {}), "answer": labels[index], "question": title, "at": time.time()})
+            job = asyncio.get_running_loop().create_task(self._answer(choices[index].get("actions") or []), context=context)
+            self.jobs.add(job)
+            job.add_done_callback(self.jobs.discard)
+
+        try:
+            seconds = min(max(float(timeout), 5), 600)
+        except (TypeError, ValueError):
+            seconds = 60
+        await overlay.notify(title, body, labels, chosen, seconds, self.host.settings["port"] if self.host.managed else None)
+
+    async def _answer(self, actions):
+        for error in (await self.host.run(actions))["errors"]:
+            print(f"Notification button: {error}", flush=True)
 
     @action("desktop_message", "core.show_a_message_on_the_desktop", icon="window", fields=[
         field("title", "core.title", default=""),
@@ -108,11 +139,41 @@ class Flow(Plugin):
     def page(self, page=None):
         return {"client": [{"do": "flow.page", "page": page}]}
 
+    @action("next_page", "core.next_page", icon="chevron-right")
+    def next_page(self):
+        return self.page("next")
+
+    @action("prev_page", "core.previous_page", icon="chevron-left")
+    def prev_page(self):
+        return self.page("prev")
+
+    @action("profile_on", "core.turn_on_a_profile", icon="layers", fields=[
+        field("profile", "core.profile", kind="remote", url="/api/admin/profiles"),
+    ])
+    def profile_on(self, profile=""):
+        return {"client": [{"do": "flow.profile", "profile": profile, "on": True}]}
+
+    @action("profile_off", "core.turn_off_a_profile", icon="layers", fields=[
+        field("profile", "core.profile", kind="remote", url="/api/admin/profiles"),
+    ])
+    def profile_off(self, profile=""):
+        return {"client": [{"do": "flow.profile", "profile": profile, "on": False}]}
+
+    # Kept in the state, not sent once: a screen that reconnects during a game still wears the game's theme.
+    @action("theme", "core.switch_theme", icon="palette", fields=[
+        field("theme", "core.theme", kind="remote", url="/api/admin/theme-choices"),
+    ])
+    def theme(self, theme=""):
+        look = None if theme in ("", "usual") else themes.find(self.host.deck, theme)
+        if theme not in ("", "usual") and not look:
+            raise ValueError(i18n.t("core.this_theme_no_longer_exists"))
+        self.publish(look, "theme")
+
     @action("call", "core.run_a_sequence", icon="play", fields=[
         field("sequence", "core.sequence", kind="remote", url="/api/admin/sequences"),
     ])
     async def call(self, sequence=""):
-        found = next((s for s in self.host.deck.get("sequences", []) if s["id"] == sequence), None)
+        found = next((s for s in self.host.deck_for(devices.acting.get()).get("sequences", []) if s["id"] == sequence), None)
         if not found:
             raise ValueError(i18n.t("core.this_sequence_no_longer_exists"))
         return await self.host.run(found["actions"])

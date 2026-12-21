@@ -72,7 +72,7 @@ function List({ w }) {
   }
   return html`
     <div class="rm">
-      <span class="rm-head"><${Icon} name="bell" size=${18} /><span>${t("reminders.reminders")}</span>
+      <span class="rm-head"><${Icon} name="bell" size=${18} /><span data-fit="0.8">${t("reminders.reminders")}</span>
         ${s.due_count > 0 && html`<b class="rm-badge">${s.due_count}</b>`}</span>
       <ul class="rm-list" data-noswipe>
         ${items.map((i) => {
@@ -87,7 +87,7 @@ function List({ w }) {
               <${Key} class=${`rm-item${i.overdue ? " rm-late" : ""}${i.done ? " rm-done" : ""}`} label=${label} active=${i.overdue}
                 onPress=${done} onHold=${() => !editing.value && !i.done && run(w, "reminders.snooze", { id: i.id, minutes: w.snooze || s.snooze || 10 })}>
                 <span class="rm-tick">${i.done && html`<${Icon} name="check" size=${16} />`}</span>
-                <span class="rm-text">${i.text}</span>
+                <span class="rm-text" data-fit="0.8">${i.text}</span>
                 <span class="rm-when">${i.repeat !== "none" && html`<${Icon} name="repeat" size=${13} />`}${when(i, s)}</span>
               <//>
             </li>`;

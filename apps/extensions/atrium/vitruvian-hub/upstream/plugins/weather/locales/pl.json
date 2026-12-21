@@ -2,14 +2,12 @@
   "weather.weather": "Pogoda",
   "weather.temperature_and_conditions_for_your_city": "Temperatura i warunki pogodowe dla twojego miasta.",
   "weather.city": "Miasto",
-  "weather.example_lyon_the_name_is_sent": "Na przykład: Kraków. Nazwa jest wysyłana do Open-Meteo, aby znaleźć współrzędne.",
   "weather.unit": "Jednostka temperatury",
   "weather.celsius": "Celsjusz (°C)",
   "weather.fahrenheit": "Fahrenheit (°F)",
   "weather.open_the_forecast_on_tap": "Otwieraj prognozę po dotknięciu",
   "weather.enter_a_city_to_turn_on": "Wpisz miasto, aby włączyć pogodę.",
   "weather.error_error": "Błąd: {error}",
-  "weather.city_not_found_city": "nie znaleziono miasta: {city}",
   "weather.clear_sky": "Bezchmurnie",
   "weather.partly_cloudy": "Częściowe zachmurzenie",
   "weather.overcast": "Pochmurno",
@@ -121,5 +119,9 @@
   "weather.from_S": "Z południa",
   "weather.from_SW": "Z południowego zachodu",
   "weather.from_W": "Z zachodu",
-  "weather.from_NW": "Z północnego zachodu"
+  "weather.from_NW": "Z północnego zachodu",
+  "weather.city_help": "Wpisz nazwę, a potem wybierz miasto z listy.",
+  "weather.city_not_found_status": "Nie znaleziono „{city}”. Wybierz miasto z listy w ustawieniach.",
+  "weather.city_not_found_title": "Nie znaleziono miasta",
+  "weather.city_not_found_hint": "„{city}” nie istnieje. Wybierz inne miasto w ustawieniach."
 }

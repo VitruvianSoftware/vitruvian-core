@@ -2,14 +2,12 @@
   "weather.weather": "Cuaca",
   "weather.temperature_and_conditions_for_your_city": "Suhu dan kondisi cuaca untuk kota Anda.",
   "weather.city": "Kota",
-  "weather.example_lyon_the_name_is_sent": "Contoh: Bandung. Nama dikirim ke Open-Meteo untuk menemukan koordinatnya.",
   "weather.unit": "Satuan suhu",
   "weather.celsius": "Celsius (°C)",
   "weather.fahrenheit": "Fahrenheit (°F)",
   "weather.open_the_forecast_on_tap": "Buka prakiraan saat diketuk",
   "weather.enter_a_city_to_turn_on": "Masukkan kota untuk mengaktifkan cuaca.",
   "weather.error_error": "Galat: {error}",
-  "weather.city_not_found_city": "kota tidak ditemukan: {city}",
   "weather.clear_sky": "Cerah",
   "weather.partly_cloudy": "Cerah berawan",
   "weather.overcast": "Berawan",
@@ -121,5 +119,9 @@
   "weather.from_S": "Dari selatan",
   "weather.from_SW": "Dari barat daya",
   "weather.from_W": "Dari barat",
-  "weather.from_NW": "Dari barat laut"
+  "weather.from_NW": "Dari barat laut",
+  "weather.city_help": "Ketik nama, lalu pilih kota dari daftar.",
+  "weather.city_not_found_status": "Tidak dapat menemukan “{city}”. Pilih kota dari daftar di pengaturan.",
+  "weather.city_not_found_title": "Kota tidak ditemukan",
+  "weather.city_not_found_hint": "“{city}” tidak ada. Pilih kota lain di pengaturan."
 }

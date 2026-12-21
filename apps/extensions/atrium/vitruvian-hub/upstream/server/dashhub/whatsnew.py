@@ -36,14 +36,14 @@ def highlights(body):
     return [s for s in sections if s["items"]]
 
 
-async def release(version):
-    if version not in _notes:
-        url = f"https://api.github.com/repos/{REPO}/releases/tags/v{version}"
+async def release(tag):
+    if tag not in _notes:
+        url = f"https://api.github.com/repos/{REPO}/releases/tags/{tag}"
         async with client_session(timeout=TIMEOUT) as http:
             async with http.get(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "DashHub"}) as r:
                 r.raise_for_status()
-                _notes[version] = highlights((await r.json()).get("body") or "")
-    return _notes[version]
+                _notes[tag] = highlights((await r.json()).get("body") or "")
+    return _notes[tag]
 
 
 def _package(env):

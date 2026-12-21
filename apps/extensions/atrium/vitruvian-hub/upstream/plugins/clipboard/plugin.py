@@ -50,8 +50,6 @@ def _image(path, fmt):
     return buf.getvalue()
 
 
-# ---- Windows ----
-
 class Windows:
     @contextlib.contextmanager
     def _open(self):
@@ -106,8 +104,6 @@ class Windows:
         # DROPFILES header: offset of the list, drop point, non-client flag, wide chars
         self._set(wc.CF_HDROP, struct.pack("IiiII", 20, 0, 0, 0, 1) + ("\0".join(paths) + "\0\0").encode("utf-16-le"))
 
-
-# ---- Linux ----
 
 X = ["xclip", "-selection", "clipboard"]
 TOOLS = {
@@ -166,11 +162,7 @@ class Linux:
         self._run("put", "text/uri-list", data="\r\n".join(Path(p).as_uri() for p in paths).encode())
 
 
-# ---- macOS ----
-
 class MacOS:
-    """Use the native pasteboard; normalize types to the existing widget contract."""
-
     def __init__(self):
         import objc
         from AppKit import NSPasteboard, NSPasteboardURLReadingFileURLsOnlyKey
@@ -232,8 +224,6 @@ class MacOS:
             if not board.writeObjects_([self.NSURL.fileURLWithPath_(path) for path in paths]):
                 raise RuntimeError("Unable to write clipboard files")
 
-
-# ---- Plugin ----
 
 class Clipboard(Plugin):
     id = "clipboard"

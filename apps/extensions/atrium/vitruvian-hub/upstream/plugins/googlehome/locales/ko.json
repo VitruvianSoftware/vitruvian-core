@@ -1,5 +1,6 @@
 {
   "googlehome.name": "Google Home",
+  "googlehome.detected": "감지된 기기",
   "googlehome.description": "Google Home에 있는 조명, 플러그, 블라인드, 온도 조절기, TV, 스피커를 제어해요. Nest 온도 조절기는 실제 상태를 표시하고, 네트워크의 스피커와 화면은 재생, 일시정지, 볼륨 변경이 바로 적용돼요.",
   "googlehome.find_speakers": "스피커 및 화면 찾기",
   "googlehome.find_speakers_help": "네트워크에서 Nest 스피커, Nest Hub, Chromecast, Google TV를 찾아요. 로그인 없이 작동해요.",

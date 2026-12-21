@@ -14,7 +14,6 @@ SPANS = {"five_hour": 5 * 3600, "seven_day": 7 * 86400, "week": 7 * 86400, "mont
 
 
 def span_of(key, window):
-    """The length of a window in seconds: its own `span`, else the one its key implies, else None."""
     span = window.get("span") if isinstance(window, dict) else None
     if isinstance(span, (int, float)) and span > 0:
         return span
@@ -44,7 +43,6 @@ def pace(pct, resets_at, span, now):
 
 
 def windows(usage, now):
-    """The live windows of a usage reading, each with its pace."""
     out = {}
     for key, w in (usage or {}).items():
         if isinstance(w, dict) and isinstance(w.get("pct"), (int, float)) and w.get("resets_at", 0) > now:

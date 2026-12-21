@@ -1,0 +1,126 @@
+.mkt-one,
+.mkt-list {
+  --plus: color-mix(in oklab, oklch(from var(--accent-hi) clamp(0.68, l, 0.8) clamp(0.09, c, 0.14) 150) 82%, var(--accent-hi));
+  --minus: color-mix(in oklab, oklch(from var(--accent-hi) clamp(0.62, l, 0.74) clamp(0.1, c, 0.15) 22) 82%, var(--accent-hi));
+}
+
+.stat-delta.mkt-up {
+  background: color-mix(in oklab, var(--plus) 18%, var(--raise));
+  color: var(--plus);
+}
+
+.stat-delta.mkt-down {
+  background: color-mix(in oklab, var(--minus) 18%, var(--raise));
+  color: var(--minus);
+}
+
+.mkt-wait {
+  color: var(--text-2);
+  font-size: calc(13px * var(--ts, 1));
+}
+
+.mkt-list {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 14px;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+
+.mkt-row {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) minmax(32px, 22%) auto auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mkt-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mkt-name > b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mkt-name > span {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  text-wrap: balance;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.mkt-name b {
+  color: var(--text);
+  font-size: calc(14px * var(--ts, 1));
+  font-weight: 500;
+}
+
+.mkt-name span {
+  color: var(--text-2);
+  font-size: calc(12px * var(--ts, 1));
+}
+
+.mkt-spark {
+  width: 100%;
+  height: 20px;
+  overflow: visible;
+}
+
+.mkt-price {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: calc(14px * var(--ts, 1));
+  text-align: right;
+  white-space: nowrap;
+}
+
+.mkt-row .mkt-wait {
+  grid-column: 2 / -1;
+  overflow-wrap: anywhere;
+  text-align: right;
+  text-wrap: balance;
+}
+
+@container (max-width: 300px) {
+  .mkt-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+
+  .mkt-spark {
+    display: none;
+  }
+}
+
+@container (max-width: 200px) {
+  .mkt-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .mkt-price,
+  .mkt-row .mkt-wait {
+    grid-column: auto;
+    text-align: left;
+  }
+
+  .mkt-row .mkt-delta {
+    display: none;
+  }
+}

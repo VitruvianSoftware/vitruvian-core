@@ -29,5 +29,7 @@
   "soundboard.cant_play_this_file": "サウンドボードで {name} を再生できません。",
   "soundboard.myinstants_unreachable": "MyInstants が応答しません。少し待ってから再試行してください。",
   "soundboard.too_big": "このサウンドは大きすぎます (最大 10 MB)。",
-  "soundboard.name_taken": "この名前のサウンドはすでにあります。"
+  "soundboard.name_taken": "この名前のサウンドはすでにあります。",
+  "soundboard.only_the_sounds_folder_can_cast": "画面やスピーカーで再生できるのは、サウンドフォルダ内の音だけです。",
+  "soundboard.this_output_is_not_available": "この出力は利用できません。拡張機能がオンになっているか確認してください。"
 }

@@ -2,14 +2,12 @@
   "weather.weather": "Weer",
   "weather.temperature_and_conditions_for_your_city": "Temperatuur en weersomstandigheden voor je stad.",
   "weather.city": "Stad",
-  "weather.example_lyon_the_name_is_sent": "Voorbeeld: Utrecht. De naam wordt naar Open-Meteo gestuurd om de coördinaten te vinden.",
   "weather.unit": "Temperatuureenheid",
   "weather.celsius": "Celsius (°C)",
   "weather.fahrenheit": "Fahrenheit (°F)",
   "weather.open_the_forecast_on_tap": "Weersverwachting openen bij tikken",
   "weather.enter_a_city_to_turn_on": "Vul een stad in om het weer aan te zetten.",
   "weather.error_error": "Fout: {error}",
-  "weather.city_not_found_city": "stad niet gevonden: {city}",
   "weather.clear_sky": "Onbewolkt",
   "weather.partly_cloudy": "Half bewolkt",
   "weather.overcast": "Bewolkt",
@@ -121,5 +119,9 @@
   "weather.from_S": "Uit het zuiden",
   "weather.from_SW": "Uit het zuidwesten",
   "weather.from_W": "Uit het westen",
-  "weather.from_NW": "Uit het noordwesten"
+  "weather.from_NW": "Uit het noordwesten",
+  "weather.city_help": "Typ een naam en kies dan een stad uit de lijst.",
+  "weather.city_not_found_status": "“{city}” is niet gevonden. Kies in de instellingen een stad uit de lijst.",
+  "weather.city_not_found_title": "Stad niet gevonden",
+  "weather.city_not_found_hint": "“{city}” bestaat niet. Kies in de instellingen een andere stad."
 }

@@ -97,7 +97,6 @@ _sensors = None
 
 
 def sensors():
-    """The shared SMC reader (opened lazily, at most once a minute after a failure)."""
     global _sensors
     if _sensors is None:
         from .smc import Temperatures
@@ -106,7 +105,6 @@ def sensors():
 
 
 def temperatures():
-    """{"cpu_temp": °C, "gpu_temp": °C}, whichever the SMC gives; {} elsewhere."""
     return sensors().read()
 
 
@@ -192,7 +190,6 @@ class Profiler:
             self.thread = None
 
     def read(self, wait=False):
-        """The last result; starts a refresh when it is older than a minute (wait=True: wait for it, for tests)."""
         with self.lock:
             due = self.thread is None and (self.at is None or self.clock() - self.at >= self.EVERY)
             if due:
@@ -210,7 +207,6 @@ _profiler = Profiler()
 
 
 def bluetooth():
-    """HID devices from IORegistry (Magic Mouse/Keyboard/Trackpad...), then headphones from system_profiler."""
     found = bluetooth_batteries(registry("AppleDeviceManagementHIDEventService"))
     names = {d["name"] for d in found}
     return found + [d for d in _profiler.read() if d["name"] not in names]

@@ -6,7 +6,7 @@ import time
 
 from aiohttp import web
 
-from dashhub import xdg
+from dashhub import tiles, xdg
 from dashhub.api import Plugin, action, control, field, slider
 
 from .rpc import MESSAGES, NOTIFS, TEXT_TYPES, VOICE_TYPES, Discord as Rpc
@@ -55,6 +55,7 @@ class Discord(Plugin):
             field("design", "discord.layout", kind="variant", default="list", choices=[
                 ["list", "discord.voice_list"], ["grid", "discord.voice_grid"],
                 ["spotlight", "discord.voice_spotlight"], ["faces", "discord.voice_faces"]]),
+            field("names", "discord.show_names_under_avatars", kind="bool", default=False, when="design=faces"),
         ]),
         dict(type="discord.channel", may=["discord.open_channel"], label="discord.channel_messages", icon="chat", w=6, h=6, fields=[
             field("call", "discord.follow_my_call", kind="bool", default=False, help="discord.follow_my_call_help"),
@@ -97,23 +98,20 @@ class Discord(Plugin):
         self._changed()
 
     def _scan(self):
-        """What the deck's Discord widgets need: followed chats, servers shown, pinned channels, soundboard."""
         out = {"chat": False, "call": False, "texts": [], "lobbies": set(), "pinned": [], "sounds": False}
-        deck = getattr(self.host, "deck", None) or {}
-        for page in deck.get("pages") or []:
-            for w in page.get("widgets") or []:
-                kind = w.get("type")
-                if kind == "discord.channel":
-                    out["chat"] = True
-                    out["call"] = out["call"] or bool(w.get("call"))
-                    out["texts"] += [c["value"] for c in w.get("channels") or []]
-                    if w.get("channel"):
-                        out["texts"].append(w["channel"])
-                elif kind == "discord.lobby" and w.get("guild"):
-                    out["lobbies"].add(w["guild"])
-                    out["pinned"] += [c["value"] for c in w.get("favorites") or []][:FAVORITES_MAX]
-                elif kind == "discord.soundboard":
-                    out["sounds"] = True
+        for w in tiles.every(getattr(self.host, "deck", None)):
+            kind = w.get("type")
+            if kind == "discord.channel":
+                out["chat"] = True
+                out["call"] = out["call"] or bool(w.get("call"))
+                out["texts"] += [c["value"] for c in w.get("channels") or []]
+                if w.get("channel"):
+                    out["texts"].append(w["channel"])
+            elif kind == "discord.lobby" and w.get("guild"):
+                out["lobbies"].add(w["guild"])
+                out["pinned"] += [c["value"] for c in w.get("favorites") or []][:FAVORITES_MAX]
+            elif kind == "discord.soundboard":
+                out["sounds"] = True
         return out
 
     def _extras(self, scan):
@@ -134,7 +132,7 @@ class Discord(Plugin):
         self.publish(state)
         if getattr(self, "call_id", None) != self.rpc.channel_id:
             self.call_id = self.rpc.channel_id
-            self.refresh()  # the call's chat and the soundboard follow at once
+            self.refresh()
 
     async def poll(self):
         scan = self._scan()
@@ -166,9 +164,9 @@ class Discord(Plugin):
     def status(self):
         state = self.rpc.state
         if state["status"] == "error":
-            return self.t("discord.error_error", error=state.get("error"))
+            return "error", self.t("discord.error_error", error=state.get("error"))
         if state["status"] == "refused":
-            return f'{state.get("error")} {self.t("discord.wont_ask_again")}'
+            return "error", f'{state.get("error")} {self.t("discord.wont_ask_again")}'
         if state["status"] == "ready":
             tail = ""
             declined = state.get("declined") or []
@@ -180,8 +178,10 @@ class Discord(Plugin):
                 tail += " " + self.t("discord.turn_the_setting_off_and_on")
             if self.rpc.renewal_refused:
                 tail += " " + self.t("discord.turn_on_public_client", url=self.rpc.portal())
-            return self.t("discord.connected_as_user", user=state.get("user")) + tail
-        return self.t(STATUS.get(state["status"]))
+            return "warn" if tail else "ok", self.t("discord.connected_as_user", user=state.get("user")) + tail
+        if state["status"] == "no_app":
+            return "warn", self.t(STATUS["no_app"]), "client_id"
+        return "warn", self.t(STATUS.get(state["status"]))
 
 
     def routes(self):

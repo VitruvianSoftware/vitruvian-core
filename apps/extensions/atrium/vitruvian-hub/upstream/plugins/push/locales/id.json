@@ -25,7 +25,7 @@
   "push.set_a_value": "Atur nilai webhook",
   "push.value": "Nilai",
   "push.clear_a_value": "Hapus nilai webhook",
-  "push.bad_key": "Kunci hanya memakai huruf, angka, - dan _, maksimal 64 karakter.",
+  "push.bad_key": "Nama nilai hanya memakai huruf, angka, - dan _, maksimal 64 karakter.",
   "push.too_many_keys": "Terlalu banyak nilai webhook (paling banyak {max}). Hapus sebagian dengan DELETE /api/push/<kunci>.",
   "push.bad_number": "\"add\" memerlukan angka.",
   "push.bad_batch": "Kirim objek seperti {\"cpu\": 41, \"ram\": 63}.",

@@ -75,9 +75,14 @@
 
 .trello-name,
 .trello-where {
+  overflow-wrap: anywhere;
+}
+
+.trello-name {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .trello-name {
@@ -134,8 +139,7 @@
 }
 
 .trello-word {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .trello-count {
@@ -166,7 +170,6 @@
   }
 }
 
-/* Half-button tile: icon and figures on one line. */
 @container (max-height: 74px) {
   .trello-compact {
     flex-direction: row;
@@ -188,7 +191,6 @@
   }
 }
 
-/* One button wide and half a button high: the figures only. */
 @container (max-width: 150px) and (max-height: 74px) {
   .trello-word {
     display: none;

@@ -1,0 +1,22 @@
+{
+  "meetings.name": "Videochamadas",
+  "meetings.description": "Mudo, câmera, mão levantada e sair no Microsoft Teams, Zoom e Google Meet. O DashHub envia o atalho de teclado de cada app para a janela dele e reconhece uma chamada pelos apps que usam o microfone e a câmera.",
+  "meetings.app": "App",
+  "meetings.the_current_call": "A chamada atual",
+  "meetings.teams": "Microsoft Teams",
+  "meetings.zoom": "Zoom",
+  "meetings.meet": "Google Meet",
+  "meetings.call_controls": "Controles da chamada",
+  "meetings.mute_short": "Mudo",
+  "meetings.camera_short": "Câmera",
+  "meetings.hand_short": "Mão",
+  "meetings.leave_short": "Sair",
+  "meetings.no_call_found": "Nenhuma chamada encontrada. Comece uma no Teams, Zoom ou Meet, ou escolha o app.",
+  "meetings.no_shortcut": "O {app} não tem atalho para isso.",
+  "meetings.bring_the_window_to_the_front": "Traga a janela do {app} para a frente e tente de novo.",
+  "meetings.mute_or_unmute": "Ativar ou desativar o mudo numa chamada",
+  "meetings.camera_on_or_off": "Ligar ou desligar a câmera numa chamada",
+  "meetings.raise_or_lower_hand": "Levantar ou baixar a mão numa chamada",
+  "meetings.leave_the_call": "Sair da chamada",
+  "meetings.not_in_a_call": "Fora de chamada"
+}

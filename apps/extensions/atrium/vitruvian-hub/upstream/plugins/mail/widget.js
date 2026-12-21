@@ -19,7 +19,6 @@ function Unread({ w }) {
   const known = accounts.filter((a) => a.ok);
   const count = known.length ? known.reduce((sum, a) => sum + (a.unread ?? 0), 0) : null;
   const failed = accounts.some((a) => a.ok === false);
-  // One account with several folders lists the folders; several accounts list the accounts.
   const rows = accounts.length > 1
     ? accounts.map((a) => ({ key: a.n, name: a.label, unread: a.unread, error: a.error }))
     : (accounts[0].folders ?? []).length > 1

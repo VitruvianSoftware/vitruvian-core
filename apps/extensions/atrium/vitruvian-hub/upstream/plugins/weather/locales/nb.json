@@ -2,14 +2,12 @@
   "weather.weather": "Vær",
   "weather.temperature_and_conditions_for_your_city": "Temperatur og forhold for byen din.",
   "weather.city": "City",
-  "weather.example_lyon_the_name_is_sent": "Eksempel: Lyon. Navnet sendes til Open-Meteo for å finne koordinatene.",
   "weather.unit": "Temperaturenhet",
   "weather.celsius": "Celsius (°C)",
   "weather.fahrenheit": "Fahrenheit (°F)",
   "weather.open_the_forecast_on_tap": "Åpne varselet på trykk",
   "weather.enter_a_city_to_turn_on": "Gå inn i en by for å slå på været.",
   "weather.error_error": "Feil: {error}",
-  "weather.city_not_found_city": "by ikke funnet: {city}",
   "weather.clear_sky": "Klar himmel",
   "weather.partly_cloudy": "Delvis skyet",
   "weather.overcast": "Overskyet",
@@ -121,5 +119,9 @@
   "weather.from_S": "Fra sør",
   "weather.from_SW": "Fra sørvest",
   "weather.from_W": "Fra vest",
-  "weather.from_NW": "Fra nordvest"
+  "weather.from_NW": "Fra nordvest",
+  "weather.city_help": "Skriv et navn, og velg deretter en by fra listen.",
+  "weather.city_not_found_status": "Fant ikke «{city}». Velg en by fra listen i innstillingene.",
+  "weather.city_not_found_title": "Fant ikke byen",
+  "weather.city_not_found_hint": "«{city}» finnes ikke. Velg en annen by i innstillingene."
 }

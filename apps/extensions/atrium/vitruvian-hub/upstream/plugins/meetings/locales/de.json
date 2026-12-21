@@ -1,0 +1,22 @@
+{
+  "meetings.name": "Videoanrufe",
+  "meetings.description": "Stummschalten, Kamera, Hand heben und Verlassen in Microsoft Teams, Zoom und Google Meet. DashHub sendet die Tastenkombination der jeweiligen App an ihr Fenster und erkennt einen Anruf an den Apps, die Mikrofon und Kamera nutzen.",
+  "meetings.app": "App",
+  "meetings.the_current_call": "Der aktuelle Anruf",
+  "meetings.teams": "Microsoft Teams",
+  "meetings.zoom": "Zoom",
+  "meetings.meet": "Google Meet",
+  "meetings.call_controls": "Anrufsteuerung",
+  "meetings.mute_short": "Stumm",
+  "meetings.camera_short": "Kamera",
+  "meetings.hand_short": "Hand",
+  "meetings.leave_short": "Verlassen",
+  "meetings.no_call_found": "Kein Anruf gefunden. Starte einen in Teams, Zoom oder Meet oder wähle die App.",
+  "meetings.no_shortcut": "{app} hat dafür keine Tastenkombination.",
+  "meetings.bring_the_window_to_the_front": "Hol das {app}-Fenster nach vorne und versuche es erneut.",
+  "meetings.mute_or_unmute": "Im Anruf stummschalten oder Stummschaltung aufheben",
+  "meetings.camera_on_or_off": "Kamera im Anruf ein- oder ausschalten",
+  "meetings.raise_or_lower_hand": "Hand im Anruf heben oder senken",
+  "meetings.leave_the_call": "Anruf verlassen",
+  "meetings.not_in_a_call": "Kein Anruf"
+}

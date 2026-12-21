@@ -25,7 +25,7 @@
   "push.set_a_value": "Webhook değeri ayarla",
   "push.value": "Değer",
   "push.clear_a_value": "Webhook değerini kaldır",
-  "push.bad_key": "Anahtar yalnızca harf, rakam, - ve _ kullanır, en fazla 64 karakter.",
+  "push.bad_key": "Değerin adı yalnızca harf, rakam, - ve _ içerebilir, en fazla 64 karakter.",
   "push.too_many_keys": "Çok fazla webhook değeri (en fazla {max}). Bazılarını DELETE /api/push/<anahtar> ile kaldır.",
   "push.bad_number": "\"add\" bir sayı alır.",
   "push.bad_batch": "{\"cpu\": 41, \"ram\": 63} gibi bir nesne gönder.",

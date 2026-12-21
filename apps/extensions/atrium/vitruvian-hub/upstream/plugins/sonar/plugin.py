@@ -24,7 +24,7 @@ MIX = field("mix", "sonar.mix", kind="select", choices=MIXES, default="monitorin
 class Sonar(Plugin):
     id = "sonar"
     name = "sonar.steelseries_sonar" if WINDOWS else "sonar.steelseries_arctis"
-    icon = "sliders"
+    icon = "steelseries"
     description = "sonar.volume_and_mute_for_each_sonar" if WINDOWS else "sonar.volume_and_mute_for_each_channel_of"
     interval = 1
     on_demand = True

@@ -1,4 +1,3 @@
-/* Webhook value: one reading per tile. Fills stay neutral; a value that needs attention (warn, error) turns --accent-hi. */
 .push {
   position: absolute;
   inset: 0;
@@ -41,11 +40,17 @@
 }
 
 .push-title,
-.push-num,
 .push-sub {
+  min-width: 0;
+  text-wrap: balance;
+}
+
+.push-title,
+.push-sub {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .push-title {
@@ -67,6 +72,9 @@
 }
 
 .push-num {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
   font-size: calc(22px * var(--ts, 1));
   font-weight: 500;
   line-height: 1.15;
@@ -127,7 +135,6 @@
   transition: stroke-dasharray 600ms var(--ease), stroke 300ms var(--ease);
 }
 
-/* Series: a 1.5px line over a faint area, neutral unless the latest value needs attention. */
 .push-spark {
   display: block;
   width: 100%;
@@ -149,7 +156,6 @@
   vector-effect: non-scaling-stroke;
 }
 
-/* List: rows of label and value, scrolled by finger only. */
 .push-list {
   flex-direction: column;
   align-items: stretch;
@@ -187,9 +193,7 @@
 
 .push-list li span {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
 }
 
 .push-list li b {
@@ -202,7 +206,6 @@
   color: var(--accent-hi);
 }
 
-/* Custom HTML */
 @container (max-width: 150px) {
   .push {
     gap: 8px;

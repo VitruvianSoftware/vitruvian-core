@@ -17,7 +17,6 @@ def language():
 
 
 def chained(raw):
-    """Run the user's own status line with the same input and print what it prints. False when there is none."""
     try:
         original = json.loads(base64.urlsafe_b64decode(sys.argv[2]))["command"]
     except (IndexError, ValueError, KeyError, TypeError):
@@ -35,10 +34,16 @@ def chained(raw):
 
 raw = sys.stdin.read()
 port = sys.argv[1] if len(sys.argv) > 1 else "47615"
+body = raw
+if os.environ.get("CLAUDE_CONFIG_DIR"):
+    try:
+        body = json.dumps({**json.loads(raw), "config_dir": os.environ["CLAUDE_CONFIG_DIR"][:1024]})
+    except (ValueError, TypeError):
+        pass
 conn = None
 try:
     conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=1)
-    conn.request("POST", "/p/agents/statusline", body=raw.encode("utf-8"), headers={"Content-Type": "application/json"})
+    conn.request("POST", "/p/agents/statusline", body=body.encode("utf-8"), headers={"Content-Type": "application/json"})
     conn.getresponse().read()
 except Exception:
     pass

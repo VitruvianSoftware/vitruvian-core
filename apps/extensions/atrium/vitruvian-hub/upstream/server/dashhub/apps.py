@@ -33,7 +33,6 @@ else:
         return []
 
     def process_list():
-        # No app picker here yet, but profiles can follow an app: list what runs, by name.
         import psutil
 
         names = sorted({p.info["name"] for p in psutil.process_iter(["name"]) if p.info["name"]}, key=str.lower)

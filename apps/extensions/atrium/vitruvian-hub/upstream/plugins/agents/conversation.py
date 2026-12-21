@@ -54,7 +54,6 @@ def _result_text(content):
 
 
 def codex_output(output):
-    """Return (text, failed) for a Codex tool output."""
     failed = False
     if isinstance(output, str) and output.startswith("{"):
         try:
@@ -236,7 +235,6 @@ def _group(entries):
 
 
 def shape(entries):
-    """Entries from any agent as the Conversation tab shows them: results linked to their call, actions folded, the answer marked."""
     calls, early, said, out = {}, {}, set(), []
     for e in _link(entries, calls, early):
         if _new(e, said):
@@ -300,7 +298,6 @@ def _user_text(o):
 
 
 def first_user(lines):
-    """First words of the first real user message, without the reminders and command tags the agents add."""
     for raw in lines:
         try:
             o = json.loads(raw)
@@ -316,7 +313,6 @@ def first_user(lines):
 
 
 def relayed_by(raw):
-    """Who started the session when its first message is a relay note from another session, else None."""
     try:
         relay = RELAY.match(_user_text(json.loads(raw)))
     except (ValueError, TypeError):
@@ -335,7 +331,6 @@ def readable(path):
 
 
 def scan(path, state=None):
-    """Read what was added to a Claude transcript since the last call and update its title and token state."""
     state = dict(state or {"offset": 0})
     size = os.path.getsize(path)
     if size < state["offset"]:

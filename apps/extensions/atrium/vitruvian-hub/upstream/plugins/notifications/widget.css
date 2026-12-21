@@ -41,11 +41,10 @@
 }
 
 .nl-app {
-  overflow: hidden;
   color: var(--accent-hi);
   font-size: calc(12px * var(--ts, 1));
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  text-wrap: balance;
 }
 
 .nl-time {
@@ -56,9 +55,14 @@
 .nl-title,
 .nl-body {
   grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+
+.nl-body {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .nl-title {

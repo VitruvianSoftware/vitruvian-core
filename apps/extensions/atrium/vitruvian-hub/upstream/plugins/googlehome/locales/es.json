@@ -1,5 +1,6 @@
 {
   "googlehome.name": "Google Home",
+  "googlehome.detected": "Dispositivos detectados",
   "googlehome.description": "Controla lo que hay en tu Google Home: luces, enchufes, persianas, termostatos, TVs y altavoces. Los termostatos Nest muestran su estado real, y los altavoces y pantallas de tu red reproducen, pausan y cambian el volumen al instante.",
   "googlehome.find_speakers": "Buscar altavoces y pantallas",
   "googlehome.find_speakers_help": "Busca altavoces Nest, Nest Hubs, Chromecasts y Google TVs en tu red. Funcionan sin iniciar sesión.",

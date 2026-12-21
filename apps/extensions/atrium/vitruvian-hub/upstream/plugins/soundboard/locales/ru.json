@@ -29,5 +29,7 @@
   "soundboard.cant_play_this_file": "Звуковая панель не может воспроизвести {name}.",
   "soundboard.myinstants_unreachable": "MyInstants не отвечает. Попробуйте ещё раз чуть позже.",
   "soundboard.too_big": "Этот звук слишком большой (не больше 10 МБ).",
-  "soundboard.name_taken": "Звук с таким названием уже есть."
+  "soundboard.name_taken": "Звук с таким названием уже есть.",
+  "soundboard.only_the_sounds_folder_can_cast": "На экранах и колонках можно проигрывать только звуки из папки со звуками.",
+  "soundboard.this_output_is_not_available": "Этот выход недоступен. Проверь, что его расширение включено."
 }

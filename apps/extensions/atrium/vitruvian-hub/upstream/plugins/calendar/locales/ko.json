@@ -2,7 +2,6 @@
   "calendar.name": "캘린더",
   "calendar.description": "로그인 없이 캘린더의 비공개 ICS 주소로 Google, Outlook, iCloud 일정을 표시해요.",
   "calendar.calendars": "캘린더",
-  "calendar.calendars_help": "한 줄에 하나씩 입력하세요. 캘린더의 비공개 링크, 또는 이름 | 링크 형식이에요 (예: Work | https://…). Google 캘린더: Settings를 열고 캘린더를 클릭한 다음 Integrate calendar에서 Secret address in iCal format을 복사하세요. Outlook: Settings > Calendar > Shared calendars > Publish a calendar로 가서 ICS 링크를 복사하세요. iCloud: 캘린더를 공개 캘린더로 공유하고 링크를 복사하세요. 이 PC에 있는 캘린더 파일도 쓸 수 있어요. 로그인할 필요가 없고 DashHub가 내 캘린더를 바꿀 수도 없어요. 링크가 있는 사람은 누구나 캘린더를 읽을 수 있으니 다른 사람에게 알려 주지 마세요. 유출됐다면 캘린더 설정에서 새 링크를 만드세요. 링크는 이 PC에만 저장되고 화면에는 표시되지 않아요.",
   "calendar.days_ahead": "표시할 일수",
   "calendar.hide_all_day": "종일 일정 숨기기",
   "calendar.notify_before": "일정 전 배너(분)",
@@ -48,5 +47,10 @@
   "calendar.then_title_at": "다음: {title}, {time}",
   "calendar.one_event": "오늘 일정 1개",
   "calendar.n_events": "오늘 일정 {n}개",
-  "calendar.free_today": "오늘 일정 없음"
+  "calendar.free_today": "오늘 일정 없음",
+  "calendar.setup_help": "Google 캘린더: 설정을 열고 “내 캘린더 설정”에서 캘린더를 클릭한 다음 “캘린더 통합”을 열어 “iCal 형식의 비공개 주소”를 복사하세요. Outlook: 설정, 캘린더, 공유 캘린더, “캘린더 게시”에서 캘린더와 “모든 세부 정보를 볼 수 있음”을 선택하고 ICS 링크를 복사하세요. iCloud: 캘린더에서 캘린더 옆의 공유 아이콘을 클릭하고 “공개 캘린더”를 체크한 다음 링크를 복사하세요. 로그인할 필요가 없고 DashHub는 아무것도 바꿀 수 없어요. 링크가 있는 사람은 누구나 내 캘린더를 읽을 수 있으니 다른 사람에게 알려주지 마세요. 유출되면 캘린더 설정에서 새로 만드세요.",
+  "calendar.link": "링크",
+  "calendar.entry_name": "이름",
+  "calendar.rows_help": "캘린더마다 한 줄: 원하면 이름과 비공개 링크. 이 PC의 .ics 파일도 사용할 수 있어요.",
+  "calendar.agenda_unreachable": "캘린더에 연결할 수 없음"
 }

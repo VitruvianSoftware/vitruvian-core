@@ -1,0 +1,22 @@
+{
+  "meetings.name": "Videollamadas",
+  "meetings.description": "Silenciar, cámara, mano levantada y salir en Microsoft Teams, Zoom y Google Meet. DashHub envía el atajo de teclado de cada app a su ventana y detecta una llamada por las apps que usan el micrófono y la cámara.",
+  "meetings.app": "App",
+  "meetings.the_current_call": "La llamada actual",
+  "meetings.teams": "Microsoft Teams",
+  "meetings.zoom": "Zoom",
+  "meetings.meet": "Google Meet",
+  "meetings.call_controls": "Controles de llamada",
+  "meetings.mute_short": "Silenciar",
+  "meetings.camera_short": "Cámara",
+  "meetings.hand_short": "Mano",
+  "meetings.leave_short": "Salir",
+  "meetings.no_call_found": "No hay ninguna llamada. Empieza una en Teams, Zoom o Meet, o elige la app.",
+  "meetings.no_shortcut": "{app} no tiene atajo para esto.",
+  "meetings.bring_the_window_to_the_front": "Pon la ventana de {app} en primer plano y vuelve a intentarlo.",
+  "meetings.mute_or_unmute": "Silenciar o activar el micrófono en una llamada",
+  "meetings.camera_on_or_off": "Encender o apagar la cámara en una llamada",
+  "meetings.raise_or_lower_hand": "Levantar o bajar la mano en una llamada",
+  "meetings.leave_the_call": "Salir de la llamada",
+  "meetings.not_in_a_call": "Sin llamada"
+}

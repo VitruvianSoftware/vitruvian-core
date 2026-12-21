@@ -1,0 +1,22 @@
+{
+  "meetings.name": "Videosamtaler",
+  "meetings.description": "Demping, kamera, rakt hånd og forlat i Microsoft Teams, Zoom og Google Meet. DashHub sender hurtigtasten til hver app til vinduet dens og ser en samtale ut fra appene som bruker mikrofonen og kameraet.",
+  "meetings.app": "App",
+  "meetings.the_current_call": "Den aktive samtalen",
+  "meetings.teams": "Microsoft Teams",
+  "meetings.zoom": "Zoom",
+  "meetings.meet": "Google Meet",
+  "meetings.call_controls": "Samtalekontroller",
+  "meetings.mute_short": "Demp",
+  "meetings.camera_short": "Kamera",
+  "meetings.hand_short": "Hånd",
+  "meetings.leave_short": "Forlat",
+  "meetings.no_call_found": "Fant ingen samtale. Start en i Teams, Zoom eller Meet, eller velg appen.",
+  "meetings.no_shortcut": "{app} har ingen hurtigtast for dette.",
+  "meetings.bring_the_window_to_the_front": "Hent {app}-vinduet frem og prøv igjen.",
+  "meetings.mute_or_unmute": "Demp eller slå på lyden i en samtale",
+  "meetings.camera_on_or_off": "Slå kameraet av eller på i en samtale",
+  "meetings.raise_or_lower_hand": "Rekk opp eller ta ned hånden i en samtale",
+  "meetings.leave_the_call": "Forlat samtalen",
+  "meetings.not_in_a_call": "Ikke i samtale"
+}

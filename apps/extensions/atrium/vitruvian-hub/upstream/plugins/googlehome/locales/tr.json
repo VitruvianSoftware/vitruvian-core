@@ -1,5 +1,6 @@
 {
   "googlehome.name": "Google Home",
+  "googlehome.detected": "Algılanan cihazlar",
   "googlehome.description": "Google Home'undakileri kontrol et: ışıklar, prizler, panjurlar, termostatlar, TV'ler ve hoparlörler. Nest termostatları gerçek durumlarını gösterir; ağındaki hoparlörler ve ekranlar anında oynatır, duraklatır ve ses düzeyini değiştirir.",
   "googlehome.find_speakers": "Hoparlörleri ve ekranları bul",
   "googlehome.find_speakers_help": "Ağındaki Nest hoparlörleri, Nest Hub'ları, Chromecast'leri ve Google TV'leri arar. Giriş yapmadan çalışırlar.",

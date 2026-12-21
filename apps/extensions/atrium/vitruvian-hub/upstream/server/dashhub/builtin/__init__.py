@@ -1,5 +1,6 @@
 import sys
 
+from ..paths import SERVER
 from .brightness import Brightness
 from .feeds import Feeds
 from .flow import Flow
@@ -24,3 +25,9 @@ elif sys.platform == "darwin":
     from ..macos.builtin import MacOS
 
     BUILTIN[1:1] = [MacOS, Keyboard, Mouse]
+
+# A DashHub server runs without a desktop session: what needs one stays on the PCs linked to it.
+SESSION_ONLY = {"media", "notifications", "clipboard", "battery", "discord", "voicemeeter", "sonar", "soundboard", "agents",
+                "activity", "game_launcher", "mcp"}
+if SERVER:
+    BUILTIN = [Flow, Sound, System, Timers, Feeds]

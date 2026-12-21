@@ -167,7 +167,8 @@ class Sound(Plugin):
             raise ValueError(i18n.t("core.pick_a_sound"))
         owner, _, target = str(speaker or "screens").partition(":")
         if owner in ("screens", "screen"):
-            self.host.publish("sound", {"url": url}, ips=[target] if target else None)
+            # Relative: each screen fetches it from the address it loaded its page from, whatever its network.
+            self.host.publish("sound", {"url": url if sound == "url" else f"/sounds/{sound}.wav"}, ips=[target] if target else None)
             return
         plugin = self.host.plugins.get(owner)
         if not plugin or not target or not self.host.enabled(plugin):

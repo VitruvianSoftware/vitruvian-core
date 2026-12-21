@@ -1,22 +1,22 @@
 import asyncio
 import ipaddress
-import re
+import os
 import sys
 import threading
 import time
 
 import aiohttp
-import psutil
 from aiohttp import web
 
 from ..android import SCREEN_PREFIX
 from .. import i18n, whatsnew
 from ..cast import SHOW, CastKeeper, cast_url
 from .. import screen_key
+from ..deck import SAVERS
 from ..market import app_version
 from ..updates import ACTIONS
-from ..paths import KEYBOARDS, LOG, local_ip, port_free, raw_settings, save_settings
-from .base import LOCAL, ROLES, RESTART, VIRTUAL, access, device_address, _host, _announce
+from ..paths import KEYBOARDS, LOG, hub_url, locate, port_free, raw_settings, save_settings, up_addresses
+from .base import LOCAL, ROLES, RESTART, VIRTUAL, access, shared_address, device_address, _host, _announce
 from .device_names import known_names
 
 routes = web.RouteTableDef()
@@ -35,7 +35,8 @@ SIDES = ("left", "right", "top", "bottom")
 def _rail(screen):
     size = screen.get("size")
     return {**({"side": screen["side"]} if screen.get("side") in SIDES else {}),
-            **({"size": size} if type(size) is int and 40 <= size <= 120 else {})}
+            **({"size": size} if type(size) is int and 40 <= size <= 120 else {}),
+            **({"saver": screen["saver"]} if screen.get("saver") in SAVERS else {})}
 
 
 def _clients(value, errors):
@@ -73,7 +74,7 @@ def _casts(value, errors):
 
 def _keepers(app):
     settings, page = app["settings"], app["shown"].get
-    return {cast["ip"]: CastKeeper(cast["ip"], cast_url(settings["hub_url"], cast["show"], screen_key.key(cast["ip"])), cast["show"], cast.get("patient", False), page)
+    return {cast["ip"]: CastKeeper(cast["ip"], cast_url(hub_url(settings, cast["ip"]), cast["show"], screen_key.key(cast["ip"])), cast["show"], cast.get("patient", False), page)
             for cast in settings["casts"]}
 
 
@@ -83,7 +84,6 @@ def _retire(keeper):
 
 
 def _sync_casts(app):
-    """Keep a screen's keeper while its page stays the same, recast the screens whose page changed, take the page off removed screens."""
     old, app["casts"] = app["casts"], _keepers(app)
     for ip, keeper in app["casts"].items():
         previous = old.pop(ip, None)
@@ -99,12 +99,23 @@ def _sync_casts(app):
 
 
 def _interfaces():
-    out = []
-    for name, addrs in psutil.net_if_addrs().items():
-        for a in addrs:
-            if a.family.name == "AF_INET" and not a.address.startswith(("127.", "169.254.")) and not VIRTUAL.search(name):
-                out.append({"name": name, "ip": a.address})
-    return out
+    return [{"name": name, "ip": ip} for name, ips in up_addresses().items() if not VIRTUAL.search(name) for ip in ips]
+
+
+async def follow_addresses(app):
+    settings = app["settings"]
+    found = await asyncio.to_thread(locate, settings)
+    if all(settings.get(k) == v for k, v in found.items()):
+        return
+    print(f"PC addresses: {settings['pc_ip']} -> {', '.join(found['_addresses'] or [found['pc_ip']])}", flush=True)
+    settings.update(found)
+    settings["_hosts"] |= {f"{ip}:{port}" for ip in found["_local"] for port in (settings["port"], settings.get("_tls_port")) if port}
+    if "tls_context" in app:
+        authority = app["link_hub"].authority
+        await asyncio.to_thread(authority.ensure)
+        app["tls_context"].load_cert_chain(authority.cert, authority.key)
+    _sync_casts(app)
+    _announce(app, "settings")
 
 
 def _settings_view(app):
@@ -138,22 +149,30 @@ def _version(app):
     return app_version(app["updates"].snapshot())
 
 
+def _release(app):
+    state = app["updates"].snapshot()
+    return (state["current"], f"server-v{state['current']}") if state.get("server") else (_version(app), f"v{_version(app)}")
+
+
 @routes.get("/api/admin/whatsnew")
 async def whats_new(req):
-    version, settings = _version(req.app), raw_settings()
-    if not version or not settings["onboarded"] or settings["seen_version"] == version:
+    (version, tag), settings = _release(req.app), raw_settings()
+    if not version or version == "dev" or not settings["onboarded"] or settings["seen_version"] == version:
+        return web.json_response({"show": False})
+    if not settings["seen_version"] and req.app["updates"].snapshot().get("server"):
+        save_settings({"seen_version": version})
         return web.json_response({"show": False})
     try:
-        sections = await whatsnew.release(version)
+        sections = await whatsnew.release(tag)
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
         sections = []
     repo = f"https://github.com/{whatsnew.REPO}"
-    return web.json_response({"show": True, "version": version, "sections": sections, "repo": repo, "url": f"{repo}/releases/tag/v{version}"})
+    return web.json_response({"show": True, "version": version, "sections": sections, "repo": repo, "url": f"{repo}/releases/tag/{tag}"})
 
 
 @routes.post("/api/admin/whatsnew")
 async def whats_new_seen(req):
-    save_settings({"seen_version": _version(req.app)})
+    save_settings({"seen_version": _release(req.app)[0]})
     return web.json_response({"ok": True})
 
 
@@ -212,12 +231,18 @@ async def put_settings(req):
     patch, errors = {}, []
     if "casts" in body:
         patch["casts"] = _casts(body["casts"], errors)
+        if running.get("_server"):
+            # A new screen of a server shows only until allowed to control, as browsers do: it could reach every linked PC.
+            known = {c.get("ip") for c in running.get("casts") or []}
+            given = {str(c.get("ip", "")).strip().lower() for c in body["casts"] if isinstance(c, dict) and "commands" in c}
+            for cast in patch["casts"]:
+                if cast["ip"] not in known and cast["ip"] not in given:
+                    cast["commands"] = False
     elif "hub_ip" in body:
-        # The setup wizard picks one screen: it goes first, the others stay.
         ip = str(body["hub_ip"] or "").strip().lower()
         if ip and not device_address(ip):
             errors.append(i18n.t("core.invalid_cast_device_address"))
-        first = next((c for c in running["casts"] if c["ip"] == ip), {"ip": ip, "name": "", "show": ""})
+        first = next((c for c in running["casts"] if c["ip"] == ip), {"ip": ip, "name": "", "show": "", "commands": not running.get("_server")})
         patch["casts"] = [first, *(c for c in running["casts"] if c["ip"] != ip)] if ip else []
     if "casts" in patch:
         patch["hub_ip"] = patch["casts"][0]["ip"] if patch["casts"] else ""
@@ -225,6 +250,12 @@ async def put_settings(req):
         if body["pc_ip"] not in ("", "auto") and not _ipv4(body["pc_ip"]):
             errors.append(i18n.t("core.invalid_pc_address"))
         patch["pc_ip"] = body["pc_ip"] or "auto"
+    if "interfaces" in body:
+        names = body["interfaces"]
+        if not isinstance(names, list) or len(names) > 16 or not all(isinstance(n, str) and 0 < len(n) <= 64 for n in names):
+            errors.append(i18n.t("core.invalid_pc_address"))
+        else:
+            patch["interfaces"] = list(dict.fromkeys(names))
     if "port" in body:
         port = int(body["port"]) if str(body["port"]).isdigit() else 0
         if not 1024 <= port <= 65535:
@@ -240,14 +271,9 @@ async def put_settings(req):
         if body["keyboard"] not in KEYBOARDS:
             errors.append(i18n.t("core.unknown_keyboard_layout"))
         patch["keyboard"] = body["keyboard"]
-    if "editor_accent" in body:
-        if body["editor_accent"] != "system" and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(body["editor_accent"])):
-            errors.append(i18n.t("core.invalid_color"))
-        patch["editor_accent"] = body["editor_accent"]
     for key in ("onboarded", "autostart"):
         if key in body:
             patch[key] = bool(body[key])
-    # A new install has nothing to be told about: only a later version shows what changed.
     if patch.get("onboarded") and not raw_settings()["onboarded"]:
         patch["seen_version"] = _version(req.app)
     if "clients" in body:
@@ -268,6 +294,8 @@ async def put_settings(req):
         i18n.set_language(saved["language"])
     if "language" in patch or "keyboard" in patch:
         host.publish("manifest", {})
+    for gone in {c["ip"] for c in running["clients"]} - {c["ip"] for c in saved["clients"]}:
+        app["refused"].pop(gone, None)
     running["clients"], running["others"], running["api_limits"] = saved["clients"], saved["others"], saved["api_limits"]
     app["names_changed"].set()
     if "casts" in patch and patch["casts"] != running["casts"]:
@@ -275,12 +303,16 @@ async def put_settings(req):
         _sync_casts(app)
     if "casts" in patch or "clients" in patch or "others" in patch:
         host.publish("state", dict(host.state))
-        # The screen's rights and pages changed: it reloads its manifest, so a view-only screen can control at once.
         host.publish("deck", host.deck)
         host.publish("manifest", {})
+    if "pc_ip" in patch or "interfaces" in patch or "casts" in patch:
+        running["interfaces"] = saved["interfaces"]
+        # On a server, DASHHUB_ADDRESS outranks the editor's choice.
+        if not (running.get("_server") and os.environ.get("DASHHUB_ADDRESS", "").strip()):
+            running["_pc_choice"] = saved["pc_ip"]
+        await follow_addresses(app)
     _announce(app, "settings")
-    resolved_pc = saved["pc_ip"] if saved["pc_ip"] != "auto" else await asyncio.to_thread(local_ip, saved["hub_ip"] or "192.168.0.1")
-    restart = saved["port"] != running["port"] or resolved_pc != running["pc_ip"]
+    restart = saved["port"] != running["port"]
     return web.json_response({**_settings_view(app), "restart": restart})
 
 
@@ -299,7 +331,7 @@ async def access_route(req):
     connected = sorted(ip for ip in set(app["viewers"]) | wifi.keys() if ip not in LOCAL and not ip.startswith(SCREEN_PREFIX))
     names = known_names(app, dict.fromkeys([*clients, *casts, *refused, *connected]), wifi)
     return web.json_response({"refused": refused, "connected": connected, "clients": list(clients.values()),
-                              "casts": casts, "names": names}, headers={"Cache-Control": "no-store"})
+                              "casts": casts, "names": names, "shared": shared_address()}, headers={"Cache-Control": "no-store"})
 
 
 @routes.post("/api/admin/restart")

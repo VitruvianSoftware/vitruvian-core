@@ -25,7 +25,7 @@
   "push.set_a_value": "设置 Webhook 数值",
   "push.value": "值",
   "push.clear_a_value": "删除 Webhook 数值",
-  "push.bad_key": "键名只能使用字母、数字、- 和 _，最多 64 个字符。",
+  "push.bad_key": "值的名称只能使用字母、数字、- 和 _，最多 64 个字符。",
   "push.too_many_keys": "Webhook 数值太多（最多 {max} 个）。用 DELETE /api/push/<键> 删除一些。",
   "push.bad_number": "\"add\" 需要一个数字。",
   "push.bad_batch": "请发送一个对象，例如 {\"cpu\": 41, \"ram\": 63}。",

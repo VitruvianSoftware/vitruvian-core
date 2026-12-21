@@ -19,5 +19,6 @@
   "elgato.color": "Kleur",
   "elgato.pick_a_light": "Kies een lamp.",
   "elgato.pick_a_color": "Kies een kleur of vul een code in zoals #ff8800.",
-  "elgato.only_the_light_strip": "Alleen de Light Strip toont kleuren. Stel in plaats daarvan de kleurtemperatuur in."
+  "elgato.only_the_light_strip": "Alleen de Light Strip toont kleuren. Stel in plaats daarvan de kleurtemperatuur in.",
+  "elgato.detected": "Gedetecteerde lampen"
 }

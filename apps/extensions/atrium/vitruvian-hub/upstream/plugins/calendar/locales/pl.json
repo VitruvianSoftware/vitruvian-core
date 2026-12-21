@@ -2,7 +2,6 @@
   "calendar.name": "Kalendarz",
   "calendar.description": "Pokazuje kalendarz Google, Outlook lub iCloud na podstawie prywatnego adresu ICS kalendarza, bez logowania.",
   "calendar.calendars": "Kalendarze",
-  "calendar.calendars_help": "Jeden w wierszu: prywatny link do kalendarza albo nazwa, znak | i link, np. Work | https://…. Kalendarz Google: Settings, kliknij kalendarz, Integrate calendar, a potem skopiuj Secret address in iCal format. Outlook: Settings, Calendar, Shared calendars, Publish a calendar, a potem skopiuj link ICS. iCloud: udostępnij kalendarz jako publiczny i skopiuj jego link. Plik kalendarza na tym komputerze też działa. Nie musisz się nigdzie logować, a DashHub nie może zmieniać twojego kalendarza. Każdy, kto ma link, może czytać kalendarz, więc zachowaj go dla siebie. Jeśli wycieknie, utwórz nowy w ustawieniach kalendarza. Linki zostają na tym komputerze i nigdy nie pokazują się na ekranach.",
   "calendar.days_ahead": "Widoczne dni",
   "calendar.hide_all_day": "Ukryj wydarzenia całodniowe",
   "calendar.notify_before": "Baner przed wydarzeniem (minuty)",
@@ -48,5 +47,10 @@
   "calendar.then_title_at": "Potem {title}, {time}",
   "calendar.one_event": "Dziś 1 wydarzenie",
   "calendar.n_events": "Wydarzenia dziś: {n}",
-  "calendar.free_today": "Dziś nic"
+  "calendar.free_today": "Dziś nic",
+  "calendar.setup_help": "Kalendarz Google: otwórz Ustawienia, kliknij swój kalendarz w „Ustawienia moich kalendarzy”, potem „Zintegruj kalendarz” i skopiuj „Tajny adres w formacie iCal”. Outlook: Ustawienia, Kalendarz, Udostępnione kalendarze, „Opublikuj kalendarz”, wybierz kalendarz i „Może wyświetlać wszystkie szczegóły”, a potem skopiuj link ICS. iCloud: w Kalendarzu kliknij ikonę udostępniania obok kalendarza, zaznacz „Kalendarz publiczny” i skopiuj link. Nie logujesz się, a DashHub niczego nie zmieni. Każdy, kto ma link, może czytać Twój kalendarz, więc zachowaj go dla siebie. Jeśli wycieknie, utwórz nowy w ustawieniach kalendarza.",
+  "calendar.link": "Link",
+  "calendar.entry_name": "Nazwa",
+  "calendar.rows_help": "Jeden wiersz na kalendarz: nazwa, jeśli chcesz, i jego prywatny link. Plik .ics na tym komputerze też działa.",
+  "calendar.agenda_unreachable": "Kalendarz niedostępny"
 }

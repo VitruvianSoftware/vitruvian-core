@@ -1,5 +1,3 @@
-/* One hue on the Hub: a failing check or a review waiting for the owner is --accent-hi, everything else stays neutral. */
-
 .github {
   position: absolute;
   inset: 0;
@@ -45,11 +43,12 @@
 
 .github-feed-tile { padding: 4px 14px; }
 .github-feed .github-head { gap: 8px; }
-.github-feed .github-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.github-feed .github-head span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .github-head {
   display: flex;
   justify-content: space-between;
+  gap: 8px;
   margin: 6px 0 0;
   padding: 4px 0;
   color: var(--text-2);
@@ -100,7 +99,6 @@
   background: var(--raise);
 }
 
-/* CI mark: hollow while running, filled when done, --accent-hi only when it failed */
 .github-dot {
   justify-self: center;
   box-sizing: border-box;
@@ -124,16 +122,26 @@
   background: var(--accent-hi);
 }
 
-.github-title,
-.github-where,
-.github-badge {
+.github-where {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .github-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   font-size: calc(14px * var(--ts, 1));
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.github-badge {
+  line-height: 1.2;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 .github-where {
@@ -167,6 +175,9 @@
 }
 
 .github-count b {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
   color: var(--text);
   font-size: calc(15px * var(--ts, 1));
   font-weight: 500;
@@ -178,7 +189,6 @@
   color: var(--accent-hi);
 }
 
-/* Compact tile: the counts are the figure, icon above each number */
 .github-compact {
   gap: 6px;
 }
@@ -193,6 +203,7 @@
 }
 
 .github-compact .github-count {
+  min-width: 0;
   flex-direction: column;
   gap: 2px;
 }
@@ -227,11 +238,14 @@
 }
 
 .github-star-repo {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
   color: var(--text);
   font-size: calc(14px * var(--ts, 1));
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .github-star-count {
@@ -258,6 +272,10 @@
 
 .github-star-note {
   grid-column: 2 / -1;
+  max-width: 14ch;
+  line-height: 1.2;
+  text-align: right;
+  white-space: normal;
 }
 
 .github-star-delta.up {
@@ -271,7 +289,10 @@
   }
 
   .github-badge {
-    max-width: 72px;
+    grid-row: 2;
+    grid-column: 2 / -1;
+    max-width: none;
+    text-align: left;
   }
 }
 
@@ -297,7 +318,6 @@
   }
 }
 
-/* Half-button tile: one line of counts, no icon on top */
 @container (max-height: 74px) {
   .github-compact > svg {
     display: none;
@@ -321,7 +341,6 @@
   color: var(--accent-hi);
 }
 
-/* Contributions: today, the week and the streak above a heatmap in four shades of the accent */
 .github-activity {
   gap: 6px;
   padding: 10px 14px 8px;
@@ -329,7 +348,8 @@
 
 .github-activity-top {
   display: flex;
-  gap: 4px 18px;
+  flex-wrap: wrap;
+  gap: 0 18px;
 }
 
 .github-activity-top .github-count {
@@ -376,7 +396,6 @@
   }
 }
 
-/* A write next to a row (re-run, mark as read): its own button, so a tap on the row still opens the item */
 .github-tailed {
   position: relative;
 }

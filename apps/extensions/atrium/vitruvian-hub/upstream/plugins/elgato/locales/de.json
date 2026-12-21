@@ -19,5 +19,6 @@
   "elgato.color": "Farbe",
   "elgato.pick_a_light": "Wähle eine Leuchte.",
   "elgato.pick_a_color": "Wähle eine Farbe oder gib einen Code wie #ff8800 ein.",
-  "elgato.only_the_light_strip": "Nur der Light Strip zeigt Farben. Stell stattdessen die Weißtemperatur ein."
+  "elgato.only_the_light_strip": "Nur der Light Strip zeigt Farben. Stell stattdessen die Weißtemperatur ein.",
+  "elgato.detected": "Erkannte Lampen"
 }

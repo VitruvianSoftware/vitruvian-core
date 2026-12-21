@@ -22,9 +22,12 @@
 }
 
 .gh-chip-state {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .gh-chip-state {
@@ -43,8 +46,6 @@
   background: var(--accent);
   color: var(--on-accent);
 }
-
-/* Speakers */
 
 .gh-speakers {
   position: absolute;
@@ -101,16 +102,9 @@
 }
 
 .gh-speaker-name {
-  overflow: hidden;
   font-size: calc(15px * var(--ts, 1));
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.gh-speaker-text .gh-chip-state {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .gh-speaker .gh-round {
@@ -143,8 +137,6 @@
 .gh-mute.on {
   color: var(--accent-hi);
 }
-
-/* Assistant */
 
 .gh-assistant {
   position: absolute;

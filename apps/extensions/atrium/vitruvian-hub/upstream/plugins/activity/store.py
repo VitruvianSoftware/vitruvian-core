@@ -386,7 +386,6 @@ class ActivityStore:
                 await maintain(erase=False)
 
     async def automation_totals(self, now, weekly=False, apps=()):
-        """Read only today's relevant totals for automation checks."""
         today = self._local(now).date()
         start = self._midnight(today)
         week = _week(today) if weekly else today

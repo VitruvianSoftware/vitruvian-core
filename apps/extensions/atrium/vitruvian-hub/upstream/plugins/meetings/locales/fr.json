@@ -1,0 +1,22 @@
+{
+  "meetings.name": "Appels vidéo",
+  "meetings.description": "Micro, caméra, main levée et départ dans Microsoft Teams, Zoom et Google Meet. DashHub envoie le raccourci clavier de chaque app à sa fenêtre et repère un appel grâce aux apps qui utilisent le micro et la caméra.",
+  "meetings.app": "App",
+  "meetings.the_current_call": "L'appel en cours",
+  "meetings.teams": "Microsoft Teams",
+  "meetings.zoom": "Zoom",
+  "meetings.meet": "Google Meet",
+  "meetings.call_controls": "Commandes d'appel",
+  "meetings.mute_short": "Micro",
+  "meetings.camera_short": "Caméra",
+  "meetings.hand_short": "Main",
+  "meetings.leave_short": "Quitter",
+  "meetings.no_call_found": "Aucun appel trouvé. Lance-en un dans Teams, Zoom ou Meet, ou choisis l'app.",
+  "meetings.no_shortcut": "{app} n'a pas de raccourci pour ça.",
+  "meetings.bring_the_window_to_the_front": "Mets la fenêtre {app} au premier plan, puis réessaie.",
+  "meetings.mute_or_unmute": "Couper ou rétablir le micro dans un appel",
+  "meetings.camera_on_or_off": "Allumer ou éteindre la caméra dans un appel",
+  "meetings.raise_or_lower_hand": "Lever ou baisser la main dans un appel",
+  "meetings.leave_the_call": "Quitter l'appel",
+  "meetings.not_in_a_call": "Pas en appel"
+}

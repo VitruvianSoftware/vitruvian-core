@@ -55,7 +55,6 @@ def _mac():
 
 
 def portal_accent(out):
-    """The accent from a gdbus reply such as `(<(0.2, 0.5, 0.9)>,)`. Values outside 0..1 mean the desktop has none."""
     numbers = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?(?:e-?\d+)?", out or "")]
     if len(numbers) != 3 or not all(0 <= n <= 1 for n in numbers):
         return None
@@ -104,7 +103,6 @@ def _linux():
 
 
 def read():
-    """The PC's accent color and light or dark choice, each only when the system has one."""
     if sys.platform == "win32":
         return _windows()
     if sys.platform == "darwin":

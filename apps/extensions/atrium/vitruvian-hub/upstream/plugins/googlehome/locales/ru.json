@@ -1,5 +1,6 @@
 {
   "googlehome.name": "Google Home",
+  "googlehome.detected": "Найденные устройства",
   "googlehome.description": "Управляйте тем, что есть в Google Home: светом, розетками, шторами, термостатами, телевизорами и колонками. Термостаты Nest показывают реальное состояние, а колонки и экраны в вашей сети сразу воспроизводят, ставят на паузу и меняют громкость.",
   "googlehome.find_speakers": "Искать колонки и экраны",
   "googlehome.find_speakers_help": "Ищет в вашей сети колонки Nest, Nest Hub, Chromecast и Google TV. Они работают без входа в учётную запись.",

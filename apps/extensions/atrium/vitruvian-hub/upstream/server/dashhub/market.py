@@ -7,7 +7,8 @@ import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from .paths import BUNDLE, PLUGINS, USER_PLUGINS, read_json
+from . import tiles
+from .paths import BUNDLE, USER_PLUGINS, bundled, read_json
 
 # shortcut: placeholder domain, set the real marketplace address before the release that ships this.
 MARKET = os.environ.get("DASHHUB_MARKET", "https://dashhub.alexistb.com").rstrip("/")
@@ -18,6 +19,7 @@ MAX_ZIP = 20_000_000
 MAX_FILES = 2000
 MAX_UNPACKED = 80_000_000
 RELEASE = ".dashhub-release.json"
+SHARE_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
 class Refused(Exception):
@@ -25,7 +27,8 @@ class Refused(Exception):
 
 
 def app_version(updates_state):
-    current = updates_state.get("current") if isinstance(updates_state, dict) else None
+    # A server's "current" is its own release number, extensions are matched against the engine's.
+    current = updates_state.get("current") if isinstance(updates_state, dict) and not updates_state.get("server") else None
     if current:
         return str(current)
     return str(read_json(BUNDLE / "desktop" / "src-tauri" / "tauri.conf.json", {}).get("version") or "")
@@ -34,13 +37,12 @@ def app_version(updates_state):
 def check_slug(slug):
     if not isinstance(slug, str) or not SLUG.fullmatch(slug):
         raise Refused("bad_name")
-    if (PLUGINS / slug).exists():
+    if bundled(slug).exists():
         raise Refused("builtin")
     return slug
 
 
 def unpack(data, slug=None):
-    """Validates the archive and returns {relative path: bytes} of the plugin folder. Without a slug, the manifest's id is used."""
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
@@ -105,3 +107,37 @@ def install(files, slug, root=USER_PLUGINS, tag=None):
         shutil.rmtree(old, ignore_errors=True)
     finally:
         shutil.rmtree(temp, ignore_errors=True)
+
+
+# ---- Widgets and themes added from the market's shares: each keeps {"share": {"slug", "revision"}}.
+
+def _origin(item):
+    share = item.get("share") if isinstance(item, dict) else None
+    slug, revision = (share.get("slug"), share.get("revision")) if isinstance(share, dict) else (None, None)
+    ok = isinstance(slug, str) and SHARE_SLUG.fullmatch(slug) and type(revision) is int and revision > 0
+    return (slug, revision) if ok else None
+
+
+def _shared(cfg):
+    themes = cfg.get("themes") if isinstance(cfg, dict) else None
+    for kind, items in (("widget", tiles.every(cfg)), ("theme", themes if isinstance(themes, list) else ())):
+        for item in items:
+            origin = _origin(item)
+            if origin and isinstance(item.get("id"), str):
+                yield kind, item["id"], *origin
+
+
+def share_origins(cfg):
+    lowest = {}
+    for _, _, slug, revision in _shared(cfg):
+        lowest[slug] = min(revision, lowest.get(slug, revision))
+    return lowest
+
+
+def share_updates(cfg, found):
+    out = []
+    for u in found:
+        targets = [iid for kind, iid, slug, revision in _shared(cfg) if kind == u["kind"] and slug == u["slug"] and revision < u["to"]]
+        if targets:
+            out.append({**u, "targets": targets})
+    return out

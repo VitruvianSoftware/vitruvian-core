@@ -1,5 +1,3 @@
-"""Website status monitor: asks each site for its home page and tells whether it answers well."""
-
 import asyncio
 import hashlib
 import ssl
@@ -9,14 +7,15 @@ from urllib.parse import urlsplit
 import aiohttp
 from aiohttp import web
 
-from dashhub.api import Plugin, action, button, field, preset
+from dashhub import keyart
+from dashhub.api import Plugin, action, button, field, preset, read_capped
 from dashhub.net import ssl_context
 
 # Injected in the tests: `clock` paces the checks, `wall` dates the changes shown to the user.
 clock = time.monotonic
 wall = time.time
 
-HISTORY = 30          # latencies kept per site, for the sparkline
+HISTORY = 30
 FAILS_TO_DOWN = 2     # consecutive failures before a site counts as down, so one lost request doesn't flap
 RETRY = 15            # seconds before the check that confirms a first failure
 CERT_EVERY = 12 * 3600
@@ -64,7 +63,6 @@ def parse(lines):
 
 
 async def cert_days(host, port, timeout):
-    """Days left on the site's TLS certificate, read from a plain handshake."""
     reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port, ssl=tls_context(), server_hostname=host), timeout)
     try:
         cert = writer.get_extra_info("peercert") or {}
@@ -80,10 +78,11 @@ async def cert_days(host, port, timeout):
 
 class Websites(Plugin):
     id = "websites"
+    scope = "network"
     name = "websites.name"
     description = "websites.description"
     icon = "globe"
-    opt_in = True
+    system = True
     on_demand = True
     setup_help = "websites.sites_help"
     interval = 15
@@ -112,6 +111,29 @@ class Websites(Plugin):
                showWhen={"path": "websites.all_up", "op": "false"}),
         button("websites.check_now", "refresh", "websites.check"),
     ]
+
+    stream_deck_support = {"websites.status": "keys"}
+
+    def stream_deck(self, w, wide, high):
+        s = self.host.state.get("websites") or {}
+        sites = [x for x in s.get("sites") or [] if not w.get("site") or x["id"] == w["site"]]
+        if not sites:
+            return keyart.away("globe")
+        check, down = [{"do": "websites.check"}], [x for x in sites if x["up"] is False]
+        head = keyart.big(str(len(down)) if down else f"{sum(x['up'] is True for x in sites)}/{len(sites)}", icon="alert" if down else "globe",
+                          fill=keyart.ALERT if down else None, do=check)
+
+        def face(x):
+            cert = x["cert_days"] is not None and x["cert_days"] < 14
+            if x["up"] is False:
+                return keyart.big(duration(int(wall() - x["since"]), self.t) if x["since"] else "-", x["name"], icon="alert", fill=keyart.ALERT, do=check)
+            return keyart.big("…" if x["ms"] is None else str(x["ms"]), x["name"], foot=self.t("websites.cert_short", n=x["cert_days"]) if cert else self.t("websites.ms", n="").strip(),
+                              tone="down" if cert or x["failing"] else "", do=check)
+
+        rows = [x for x in sites if x["up"] is False or x["failing"]] if w.get("only_down") else sites
+        if len(sites) == 1:
+            return {"faces": [face(sites[0])]}
+        return {"faces": [head, *map(face, rows)][:wide * high]}
 
     async def start(self):
         self.lock = asyncio.Lock()
@@ -229,7 +251,7 @@ class Websites(Plugin):
                 if not low <= r.status < high:
                     return False, r.status, ms, self.t("websites.answered_status", status=r.status)
                 if keyword:
-                    body = text(await r.content.read(BODY_LIMIT), r.charset)
+                    body = text((await read_capped(r, BODY_LIMIT))[:BODY_LIMIT], r.charset)
                     if keyword.casefold() not in body.casefold():
                         return False, r.status, ms, self.t("websites.keyword_missing", keyword=keyword)
                 return True, r.status, ms, None

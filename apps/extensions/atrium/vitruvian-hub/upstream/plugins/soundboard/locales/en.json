@@ -29,5 +29,7 @@
   "soundboard.cant_play_this_file": "The soundboard can't play {name}.",
   "soundboard.myinstants_unreachable": "MyInstants isn't answering. Try again in a moment.",
   "soundboard.too_big": "This sound is too big (10 MB at most).",
-  "soundboard.name_taken": "A sound already has this name."
+  "soundboard.name_taken": "A sound already has this name.",
+  "soundboard.only_the_sounds_folder_can_cast": "Only sounds from the sounds folder can play on screens and speakers.",
+  "soundboard.this_output_is_not_available": "This output isn't available. Check that its extension is on."
 }

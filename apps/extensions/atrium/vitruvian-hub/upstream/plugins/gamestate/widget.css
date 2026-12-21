@@ -1,0 +1,156 @@
+.gamestate {
+  padding: 0;
+}
+
+.gamestate-in {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  gap: 8px;
+  padding: clamp(8px, 5cqmin, 14px) 16px;
+  text-align: left;
+}
+
+.gamestate-head,
+.gamestate-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 12px;
+  min-width: 0;
+}
+
+.gamestate-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: calc(15px * var(--ts, 1));
+  font-weight: 500;
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.gamestate-moment,
+.gamestate-foot {
+  flex: none;
+  color: var(--text-2);
+  font-size: calc(13px * var(--ts, 1));
+  font-variant-numeric: tabular-nums;
+}
+
+.gamestate.is-dead .gamestate-moment {
+  color: var(--accent-hi);
+}
+
+.gamestate-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gamestate-bars .bar-text {
+  font-variant-numeric: tabular-nums;
+}
+
+.gamestate-bars.is-low .bar:first-child .bar-fill {
+  background: var(--accent-hi);
+}
+
+@container (max-height: 110px) {
+  .gamestate-bars .bar:nth-child(2),
+  .gamestate-foot {
+    display: none;
+  }
+}
+
+.gamestate-games {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  align-content: start;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+
+.gamestate-game {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: var(--r);
+  background: var(--tile);
+}
+
+.gamestate-game-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+}
+
+.gamestate-game-top .gamestate-name {
+  flex: 1;
+}
+
+.gamestate-state {
+  flex: none;
+  color: var(--text-2);
+  font-size: calc(13px * var(--ts, 1));
+}
+
+.gamestate-game.is-outdated .gamestate-state,
+.gamestate-game.is-taken .gamestate-state {
+  color: var(--accent-hi);
+}
+
+.key.gamestate-install {
+  position: relative;
+  inset: auto;
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--r);
+  background: var(--raise);
+  font-size: calc(14px * var(--ts, 1));
+}
+
+.gamestate-path,
+.gamestate-note {
+  margin: 0;
+  color: var(--text-2);
+  font-size: calc(13px * var(--ts, 1));
+  overflow-wrap: anywhere;
+}
+
+.gamestate-details summary {
+  min-height: 32px;
+  color: var(--text-2);
+  font-size: calc(13px * var(--ts, 1));
+  cursor: pointer;
+}
+
+.gamestate-cfg {
+  max-height: 240px;
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: var(--r);
+  background: var(--raise);
+  font-size: calc(12px * var(--ts, 1));
+  tab-size: 4;
+  user-select: all;
+}

@@ -13,7 +13,8 @@ import h2.events
 import h2.exceptions
 from aiohttp import web
 
-from dashhub import i18n
+from dashhub import i18n, keyart
+from dashhub.interfaces import interface_of, networks, refresh_allowed
 from dashhub.api import Plugin, action, button, control, field, player, slider
 from dashhub.net import ssl_context
 
@@ -68,6 +69,7 @@ KIND_WORDS = {
     "garage": ("garage", "gate", "portail"),
     "scene": ("scene", "scène", "routine"),
 }
+REFRESH_WAIT = 4
 CAST_COMMANDS = ["toggle", "play", "pause", "next", "previous", "stop", "mute", "volume_up", "volume_down"]
 
 KIND_LABELS = {"light": "googlehome.k_light", "plug": "googlehome.k_plug", "fan": "googlehome.k_fan", "blind": "googlehome.k_blind", "thermostat": "googlehome.k_thermostat", "tv": "googlehome.k_tv", "speaker": "googlehome.k_speaker", "vacuum": "googlehome.k_vacuum", "lock": "googlehome.k_lock", "garage": "googlehome.k_garage", "scene": "googlehome.k_scene", "cast": "googlehome.k_cast"}
@@ -75,6 +77,14 @@ COMMAND_LABELS = {"on": "googlehome.c_on", "off": "googlehome.c_off", "toggle": 
 CAST_LABELS = {"toggle": "googlehome.m_toggle", "play": "googlehome.m_play", "pause": "googlehome.m_pause", "next": "googlehome.m_next", "previous": "googlehome.m_previous", "stop": "googlehome.m_stop", "mute": "googlehome.m_mute", "volume_up": "googlehome.m_volume_up", "volume_down": "googlehome.m_volume_down"}
 NEST_LABELS = {"HEAT": "googlehome.n_heat", "COOL": "googlehome.n_cool", "HEATCOOL": "googlehome.n_heatcool", "OFF": "googlehome.n_off", "ECO": "googlehome.n_eco"}
 GROUP_LABELS = {"audio": "googlehome.g_audio", "group": "googlehome.g_group", "cast": "googlehome.g_cast"}
+DECK_ICONS = {"light": "lightbulb", "plug": "plug", "fan": "windy", "blind": "window", "thermostat": "thermometer", "tv": "tv", "speaker": "speaker",
+              "vacuum": "bot", "lock": "lock", "garage": "garage", "scene": "star"}
+DECK_COMMANDS = {"blind": [("open", "chevron-up"), ("stop", "stop"), ("close", "chevron-down")], "garage": [("open", "chevron-up"), ("close", "chevron-down")],
+                 "lock": [("lock", "lock"), ("unlock", "lock-open")], "vacuum": [("start", "play"), ("pause", "pause"), ("dock", "home")]}
+NEST_ICONS = {"HEAT": "fire", "COOL": "snowflake", "HEATCOOL": "swap", "ECO": "leaf", "OFF": "power"}
+CAST_ICONS = {"group": "group", "screen": "tv"}
+DECK_AWAY = {"player": "speaker", "speakers": "speaker", "device": "lightbulb", "room": "sofa", "thermostat": "thermometer", "home": "home",
+             "lights": "lightbulb", "covers": "window", "scenes": "star", "remote": "tv", "assistant": "chat"}
 
 
 HOME_ACTIONS = ["googlehome.device", "googlehome.room", "googlehome.media", "googlehome.set_volume", "googlehome.thermostat", "googlehome.thermostat_mode"]
@@ -85,8 +95,6 @@ CLIENT = ["client_id", "client_secret"]
 class GoogleError(Exception):
     pass
 
-
-# Protocol buffers, just what the Assistant request and answer need
 
 def varint(n):
     out = bytearray()
@@ -263,6 +271,24 @@ def parse_home(lines):
     return {"rooms": rooms, "things": things}
 
 
+def lit(d):
+    return bool(d.get("on") or d.get("open") or d.get("locked") is False or d.get("running"))
+
+
+def value_of(v):
+    return v.get("value") if isinstance(v, dict) else v
+
+
+def lines_of(v):
+    items = v if isinstance(v, list) else str(v or "").split("\n")
+    return [s for s in (str(value_of(item) if isinstance(item, dict) else item).strip() for item in items) if s]
+
+
+def device_line(line):
+    m = re.fullmatch(r"(.*?)\s*[:=]\s*([a-z]+)", line, re.I)
+    return (m[1], m[2].lower()) if m and m[2].lower() in DECK_ICONS else (line, "light")
+
+
 def celsius(value, scale):
     return (float(value) - 32) * 5 / 9 if scale == "F" else float(value)
 
@@ -294,6 +320,7 @@ class CastListener:
 
 class GoogleHome(Plugin):
     id = "googlehome"
+    scope = "local"  # its sign-in sends the browser back to localhost, which a remote server never is
     opt_in = True
     always = True
     interval = 30
@@ -301,8 +328,9 @@ class GoogleHome(Plugin):
     name = "googlehome.name"
     description = "googlehome.description"
     setup_help = "googlehome.setup_help"
-    icon = "home"
+    icon = "googlehome"
     settings = [
+        field("detected", "googlehome.detected", kind="devices", url="/p/googlehome/detected"),
         field("speakers", "googlehome.find_speakers", kind="bool", default=True, help="googlehome.find_speakers_help"),
         field("client_id", "googlehome.client_id", help="googlehome.client_id_help"),
         field("client_secret", "googlehome.client_secret", kind="secret"),
@@ -369,6 +397,7 @@ class GoogleHome(Plugin):
         button("googlehome.speaker_play_pause", "play", "googlehome.media", command="toggle"),
         slider("googlehome.speaker_volume", "speaker", "googlehome.volume"),
     ]
+    stream_deck_support = {f"googlehome.{kind}": "keys" for kind in DECK_AWAY}
 
     async def start(self):
         self.loop = asyncio.get_running_loop()
@@ -377,6 +406,8 @@ class GoogleHome(Plugin):
         self.home = parse_home(self.config.get("home"))
         self.pending, self.lock, self.alock = set(), asyncio.Lock(), asyncio.Lock()
         self.casts, self.online, self.zc, self.browser = {}, {}, None, None
+        self.scanning = False
+        self.dlock = asyncio.Lock()
         self.timer = None
         self.problem = None
         self.nest, self.nest_at, self.nest_problem = {}, 0.0, None
@@ -384,18 +415,21 @@ class GoogleHome(Plugin):
         self.jobs = set()
         self._publish()
         if self.config.get("speakers", True):
-            await asyncio.to_thread(self._discover)
+            async with self.dlock:
+                await asyncio.to_thread(self._discover)
 
     async def stop(self):
         for job in self.jobs:
             job.cancel()
-        await asyncio.to_thread(self._undiscover)
+        async with self.dlock:
+            await asyncio.to_thread(self._undiscover)
 
     async def configure(self):
         self.home = parse_home(self.config.get("home"))
-        await asyncio.to_thread(self._undiscover)
-        if self.config.get("speakers", True):
-            await asyncio.to_thread(self._discover)
+        async with self.dlock:
+            await asyncio.to_thread(self._undiscover)
+            if self.config.get("speakers", True):
+                await asyncio.to_thread(self._discover)
         self.nest_at = 0.0
         self.refresh()
 
@@ -422,8 +456,6 @@ class GoogleHome(Plugin):
         if chosen != "auto":
             return chosen
         return "fr-FR" if i18n.current() == "fr" else "en-US"
-
-    # Google sign-in
 
     def _page(self, text, status=200):
         return web.Response(text=f'<!doctype html><meta charset="utf-8"><title>DashHub · Google Home</title>'
@@ -494,8 +526,6 @@ class GoogleHome(Plugin):
             if self.oauth["access"] == failed or self.oauth["expires"] < time.time() + 120:
                 await self._grant(grant_type="refresh_token", refresh_token=self.oauth["refresh"])
             return self.oauth["access"]
-
-    # Google Assistant
 
     async def assist(self, text, follow=False):
         text = str(text or "").strip()
@@ -619,14 +649,27 @@ class GoogleHome(Plugin):
         self._spawn(self.storage.set("devices", self.remembered))
         self._publish()
 
-    # Speakers and screens on the network (Google Cast)
-
     def _discover(self):
         import zeroconf
+        try:
+            ips = list(dict.fromkeys(n["ip"] for n in networks()))
+        except Exception:
+            ips = []
+        try:
+            self.zc = zeroconf.Zeroconf(interfaces=ips) if ips else zeroconf.Zeroconf()
+        except Exception:
+            self.zc = zeroconf.Zeroconf()
+        self._browse()
+
+    def _browse(self):
         from pychromecast.discovery import CastBrowser, SimpleCastListener
-        self.zc = zeroconf.Zeroconf()
         self.browser = CastBrowser(SimpleCastListener(self._cast_found, self._cast_lost, self._cast_found), self.zc)
         self.browser.start_discovery()
+
+    def _rebrowse(self):
+        if self.browser:
+            self.browser.stop_discovery()
+        self._browse()
 
     def _undiscover(self):
         if self.browser:
@@ -784,8 +827,6 @@ class GoogleHome(Plugin):
             return
         await self.play_url(speaker, url, "audio/wav" if url.endswith(".wav") else "audio/mpeg")
 
-    # Nest thermostats (Device Access)
-
     async def poll(self):
         project = str(self.config.get("project") or "").strip()
         if not project or not self.oauth or SCOPE_SDM not in (self.oauth or {}).get("scope", SCOPE_SDM):
@@ -898,12 +939,36 @@ class GoogleHome(Plugin):
         self.nest_at = time.monotonic() - SDM_EVERY + 3
         self._publish()
 
-    # Routes and state
-
     def routes(self):
         return [("GET", "login", self._login), ("GET", "callback", self._callback), ("GET", "logout", self._logout),
                 ("GET", "casts", self._casts_route), ("GET", "thermostats", self._thermostats_route), ("GET", "things", self._things_route),
-                ("GET", "rooms", self._rooms_route)]
+                ("GET", "rooms", self._rooms_route), ("GET", "detected", self._detected)]
+
+    async def _detected(self, req):
+        if req.query.get("refresh") and not self.scanning and refresh_allowed(self, req):
+            self.scanning = True
+            try:
+                if self.config.get("speakers", True):
+                    async with self.dlock:
+                        await asyncio.to_thread(self._rebrowse if self.zc else self._discover)
+                    await asyncio.sleep(REFRESH_WAIT)
+            finally:
+                self.scanning = False
+        try:
+            nets = await asyncio.to_thread(networks)
+        except Exception:
+            nets = []
+        rows = {str(k): (i.friendly_name, i.model_name or i.cast_type or "", i.host, i.cast_type) for k, i in dict(getattr(self.browser, "devices", {}) or {}).items()}
+        for key, cc in self.casts.items():
+            host = getattr(getattr(cc, "cast_info", None), "host", "")
+            rows.setdefault(key, (cc.name or key, cc.model_name or cc.cast_type or "", host or "", cc.cast_type))
+        devices = []
+        for key, (name, detail, host, kind) in rows.items():
+            net = interface_of(host, nets) if host else None
+            devices.append({"id": key, "label": name or key, "detail": detail, "icon": {"audio": "speaker", "group": "group"}.get(kind, "tv"),
+                            "address": host or "", "via": net["name"] if net else "", "online": self.online.get(key, True)})
+        return web.json_response({"devices": sorted(devices, key=lambda d: (not d["online"], d["label"].lower())),
+                                  "scanned": [{"name": n["name"], "ip": n["ip"], "kind": n["kind"]} for n in nets], "scanning": self.scanning})
 
     def _rooms(self):
         rooms = {key: r["name"] for key, r in self.home["rooms"].items()}
@@ -958,3 +1023,192 @@ class GoogleHome(Plugin):
         task = asyncio.create_task(job)
         self.jobs.add(task)
         task.add_done_callback(self.jobs.discard)
+
+    def stream_deck(self, w, wide, high):
+        kind = str(w.get("type") or "").partition(".")[2]
+        if kind not in DECK_AWAY:
+            return None
+        ready = kind in ("player", "speakers", "assistant") or (self.host.state.get("googlehome") or {}).get("signed_in") or self._part("casts")
+        out = getattr(self, f"_deck_{kind}")(w, wide, high) if ready else None
+        return out if isinstance(out, dict) else {"faces": out} if out else keyart.away(DECK_AWAY[kind])
+
+    def _part(self, name):
+        return self.host.state.get(f"googlehome_{name}") or {}
+
+    def _things(self, extra=()):
+        things = dict(self._part("home").get("things") or {})
+        things.update((k, spec) for k, spec in extra if k not in things)
+        return things
+
+    def _declared(self, w, kind=None):
+        name = str(w.get("device") or "").strip()
+        mine = {"name": name, "kind": kind or w.get("kind"), "dim": w.get("dim"), "color": w.get("color"), "modes": lines_of(w.get("modes")), "icon": w.get("icon")}
+        return {**self._things().get(f"d:{slug(name)}", {}), **{k: v for k, v in mine.items() if v not in (None, "", [])}} if name else None
+
+    def _known(self, spec):
+        devices = self._part("devices")
+        own = devices.get(slug(spec["name"])) or {}
+        room = (devices.get(f"room_{spec['room']}") or {}) if spec.get("room") and (spec.get("kind") or "light") == "light" else {}
+        # A room command is newer than what its lights last heard on their own.
+        return own if not room.get("at") or own.get("at", 0) >= room["at"] else {**own, "on": room.get("on"), "level": room.get("level", own.get("level"))}
+
+    @staticmethod
+    def _say(spec, command, value=None):
+        return [{"do": "googlehome.device", "device": spec["name"], "command": command, **({} if value is None else {"value": str(value)})}]
+
+    @staticmethod
+    def _media(uid, command):
+        return [{"do": "googlehome.media", "device": uid, "command": command}]
+
+    def _thing_key(self, spec, foot=None):
+        d, kind = self._known(spec), spec.get("kind") or "light"
+        flip = {"lock": "unlock" if d.get("locked") else "lock", "blind": "close" if d.get("open") else "open", "garage": "close" if d.get("open") else "open",
+                "vacuum": "dock" if d.get("running") else "start", "scene": "activate"}.get(kind, "off" if lit(d) else "on")
+        return {"t": "icon", "icon": spec.get("icon") or DECK_ICONS.get(kind, "lightbulb"), "foot": foot or spec["name"],
+                "fill": "on" if lit(d) and kind != "scene" else None, "do": self._say(spec, flip)}
+
+    def _cast_faces(self, uid, c):
+        has, playing, skip = bool(c.get("has")), bool(c.get("playing")), bool(c.get("can_skip"))
+        go = lambda command, icon, off=False: {"t": "icon", "icon": icon, "off": off, "do": self._media(uid, command)}
+        cover = {"t": "cover", "src": keyart.image(c.get("art")) if has else "", "icon": CAST_ICONS.get(c.get("kind"), "speaker"),
+                 "off": c.get("online") is False, "do": self._media(uid, "toggle") if has else None}
+        return {"cover": cover, "both": {**cover, "over": ("pause" if playing else "play") if has else None},
+                "toggle": go("toggle", "pause" if playing else "play", not has), "prev": go("previous", "prev", not skip), "next": go("next", "next", not skip),
+                "down": go("volume_down", "minus"), "up": go("volume_up", "plus"), "mute": go("mute", "volume-off" if c.get("muted") else "volume")}
+
+    def _deck_player(self, w, wide, high):
+        uid = value_of(w.get("device"))
+        c = self._part("casts").get(uid)
+        if not c:
+            return None
+        f, keys, has = self._cast_faces(uid, c), wide * high, bool(c.get("has"))
+        names = lambda room: (keyart.say(c.get("title") or "", max(room - 1, 1)) + [{**x, "off": True} for x in keyart.say(c.get("artist") or "", 1)])[:room] if has else []
+        if 1 in (wide, high):
+            line = [[f["both"]], [f["both"], f["next"]], [f["prev"], f["both"], f["next"]]][keys - 1] if keys < 4 else [f["cover"], f["prev"], f["toggle"], f["next"]] + names(keys - 4)
+            return {"faces": [{**x, "at": [i, 0] if high == 1 else [0, i]} for i, x in enumerate(line)]}
+        dur = keyart.number(c.get("dur"))
+        spent = min(max(keyart.number(c.get("pos")) + (time.time() - keyart.number(c.get("at")) if c.get("playing") and c.get("at") else 0), 0), dur)
+        clock = keyart.big(keyart.span(spent), foot=keyart.span(dur), bar=keyart.part(spent / dur)) if has and dur else None
+        low = ([f["toggle"], f["next"]] if wide == 2 else [f["prev"], f["toggle"], f["next"]] + ([clock] if clock else []))[:wide]
+        return {"faces": [{**x, "at": [i, 0]} for i, x in enumerate([f["cover"]] + names(wide - 1))] + [{**x, "at": [i, high - 1]} for i, x in enumerate(low)]}
+
+    def _deck_speakers(self, w, wide, high):
+        casts = self._part("casts")
+        ids = sorted((uid for uid in lines_of(w.get("devices")) or list(casts) if uid in casts),
+                     key=lambda uid: (not casts[uid].get("playing"), str(casts[uid].get("name") or "").lower()))
+        return [{"t": "ring", "ratio": keyart.part(keyart.number(c.get("volume"))), "foot": c.get("name") or "", "off": bool(c.get("muted")) or c.get("online") is False,
+                 "icon": ("pause" if c.get("playing") else "play") if c.get("has") else "volume-off" if c.get("muted") else CAST_ICONS.get(c.get("kind"), "speaker"),
+                 "do": self._media(uid, "toggle") if c.get("has") else None} for uid, c in ((uid, casts[uid]) for uid in ids)]
+
+    def _deck_device(self, w, wide, high, spec=None):
+        spec = spec or self._declared(w)
+        if not spec or not spec.get("name"):
+            return None
+        d, kind = self._known(spec), spec.get("kind") or "light"
+        say = lambda command, value=None: self._say(spec, command, value)
+        key = lambda icon, do, **more: {"t": "icon", "icon": icon, "do": do, **more}
+        main, more = self._thing_key(spec, w.get("name")), []
+        if kind in ("light", "fan") and spec.get("dim") is not False:
+            level = round(keyart.number(d.get("level", 100 if d.get("on") else 50)))
+            main = {**main, "t": "ring", "ratio": keyart.part(level / 100) if d.get("on") else 0}
+            more += [key("minus", say("level", max(level - 25, 0))), key("plus", say("level", min(level + 25, 100)))]
+        if kind == "thermostat":
+            aim = keyart.number(d.get("temp", 20))
+            main = keyart.big(f"{keyart.fmt(aim)}°", icon="thermometer", foot=main["foot"])
+            more += [key("minus", say("temp", aim - 0.5)), key("plus", say("temp", aim + 0.5))]
+        more += [key(icon, say(command), fill="on" if command in REMEMBER and d.get(REMEMBER[command][0]) is REMEMBER[command][1] else None)
+                 for command, icon in DECK_COMMANDS.get(kind, [])]
+        if kind in ("tv", "speaker"):
+            uid, c = next(((uid, c) for uid, c in self._part("casts").items() if slug(c.get("name") or "") == slug(spec["name"])), (None, None))
+            f = self._cast_faces(uid, c) if c else None
+            more += ([f["toggle"], f["down"], f["up"], f["mute"]] if f else
+                     [key("minus", say("volume_down")), key("plus", say("volume_up")), key("volume-off" if d.get("muted") else "volume", say("mute"))])
+            more += [key("chevron-down", say("channel_down")), key("chevron-up", say("channel_up"))] * (kind == "tv")
+        modes = lines_of(spec.get("modes")) or ([self.t(NEST_LABELS[m]).lower() for m in NEST_ICONS] if kind == "thermostat" else [])
+        if kind in ("light", "fan", "tv", "speaker", "thermostat"):
+            more += [{"t": "words", "text": m, "fill": "on" if d.get("mode") == m else None, "do": say("mode", m)} for m in modes]
+        if kind == "light" and spec.get("color") is not False:
+            more += [{"t": "big", "text": "", "fill": color, "do": say("color", color)} for color in COLORS]
+        return [main] + more
+
+    def _deck_thermostat(self, w, wide, high):
+        nest = value_of(w.get("nest"))
+        return self._nest_keys(nest, w, wide * high) if nest else self._deck_device(w, wide, high, self._declared(w, "thermostat"))
+
+    def _nest_keys(self, nest, w, keys):
+        r, fmt = self._part("nest").get(nest), keyart.fmt
+        if not r or r.get("type") != "thermostat":
+            return None
+        mode, wet = r.get("mode"), r.get("humidity")
+        idle, step = mode in ("OFF", "ECO", None), 1 if r.get("scale") == "F" else 0.5
+        aim = "" if idle else f"{fmt(r.get('low'))}–{fmt(r.get('high'))}°" if mode == "HEATCOOL" else f"{fmt(r['target'])}°" if r.get("target") is not None else ""
+        main = keyart.big(f"{fmt(r.get('temp'))}°", w.get("name") or r.get("name") or "", icon=NEST_ICONS.get(mode, "thermometer"), foot=aim,
+                          fill="on" if r.get("hvac") in ("HEATING", "COOLING") else None)
+        nudge = lambda icon, by: {"t": "icon", "icon": icon, "off": idle, "do": None if idle else [{"do": "googlehome.thermostat", "nest": nest, "kind": "step", "value": by}]}
+        modes = [{"t": "icon", "icon": NEST_ICONS[m], "fill": "on" if m == mode else None,
+                  "do": None if m == mode else [{"do": "googlehome.thermostat_mode", "nest": nest, "mode": m}]} for m in NEST_ICONS if m in (r.get("modes") or [])]
+        damp = [{"t": "ring", "ratio": keyart.part(keyart.number(wet) / 100), "icon": "drop", "foot": f"{round(keyart.number(wet))} %"}] if wet is not None else []
+        return [main] + ([nudge("minus", -step), nudge("plus", step)] + modes + damp if keys >= 3 else damp)
+
+    def _deck_rooms(self, things, named=None):
+        rooms = {key: {"name": r.get("name") or key} for key, r in (self._part("home").get("rooms") or {}).items()}
+        for key, name in (named or {}).items():
+            rooms.setdefault(key, {"name": name})
+        for r in self._part("nest").values():
+            if r.get("type") == "thermostat" and r.get("room"):
+                rooms.setdefault(slug(r["room"]), {"name": r["room"]}).setdefault("temp", r.get("temp"))
+        for key, room in rooms.items():
+            room["specs"] = [s for s in things.values() if s.get("room") == key and s.get("name")]
+            lights = [s for s in room["specs"] if (s.get("kind") or "light") == "light"]
+            room["lit"] = any(lit(self._known(s)) for s in lights) if lights else bool((self._part("devices").get(f"room_{key}") or {}).get("on"))
+            room["do"] = [{"do": "googlehome.room", "room": room["name"], "command": "off" if room["lit"] else "on"}]
+        return rooms
+
+    def _deck_room(self, w, wide, high):
+        typed = w["room"].strip() if isinstance(w.get("room"), str) else ""
+        rk = slug(typed) if typed else value_of(w.get("area"))
+        extra = [(f"d:{slug(name)}", {"name": name, "kind": kind, "room": rk, "color": w.get("color")}) for name, kind in map(device_line, lines_of(w.get("devices")))]
+        room = self._deck_rooms(self._things(extra if typed else ()), {rk: typed} if typed else None).get(rk)
+        if not room:
+            return None
+        temp = [keyart.big(f"{keyart.fmt(room['temp'])}°", icon="thermometer")] if room.get("temp") is not None else []
+        return ([{"t": "icon", "icon": "lightbulb", "foot": w.get("name") or room["name"], "fill": "on" if room["lit"] else None, "do": room["do"]}]
+                + temp + [self._thing_key(s) for s in room["specs"]])
+
+    def _deck_home(self, w, wide, high):
+        rooms = self._deck_rooms(self._things())
+        return [{"t": "words", "text": rooms[k]["name"], "top": f"{keyart.fmt(rooms[k]['temp'])}°" if rooms[k].get("temp") is not None else "",
+                 "fill": "on" if rooms[k]["lit"] else None, "do": rooms[k]["do"]} for k in lines_of(w.get("rooms")) or list(rooms) if k in rooms]
+
+    def _picked(self, w, kinds):
+        things, keys, area = self._things(), lines_of(w.get("things")), value_of(w.get("area"))
+        keys = keys or [k for k, s in things.items() if s.get("room") and (not area or s["room"] == area) and (s.get("kind") or "light") in kinds]
+        return [things[k] for k in keys if k in things and things[k].get("name")]
+
+    def _deck_lights(self, w, wide, high):
+        return [self._thing_key(s) for s in self._picked(w, ("light",))]
+
+    def _deck_covers(self, w, wide, high):
+        return [self._thing_key(s) for s in self._picked(w, ("blind", "garage"))]
+
+    def _deck_scenes(self, w, wide, high):
+        return [{"t": "words", "text": s["name"], "icon": "star", "do": self._say(s, "activate")} for s in self._picked(w, ("scene",))]
+
+    def _deck_remote(self, w, wide, high):
+        key = str(value_of(w.get("thing")) or "")
+        if key.startswith("n:"):
+            return self._nest_keys(key[2:], w, wide * high)
+        c = self._part("casts").get(key[2:]) if key.startswith("c:") else None
+        if c:
+            f = self._cast_faces(key[2:], c)
+            return [f["both"], f["down"], f["up"], f["mute"], f["prev"], f["next"]]
+        spec = self._things().get(key)
+        return self._deck_device(w, wide, high, spec) if spec else None
+
+    def _deck_assistant(self, w, wide, high):
+        if not (self.host.state.get("googlehome") or {}).get("signed_in"):
+            return None
+        feed = self.host.state.get("googlehome_feed") or []
+        faces = [{"t": "words", "text": q, "do": [{"do": "googlehome.ask", "text": q}]} for q in lines_of(w.get("quick"))]
+        said = [{**x, "off": True} for x in keyart.say(feed[-1].get("body") or "", wide * high - len(faces))] if feed and wide * high > len(faces) else []
+        return faces + said

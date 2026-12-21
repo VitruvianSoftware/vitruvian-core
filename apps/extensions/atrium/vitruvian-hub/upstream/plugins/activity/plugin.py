@@ -7,6 +7,7 @@ from urllib.parse import unquote
 from aiohttp import web
 
 from dashhub.activity_native import IdleProbe
+from dashhub import keyart
 from dashhub.api import Plugin, action, field
 from dashhub.focus import backend
 
@@ -94,6 +95,22 @@ class Activity(Plugin):
         field("retention_days", "activity.retention", "number", 90, min=1, max=365, help="activity.retention_help", advanced=True),
         field("file_history", "activity.file_history", "bool", False, help="activity.file_help", advanced=True),
     ]
+
+    stream_deck_support = {"activity.current": "simple"}
+
+    def stream_deck(self, w, wide, high):
+        # Reports and the timeline come from the database through /metrics, too slow for a key: they keep the icon and the name.
+        if w.get("type") != "activity.current":
+            return None
+        s, report = self.host.state.get("activity") or {}, w.get("report") or "current_activity"
+        icon = {"current_project": "folder", "current_game": "gamepad"}.get(report, "monitor")
+        name = s.get("project") if report == "current_project" else s.get("app") if report != "current_game" or s.get("category") == "gaming" else ""
+        if s.get("status") != "active" or not name:
+            return keyart.away(icon)
+        spent = keyart.fmt(keyart.number(s.get("session_seconds")), "minutes")
+        if wide * high == 1:
+            return {"faces": [{"t": "words", "text": name, "icon": icon, "top": spent}]}
+        return {"faces": [{"t": "icon", "icon": icon, "foot": spent}, *keyart.say(name, min(wide * high - 1, 2))]}
 
     def screen_access(self, req):
         return screen_access(req, self.config.get("visibility"))
@@ -473,7 +490,6 @@ class Activity(Plugin):
         if not admin and any(filters.values()):
             raise web.HTTPForbidden()
         limit = _int(req.query.get("limit"), 1, 40, 10)
-        # Identical requests share the same snapshot, including concurrent clients.
         key = (period, admin, limit if admin else 1, *filters.values())
         async with self.lock:
             admin = self._check(req, "admin", "full", "summary") != "summary"

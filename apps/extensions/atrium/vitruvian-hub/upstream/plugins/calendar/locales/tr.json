@@ -2,7 +2,6 @@
   "calendar.name": "Takvim",
   "calendar.description": "Google, Outlook veya iCloud takvimini, oturum açmadan takvimin gizli ICS adresinden gösterir.",
   "calendar.calendars": "Takvimler",
-  "calendar.calendars_help": "Her satıra bir tane: takvimin özel bağlantısı veya bir ad, bir | ve bağlantı, örneğin Work | https://…. Google Takvim: Settings, takvime tıkla, Integrate calendar, sonra Secret address in iCal format'ı kopyala. Outlook: Settings, Calendar, Shared calendars, Publish a calendar, sonra ICS bağlantısını kopyala. iCloud: takvimi Herkese Açık Takvim olarak paylaş ve bağlantısını kopyala. Bu PC'deki bir takvim dosyası da olur. Oturum açman gerekmez ve DashHub takvimini değiştiremez. Bağlantıya sahip olan herkes takvimi okuyabilir, bu yüzden kimseye gösterme. Sızdıysa takvimin ayarlarından yenisini oluştur. Bağlantılar bu PC'de kalır ve ekranlarda hiç gösterilmez.",
   "calendar.days_ahead": "Gösterilen günler",
   "calendar.hide_all_day": "Tüm gün süren etkinlikleri gizle",
   "calendar.notify_before": "Etkinlikten önce afiş (dakika)",
@@ -48,5 +47,10 @@
   "calendar.then_title_at": "Ardından {title}, {time}",
   "calendar.one_event": "Bugün 1 etkinlik",
   "calendar.n_events": "Bugün {n} etkinlik",
-  "calendar.free_today": "Bugün bir şey yok"
+  "calendar.free_today": "Bugün bir şey yok",
+  "calendar.setup_help": "Google Takvim: Ayarlar'ı aç, “Takvimlerimin ayarları” altında takvimine tıkla, sonra “Takvimi tümleştir” seçeneğine tıkla ve “iCal biçimindeki gizli adres”i kopyala. Outlook: Ayarlar, Takvim, Paylaşılan takvimler, “Takvim yayımla”, takvimini ve “Tüm ayrıntıları görüntüleyebilir” seçeneğini seç, sonra ICS bağlantısını kopyala. iCloud: Takvim'de takvimin yanındaki paylaş simgesine tıkla, “Herkese Açık Takvim” kutusunu işaretle ve bağlantıyı kopyala. Oturum açmazsın ve DashHub hiçbir şeyi değiştiremez. Bağlantıya sahip herkes takvimini okuyabilir, bu yüzden kimseyle paylaşma. Sızarsa takvimin ayarlarından yenisini oluştur.",
+  "calendar.link": "Bağlantı",
+  "calendar.entry_name": "Ad",
+  "calendar.rows_help": "Takvim başına bir satır: istersen bir ad ve özel bağlantısı. Bu PC'deki bir .ics dosyası da olur.",
+  "calendar.agenda_unreachable": "Takvime ulaşılamıyor"
 }

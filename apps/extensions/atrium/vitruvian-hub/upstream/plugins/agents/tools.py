@@ -146,6 +146,5 @@ def describe(tool, raw=None, cwd=""):
 
 
 def line(tool, raw=None, cwd=""):
-    """One-line activity text for the session row."""
     found = describe(tool, raw, cwd)
     return found[0][:90] if found else ""

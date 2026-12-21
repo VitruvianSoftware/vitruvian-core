@@ -1,0 +1,22 @@
+{
+  "meetings.name": "Panggilan video",
+  "meetings.description": "Bisukan, kamera, angkat tangan, dan keluar di Microsoft Teams, Zoom, dan Google Meet. DashHub mengirim pintasan keyboard setiap aplikasi ke jendelanya dan mengenali panggilan dari aplikasi yang memakai mikrofon dan kamera.",
+  "meetings.app": "Aplikasi",
+  "meetings.the_current_call": "Panggilan saat ini",
+  "meetings.teams": "Microsoft Teams",
+  "meetings.zoom": "Zoom",
+  "meetings.meet": "Google Meet",
+  "meetings.call_controls": "Kontrol panggilan",
+  "meetings.mute_short": "Bisukan",
+  "meetings.camera_short": "Kamera",
+  "meetings.hand_short": "Tangan",
+  "meetings.leave_short": "Keluar",
+  "meetings.no_call_found": "Tidak ada panggilan. Mulai panggilan di Teams, Zoom, atau Meet, atau pilih aplikasinya.",
+  "meetings.no_shortcut": "{app} tidak punya pintasan untuk ini.",
+  "meetings.bring_the_window_to_the_front": "Bawa jendela {app} ke depan, lalu coba lagi.",
+  "meetings.mute_or_unmute": "Bisukan atau aktifkan mikrofon dalam panggilan",
+  "meetings.camera_on_or_off": "Nyalakan atau matikan kamera dalam panggilan",
+  "meetings.raise_or_lower_hand": "Angkat atau turunkan tangan dalam panggilan",
+  "meetings.leave_the_call": "Keluar dari panggilan",
+  "meetings.not_in_a_call": "Tidak dalam panggilan"
+}

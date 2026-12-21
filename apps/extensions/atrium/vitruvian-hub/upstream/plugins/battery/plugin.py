@@ -7,7 +7,7 @@ from pathlib import Path
 
 import aiohttp
 
-from dashhub import i18n
+from dashhub import i18n, keyart
 from dashhub.api import Plugin, field
 
 LOCALES = Path(__file__).parent / "locales"
@@ -193,6 +193,15 @@ class Battery(Plugin):
               help="battery.leave_empty_to_show_connected_devices"),
     ]
     widgets = [dict(type="battery.list", may=[], label="battery.batteries", icon="battery", w=4, h=4, fields=[])]
+
+    stream_deck_support = {"battery.list": "simple"}
+
+    def stream_deck(self, w, wide, high):
+        listed = (self.host.state.get("battery") or {}).get("list") or []
+        if len(listed) > wide * high:
+            listed = sorted(listed, key=lambda d: (bool(d.get("offline")), d["level"]))[:wide * high]
+        return {"faces": [{"t": "ring", "ratio": keyart.part(d["level"] / 100), "icon": "battery-charging" if d.get("charging") else d.get("icon") or "battery",
+                           "foot": f"{d['level']} %", "alert": d["level"] <= 20 and not d.get("charging"), "off": bool(d.get("offline"))} for d in listed]} if listed else keyart.away("battery")
 
     async def start(self):
         self.warned = set()

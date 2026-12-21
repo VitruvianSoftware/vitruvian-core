@@ -56,7 +56,6 @@ class Hotkeys:
             self.stop()
         if table and not self.watch:
             loop, self.mouse = asyncio.get_running_loop(), mouse
-            # The listener thread only hands over the presses an automation waits for. Everything else stops there.
             self.watch = Watch(lambda held, main: (held, main) in self.table and loop.call_soon_threadsafe(self.press, (held, main)),
                                lambda: loop.call_soon_threadsafe(self.failed), mouse)
 
