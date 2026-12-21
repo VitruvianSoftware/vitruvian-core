@@ -577,6 +577,187 @@ def test_measure_outputs_sizes(tmp_path):
     assert "k1" in summary.read_text(encoding="utf-8")
 
 
+_INSTALL_API = "35"
+_INSTALL_IMG = "system-images;android-35;google_atd;x86_64"
+
+
+def _install_sdk_root(tmp_path: Path) -> Path:
+    sdk = tmp_path / "sdk"
+    (sdk / "cmdline-tools" / "latest" / "bin").mkdir(parents=True)
+    sdkmgr = sdk / "cmdline-tools" / "latest" / "bin" / "sdkmanager"
+    sdkmgr.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    sdkmgr.chmod(0o755)
+    return sdk
+
+
+def test_install_retries_a_dropped_download_from_a_clean_slate(tmp_path):
+    sdk = _install_sdk_root(tmp_path)
+    calls = []
+    sleeps = []
+
+    def fake_run(cmd, timeout_s):
+        calls.append((cmd, timeout_s))
+        # Each attempt must start without the previous attempt's half-unzipped
+        # package: sdkmanager would otherwise skip it as already installed.
+        assert not (sdk / "emulator").exists()
+        if len(calls) == 1:
+            (sdk / "emulator").mkdir()
+            (sdk / "emulator" / "partial.zip").write_bytes(b"half")
+            return 1, (
+                "Warning: An error occurred while preparing SDK package "
+                "Android Emulator: Premature EOF."
+            )
+        return 0, ""
+
+    ok, last = sdk_cache.install_sdk_packages(
+        sdk,
+        _INSTALL_API,
+        _INSTALL_IMG,
+        timeout_s=7,
+        backoff_s=20,
+        sleep_fn=sleeps.append,
+        run_fn=fake_run,
+    )
+    assert ok
+    assert last == ""
+    assert len(calls) == 2
+    assert sleeps == [20]
+    cmd, timeout_s = calls[0]
+    assert timeout_s == 7
+    assert cmd[1:] == [
+        f"--sdk_root={sdk}",
+        "--install",
+        "platform-tools",
+        "emulator",
+        f"platforms;android-{_INSTALL_API}",
+        _INSTALL_IMG,
+    ]
+    # cmdline-tools is how sdkmanager itself runs; clean must leave it.
+    assert (sdk / "cmdline-tools" / "latest" / "bin" / "sdkmanager").is_file()
+
+
+def test_install_gives_up_after_the_last_attempt(tmp_path):
+    sdk = _install_sdk_root(tmp_path)
+    sleeps = []
+    attempts = []
+
+    def fake_run(cmd, timeout_s):
+        attempts.append(1)
+        (sdk / "platform-tools").mkdir(exist_ok=True)
+        return 1, "Premature EOF"
+
+    ok, last = sdk_cache.install_sdk_packages(
+        sdk,
+        _INSTALL_API,
+        _INSTALL_IMG,
+        attempts=3,
+        backoff_s=20,
+        sleep_fn=sleeps.append,
+        run_fn=fake_run,
+    )
+    assert not ok
+    assert len(attempts) == 3
+    # Backoff grows per attempt, and there is no pointless wait after the last.
+    assert sleeps == [20, 40]
+    assert "exited 1" in last and "Premature EOF" in last
+    # A failed install leaves nothing that a later step could mistake for one.
+    assert not (sdk / "platform-tools").exists()
+
+
+def test_install_rejects_zero_attempts(tmp_path):
+    sdk = _install_sdk_root(tmp_path)
+    with pytest.raises(ValueError):
+        sdk_cache.install_sdk_packages(
+            sdk, _INSTALL_API, _INSTALL_IMG, attempts=0, run_fn=lambda c, t: (0, "")
+        )
+
+
+def test_install_cli_retries_the_real_sdkmanager_and_reports_clearly(tmp_path, capsys):
+    sdk = _install_sdk_root(tmp_path)
+    counter = tmp_path / "count"
+    sdkmgr = sdk / "cmdline-tools" / "latest" / "bin" / "sdkmanager"
+    # Fails the first call like dl.google.com did on 2026-12-16, then works.
+    sdkmgr.write_text(
+        "#!/usr/bin/env bash\n"
+        f'n=$(cat "{counter}" 2>/dev/null || echo 0)\n'
+        f'echo $((n + 1)) > "{counter}"\n'
+        'echo "args: $*"\n'
+        'if [ "$n" -eq 0 ]; then\n'
+        '  echo "Warning: An error occurred while preparing SDK package Android Emulator: Premature EOF." >&2\n'
+        "  exit 1\n"
+        "fi\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    sdkmgr.chmod(0o755)
+    rc = sdk_cache.main(
+        [
+            "install",
+            "--sdk-root",
+            str(sdk),
+            "--api-level",
+            _INSTALL_API,
+            "--system-image",
+            _INSTALL_IMG,
+            "--backoff",
+            "0",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert counter.read_text().strip() == "2"
+    assert "::warning::Android SDK download failed (attempt 1 of 3)" in out
+    assert "Premature EOF" in out
+    assert f"args: --sdk_root={sdk} --install platform-tools emulator" in out
+
+    # Always failing: one plain ::error:: that says why this job downloaded.
+    sdkmgr.write_text(
+        "#!/usr/bin/env bash\necho 'Premature EOF' >&2\nexit 1\n", encoding="utf-8"
+    )
+    rc = sdk_cache.main(
+        [
+            "install",
+            "--sdk-root",
+            str(sdk),
+            "--api-level",
+            _INSTALL_API,
+            "--system-image",
+            _INSTALL_IMG,
+            "--attempts",
+            "2",
+            "--backoff",
+            "0",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert rc == 1
+    error_lines = [line for line in out.splitlines() if line.startswith("::error::")]
+    assert len(error_lines) == 1
+    assert "after 2 attempts" in error_lines[0]
+    assert "android-emulator-cache.yaml" in error_lines[0]
+    assert "Premature EOF" in error_lines[0]
+
+
+def test_run_streaming_kills_a_stalled_download():
+    rc, tail = sdk_cache._run_streaming(
+        [
+            sys.executable,
+            "-c",
+            "import time; print('started', flush=True); time.sleep(60)",
+        ],
+        timeout_s=1,
+    )
+    assert rc == 124
+    assert "started" in tail
+    assert "killed after 1s" in tail
+
+
+def test_run_streaming_reports_a_missing_binary(tmp_path):
+    rc, tail = sdk_cache._run_streaming([str(tmp_path / "nope")], timeout_s=5)
+    assert rc == 127
+    assert "could not start" in tail
+
+
 def test_resolve_target_key_from_sdkmanager_list(tmp_path):
     sdk = _make_fake_sdk(tmp_path / "ok")
     sdkmgr = sdk / "cmdline-tools" / "latest" / "bin" / "sdkmanager"

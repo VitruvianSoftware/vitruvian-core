@@ -31,7 +31,8 @@
 # metadata and do a lookup-only check before downloading anything, while
 # presubmit/boot runs restore read-only by prefix, verify
 # `sdkmanager --list_installed`, `package.xml` revisions, `adb version`, and executable `emulator` binary,
-# and delete + reinstall on any failure; only `refs/heads/main` saves, keyed by
+# and delete + reinstall on any failure (the reinstall retries a dropped
+# download up to 3 times); only `refs/heads/main` saves, keyed by
 # the resolved installed package revisions. `licenses` is not cached: the
 # hosted image ships it root-owned, and restoring over it made tar fail and
 # discard the whole restore (see cached_rel_paths in sdk_cache.py).
@@ -231,13 +232,12 @@ runs:
         SYSTEM_IMAGE: ${{ inputs.system-image }}
       run: |
         set -euo pipefail
-        python3 "${GITHUB_ACTION_PATH}/sdk_cache.py" clean --sdk-root "${SDK_ROOT}"
         yes | timeout 180 sdkmanager --licenses >/dev/null 2>&1 || true
-        timeout 900 sdkmanager --install \
-          "platform-tools" \
-          "emulator" \
-          "platforms;android-${API_LEVEL}" \
-          "${SYSTEM_IMAGE}"
+        # Retries a dropped download from a clean slate (dl.google.com cut the
+        # emulator zip off at 56% on 2026-12-16 and ejected an unrelated PR
+        # from the merge queue), then fails with a plain error. See
+        # install_sdk_packages in sdk_cache.py.
+        python3 "${GITHUB_ACTION_PATH}/sdk_cache.py" install --sdk-root "${SDK_ROOT}"
 
     - name: Verify installed Android SDK packages and resolve cache key
       id: resolved

@@ -23,11 +23,13 @@
 from __future__ import annotations
 
 import argparse
+import collections
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -327,6 +329,109 @@ def clean_sdk_packages(sdk_root: Path, api_level: str, system_image: str) -> Non
         ):
             raise ValueError(f"refusing to delete path outside sdk_root: {target}")
         _rmtree_force(target)
+
+
+# A fresh install from dl.google.com takes about a minute on a hosted runner.
+# Each attempt gets several times that before it is treated as stalled, and
+# three attempts bound the worst case to roughly 22 minutes, well inside the
+# presubmit job timeout.
+INSTALL_ATTEMPTS = 3
+INSTALL_ATTEMPT_TIMEOUT_SECONDS = 420
+INSTALL_BACKOFF_SECONDS = 20
+_INSTALL_TAIL_LINES = 15
+
+
+def _run_streaming(cmd: list[str], timeout_s: int) -> tuple[int, str]:
+    """Run `cmd`, echo its output live, and return (exit code, last lines).
+
+    The output is echoed so the job log keeps sdkmanager's progress, and the
+    last lines are kept so the final error can say what went wrong. A run that
+    outlives `timeout_s` is killed and reported as exit code 124, which is what
+    coreutils `timeout` uses.
+    """
+    tail: collections.deque[str] = collections.deque(maxlen=_INSTALL_TAIL_LINES)
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
+    except OSError as exc:
+        return 127, f"could not start {cmd[0]}: {exc}"
+
+    def _pump() -> None:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            stripped = line.strip()
+            if stripped:
+                tail.append(stripped)
+
+    reader = threading.Thread(target=_pump, daemon=True)
+    reader.start()
+    try:
+        returncode = proc.wait(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        reader.join(timeout=5)
+        tail.append(f"(killed after {timeout_s}s without finishing)")
+        return 124, "\n".join(tail)
+    reader.join(timeout=5)
+    return returncode, "\n".join(tail)
+
+
+def install_sdk_packages(
+    sdk_root: Path,
+    api_level: str,
+    system_image: str,
+    attempts: int = INSTALL_ATTEMPTS,
+    timeout_s: int = INSTALL_ATTEMPT_TIMEOUT_SECONDS,
+    backoff_s: int = INSTALL_BACKOFF_SECONDS,
+    sleep_fn=time.sleep,
+    run_fn=_run_streaming,
+) -> tuple[bool, str]:
+    """Install the 4 cached SDK packages, retrying a failed download.
+
+    Runs only when the Actions cache had no usable entry, so the job depends
+    on dl.google.com. That host drops large downloads now and then (2026-12-16:
+    "Premature EOF" at 56% of the emulator zip ejected an unrelated PR from the
+    merge queue), and a second try almost always gets through. Every attempt
+    starts from clean package directories, so a half-unzipped package from the
+    previous try cannot be mistaken for an installed one.
+
+    Returns (succeeded, message); the message describes the last failure.
+    """
+    if attempts < 1:
+        raise ValueError(f"attempts must be at least 1, got {attempts}")
+    sdkmanager = _find_sdkmanager(sdk_root)
+    if sdkmanager is None:
+        return False, "sdkmanager not found under the SDK root or on PATH"
+    coords = [coord for _tag, coord, _rel in package_specs(api_level, system_image)]
+    cmd = [sdkmanager, f"--sdk_root={sdk_root}", "--install", *coords]
+    last = ""
+    for attempt in range(1, attempts + 1):
+        clean_sdk_packages(sdk_root, api_level, system_image)
+        returncode, tail = run_fn(cmd, timeout_s)
+        if returncode == 0:
+            if attempt > 1:
+                print(
+                    f"sdkmanager install succeeded on attempt {attempt} of {attempts}."
+                )
+            return True, ""
+        last = _format_subprocess_error("sdkmanager --install", returncode, tail)
+        if attempt < attempts:
+            wait = backoff_s * attempt
+            print(
+                f"::warning::Android SDK download failed (attempt {attempt} of "
+                f"{attempts}); retrying in {wait}s. {last}"
+            )
+            sleep_fn(wait)
+    clean_sdk_packages(sdk_root, api_level, system_image)
+    return False, last
 
 
 _MAX_STDERR_CHARS = 500
@@ -715,6 +820,33 @@ def _cmd_clean(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_install(args: argparse.Namespace) -> int:
+    sdk_root = Path(args.sdk_root)
+    api_level = _env_or_arg(args.api_level, "API_LEVEL")
+    system_image = _env_or_arg(args.system_image, "SYSTEM_IMAGE")
+    ok, last = install_sdk_packages(
+        sdk_root,
+        api_level,
+        system_image,
+        attempts=args.attempts,
+        timeout_s=args.attempt_timeout,
+        backoff_s=args.backoff,
+    )
+    if ok:
+        return 0
+    coords = ", ".join(
+        coord for _tag, coord, _rel in package_specs(api_level, system_image)
+    )
+    print(
+        f"::error::Could not download the Android SDK packages ({coords}) from "
+        f"Google after {args.attempts} attempts. This job had to download them "
+        "because the GitHub Actions cache had no entry for this system image; "
+        "the daily android-emulator-cache.yaml warm is what saves that entry. "
+        f"Last failure: {last}"
+    )
+    return 1
+
+
 def _cmd_resolve_target(args: argparse.Namespace) -> int:
     sdk_root = Path(args.sdk_root)
     runner_os = _env_or_arg(args.runner_os, "RUNNER_OS")
@@ -915,6 +1047,14 @@ def main(argv: list[str] | None = None) -> int:
     p_clean = sub.add_parser("clean")
     add_sdk_flags(p_clean, with_os_arch=False)
 
+    p_install = sub.add_parser("install")
+    add_sdk_flags(p_install, with_os_arch=False)
+    p_install.add_argument("--attempts", type=int, default=INSTALL_ATTEMPTS)
+    p_install.add_argument(
+        "--attempt-timeout", type=int, default=INSTALL_ATTEMPT_TIMEOUT_SECONDS
+    )
+    p_install.add_argument("--backoff", type=int, default=INSTALL_BACKOFF_SECONDS)
+
     p_verify = sub.add_parser("verify")
     add_sdk_flags(p_verify, with_os_arch=True)
     p_verify.add_argument("--expected-key", default="")
@@ -952,6 +1092,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_resolve_target(args)
     if args.cmd == "clean":
         return _cmd_clean(args)
+    if args.cmd == "install":
+        return _cmd_install(args)
     if args.cmd == "verify":
         return _cmd_verify(args)
     if args.cmd == "measure":
