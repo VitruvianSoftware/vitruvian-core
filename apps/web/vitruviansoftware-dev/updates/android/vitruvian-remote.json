@@ -2,14 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.94",
-  "versionCode": 194,
+  "version": "0.1.95",
+  "versionCode": 195,
   "minSdk": 26,
-  "published": "2026-12-18",
+  "published": "2026-12-21",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.94/VitruvianRemote-0.1.94.apk",
-    "size": 17217409,
-    "sha256": "507de848594dd49519bf6fc5f4709bef44951f76208f70630ee49d7d7b8286b8"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.95/VitruvianRemote-0.1.95.apk",
+    "size": 17254273,
+    "sha256": "65ccdd91d97c40c6f286a61eefc8d22540703c40c0d023bf4d730e2b6f002625"
   },
-  "notes": ["show the Mac's real memory pressure, load, battery and throttling"]
+  "notes": ["find the phone to mirror when adb's discovery sees nothing"]
 }
