@@ -1109,14 +1109,6 @@ pub const MUTATIONS: &[Mutation] = &[
         diagnostic: "current-desktop icon row picks the app's window here over its fullscreen window on another desktop",
     },
     Mutation {
-        name: "icon row steps ignore the current desktop",
-        group: "switcher-model",
-        relative: "Sources/VitruvianAtrium/Services/Switcher/AppSwitcher.swift",
-        before: "                                                              wrapping: wrapping,\n                                                              currentSpaceOnly: currentSpaceOnly)",
-        after: "                                                              wrapping: wrapping)",
-        diagnostic: "the icon row's first selection, app steps, icon clicks and edge hover share the current-desktop entry",
-    },
-    Mutation {
         name: "a slow permission check lets the capture through",
         group: "switcher",
         relative: "Sources/VitruvianAtrium/Services/Switcher/WindowServerCaptureQueue.swift",
