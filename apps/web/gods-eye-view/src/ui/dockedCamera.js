@@ -22,6 +22,7 @@
 
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { createCctvVideoSurface } from './cctvVideo.js';
+import { addHeldCameraSource } from '../data/heldCameras.js';
 import {
   canKeepCameraFrame,
   captureFrameStill,
@@ -81,6 +82,13 @@ export function useDockedCamera({
   );
   const key = computed(() => (cameraId.value ? view.value.key : ''));
   const layer = () => cards.layerModule('cctv');
+
+  // The docked camera stays in use while Cameras is off: the layer keeps its
+  // record when it frees its memory.
+  const removeHeld = addHeldCameraSource(() =>
+    cameraId.value ? [cameraId.value] : [],
+  );
+  onBeforeUnmount(removeHeld);
 
   const pageHidden = ref(Boolean(document?.hidden));
   const onVisibility = () => {

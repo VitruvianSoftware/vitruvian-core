@@ -52,6 +52,9 @@ export function createFireAnchors({
   resolveGroundFloorCells,
   floorPoint = null,
   readFloorPoint = null,
+  floorRevision = null,
+  pinFloorPoint = null,
+  unpinFloorPoint = null,
 }) {
   function fireAnchorHeight(lat, lon) {
     const floor = cachedGroundFloor(lat, lon);
@@ -80,6 +83,32 @@ export function createFireAnchors({
   function fireAnchorHeightAt(point, out) {
     if (readFloorPoint(point, out)) out[0] += FIRE_ANCHOR_LIFT_M;
     else out[0] = 0;
+  }
+
+  /**
+   * A count that changes whenever an anchor height read here could answer
+   * differently, or null when the floor keeps none (then every read may).
+   * @returns {number|null}
+   */
+  function fireAnchorRevision() {
+    const revision = floorRevision?.();
+    return Number.isFinite(revision) ? revision : null;
+  }
+
+  /**
+   * Keep the floor cell a fire's point (`fireAnchorPoint`) reads however
+   * cold, so a caller that reads it only when `fireAnchorRevision` changes
+   * does not see it let go meanwhile; false when the floor pins nothing.
+   * @param {object} point
+   * @returns {boolean}
+   */
+  function pinFireAnchor(point) {
+    return point && pinFloorPoint ? pinFloorPoint(point) : false;
+  }
+
+  /** Let go of a pin of `pinFireAnchor`. */
+  function unpinFireAnchor(point) {
+    if (point && unpinFloorPoint) unpinFloorPoint(point);
   }
 
   /** @type {?Promise<boolean>} Tail of the batch chain — batches run strictly
@@ -140,6 +169,9 @@ export function createFireAnchors({
     fireAnchorHeight,
     fireAnchorPoint,
     fireAnchorHeightAt,
+    fireAnchorRevision,
+    pinFireAnchor,
+    unpinFireAnchor,
     warmFireAnchorFloors,
     _resetFireAnchorsForTest,
   };

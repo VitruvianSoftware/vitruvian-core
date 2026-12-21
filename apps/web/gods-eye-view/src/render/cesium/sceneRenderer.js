@@ -41,6 +41,7 @@
  */
 import * as Cesium from 'cesium';
 import { createCesiumInput } from './input.js';
+import { guardFailedBuilds } from './failedBuilds.js';
 import { cesiumCapabilities, createCesiumPorts } from './ports.js';
 
 export { toCartesian, toColor, toImage } from './ports.js';
@@ -127,6 +128,7 @@ export async function createCesiumSceneRenderer({
     ...(now ? { now } : {}),
   });
   ports.attachInput?.(input.port);
+  const releaseFailedBuilds = guardFailedBuilds(scene);
 
   // --- Renderer --------------------------------------------------------------
 
@@ -156,6 +158,7 @@ export async function createCesiumSceneRenderer({
     resize: () => widget.resize(),
     on: ports.on,
     destroy() {
+      releaseFailedBuilds();
       input.dispose();
       ports.dispose();
       widget.destroy();

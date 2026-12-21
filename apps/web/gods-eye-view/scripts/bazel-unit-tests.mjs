@@ -56,6 +56,12 @@ if (realNode) {
   process.env.PATH = `${binDir}${path.delimiter}${process.env.PATH || ''}`;
 }
 
+// Temporary directories inside the sandbox, where rules_js's fs patches stop
+// symlinks at the runfiles: a module a test links in from os.tmpdir() (as
+// detectionGoldenRun.mjs's mutantTree does) then resolves to the same runfiles
+// path as the test's own import of it, so both share one module instance.
+if (process.env.TEST_TMPDIR) process.env.TMPDIR = process.env.TEST_TMPDIR;
+
 const runner = await import('./run-unit-tests.mjs');
 
 function run(args) {

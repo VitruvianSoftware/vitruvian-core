@@ -45,7 +45,7 @@ export const FAST_FETCH_ALTITUDE = 4500;
 
 /** @const {number} Milliseconds — debounce delay before fetching after camera settles */
 
-export const FETCH_DEBOUNCE = 320;
+export const FETCH_DEBOUNCE = 160;
 
 /** @const {number} Meters — vertical offset to keep dots above clamped terrain surface */
 
@@ -92,7 +92,8 @@ export const TRAFFIC_TIER_BUDGETS = Object.freeze({
     flowLineCap: 1200,
     heatLineCap: 350,
     jamCalloutCap: 6,
-    paceMaxHz: 30,
+    // Up to every frame drawn, at the Display Frame rate (renderPace.js).
+    paceMaxHz: Infinity,
     depthPickAttempts: 3,
     revalidateSurface: true,
   }),
@@ -102,7 +103,8 @@ export const TRAFFIC_TIER_BUDGETS = Object.freeze({
     flowLineCap: 1500,
     heatLineCap: 400,
     jamCalloutCap: 6,
-    paceMaxHz: 30,
+    // Up to every frame drawn, at the Display Frame rate (renderPace.js).
+    paceMaxHz: Infinity,
     depthPickAttempts: 4,
     revalidateSurface: true,
   }),
@@ -488,3 +490,8 @@ export const STYLED_MIN_BASE_PX = 5;
 /** @const {number} Maximum tile cache entries before LRU eviction */
 
 export const TILE_CACHE_MAX_ENTRIES = 64;
+
+/** Geometry identity excludes heights, flow and snapshot/collection ordering. */
+export function roadIdentity(road) {
+  return `${road.directFlow ? 'tomtom' : 'osm'}:${road.type}:${road.oneway}:${road.coords.map(([lon, lat]) => `${lon.toFixed(7)},${lat.toFixed(7)}`).join(';')}`;
+}

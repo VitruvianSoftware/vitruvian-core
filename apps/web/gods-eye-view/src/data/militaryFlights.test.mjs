@@ -211,7 +211,7 @@ test('nonempty adsb.lol payload with zero usable rows cannot prove share target 
   }
 });
 
-test('military poll refreshes tracked callsign/altitude/kts and marks a missed poll STALE', async () => {
+test('military poll refreshes tracked callsign/altitude/kts and shows the report age after a missed poll', async () => {
   const icao24 = 'ae01ce';
   const entity = withEntityRecord(
     {},
@@ -290,7 +290,12 @@ test('military poll refreshes tracked callsign/altitude/kts and marks a missed p
     );
 
     await militaryFlightsLayer.update(viewer);
-    assert.match(readEntityRecord(entity)?.labelModel.title, /STALE/);
+    // The status chip says how old the newest report is.
+    assert.match(
+      readEntityRecord(entity)?.labelModel.status,
+      /^\d+[SMHD] AGO$/,
+    );
+    assert.doesNotMatch(readEntityRecord(entity)?.labelModel.title, /STALE/);
   } finally {
     globalThis.fetch = realFetch;
   }
