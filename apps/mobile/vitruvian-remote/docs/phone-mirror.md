@@ -288,6 +288,20 @@ pairing code* screen. The Mac needs adb:
 brew install --cask android-platform-tools
 ```
 
+## Finding the phone
+
+Mirror Phone uses a phone adb already has. When adb has none, it connects to
+each phone advertising Wireless debugging, found first through adb's own
+discovery and, when that lists nothing, through macOS's (`dns-sd`): on
+2026-12-21 adb's list was empty while macOS saw the phone
+(`PhoneFinder.swift`).
+
+If adb is then refused with "No route to host", macOS is keeping it off the
+local network. Its server is restarted once, which was enough that day for an
+adb server Vitruvian Atrium had started six days before. If it is still
+refused, Mirror Phone says to turn on Vitruvian Atrium (Vitruvian Remote for
+the menu bar app) in System Settings → Privacy & Security → Local Network.
+
 ## What it does not do (yet)
 
 | iPhone Mirroring | Here |

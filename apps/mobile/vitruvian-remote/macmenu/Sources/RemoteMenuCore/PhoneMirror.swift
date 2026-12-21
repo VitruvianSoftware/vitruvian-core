@@ -384,15 +384,20 @@ public final class PhoneMirror: @unchecked Sendable {
     private var adbURL: URL?
     private var lastLogLines: [String] = []
     private let findTool: (@Sendable (String) -> URL?)?
+    private let localNetworkApp: String
 
     /// `findTool` replaces the search for adb and the mirror window; tests
     /// pass one that finds nothing, so nothing they press reaches a real phone.
+    /// `localNetworkApp` is the app macOS asks about local network access for
+    /// this process: Vitruvian Atrium for the extension, Vitruvian Remote for
+    /// the menu bar app.
     public init(logURL: URL, home: String = NSHomeDirectory(), env: [String: String] = ProcessInfo.processInfo.environment,
-                findTool: (@Sendable (String) -> URL?)? = nil) {
+                findTool: (@Sendable (String) -> URL?)? = nil, localNetworkApp: String = "Vitruvian Atrium") {
         self.logURL = logURL
         self.home = home
         self.env = env
         self.findTool = findTool
+        self.localNetworkApp = localNetworkApp
     }
 
     public var isRunning: Bool {
@@ -428,7 +433,9 @@ public final class PhoneMirror: @unchecked Sendable {
         switch findPhone(adb: adb, pairedModel: pairedModel) {
         case .device(let d): device = d
         case .none:
-            return .failed("No phone found. On the phone, turn on Settings → System → Developer options → Wireless debugging. The first time on this Mac, use Pair Phone for Mirroring.")
+            return .failed(PhoneMirrorPlan.noPhoneMessage)
+        case .blocked:
+            return .failed(PhoneMirrorPlan.blockedMessage(app: localNetworkApp))
         case .ambiguous(let models):
             return .failed("Several Android devices are connected (\(models.joined(separator: ", "))) and none is the paired phone. Disconnect the others and try again.")
         }
@@ -586,17 +593,13 @@ public final class PhoneMirror: @unchecked Sendable {
         return .failed("Pairing failed: \(reason)")
     }
 
-    private func findPhone(adb: URL, pairedModel: String?) -> PhoneMirrorPlan.Pick {
-        let first = PhoneMirrorPlan.pick(PhoneMirrorPlan.parseDevices(Runner.runSync(adb, ["devices", "-l"]).output), pairedModel: pairedModel)
-        if case .none = first {
-            // Nothing connected yet: connect to any phone advertising Wireless
-            // debugging on the network, then look again.
-            for target in PhoneMirrorPlan.parseConnectTargets(Runner.runSync(adb, ["mdns", "services"]).output) {
-                _ = Runner.runSync(adb, ["connect", target])
-            }
-            return PhoneMirrorPlan.pick(PhoneMirrorPlan.parseDevices(Runner.runSync(adb, ["devices", "-l"]).output), pairedModel: pairedModel)
-        }
-        return first
+    private func findPhone(adb: URL, pairedModel: String?) -> PhoneFinder.Result {
+        let logURL = self.logURL
+        return PhoneFinder(adb: adb, log: { line in
+            let h = RotatingLogHandle(url: logURL)
+            h?.write(Data((line + "\n").utf8))
+            h?.close()
+        }).find(pairedModel: pairedModel)
     }
 
     private func consume(_ chunk: String) {

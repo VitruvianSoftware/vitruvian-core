@@ -174,7 +174,8 @@ final class RemoteModel: ObservableObject {
     private let client: AgentClient
     private let paths = AgentPaths()
     private lazy var mirror = PhoneMirror(
-        logURL: paths.log.deletingLastPathComponent().appendingPathComponent("vitruvian-remote-mirror.log")
+        logURL: paths.log.deletingLastPathComponent().appendingPathComponent("vitruvian-remote-mirror.log"),
+        localNetworkApp: "Vitruvian Remote"
     )
     /// The Mac helper's permissions, read from the agent; the window and its
     /// first-run showing share it.
