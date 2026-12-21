@@ -29,7 +29,7 @@ pub mod tier5;
 mod tests {
     use super::runner::{
         OutputFormat, SuiteReport, TestContext, TestStatus, TierFilter, TierReport,
-        find_repo_root, parse_args,
+        find_repo_root, parse_args, runfiles_root,
     };
     use std::time::Instant;
 
@@ -198,6 +198,42 @@ mod tests {
             .expect("gods-eye-view-image.yaml should exist");
         assert!(combined.contains("image-name: gods-eye-view"));
         assert!(combined.contains("linux/amd64,linux/arm64"));
+    }
+
+    // --- Declared inputs (#6449) ---
+
+    #[test]
+    fn declared_workflows_are_read_from_the_runfiles() {
+        let runfiles = runfiles_root().expect("these tests run under bazel test");
+        let ctx = make_ctx();
+        for wf in [
+            ".github/workflows/gods-eye-view-image.yaml",
+            ".github/workflows/_node-image-build.yaml",
+        ] {
+            let p = ctx.path(wf);
+            assert!(p.starts_with(&runfiles), "{wf} resolved outside the runfiles: {p:?}");
+            assert!(p.is_file(), "{wf} is declared but not in the runfiles");
+        }
+    }
+
+    #[test]
+    fn an_undeclared_workflow_fails_loudly() {
+        let ctx = make_ctx();
+        // ci.yaml exists, but these tests do not declare it.
+        let err = std::panic::catch_unwind(|| ctx.path(".github/workflows/ci.yaml"))
+            .expect_err("reading an undeclared workflow must panic under bazel");
+        let msg = err
+            .downcast_ref::<String>()
+            .cloned()
+            .unwrap_or_default();
+        assert!(msg.contains("not declared"), "unexpected panic: {msg}");
+    }
+
+    #[test]
+    fn a_missing_workflow_reads_as_missing() {
+        let ctx = make_ctx();
+        assert!(!ctx.file_exists(".github/workflows/no-such-workflow.yaml"));
+        assert!(ctx.read_file(".github/workflows/no-such-workflow.yaml").is_none());
     }
 
     // --- Per-tier smoke tests ---

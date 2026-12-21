@@ -116,10 +116,10 @@ py_test(
     data = [
         "//:.github/actions/bazel-repo-cache-keys/action.yml",
         "//:.github/actions/bazel-repo-cache-warm/action.yml",
-        "//:.github/workflows/bazel-repo-cache.yaml",
+        "//.github/workflows:bazel-repo-cache.yaml",
     ],
     env = {
-        "BAZEL_REPO_CACHE_WORKFLOW_PATH": "$(rootpath //:.github/workflows/bazel-repo-cache.yaml)",
+        "BAZEL_REPO_CACHE_WORKFLOW_PATH": "$(rootpath //.github/workflows:bazel-repo-cache.yaml)",
         "KEYS_ACTION_PATH": "$(rootpath //:.github/actions/bazel-repo-cache-keys/action.yml)",
         "WARM_COMPOSITE_ACTION_PATH": "$(rootpath //:.github/actions/bazel-repo-cache-warm/action.yml)",
     },

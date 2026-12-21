@@ -154,6 +154,34 @@ impl Default for RunnerOptions {
     }
 }
 
+/// Files under this prefix are read only from the test's runfiles under
+/// Bazel. The tests read everything else from the source tree, unseen by
+/// Bazel, but a workflow-only change selects only the tests that declare the
+/// workflow, so one these tests read and do not declare would never be run
+/// by a change to it (#6449).
+pub const DECLARED_ONLY: &str = ".github/workflows/";
+
+/// The main repository's runfiles directory, when running under `bazel test`.
+pub fn runfiles_root() -> Option<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("TEST_SRCDIR")?).join("_main");
+    dir.is_dir().then_some(dir)
+}
+
+/// `rel` in the runfiles. A file the source tree has but the runfiles lack is
+/// one the test reads without declaring it: panic, naming the fix, instead of
+/// reading it unseen or reporting it missing.
+pub fn declared_path(runfiles: &Path, source_root: &Path, rel: &str) -> PathBuf {
+    let declared = runfiles.join(rel);
+    if !declared.exists() && source_root.join(rel).exists() {
+        panic!(
+            "{rel} is read but not declared: add \"//.github/workflows:{}\" to _DATA in \
+             apps/web/gods-eye-view/tests/e2e/BUILD and export it from .github/workflows/BUILD",
+            rel.trim_start_matches(DECLARED_ONLY)
+        );
+    }
+    declared
+}
+
 pub fn find_repo_root() -> PathBuf {
     if let Ok(val) = std::env::var("GEV_REPO_ROOT") {
         let p = PathBuf::from(&val);
@@ -484,6 +512,11 @@ impl TestContext {
     }
 
     pub fn path(&self, rel: &str) -> PathBuf {
+        if let Some(runfiles) = runfiles_root() {
+            if rel.starts_with(DECLARED_ONLY) {
+                return declared_path(&runfiles, &self.root, rel);
+            }
+        }
         self.root.join(rel)
     }
 
