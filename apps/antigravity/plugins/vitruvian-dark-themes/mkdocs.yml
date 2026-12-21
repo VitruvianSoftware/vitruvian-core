@@ -1,0 +1,21 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# SPDX-License-Identifier: MIT
+
+site_name: antigravity-vitruvian-dark-themes
+site_description: Animated SVG wallpapers and syntax palettes for Antigravity dark mode
+repo_url: https://github.com/VitruvianSoftware/vitruvian-core
+edit_uri: edit/main/apps/antigravity/plugins/vitruvian-dark-themes/docs
+docs_dir: docs
+plugins:
+  - techdocs-core
+
+nav:
+  - Overview: index.md
+
+markdown_extensions:
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format

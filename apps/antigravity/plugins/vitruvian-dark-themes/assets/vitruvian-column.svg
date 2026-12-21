@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+  <style>
+    @keyframes railGlide {
+      0% { stroke-dashoffset: 140; opacity: 0.25; }
+      50% { opacity: 0.92; }
+      100% { stroke-dashoffset: 0; opacity: 0.25; }
+    }
+    .pulse-rail { stroke-dasharray: 18 122; animation: railGlide 8.5s linear infinite; }
+    .pulse-rail-b { stroke-dasharray: 18 122; animation: railGlide 8.5s linear 4.25s infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .pulse-rail, .pulse-rail-b { animation: none !important; }
+    }
+  </style>
+  <line x1="0.5" y1="0" x2="0.5" y2="100" stroke="rgba(148,184,218,0.16)" stroke-width="1" vector-effect="non-scaling-stroke"/>
+  <line x1="99.5" y1="0" x2="99.5" y2="100" stroke="rgba(148,184,218,0.16)" stroke-width="1" vector-effect="non-scaling-stroke"/>
+  <line x1="0.5" y1="0" x2="0.5" y2="100" stroke="rgba(56,189,248,0.78)" stroke-width="1.5" vector-effect="non-scaling-stroke" class="pulse-rail"/>
+  <line x1="99.5" y1="0" x2="99.5" y2="100" stroke="rgba(226,232,240,0.65)" stroke-width="1.5" vector-effect="non-scaling-stroke" class="pulse-rail-b"/>
+</svg>

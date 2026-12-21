@@ -71,6 +71,50 @@ injected at runtime from the Actions secret, so no key is ever committed. If `gh
 is missing or unauthenticated, the helper prints the exact `gh secret set`
 command for you to run yourself.
 
+## When remote execution fails
+
+`:remote` sets `--remote_local_fallback`. If the remote builder refuses an
+action or cannot be reached, Bazel runs that action on the local machine instead
+of failing the build. Cache hits stay cache hits; only the failed action runs
+locally. It was added after the remote builder refused uploads of action inputs
+for ten minutes on 2026-12-16 and every CI lane with an uncached action went red
+(PR #7075).
+
+Bazel falls back without printing anything. In CI, the
+`.github/actions/remote-fallback-report` step reads the build's remote gRPC log
+and leaves a warning on the run when any remote call failed, so a long outage
+shows up as a warning, not just as slow green lanes.
+
+### Not adopted: Bazel's circuit breaker
+
+`--experimental_circuit_breaker_strategy=failure` is deliberately **not** in
+`:remote`. It looks like a way to stop retrying a broken remote builder, but in
+Bazel 9.3.2:
+
+- one breaker covers both the remote cache and remote execution;
+- it opens once more than 10% of calls fail (after at least 12 failures or
+  100 calls);
+- once open, it stays open for the rest of the build, and Bazel prints nothing.
+
+So on a day like 2026-12-16, when uploads were refused but cache reads still
+worked, it trips almost at once and then turns off the cache too. Measured
+against a fake remote builder that refused uploads (50 cached Rust libraries,
+72 test builds on top):
+
+| | Without the breaker | With the breaker |
+|---|---|---|
+| Remote cache hits | 85 | 23 |
+| Actions run locally | 127 | 189 |
+| Build time | 43.6 s | 61.6 s (41% slower) |
+
+A large lane with thousands of cache hits would rebuild them locally and could
+run past its time limit. The only gain is in a total outage, where it cut a
+small cold build from 15 s to 10 s. A different threshold does not help: the
+refused uploads alone push the failure rate past it.
+
+Re-measure before adopting it if a newer Bazel gives the cache and the executor
+separate breakers, or lets an open breaker close again.
+
 ## macOS caveat
 
 BuildBuddy's hosted executors run **Linux** actions. If this repo builds

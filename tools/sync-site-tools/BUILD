@@ -38,6 +38,7 @@ SITE_FILES = [
     "//apps/antigravity/plugins/savvy-fleet:site_sources",
     "//apps/claude-code/plugins/vitruvian-orchestrator:site_sources",
     "//apps/antigravity/plugins/security-guidance:site_sources",
+    "//apps/antigravity/plugins/vitruvian-dark-themes:site_sources",
     "//apps/antigravity/plugins/vitruvian-orchestrator:site_sources",
     "//apps/antigravity/plugins/worktree-band:site_sources",
     "//apps/web/vitruviansoftware-dev:.claude-plugin/marketplace.json",

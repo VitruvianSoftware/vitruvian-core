@@ -176,7 +176,7 @@ spec:
             # Only `latest-dev` is free, so it is pinned by digest.
             mcImage:
               repository: cgr.dev/chainguard/minio-client
-              tag: "latest-dev@sha256:7d0068d26ca0ecfe404614b8bdc898cf0e66a936e72019e4353ccce290a3210f"
+              tag: "latest-dev@sha256:1b1356bbed55179ab90ea85ecf90ca558ac5fa25c06a0dca8cbc9fa31ef8d4a3"
             # Scoped logins. Each database's backups use a login that can reach
             # ONLY its own bucket, instead of the root user, so one leaked
             # credential no longer exposes every other database's backups.

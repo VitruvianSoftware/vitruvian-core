@@ -338,6 +338,13 @@ enum ExternalToolManifestTests {
                                    withIntermediateDirectories: true)
         suite.expect(refused(holdsFolder) == .programMissing("bin/deploys"),
                      "a folder where the program should be is no program")
+        // A named pipe can carry the execute permission, so only its type
+        // tells it from a program.
+        let holdsPipe = make("holds-a-pipe", program: nil)
+        let pipe = holdsPipe.appendingPathComponent("bin/deploys").path
+        suite.expect(mkfifo(pipe, 0o755) == 0 && chmod(pipe, 0o755) == 0 && files.isExecutableFile(atPath: pipe)
+                         && refused(holdsPipe) == .programMissing("bin/deploys"),
+                     "a named pipe where the program should be is no program, even with the execute permission")
 
         let outside = make("outside", manifest: nil, program: "bin/real")
         let linked = make("linked", program: nil)

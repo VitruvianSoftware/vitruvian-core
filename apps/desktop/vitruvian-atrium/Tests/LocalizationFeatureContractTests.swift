@@ -66,6 +66,12 @@ enum LocalizationFeatureContractTests {
                    && strings.secureInputSwitcherHeldFormat.contains(advice(strings.secureInputHeldFormat))
                    && strings.secureInputSwitcherUnattributed.contains(advice(strings.secureInputUnattributed)),
                    "\(prefix) switcher secure input captions give the typing captions' advice")
+            if language == .enUS {
+                let attribution = strings.secureInputHeldFormat.components(separatedBy: ", so ").first ?? ""
+                suite.expect(attribution.contains("was the active app")
+                       && strings.secureInputSwitcherHeldFormat.hasPrefix(attribution),
+                       "the switcher page offers the recorded app as a lead, never as the holder")
+            }
             suite.expect(strings.quickToolsTab == strings.launcherName,
                    "\(prefix) Quick panel keeps the same name in Settings")
             suite.expect(strings.dockPreviewBackgroundOpacityGlassCaption != strings.dockPreviewBackgroundOpacityCaption,

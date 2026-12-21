@@ -359,15 +359,20 @@ enum ScreenshotSelectionRefreshContract {
                        "changing capture tool updates the island hint from the same decision as the overlay")
                 expect(!c.controller.acceptsCaptureInput,
                        "changing tool blocks capture before the refresh task starts")
-                c.controller.confirmRegion(CGRect(x: 0, y: 0, width: 20, height: 20), on: c.panels[0])
-                c.controller.confirmWindow(Desk.window, frame: .zero, on: c.panels[0])
+                // Held, not looked up each time: a confirmation that gets through
+                // ends the session and takes its panels down.
+                let panel = c.panels[0]
+                c.controller.confirmRegion(CGRect(x: 0, y: 0, width: 20, height: 20), on: panel)
+                c.controller.confirmWindow(Desk.window, frame: .zero, on: panel)
                 c.controller.captureFullDisplayUnderMouse()
-                c.controller.captureFullScreenFromControl(on: c.panels[0])
+                c.controller.captureFullScreenFromControl(on: panel)
                 Controller.lastRegion = (1, CGRect(x: 0, y: 0, width: 20, height: 20))
                 c.controller.repeatLastRegion()
-                c.controller.confirmColor(at: .zero, on: c.panels[0])
-                expect(c.outcome == nil,
+                c.controller.confirmColor(at: .zero, on: panel)
+                expect(c.outcome == nil && c.panels.count == 2,
                        "pending refresh rejects region, window, full-screen, repeat and color confirmations")
+                // What follows needs the session the refresh is for.
+                guard c.outcome == nil, c.panels.count == 2 else { return }
                 await drain()
                 expect(desk.requests.count == request + 1, "each changed visibility requests one fresh source")
                 desk.complete(request, displays: [1, 2])

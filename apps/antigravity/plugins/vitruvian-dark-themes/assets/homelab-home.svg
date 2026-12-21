@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+  <style>
+    @keyframes linkFlow { to { stroke-dashoffset: -64; } }
+    @keyframes nodeBeat { 0%, 100% { opacity: 0.35; } 50% { opacity: 0.95; } }
+    .mesh-line { stroke-dasharray: 8 12; animation: linkFlow 3.6s linear infinite; }
+    .beat-a { animation: nodeBeat 3.4s ease-in-out infinite; }
+    .beat-b { animation: nodeBeat 4.5s ease-in-out 1.3s infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .mesh-line, .beat-a, .beat-b { animation: none; }
+    }
+  </style>
+  <defs>
+    <pattern id="kgrid" width="56" height="56" patternUnits="userSpaceOnUse">
+      <path d="M 56 0 L 0 0 0 56" fill="none" stroke="rgba(52,211,153,0.06)" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1600" height="900" fill="#101010"/>
+  <rect width="1600" height="900" fill="url(#kgrid)"/>
+  <g stroke="rgba(52,211,153,0.24)" stroke-width="1.3" fill="none">
+    <path d="M180,250 L490,340 L800,220 L1120,350 L1420,240" class="mesh-line"/>
+    <path d="M220,620 L550,510 L860,640 L1170,500 L1410,610" class="mesh-line"/>
+    <line x1="490" y1="340" x2="550" y2="510" stroke-opacity="0.45"/>
+    <line x1="800" y1="220" x2="860" y2="640" stroke-opacity="0.35"/>
+    <line x1="1120" y1="350" x2="1170" y2="500" stroke-opacity="0.45"/>
+  </g>
+  <g fill="rgba(52,211,153,0.8)">
+    <circle cx="490" cy="340" r="6" class="beat-a"/>
+    <circle cx="800" cy="220" r="7" class="beat-b"/>
+    <circle cx="1120" cy="350" r="6" class="beat-a"/>
+    <circle cx="550" cy="510" r="5" class="beat-b"/>
+    <circle cx="860" cy="640" r="6" class="beat-a"/>
+    <circle cx="1170" cy="500" r="5" class="beat-b"/>
+  </g>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" fill="rgba(167,243,208,0.62)">
+    <text x="458" y="318">ridge</text>
+    <text x="762" y="196">k8s-node</text>
+    <text x="1090" y="328">argocd</text>
+    <text x="1142" y="482">pulumi</text>
+  </g>
+</svg>

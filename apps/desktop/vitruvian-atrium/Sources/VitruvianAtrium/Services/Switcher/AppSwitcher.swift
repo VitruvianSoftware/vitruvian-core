@@ -2154,7 +2154,7 @@ package final class AppSwitcher: ObservableObject {
         grid = SwitcherGrid.compute(count: max(items.count, 1), on: screen,
                                     maxColumns: SwitcherSupport.userMaxColumns,
                                     searchTopInset: searchTopInset)
-        let appGroups = SwitcherSupport.appGroups(items: items)
+        let appGroups = SwitcherSupport.appGroups(items: items, currentSpaceOnly: currentSpaceOnly)
         iconRowLayout = SwitcherIconRowLayout.compute(
             appCount: usesWindowRow ? items.count : appGroups.count,
             selectedWindowCount: usesWindowRow ? 1 : selectedAppWindowCount(in: items),
@@ -2171,7 +2171,7 @@ package final class AppSwitcher: ObservableObject {
 
     private func updateIconRowLayoutForCurrentSelection() {
         guard !windows.isEmpty else { return }
-        let appGroups = SwitcherSupport.appGroups(items: windows)
+        let appGroups = SwitcherSupport.appGroups(items: windows, currentSpaceOnly: currentSpaceOnly)
         let newLayout = SwitcherIconRowLayout.compute(
             appCount: usesWindowRow ? windows.count : appGroups.count,
             selectedWindowCount: usesWindowRow ? 1 : selectedAppWindowCount(in: windows),
@@ -2191,13 +2191,13 @@ package final class AppSwitcher: ObservableObject {
     }
 
     private var iconRowItemCount: Int {
-        usesWindowRow ? windows.count : SwitcherSupport.appGroups(items: windows).count
+        usesWindowRow ? windows.count : SwitcherSupport.appGroups(items: windows, currentSpaceOnly: currentSpaceOnly).count
     }
 
     private func iconRowIndex(forSelectionIndex selectionIndex: Int) -> Int? {
         guard windows.indices.contains(selectionIndex) else { return nil }
         if usesWindowRow { return selectionIndex }
-        let groups = SwitcherSupport.appGroups(items: windows)
+        let groups = SwitcherSupport.appGroups(items: windows, currentSpaceOnly: currentSpaceOnly)
         return groups.firstIndex { $0.pid == windows[selectionIndex].pid }
     }
 

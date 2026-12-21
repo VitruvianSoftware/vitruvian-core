@@ -58,6 +58,12 @@ enum ExternalToolScreensTests {
                          + "as what the tool says and not as a limit")
         suite.expect(sheet.versions == nil && sheet.changed == nil && sheet.keepsData == nil,
                      "a first add shows no versions, no change notice and nothing kept")
+        // Cancel holds Return (`.defaultAction`) and the keyboard starts on it,
+        // so neither Return nor Space adds a tool by accident.
+        suite.expect(ToolAgreementContent.defaultChoice == .cancel,
+                     "Return presses Cancel, never the button that adds the tool")
+        suite.expect(sheet.initialFocus == .cancel,
+                     "the sheet opens with Cancel focused, so Space cannot add the tool")
 
         let french = content(offer, .fr, home: "/nowhere")
         suite.expect(french.title == "Ajouter «\u{00A0}Déploiements\u{00A0}» à Vitruvian Atrium\u{00A0}?"
@@ -401,6 +407,7 @@ enum ExternalToolScreensTests {
                          && removal.label(.cancel) == "Cancel"
                          && ToolRemovalContent.Choice.cancel.deletesData == nil,
                      "each button of the question carries its own words, and Cancel removes nothing")
+        suite.expect(ToolRemovalContent.defaultChoice == .cancel, "Return presses Cancel there too")
 
         func saved(after choice: ToolRemovalContent.Choice) -> (removed: Bool, data: Bool, preference: Bool)? {
             let bench = ExternalToolStoreTests.Bench()
