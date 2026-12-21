@@ -22,6 +22,7 @@ PLUGINS = [
 
 # Plugins under plugins/ that have their own BUILD file but no hooks/ directory.
 NO_HOOK_PLUGINS = [
+    "vitruvian-dark-themes",
     "vitruvian-orchestrator",
 ]
 
@@ -241,6 +242,7 @@ pipeline_unit(
         "//apps/antigravity/plugins/security-guidance:security_check_lib_test",
         "//apps/antigravity/plugins/security-guidance:sidecar_lib_test",
         "//apps/antigravity/plugins/security-guidance:version_rs_test",
+        "//apps/antigravity/plugins/vitruvian-dark-themes:themes_test",
         "//apps/antigravity/plugins/vitruvian-orchestrator:ag_ui_test",
         "//apps/antigravity/plugins/vitruvian-orchestrator:drift_test",
         "//apps/antigravity/plugins/vitruvian-orchestrator:panel_test",

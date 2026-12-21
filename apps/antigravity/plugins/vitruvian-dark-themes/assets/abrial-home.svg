@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+  <style>
+    @keyframes sweep { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    @keyframes flow { to { stroke-dashoffset: -64; } }
+    @keyframes blink { 0%, 100% { opacity: 0.35; } 50% { opacity: 0.95; } }
+    .radar { transform-origin: 800px 440px; animation: sweep 11s linear infinite; }
+    .route { stroke-dasharray: 8 12; animation: flow 4s linear infinite; }
+    .wp-a { animation: blink 3.4s ease-in-out infinite; }
+    .wp-b { animation: blink 4.6s ease-in-out 1.1s infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .radar, .route, .wp-a, .wp-b { animation: none; }
+    }
+  </style>
+  <defs>
+    <linearGradient id="beam" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="rgba(56,189,248,0.24)"/>
+      <stop offset="100%" stop-color="rgba(56,189,248,0)"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="900" fill="#101010"/>
+  <g stroke="rgba(56,189,248,0.16)" fill="none" stroke-width="1">
+    <circle cx="800" cy="440" r="110"/>
+    <circle cx="800" cy="440" r="220"/>
+    <circle cx="800" cy="440" r="330" stroke-dasharray="6 10"/>
+    <circle cx="800" cy="440" r="450" stroke-opacity="0.5"/>
+    <line x1="220" y1="440" x2="1380" y2="440" stroke-opacity="0.45"/>
+    <line x1="800" y1="40" x2="800" y2="840" stroke-opacity="0.45"/>
+  </g>
+  <g class="radar">
+    <path d="M800,440 L800,110 A330,330 0 0,1 1033,207 Z" fill="url(#beam)"/>
+    <line x1="800" y1="440" x2="800" y2="110" stroke="rgba(56,189,248,0.6)" stroke-width="1.5"/>
+  </g>
+  <path d="M200,620 Q600,260 1380,210" fill="none" stroke="rgba(251,191,36,0.34)" stroke-width="1.2" class="route"/>
+  <path d="M260,210 Q840,480 1400,610" fill="none" stroke="rgba(56,189,248,0.28)" stroke-width="1.2" class="route"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" fill="rgba(186,230,253,0.68)">
+    <circle cx="515" cy="390" r="4" fill="rgba(251,191,36,0.9)" class="wp-a"/>
+    <text x="528" y="384">TWR</text>
+    <circle cx="1070" cy="272" r="4" fill="rgba(56,189,248,0.9)" class="wp-b"/>
+    <text x="1084" y="266">JET</text>
+    <circle cx="1125" cy="520" r="4" fill="rgba(56,189,248,0.8)" class="wp-a"/>
+    <text x="1138" y="514">AVN</text>
+    <circle cx="470" cy="295" r="3.5" fill="rgba(251,191,36,0.75)" class="wp-b"/>
+    <text x="482" y="290">TRM</text>
+  </g>
+</svg>

@@ -1,0 +1,20 @@
+{
+  "name": "vitruvian-dark-themes",
+  "displayName": "Vitruvian Dark Themes",
+  "version": "0.1.0",
+  "description": "Animated SVG wallpapers, subtle Home glows, and syntax palettes layered onto a #101010 / #007acc dark mode color scheme.",
+  "author": {
+    "name": "VitruvianSoftware",
+    "url": "https://github.com/VitruvianSoftware"
+  },
+  "repository": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/antigravity/plugins/vitruvian-dark-themes",
+  "license": "MIT",
+  "keywords": [
+    "antigravity",
+    "theme",
+    "dark-mode",
+    "vitruvian",
+    "wallpaper"
+  ],
+  "logo": "assets/logo.svg"
+}
