@@ -224,6 +224,12 @@ export function createQueries({
    * @returns {string} Trimmed string, or '' if falsy.
    */
 
+  /** How old a tracked plane's newest report is on the layer's clock, ms. */
+  function trackedReportAgeMs(icao24) {
+    const at = parts.motion._lastReportEpochMs?.(icao24);
+    return Number.isFinite(at) ? Math.max(0, flightState.now() - at) : null;
+  }
+
   function _toCleanText(value) {
     return String(value || '').trim();
   }
@@ -332,6 +338,9 @@ export function createQueries({
         flightState.records.missingPolls.get(icao24) ||
         flightState.feed._backoff,
       ),
+      // How old its newest position report (else its last contact) is on
+      // the layer's own clock, ms; null when neither is known.
+      reportAgeMs: trackedReportAgeMs(icao24),
       // This poll's transponder broadcast (not sticky; see records.js).
       squawk: info?.squawk ?? null,
       emergency: info?.emergency ? { ...info.emergency } : null,
@@ -1712,9 +1721,17 @@ export function createQueries({
     /**
      * Return layer health/status for the HUD stats chip. The count leaves
      * out simulated contacts (`isSimulated`).
-     * @returns {{count: number, lastUpdate: number|null, stale: boolean, error: string|null, status: number|null, retryInSec: number}}
+     * @returns {{count: number, lastUpdate: number|null, stale: boolean, error: string|null, status: number|'unavailable'|null, timedReadFailed?: true, retryInSec: number}}
      */
     getStats() {
+      const timeCoverage = flightState.timeline?.coverage?.() ?? null;
+      // Its read of the time shown failed, or play ran past the rows
+      // applied after a read failed (timedReadFailures).
+      const timedFailed =
+        followsClock(flightState) &&
+        flightState.feed._timedReads?.failed(
+          () => flightState.timeline?.reachesAt?.(flightState.now()) === true,
+        ) === true;
       const retryInSec = flightState.feed._retryAt
         ? Math.max(
             0,
@@ -1725,8 +1742,15 @@ export function createQueries({
         count: Math.max(0, flightState.feed._count - _simulatedDrawn()),
         lastUpdate: flightState.feed._lastUpdate,
         stale: flightState.feed._backoff,
+        // A snapshot of unknown time: its age is unknown.
+        ...(flightState.feed._timeUnknown && { dataAt: null }),
         error: flightState.feed._lastError,
-        status: flightState.feed._lastStatus,
+        // Following the clock, a failed read of the time shown is said
+        // plainly: the layer is unavailable at that time, not loading, and
+        // what it still holds is not of that time (`timedReadFailed`).
+        ...(timedFailed
+          ? { status: 'unavailable', timedReadFailed: true }
+          : { status: flightState.feed._lastStatus }),
         retryInSec,
         source: flightState.feed._lastSource,
         coverage: flightState.feed._lastCoverage,
@@ -1735,6 +1759,9 @@ export function createQueries({
         worldwideCount: flightState.feed._worldwideCount ?? null,
         // Following the world clock, the snapshot's age is told from its time.
         ...(followsClock(flightState) && { atMs: flightState.now() }),
+        // The time the source has data for, so an answer at a time outside
+        // it says where the data is instead of waiting for it.
+        ...(timeCoverage && { timeCoverage }),
       };
     },
   };

@@ -1,0 +1,129 @@
+/**
+ * Copyright (c) 2026 VitruvianSoftware
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+/**
+ * @module data/detectionPhases
+ * @description The detection overlay's phases as `performance.measure`
+ * entries, so a performance trace shows each by name: `detection:collect`
+ * (asking the layers for their candidates), `detection:sweep` (reading,
+ * testing and projecting every row), `detection:solve` (choosing boxes and
+ * the label cohort), `detection:labels` (placing the cohort's labels) and
+ * `detection:paint` (painting what was chosen).
+ *
+ * Always on: a phase costs two `performance.now()` and one
+ * `performance.measure`, and allocates nothing of ours (the names, each
+ * phase's measure options and where it started are made once, here). The
+ * timeline makes an entry for each measure, which no caller can avoid, so
+ * phases are taken a few times a paint, one each at most, never per row or
+ * per contact. Our
+ * measures are cleared by name every `PHASE_CLEAR_MS`, so the timeline
+ * buffer stays small; a trace records each measure as it is taken, cleared
+ * or not. A timeline without `measure` (a test's) measures nothing.
+ */
+
+/** @constant {number} Asking the layers for their candidates. */
+export const PHASE_COLLECT = 0;
+/** @constant {number} Reading, testing and projecting every row. */
+export const PHASE_SWEEP = 1;
+/** @constant {number} Choosing boxes and the label cohort. */
+export const PHASE_SOLVE = 2;
+/** @constant {number} Placing the cohort's labels. */
+export const PHASE_LABELS = 3;
+/** @constant {number} Painting what was chosen. */
+export const PHASE_PAINT = 4;
+
+/** The measures' names, by phase. */
+export const PHASE_NAMES = Object.freeze([
+  'detection:collect',
+  'detection:sweep',
+  'detection:solve',
+  'detection:labels',
+  'detection:paint',
+]);
+
+/** How long our measures stay in the timeline buffer before they are cleared. */
+export const PHASE_CLEAR_MS = 10_000;
+
+/** Each phase's measure options, reused: numbers from the start. */
+class MeasureOptions {
+  constructor() {
+    this.start = 0.5;
+    this.end = 0.5;
+  }
+}
+
+const _options = PHASE_NAMES.map(() => new MeasureOptions());
+const _starts = new Float64Array(PHASE_NAMES.length);
+const _used = new Uint8Array(PHASE_NAMES.length);
+/** When our measures were last cleared, unboxed. */
+const _clearedAt = new Float64Array(1);
+let _timeline = null;
+let _on = false;
+useDetectionPhaseTimeline(globalThis.performance ?? null);
+
+/**
+ * Measure into `next` (a page's or worker's `performance`; tests: a
+ * stand-in, null measures nothing); returns the one used before.
+ * @param {Performance|null} next
+ */
+export function useDetectionPhaseTimeline(next) {
+  const before = _timeline;
+  _timeline = next;
+  _on =
+    typeof next?.measure === 'function' &&
+    typeof next?.now === 'function' &&
+    typeof next?.clearMeasures === 'function';
+  _clearedAt[0] = _on ? next.now() : 0;
+  _used.fill(0);
+  return before;
+}
+
+/** A phase starts. */
+export function phaseBegin(phase) {
+  if (_on) _starts[phase] = _timeline.now();
+}
+
+/** A phase ends: measured from its start. */
+export function phaseEnd(phase) {
+  if (!_on) return;
+  const options = _options[phase];
+  options.end = _timeline.now();
+  options.start = _starts[phase];
+  if (options.end - _clearedAt[0] >= PHASE_CLEAR_MS) clearPhases();
+  _used[phase] = 1;
+  try {
+    _timeline.measure(PHASE_NAMES[phase], options);
+  } catch {
+    // A timeline that refuses a measure (a start before its origin) only
+    // loses that one.
+  }
+}
+
+/** Clear the measures of every phase taken since the last clear. */
+function clearPhases() {
+  _clearedAt[0] = _timeline.now();
+  for (let i = 0; i < PHASE_NAMES.length; i++) {
+    if (_used[i] === 0) continue;
+    _used[i] = 0;
+    _timeline.clearMeasures(PHASE_NAMES[i]);
+  }
+}

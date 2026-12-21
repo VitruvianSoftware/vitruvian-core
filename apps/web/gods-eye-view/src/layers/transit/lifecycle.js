@@ -23,6 +23,7 @@
 import { destroyTrack } from '../../data/contactPlayback.js';
 import { TRANSIT_SELECTED_OVERLAY_SOURCE_ID } from './policy.js';
 import { TRANSIT_ENABLED_FEEDS } from '../../data/transitFeeds.js';
+import { realClock } from '../../data/layerClock.js';
 
 /**
  * Init / enable / disable / update / destroy for one Transit layer instance.
@@ -32,6 +33,8 @@ import { TRANSIT_ENABLED_FEEDS } from '../../data/transitFeeds.js';
  * @returns {object}
  */
 export function createLifecycle({ state, services, parts }) {
+  /** The layer's clock and timers (../../data/layerClock.js). */
+  const clock = () => parts.clock ?? realClock;
   const { registerPickOwner, unregisterPickOwner } = services.picking;
   const { releaseContinuousRender } = services.render;
 
@@ -180,7 +183,7 @@ export function createLifecycle({ state, services, parts }) {
       state._detectCache = null;
       state._detectBuiltAt = -Infinity;
       state._visible.clear();
-      clearTimeout(state._cameraDebounceTimer);
+      clock().clear(state._cameraDebounceTimer);
       state._cameraDebounceTimer = null;
       // A hold ends with the layer (cockpitSubject.js).
       state._cockpitSubjectKey = null;
