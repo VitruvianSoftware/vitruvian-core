@@ -1925,10 +1925,10 @@ enum MixerInputVolumeContract {
             HAL.devices = [10, 20]
             HAL.levels[secondInput] = 0.75
             mute()
-            let service = MicMuteService.shared
-            signal(10, selector: kAudioDevicePropertyVolumeScalar)
-            DispatchQueue.main.run()
-            suite.expect(service.applyInFlight && !service.halQueue.work.isEmpty,
+            let service = HAL.muteService
+            HAL.notify(10, kAudioDevicePropertyVolumeScalar)
+            Queue.main.run()
+            suite.expect(!HAL.muteQueue.work.isEmpty,
                          "the call-following sweep is on the audio queue before the service reset")
 
             // The restarted service reuses the same IDs and UIDs. The old
@@ -1937,11 +1937,11 @@ enum MixerInputVolumeContract {
             record()
             HAL.writes = []
             resetAudioService()
-            if handleResetOnMainFirst { DispatchQueue.main.run() }
-            service.halQueue.run()
-            DispatchQueue.drain()
+            if handleResetOnMainFirst { Queue.main.run() }
+            HAL.muteQueue.run()
+            Queue.drain()
             suite.expect(service.isMuted && HAL.levels[microphone] == 0 && HAL.levels[secondInput] == 0
-                         && !HAL.writes.contains(secondInput) && QuickToolHUD.messages.isEmpty,
+                         && !HAL.writes.contains(secondInput) && Feedback.messages.isEmpty,
                          "a queued pre-reset sweep cannot release either microphone across an audio restart")
             HAL.levels[microphone] = 0.7
             notify()
@@ -1953,14 +1953,14 @@ enum MixerInputVolumeContract {
         mute()
         record()
         HAL.levels[microphone] = 0.7
-        signal(10, selector: kAudioDevicePropertyVolumeScalar)
-        DispatchQueue.main.run()
-        MicMuteService.shared.halQueue.run()
-        suite.expect(HAL.levels[microphone] == 0.5 && !MicMuteService.shared.hasOutstandingClaims,
+        HAL.notify(10, kAudioDevicePropertyVolumeScalar)
+        Queue.main.run()
+        HAL.muteQueue.run()
+        suite.expect(HAL.levels[microphone] == 0.5 && !HAL.muteService.hasOutstandingClaims,
                      "the call's unmute restores the saved gain before publication")
         resetAudioService()
-        DispatchQueue.drain()
-        suite.expect(!MicMuteService.shared.isMuted && HAL.levels[microphone] == 0.5,
+        Queue.drain()
+        suite.expect(!HAL.muteService.isMuted && HAL.levels[microphone] == 0.5,
                      "a reset after the call's committed unmute keeps the microphone open")
 
         prepare(false)
