@@ -45,7 +45,7 @@ name: Queue requeue
 # //tools/ci:queue_requeue_test fails when one is missing.
 on:
   workflow_run:
-    workflows: ["CI", "Presubmit", "Conformance Check", "Tidy Check", "Supply Chain", "Release Scope", "chart-render", "queue-runner-watch"]
+    workflows: ["CI", "Presubmit", "Tidy Check", "Supply Chain", "Release Scope", "chart-render", "queue-runner-watch"]
     types: [completed]
 
 permissions:

@@ -278,13 +278,18 @@ fn conformance_check_set_never_skips_metadata() {
 }
 
 /// The conformance set is a literal above; make sure it is still the one
-/// conformance-check.yaml passes, or the cases above test a stale copy.
+/// conformance-check's gate step (in ci.yaml's build-test job) passes, or the
+/// cases above test a stale copy.
 #[test]
 fn conformance_check_still_passes_that_set() {
-    let text = std::fs::read_to_string(".github/workflows/conformance-check.yaml").unwrap();
-    assert!(
-        text.contains(&format!("ignore-regex: '{CONFORMANCE}'")),
-        "conformance-check.yaml no longer passes ignore-regex '{CONFORMANCE}'; update this test with it"
+    assert_eq!(
+        quoted_after(
+            ".github/workflows/ci.yaml",
+            "id: conformance-gate",
+            "ignore-regex"
+        ),
+        CONFORMANCE,
+        "conformance-check's gate no longer passes ignore-regex '{CONFORMANCE}'; update this test with it"
     );
 }
 
@@ -362,12 +367,12 @@ fn tidy_check_set_skips_only_what_tidy_cannot_change() {
 }
 
 #[test]
-fn ci_yaml_has_exactly_the_two_license_sets() {
+fn ci_yaml_has_exactly_the_three_narrowed_sets() {
     let lines = ignore_regex_lines(".github/workflows/ci.yaml");
     assert_eq!(
         lines.len(),
-        2,
-        "ci.yaml should narrow only license-check's gate and its PR decision in `changes`; found {lines:?}. Extend these tests for a new one."
+        3,
+        "ci.yaml should narrow only license-check's gate, its PR decision in `changes` and conformance-check's gate; found {lines:?}. Extend these tests for a new one."
     );
 }
 

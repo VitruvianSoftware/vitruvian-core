@@ -30,7 +30,7 @@ on:
   # branch, not main) has a non-main base -- so a base-branch filter here
   # meant these required checks silently never ran on any stacked PR, which
   # then merges anyway via `bypass_actors: RepositoryRole:always`. Matches
-  # tidy-check.yaml / conformance-check.yaml, which never had this filter.
+  # tidy-check.yaml, which never had this filter.
   pull_request:
   # Merge queue (#83): GitHub runs CI on the would-be-merged commit before it
   # fast-forwards main. Builds/tests the AFFECTED targets vs the queue base
@@ -170,6 +170,10 @@ jobs:
             github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 45
+    outputs:
+      # conformance-check's result, for its gate job below. The conformance
+      # steps run here because they need the same Bazel setup as this job.
+      conformance: ${{ steps.conformance-verdict.outputs.result }}
     env:
       # RBE auth for BuildBuddy (remote execution + cache on the Linux runner).
       # Endpoints come from the committed tools/remote.bazelrc (--config=remote);
@@ -210,28 +214,42 @@ jobs:
         if: github.event_name != 'merge_group'
         uses: ./.github/actions/changed-paths-gate
 
-      # Everything from here to the tripwire is setup for the affected-targets
-      # step, so it carries the same condition that step does (#2841): always
-      # on the merge queue, and on the other lanes unless the gate above proved
-      # the diff is docs/gitops/markdown-only. The gate used to run AFTER this
+      # conformance-check's own gate, on a pull request only: its checks read
+      # gitops/ too, so only docs and markdown are inert for it (narrower than
+      # the gate above). On push and merge_group it is skipped, `relevant` is
+      # empty, and the conformance steps run.
+      - name: "conformance-check: gate on changed paths (PR only)"
+        id: conformance-gate
+        if: github.event_name == 'pull_request'
+        uses: ./.github/actions/changed-paths-gate
+        with:
+          ignore-regex: '^docs/|\.md$'
+
+      # The setup steps from here (disk, Bazel, the LLVM toolchain, and its
+      # tripwire at the end) serve both the affected-targets step and the
+      # conformance steps, so they run when either does: always on the merge
+      # queue and on a push, and on a pull request unless both gates proved
+      # the diff inert for them. The steps that only serve affected-targets
+      # (the diff base, the dependency map, the planner build and the test
+      # steps) keep its own condition (#2841). The gate used to run AFTER this
       # setup, so a docs-only change freed disk, set up Bazel and restored the
       # 2.2 GiB LLVM toolchain (about a minute) and then skipped the build.
 
       # Free disk BEFORE any Bazel work -- see the free-disk-space composite
       # for the rationale (#404/#374 hit "No space left on device").
       - name: Free up runner disk space
-        if: github.event_name == 'merge_group' || steps.gate.outputs.relevant != 'false'
+        if: github.event_name == 'merge_group' || steps.gate.outputs.relevant != 'false' || steps.conformance-gate.outputs.relevant != 'false'
         uses: ./.github/actions/free-disk-space
 
       - name: Set up Bazel
-        if: github.event_name == 'merge_group' || steps.gate.outputs.relevant != 'false'
+        if: github.event_name == 'merge_group' || steps.gate.outputs.relevant != 'false' || steps.conformance-gate.outputs.relevant != 'false'
         uses: ./.github/actions/setup-bazel
       # Restore the extracted LLVM toolchain (#1039) and pair it with the
       # tripwire below -- see the llvm-cache-restore composite for the
       # rationale and how the toolchain folder is found (never pinned; #2456).
       - name: Restore the extracted LLVM toolchain
         id: llvm-contents
-        if: github.event_name == 'merge_group' || steps.gate.outputs.relevant != 'false'
+        if: github.event_name == 'merge_group' || steps.gate.outputs.relevant != 'false' || steps.conformance-gate.outputs.relevant != 'false'
         uses: ./.github/actions/llvm-cache-restore
 
       # Dependency map for the diff base (#2841). Presubmit's push lane computes
@@ -352,6 +370,79 @@ jobs:
           # read as a global-impact change and force a full sweep.
           git checkout -- MODULE.bazel.lock 2>/dev/null || true
 
+      # --- conformance-check ------------------------------------------------
+      # //tools/conformance:check (version pins, the JS catalog, merge-queue
+      # check names, OWNERS and CODEOWNERS, and the rest it groups) and the
+      # detect-macos path filter against the Bazel graph. These ran in their
+      # own workflow, conformance-check.yaml, which checked out the repository,
+      # set up Bazel and analyzed the toolchains again for ~10s of checking:
+      # over 25 queue entries on 2026-12-20 its job took a median 168s, 102s
+      # of it building these two binaries and 33s checking out. Here they share
+      # this job's checkout, Bazel server and toolchain analysis.
+      #
+      # `continue-on-error`: a conformance failure turns conformance-check red,
+      # through the verdict below and its gate job, and never build-test. They
+      # run before the tests so their result is known whatever the tests do,
+      # and each starts with `!cancelled()` so a failed planner build does not
+      # skip them. On a pull request they run when their own gate saw a change
+      # they read; on push and merge_group always. //tools/ci:lints_gate_test
+      # holds this wiring to its text.
+      #
+      # One Bazel invocation builds both checkers, then each runs as a plain
+      # binary. `--build_runfile_links` overrides `tools/preset.bazelrc`'s
+      # `--nobuild_runfile_links` so `check.runfiles` is materialized for
+      # direct execution of //tools/conformance:check.
+      - name: "conformance-check: build conformance and macos_paths binaries"
+        id: conformance-build
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || steps.conformance-gate.outputs.relevant != 'false') }}
+        continue-on-error: true
+        run: |
+          cache=()
+          if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
+            cache=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          fi
+          bazel build --build_runfile_links "${cache[@]}" //tools/conformance:check //tools/ci:macos_paths
+          git checkout -- MODULE.bazel.lock 2>/dev/null || true
+
+      # Same output and exit code as `bazel run //tools/conformance:check`
+      # (the remediation command). `bazel run` only supplies the workspace root;
+      # the checker finds its OWNERS / packages-index / copybara helpers in the
+      # `check.runfiles` tree next to the binary.
+      - name: "conformance-check: verify version pins are consistent across the repo"
+        id: conformance-pins
+        if: ${{ !cancelled() && steps.conformance-build.outcome == 'success' }}
+        continue-on-error: true
+        run: BUILD_WORKSPACE_DIRECTORY="$PWD" bazel-bin/tools/conformance/check
+
+      - name: "conformance-check: verify detect-macos path filter matches the Bazel graph"
+        id: conformance-macos
+        if: ${{ !cancelled() && steps.conformance-build.outcome == 'success' }}
+        continue-on-error: true
+        run: bazel-bin/tools/ci/macos_paths --check
+
+      # `failure` when any conformance step failed or was cancelled, else
+      # `success` (steps skipped because the gate found nothing they read pass,
+      # as the skipped job did). Each outcome is written `s=<outcome>` so an
+      # empty one stays a word and reads as failure. When this step never runs
+      # (the job timed out, the runner was lost) the output is empty and the
+      # gate fails: an unknown result never reads as a pass.
+      - name: "conformance-check: report its result"
+        id: conformance-verdict
+        if: ${{ always() }}
+        env:
+          OUTCOMES: "s=${{ steps.conformance-build.outcome }} s=${{ steps.conformance-pins.outcome }} s=${{ steps.conformance-macos.outcome }}"
+        run: |
+          set -euo pipefail
+          result=success
+          for o in $OUTCOMES; do
+            case "$o" in
+              s=success | s=skipped) ;;
+              *) result=failure ;;
+            esac
+          done
+          echo "result=$result" >>"$GITHUB_OUTPUT"
+          echo "conformance-check: $result ($OUTCOMES)"
+
       # --- ALL LANES: AFFECTED targets, fall back to //... on any doubt. ------
       # Every lane runs the affected-targets binary; only the diff BASE differs:
       #   pull_request  merge-base vs origin/${{ github.base_ref }}
@@ -427,7 +518,7 @@ jobs:
       # Tripwire -- see the llvm-cache-tripwire composite for the rationale
       # (hardened per review on #1304 after a placement-bug incident).
       - name: LLVM cache tripwire
-        if: always() && (github.event_name == 'merge_group' || steps.gate.outputs.relevant != 'false')
+        if: always() && (github.event_name == 'merge_group' || steps.gate.outputs.relevant != 'false' || steps.conformance-gate.outputs.relevant != 'false')
         uses: ./.github/actions/llvm-cache-tripwire
         with:
           restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
@@ -764,6 +855,29 @@ jobs:
             success|skipped) echo "macOS build OK (${MACOS_RESULT})." ;;
             *) echo "::error::macOS build ${MACOS_RESULT}." ; exit 1 ;;
           esac
+
+  # The required check for the conformance steps of build-test. It runs only
+  # when build-test ran and its conformance result is not `success` (failed,
+  # cancelled, or unknown because the verdict never ran), and then it fails.
+  # Otherwise it is skipped, which GitHub reports as passing: a green run
+  # starts no runner here. When build-test is skipped (the queue fast-pass
+  # hit, or a release-bot PR, which the merge queue then checks in full) it
+  # is skipped too. The job name is the ruleset context in
+  # infrastructure/pulumi/platform/repo-config/main.go: rename both together.
+  # //tools/ci:lints_gate_test holds this `if:` to its text.
+  conformance-check:
+    needs: [queued, build-test]
+    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.build-test.result != 'skipped' && needs.build-test.outputs.conformance != 'success' }}
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue-light' || 'ubuntu-26.04' }}
+    timeout-minutes: 5
+    steps:
+      - name: Fail with the conformance result
+        env:
+          BUILD_TEST: ${{ needs.build-test.result }}
+          RESULT: ${{ needs.build-test.outputs.conformance }}
+        run: |
+          echo "::error::conformance-check did not pass in the build-test job (build-test: ${BUILD_TEST}, conformance-check: ${RESULT:-unknown}). Its log has the findings; to fix, run bazel run //tools/conformance:check."
+          exit 1
 
   # The seven small lint checks run as steps of this one job, on one checkout.
   # Each used to be a job of its own (and before that, four of them were

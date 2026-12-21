@@ -12,7 +12,7 @@ Each exception lives in two places, kept in sync by the conformance check:
 - **`tools/conformance/version-pins.tsv`** — the **authoritative, machine-readable** registry the gate reads (`file`, `tool`, `pinned_value`, `review_by`, `owner`, `reason`).
 - **this document** — the human-readable record of the _why_, the risk, and the removal plan.
 
-`bazel run //tools/conformance:check` (CI gate **Conformance Check**) fails on: any undeclared drift; a pin whose file has caught up to canonical (delete it);
+`bazel run //tools/conformance:check` (required CI check **conformance-check**) fails on: any undeclared drift; a pin whose file has caught up to canonical (delete it);
 a pin past its `review_by`; and a registry pin that is **not documented in this file**. So an exception cannot be added silently, held forever, or left undocumented.
 
 ---
