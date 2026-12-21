@@ -3174,8 +3174,9 @@ enum NotchAgentTests {
                                       model: "", project: "demo", tokens: AgentTokens(), cost: 0)
         for count in 4...5 {
             let providers = Array(allProviders.suffix(count))
-            let idle = NotchAgentSupport.tiles(cards: [.live, .spend], providers: providers)
-            let live = NotchAgentSupport.tiles(cards: [.live, .spend], providers: providers, snapshot: AgentUsageSnapshot(live: [active]))
+            // The Now card alone: this fork's Spend card has a height of its own.
+            let idle = NotchAgentSupport.tiles(cards: [.live], providers: providers)
+            let live = NotchAgentSupport.tiles(cards: [.live], providers: providers, snapshot: AgentUsageSnapshot(live: [active]))
             suite.expect(NotchAgentSupport.contentHeight([idle]) >= 44 + 15 * CGFloat(count) + 5 * CGFloat(count - 1)
                             && NotchAgentSupport.contentHeight([live]) == NotchAgentSupport.cardHeight,
                          "the Now card fits all \(count) idle rows and returns to its regular height while working")
