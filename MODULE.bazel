@@ -1063,7 +1063,7 @@ maven.install(
         # Outside the Compose BOM, so pinned explicitly at the latest stable
         # release, and chosen to agree with Compose 1.13's own transitive
         # requirements (Compose 1.13 asks for lifecycle 2.10 at minimum).
-        "androidx.activity:activity-compose:1.13.0",
+        "androidx.activity:activity-compose:1.13.1",
         "androidx.annotation:annotation:1.11.0",
         "androidx.emoji2:emoji2:1.7.0",
         "androidx.lifecycle:lifecycle-common:2.11.1",
@@ -1077,8 +1077,8 @@ maven.install(
         # [1.3.1] and [1.5.0]; arch core at 2.1.0 and 2.2.0). Naming each one
         # at its latest stable release lets version_conflict_policy = "pinned"
         # settle them, and keeps each androidx family on a single version.
-        "androidx.activity:activity:1.13.0",
-        "androidx.activity:activity-ktx:1.13.0",
+        "androidx.activity:activity:1.13.1",
+        "androidx.activity:activity-ktx:1.13.1",
         "androidx.arch.core:core-common:2.2.0",
         "androidx.arch.core:core-runtime:2.2.0",
         "androidx.lifecycle:lifecycle-runtime-android:2.11.1",
@@ -1100,8 +1100,8 @@ maven.install(
         # 2.11.1 and core-ktx behind core. Pinned at the latest stable so
         # every androidx family resolves to one version.
         "androidx.annotation:annotation-experimental:1.6.0",
-        "androidx.core:core:1.19.1",
-        "androidx.core:core-ktx:1.19.1",
+        "androidx.core:core:1.20.0",
+        "androidx.core:core-ktx:1.20.0",
         "androidx.emoji2:emoji2-views-helper:1.7.0",
         "androidx.graphics:graphics-shapes:1.1.0",
         "androidx.lifecycle:lifecycle-common-java8:2.11.1",
@@ -1119,7 +1119,7 @@ maven.install(
         "androidx.customview:customview:1.2.0",
         "androidx.customview:customview-poolingcontainer:1.1.0",
         "androidx.drawerlayout:drawerlayout:1.2.0",
-        "androidx.fragment:fragment:1.9.1",
+        "androidx.fragment:fragment:1.9.2",
         "androidx.loader:loader:1.2.0",
         "androidx.profileinstaller:profileinstaller:1.4.1",
         "androidx.startup:startup-runtime:1.2.0",
@@ -1157,8 +1157,8 @@ maven.install(
         "androidx.window:window-core:1.5.1",
         "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0",
         # Sentry SDK for mobile and desktop Kotlin apps
-        "io.sentry:sentry:8.68.0",
-        "io.sentry:sentry-android-core:8.68.0",
+        "io.sentry:sentry:8.69.0",
+        "io.sentry:sentry-android-core:8.69.0",
         # ML Kit GenAI on-device text-to-speech (backed by com.google.android.tts).
         "com.google.mlkit:common:18.11.1",
         "com.google.mlkit:genai-common:1.0.0",
