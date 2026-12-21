@@ -117,13 +117,12 @@ exports_files(
     visibility = ["//.github/actions/setup-bazel:__pkg__"],
 )
 
-# Exported so setup-bazel's tests verify bazel-repo-cache-keys, bazel-repo-cache-warm and
-# bazel-repo-cache.yaml.
+# Exported so setup-bazel's tests verify bazel-repo-cache-keys and bazel-repo-cache-warm
+# (bazel-repo-cache.yaml is exported from //.github/workflows).
 exports_files(
     [
         ".github/actions/bazel-repo-cache-keys/action.yml",
         ".github/actions/bazel-repo-cache-warm/action.yml",
-        ".github/workflows/bazel-repo-cache.yaml",
     ],
     visibility = ["//.github/actions/setup-bazel:__pkg__"],
 )
@@ -135,7 +134,7 @@ exports_files(
 # run that unit.
 filegroup(
     name = "vrelay_release_workflow",
-    srcs = [".github/workflows/vitruvian-relay-connector-release.yaml"],
+    srcs = ["//.github/workflows:vitruvian-relay-connector-release.yaml"],
     visibility = ["//apps/suites/vitruvian-relay/connector/scripts:__pkg__"],
 )
 
@@ -146,25 +145,17 @@ filegroup(
 filegroup(
     name = "queue_targets_sources",
     srcs = [
-        ".github/workflows/ci.yaml",
-        ".github/workflows/prune-pr-caches.yaml",
         "docs/engineering/ci-cd-approach.md",
+        "//.github/workflows:ci.yaml",
+        "//.github/workflows:prune-pr-caches.yaml",
     ],
     visibility = ["//gitops/argocd/platform/grafana-dashboards/tests:__pkg__"],
 )
 
-# Exported so android-emulator's tests verify android-emulator-cache.yaml parity.
+# Exported so setup-go's tests verify go.mod (go-cache.yaml is exported from
+# //.github/workflows).
 exports_files(
-    [".github/workflows/android-emulator-cache.yaml"],
-    visibility = ["//.github/actions/android-emulator:__pkg__"],
-)
-
-# Exported so setup-go's tests verify go-cache.yaml and go.mod.
-exports_files(
-    [
-        ".github/workflows/go-cache.yaml",
-        "go.mod",
-    ],
+    ["go.mod"],
     visibility = ["//.github/actions/setup-go:__pkg__"],
 )
 
@@ -303,8 +294,8 @@ exports_files(
     visibility = ["//tools/sync-site-tools:__pkg__"],
 )
 
-# .github/ has no BUILD file, so its workflows belong to THIS package and must
-# be exported to be reachable as a `data` dep.
+# .github/workflows is a package of its own (see its BUILD file for why): these
+# filegroups name its targets, so their readers keep one label each.
 #
 # //tools/delivery/gen's tests read the GENERATED delivery workflows and the
 # REUSABLE workflows it calls, mechanically, on every test run: the generated
@@ -326,7 +317,7 @@ exports_files(
 # passes them inputs, and an input the action does not declare fails the run.
 filegroup(
     name = "workflow_files",
-    srcs = glob([".github/workflows/*.yaml"]),
+    srcs = ["//.github/workflows:workflow_files"],
     visibility = [
         "//.github/actions/setup-go:__pkg__",
         "//catalog:__pkg__",
@@ -356,7 +347,7 @@ filegroup(
 # cannot sit outside the scan (#4183).
 filegroup(
     name = "github_files",
-    srcs = glob([".github/**"]),
+    srcs = glob([".github/**"]) + ["//.github/workflows:all_files"],
     visibility = ["//tools/ci:__pkg__"],
 )
 
@@ -364,16 +355,6 @@ filegroup(
     name = "pins_manifest",
     srcs = [".github/actions/pins/action.yml"],
     visibility = ["//visibility:public"],
-)
-
-exports_files(
-    [
-        ".github/workflows/_changelog-summary.yaml",
-        ".github/workflows/_deploy-cloud-run.yaml",
-        ".github/workflows/_identity-stack-apply.yaml",
-        ".github/workflows/release-hold.yaml",
-    ],
-    visibility = ["//tools/delivery/gen:__pkg__"],
 )
 
 # Read by //gitops/argocd/platform/headscale's test, which keeps the nodes and ports
@@ -392,17 +373,8 @@ exports_files(
 exports_files(
     [
         ".github/actions/rust-cache-dir/action.yml",
-        ".github/workflows/vitruvian-code-mirror-toolchain.yaml",
     ],
     visibility = ["//tools/ci:__pkg__"],
-)
-
-# The check that a pull request names the products it releases. Its test holds
-# the workflow to what the check is no use without: it runs again when the
-# title is edited, and it reports on every pull request and queue entry.
-exports_files(
-    [".github/workflows/release-scope.yaml"],
-    visibility = ["//tools/release-scope:__pkg__"],
 )
 
 # gazelle:prefix github.com/VitruvianSoftware/vitruvian-core
@@ -520,16 +492,6 @@ exports_files(
     visibility = [
         "//tools/git:__pkg__",
         "//tools/secret-scan:__pkg__",
-    ],
-)
-
-# The workflow that pins actionlint (its `actionlint` job) and gates osv-scan. //tools/ci:actionlint_test fails when its
-# version and tools/tools.lock.json's drift apart.
-exports_files(
-    [".github/workflows/ci.yaml"],
-    visibility = [
-        "//tools/ci:__pkg__",
-        "//tools/osv-scan:__pkg__",
     ],
 )
 

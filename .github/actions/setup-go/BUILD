@@ -34,11 +34,11 @@ py_test(
     args = ["$(rootpath setup_go_cache_key_test.py)"],
     data = [
         "action.yml",
-        "//:.github/workflows/go-cache.yaml",
+        "//.github/workflows:go-cache.yaml",
     ],
     env = {
         "SETUP_GO_ACTION_PATH": "$(rootpath action.yml)",
-        "GO_CACHE_WORKFLOW_PATH": "$(rootpath //:.github/workflows/go-cache.yaml)",
+        "GO_CACHE_WORKFLOW_PATH": "$(rootpath //.github/workflows:go-cache.yaml)",
     },
     deps = ["@pip//pyyaml"],
 )
@@ -86,10 +86,10 @@ py_test(
     # the file, or it collects nothing and fails with exit code 5.
     args = ["$(rootpath cache_prune_test.py)"],
     data = [
-        "//:.github/workflows/go-cache.yaml",
+        "//.github/workflows:go-cache.yaml",
     ],
     env = {
-        "GO_CACHE_WORKFLOW_PATH": "$(rootpath //:.github/workflows/go-cache.yaml)",
+        "GO_CACHE_WORKFLOW_PATH": "$(rootpath //.github/workflows:go-cache.yaml)",
     },
 )
 

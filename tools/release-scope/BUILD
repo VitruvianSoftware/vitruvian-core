@@ -57,7 +57,7 @@ rust_test(
     crate = ":release_scope_lib",
     data = [
         "aliases.json",
-        "//:.github/workflows/release-scope.yaml",
+        "//.github/workflows:release-scope.yaml",
         "//packages/vitruvian-sdk:release-please-config.json",
     ] + glob(["testdata/*.json"]),
     edition = "2021",

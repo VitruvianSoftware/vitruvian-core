@@ -17,12 +17,12 @@ py_test(
     args = ["$(rootpath sdk_cache_test.py)"],
     data = [
         "action.yml",
-        "//:.github/workflows/android-emulator-cache.yaml",
         "//.github/actions/setup-bazel:cache_capacity_guard.py",
+        "//.github/workflows:android-emulator-cache.yaml",
     ],
     env = {
         "ANDROID_EMULATOR_ACTION_PATH": "$(rootpath action.yml)",
-        "ANDROID_EMULATOR_WORKFLOW_PATH": "$(rootpath //:.github/workflows/android-emulator-cache.yaml)",
+        "ANDROID_EMULATOR_WORKFLOW_PATH": "$(rootpath //.github/workflows:android-emulator-cache.yaml)",
     },
     deps = ["@pip//pyyaml"],
 )
