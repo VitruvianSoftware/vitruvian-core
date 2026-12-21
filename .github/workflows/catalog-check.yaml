@@ -126,9 +126,10 @@ jobs:
             packages/pycompat/vitruvian-pycompat
             .github/actions
 
-      # Pull requests only: it turns auto-merge off, labels, comments and
-      # reads a compare (the repository is public). It can neither push nor
-      # merge.
+      # The App's full token: disarming auto-merge (disablePullRequestAutoMerge)
+      # requires contents: write as well as pull-requests: write, just like
+      # arming it in bump-automerge below. The narrowed pull-requests-only token
+      # failed with "Resource not accessible by integration" on #7095.
       - name: Mint App token
         id: app-token
         uses: ./.github/actions/mint-sync-app-token
@@ -136,7 +137,6 @@ jobs:
           private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
           owner: VitruvianSoftware
           repositories: vitruvian-core
-          permission-pull-requests: write
 
       - name: Hold a person's commit at once
         env:
