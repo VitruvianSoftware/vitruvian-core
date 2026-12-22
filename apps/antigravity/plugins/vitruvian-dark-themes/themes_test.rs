@@ -109,5 +109,49 @@ fn themes_and_svg_wallpapers_meet_antigravity_limits() {
         }
     }
 
-    assert_eq!(count, 3, "expected 3 dark theme presets");
+    assert_eq!(count, 6, "expected 3 dark theme presets, each with a v2");
+}
+
+/// WCAG contrast between two opaque `#rrggbb` colors.
+fn contrast(a: &str, b: &str) -> f64 {
+    let luminance = |hex: &str| {
+        let channel = |i: usize| {
+            let c = f64::from(u8::from_str_radix(&hex[i..i + 2], 16).expect("hex color")) / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Thresholds from Antigravity's own theme guide.
+#[test]
+fn v2_colors_stay_readable() {
+    for id in ["vitruvian-drafting-v2", "abrial-radar-v2", "k3s-mesh-v2"] {
+        let text =
+            fs::read_to_string(plugin_path(&format!("themes/{id}.json"))).expect("read theme");
+        let theme: Value = serde_json::from_str(&text).expect("valid theme JSON");
+        let seed = |k: &str| {
+            theme["seeds"][k]
+                .as_str()
+                .unwrap_or_else(|| panic!("{id}: no {k}"))
+        };
+        for surface in ["background", "card", "sidebar"] {
+            let body = contrast(seed("foreground"), seed(surface));
+            assert!(body >= 4.5, "{id}: foreground on {surface} is {body:.2}");
+            for accent in ["codeForeground", "link", "success", "warning", "error"] {
+                let c = contrast(seed(accent), seed(surface));
+                assert!(c >= 3.0, "{id}: {accent} on {surface} is {c:.2}");
+            }
+            for (token, color) in theme["syntax"].as_object().expect("syntax") {
+                let c = contrast(color.as_str().expect("color"), seed(surface));
+                assert!(c >= 3.0, "{id}: syntax.{token} on {surface} is {c:.2}");
+            }
+        }
+    }
 }

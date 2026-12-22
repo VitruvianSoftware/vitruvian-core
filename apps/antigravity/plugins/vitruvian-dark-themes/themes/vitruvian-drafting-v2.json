@@ -1,0 +1,54 @@
+{
+  "id": "vitruvian-drafting-v2",
+  "label": "Vitruvian Drafting v2",
+  "mode": "dark",
+  "seeds": {
+    "background": "#101010",
+    "foreground": "#cccccc",
+    "primary": "#007acc",
+    "homeGlow": "#d6b37018",
+    "sidebar": "#141311",
+    "card": "#1b1916",
+    "border": "#d6b37026",
+    "cardBorder": "#d6b37033",
+    "codeForeground": "#f0cfa0",
+    "link": "#e0a96d",
+    "success": "#a8c98a",
+    "warning": "#e9b949",
+    "error": "#f0857a"
+  },
+  "syntax": {
+    "comment": "#8b8578",
+    "punctuation": "#9ca3af",
+    "property": "#d6b370",
+    "deleted": "#f87171",
+    "inserted": "#86efac",
+    "tag": "#e0a96d",
+    "constant": "#e59a7a",
+    "number": "#e59a7a",
+    "string": "#a8c98a",
+    "attrName": "#d6b370",
+    "builtin": "#9dc4e6",
+    "operator": "#cbd5e1",
+    "variable": "#e2dcd0",
+    "attrValue": "#a8c98a",
+    "keyword": "#e0a96d",
+    "function": "#f0cfa0",
+    "className": "#9dc4e6",
+    "regex": "#f59e0b"
+  },
+  "wallpapers": {
+    "home": {
+      "src": "assets/vitruvian-home-v2.svg",
+      "opacity": 1
+    },
+    "chat": {
+      "src": "assets/vitruvian-chat-v2.svg",
+      "opacity": 0.7
+    },
+    "chatColumn": {
+      "src": "assets/vitruvian-column-v2.svg",
+      "opacity": 0.6
+    }
+  }
+}
