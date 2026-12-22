@@ -3,7 +3,7 @@ module github.com/VitruvianSoftware/vitruvian-tesla-mcp
 go 1.26.10
 
 require (
-	github.com/VitruvianSoftware/vitruvian-sdk/go v1.12.0
+	github.com/VitruvianSoftware/vitruvian-sdk/go v1.13.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/teslamotors/vehicle-command v0.4.1
 	golang.org/x/term v0.49.0
