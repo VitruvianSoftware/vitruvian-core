@@ -121,7 +121,7 @@ exports_files(
 sh_test(
     name = "agent_docs_test",
     size = "small",
-    srcs = ["//tools/conformance:skill_docs_check.sh"],
+    srcs = ["//tools/skill-docs-check:skill_docs_check.sh"],
     args = [
         "--root",
         "apps/desktop/vitruvian-code",

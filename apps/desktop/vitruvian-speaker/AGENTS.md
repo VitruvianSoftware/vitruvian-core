@@ -18,8 +18,8 @@ It is scriptable — `VitruvianSpeaker --say`, `--volume`, `--set-volume 0-100`,
   `bazel build --config=macos-app //apps/desktop/vitruvian-speaker/...`.
   Run tests with:
   `bazel test --config=macos-app //apps/desktop/vitruvian-speaker:VitruvianSpeakerTests //apps/desktop/vitruvian-speaker:VitruvianSpeakerToolTests //apps/desktop/vitruvian-speaker:VitruvianSpeakerViewTests //apps/desktop/vitruvian-speaker:tool_conformance_test //apps/desktop/vitruvian-speaker:tool_version_test`.
-- **What CI actually runs** (`macos-build` lane in `.github/workflows/ci.yaml`, when
-  `apps/desktop/vitruvian-speaker/**` changes): `bazel build --config=macos-app
+- **What CI actually runs** (the Speaker step of `.github/workflows/_macos-build.yaml`, when this
+  app or something it is built from changes): `bazel build --config=macos-app
   //apps/desktop/vitruvian-speaker/... :VitruvianSpeaker` as a compile check, then `:VitruvianSpeakerTests`,
   `:sync_secrets_test`, `:VitruvianSpeakerToolTests`, `:tool_conformance_test`, `:tool_version_test`,
   `:zip_tool_test` and `:publish_test`, and `bazel run //apps/desktop/vitruvian-speaker:publish -- --dry-run`.

@@ -2439,9 +2439,12 @@ fn extract_job_targets(workflow_yml: &str, job_id: &str) -> Vec<String> {
     out
 }
 
+/// The workflow with the steps of ci.yaml's `macos-build` job.
+const MACOS_BUILD_WORKFLOW: &str = "_macos-build.yaml";
+
 pub(crate) fn macos_warm_coverage_problems(
     presubmit_yml: &str,
-    ci_yml: &str,
+    macos_build_yml: &str,
     warm_wf_yml: &str,
 ) -> Vec<(String, String, String)> {
     let mut problems = Vec::new();
@@ -2469,7 +2472,10 @@ pub(crate) fn macos_warm_coverage_problems(
     }
 
     let warm_set: BTreeSet<&str> = save_targets.iter().map(String::as_str).collect();
-    for (workflow_name, workflow_yml) in [("presubmit.yaml", presubmit_yml), ("ci.yaml", ci_yml)] {
+    for (workflow_name, workflow_yml) in [
+        ("presubmit.yaml", presubmit_yml),
+        (MACOS_BUILD_WORKFLOW, macos_build_yml),
+    ] {
         for job in parse_macos_bazel_jobs(workflow_yml) {
             if !job.uses_macos_app_config || job.targets.is_empty() {
                 continue;
@@ -2765,10 +2771,14 @@ pub fn check_cache_save(ctx: &Context) {
         let presubmit_c =
             fs::read_to_string(format!("{}/.github/workflows/presubmit.yaml", ctx.root))
                 .unwrap_or_default();
-        let ci_c = fs::read_to_string(format!("{}/.github/workflows/ci.yaml", ctx.root))
-            .unwrap_or_default();
-        if !presubmit_c.is_empty() || !ci_c.is_empty() {
-            for (found, want, why) in macos_warm_coverage_problems(&presubmit_c, &ci_c, &warm_wf_c)
+        let macos_c = fs::read_to_string(format!(
+            "{}/.github/workflows/{MACOS_BUILD_WORKFLOW}",
+            ctx.root
+        ))
+        .unwrap_or_default();
+        if !presubmit_c.is_empty() || !macos_c.is_empty() {
+            for (found, want, why) in
+                macos_warm_coverage_problems(&presubmit_c, &macos_c, &warm_wf_c)
             {
                 ctx.emit_fail(
                     "cachesave",
@@ -5083,7 +5093,7 @@ jobs:
         let probs_ci = macos_warm_coverage_problems(presubmit, ci, &missing_ci);
         assert_eq!(probs_ci.len(), 1);
         assert!(
-            probs_ci[0].0.contains("ci.yaml:macos-build"),
+            probs_ci[0].0.contains("_macos-build.yaml:macos-build"),
             "{probs_ci:?}"
         );
         assert!(

@@ -62,7 +62,7 @@ doctor(
 sh_test(
     name = "agent_docs_test",
     size = "small",
-    srcs = ["//tools/conformance:skill_docs_check.sh"],
+    srcs = ["//tools/skill-docs-check:skill_docs_check.sh"],
     args = [
         "--root",
         "apps/suites/vitruvian-tabs",

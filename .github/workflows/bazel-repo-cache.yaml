@@ -163,7 +163,7 @@ jobs:
           platform-os: darwin
           platform-arch: arm64
           bazel-flags: --config=macos-app
-          # Target list source: .github/workflows/ci.yaml (macos-build job,
+          # Target list source: .github/workflows/_macos-build.yaml (macos-build job,
           # every target pattern passed to bazel build/test/run with --config=macos-app),
           # every --config=macos-app macOS presubmit unit in .github/workflows/presubmit.yaml
           # (enforced by //tools/conformance:check), plus //apps/desktop/vitruvian-courier/engine/...
