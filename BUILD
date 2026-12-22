@@ -48,6 +48,9 @@ exports_files(
         # Read by //catalog/userkit:catalog_test: published catalog files must
         # stay byte-exact, so the formatter has to leave them alone.
         ".gitattributes",
+        # An input of the Mac tests that run the machine's own Swift, so a new
+        # Xcode pin runs them again instead of finding a cached pass.
+        ".xcode-version",
     ],
     visibility = ["//:__subpackages__"],
 )

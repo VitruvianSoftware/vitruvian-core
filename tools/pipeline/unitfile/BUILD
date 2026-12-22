@@ -28,7 +28,10 @@ rust_library(
     crate_name = "unitfile",
     crate_root = "src/lib.rs",
     edition = "2021",
-    visibility = ["//tools/pipeline:__subpackages__"],
+    visibility = [
+        "//tools/conformance:__pkg__",
+        "//tools/pipeline:__subpackages__",
+    ],
     deps = [
         "//packages/gocompat/gojson:vitruvian_gojson",
         "@crates//:serde",

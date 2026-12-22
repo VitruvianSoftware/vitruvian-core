@@ -482,6 +482,9 @@ rust_test(
     # tool_conformance_test's 2-second IPC timeout on 3-vCPU macOS CI runners.
     tags = [
         "exclusive",
+        # uncached: Package.swift takes the newest vitruvian-sdk release from
+        # GitHub, which no input here names. A stored pass would hide a release
+        # that breaks the mirror's build.
         "local",
         "manual",
     ],

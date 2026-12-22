@@ -943,6 +943,8 @@ rust_test(
     edition = "2021",
     tags = [
         "manual",
+        # uncached: it opens the built app on the Mac it runs on, and takes
+        # two seconds.
         "no-remote",
         "no-sandbox",
     ],

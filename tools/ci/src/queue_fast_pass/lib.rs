@@ -46,6 +46,10 @@
 //! runs everything as before. A direct push, or a queue run that went red or
 //! never happened, finds nothing.
 //!
+//! How many files the push changed does not matter: an upstream sync of a
+//! thousand files is read commit by commit, past the 300 GitHub's compare
+//! answer holds, and one that changed nothing is a hit like any other.
+//!
 //! The tree is checked first. When it matches but the push changed a file an
 //! Actions cache saved by these workflows on main is keyed on (MODULE.bazel,
 //! a keyed go.sum, ...; DEFAULT_CACHE_KEY_REGEX lists each with its key), the
@@ -506,6 +510,85 @@ fn mac_cache_is_empty(repo: &[u8], prefix: &[u8]) -> bool {
     }
 }
 
+/// The most files GitHub's compare answer lists; at this many the list may be
+/// cut short, and no further page holds the rest.
+const COMPARE_FILE_LIMIT: usize = 300;
+
+/// GitHub lists at most 3,000 files of one commit: 30 pages of 100.
+const COMMIT_FILES_PER_PAGE: usize = 100;
+const COMMIT_FILE_PAGES: usize = 30;
+
+/// The files the push from `before` to `head` changed, one path a line; empty
+/// when it changed none (an upstream sync another one already landed). `None`
+/// on any doubt that the list is whole.
+///
+/// The compare answer holds at most 300 files, which an upstream sync passes,
+/// so a longer list is read commit by commit: a commit's own files come in
+/// pages. That can name a file two commits change and change back, which only
+/// ever runs more.
+fn changed_files(repo: &[u8], before: &[u8], head: &[u8]) -> Option<Vec<u8>> {
+    let compare = gh_api(&cat(&[b"repos/", repo, b"/compare/", before, b"...", head]))?;
+    let count = file_count(&compare)?;
+    if count < COMPARE_FILE_LIMIT {
+        return jq_er_with_args(&compare, &[], "[.files[].filename] | join(\"\\n\")");
+    }
+    // Every commit of the push, or nothing: the compare answer pages these too.
+    let shas = jq_er_with_args(
+        &compare,
+        &[],
+        "if .total_commits == (.commits | length) and .total_commits > 0 then .commits[].sha else error(\"cut short\") end",
+    )?;
+    let mut files = Vec::new();
+    for sha in shell_compat::lines(&shas) {
+        if !is_hex(&sha) {
+            return None;
+        }
+        for listed in commit_files(repo, &sha)? {
+            files.extend_from_slice(&listed);
+            files.push(b'\n');
+        }
+    }
+    Some(files)
+}
+
+/// The files one commit changed, a joined list per page, or `None` when
+/// GitHub may have cut the list short.
+fn commit_files(repo: &[u8], sha: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let mut pages = Vec::new();
+    for page in 1..=COMMIT_FILE_PAGES {
+        let json = gh_api(&cat(&[
+            b"repos/",
+            repo,
+            b"/commits/",
+            sha,
+            format!("?per_page={COMMIT_FILES_PER_PAGE}&page={page}").as_bytes(),
+        ]))?;
+        let count = file_count(&json)?;
+        if count > 0 {
+            pages.push(jq_er_with_args(
+                &json,
+                &[],
+                "[.files[].filename] | join(\"\\n\")",
+            )?);
+        }
+        if count < COMMIT_FILES_PER_PAGE {
+            return Some(pages);
+        }
+    }
+    None
+}
+
+/// How many files `json` lists. An answer with no `files` list is an error,
+/// not zero: jq's `null | length` is 0.
+fn file_count(json: &[u8]) -> Option<usize> {
+    let n = jq_er_with_args(
+        json,
+        &[],
+        "if (.files | type) == \"array\" then .files | length else error(\"no files\") end",
+    )?;
+    std::str::from_utf8(&n).ok()?.trim().parse().ok()
+}
+
 fn do_queued(repo: &[u8], tree: &[u8]) -> i32 {
     let path = env_or_empty("WORKFLOW_PATH");
     if !is_workflow_path(&path) {
@@ -580,17 +663,7 @@ fn do_queued(repo: &[u8], tree: &[u8]) -> i32 {
     ]);
 
     // Then: what did the push change? A doubt here is still a miss.
-    let compare_path = cat(&[b"repos/", repo, b"/compare/", &before, b"...", &head]);
-    let files_json = match gh_api(&compare_path) {
-        Some(f) => f,
-        None => return finish(b"miss", b"could not list the files this push changed", b""),
-    };
-
-    let files = match jq_er_with_args(
-        &files_json,
-        &[],
-        "if (.files | length) >= 300 then error(\"too many\") else .files[].filename end",
-    ) {
+    let files = match changed_files(repo, &before, &head) {
         Some(f) => f,
         None => return finish(b"miss", b"could not list the files this push changed", b""),
     };

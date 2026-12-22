@@ -42,6 +42,7 @@ rust_library(
     visibility = ["//tools:__subpackages__"],
     deps = [
         "//tools/pipeline/plan:pipeline_plan_lib",
+        "//tools/pipeline/unitfile:unitfile_lib",
         "//tools/shell-compat:shell_compat",
         "@crates//:serde_json",
     ],
