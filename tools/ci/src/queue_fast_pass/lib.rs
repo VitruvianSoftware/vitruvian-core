@@ -62,7 +62,7 @@
 //! Anything a workflow does not know reads as "not hit": it runs everything.
 //! CACHE_KEY_REGEX overrides the list.
 //!
-//! Some macOS jobs do save a main-only cache (ci.yaml macos-build saves
+//! Some macOS jobs do save a main-only cache (_macos-build.yaml saves
 //! vitruvian-speaker's SwiftPM build). A workflow names the files its key is
 //! read from in MAC_CACHE_KEY_REGEX, and may name the key's prefix in
 //! MAC_CACHE_SEED_PREFIX: when the queue passed this tree and either a push

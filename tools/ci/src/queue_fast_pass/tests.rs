@@ -1140,7 +1140,8 @@ fn ci_yaml_runs_macos_build_on_mac_cache() {
         "{q}"
     );
     assert!(q.contains("MAC_CACHE_KEY_REGEX: '"), "{q}");
-    let mb = workflow_job_text(&ci, "macos-build");
+    let mac = std::fs::read_to_string(".github/workflows/_macos-build.yaml").unwrap();
+    let mb = workflow_job_text(&mac, "macos-build");
     assert!(
         mb.contains("key: speaker-swiftpm-v1-"),
         "macos-build no longer saves speaker-swiftpm-v1-; update MAC_CACHE_SEED_PREFIX"

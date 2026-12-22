@@ -5,7 +5,7 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 sh_test(
     name = "agent_docs_test",
     size = "small",
-    srcs = ["//tools/conformance:skill_docs_check.sh"],
+    srcs = ["//tools/skill-docs-check:skill_docs_check.sh"],
     args = [
         "--root",
         "packages/pulumi/library",

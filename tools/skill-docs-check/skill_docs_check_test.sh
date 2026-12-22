@@ -25,7 +25,7 @@
 set -euo pipefail
 
 CHECK="$(cd "$(dirname "$0")" && pwd)/skill_docs_check.sh"
-[[ -f "$CHECK" ]] || CHECK="${TEST_SRCDIR:-}/_main/tools/conformance/skill_docs_check.sh"
+[[ -f "$CHECK" ]] || CHECK="${TEST_SRCDIR:-}/_main/tools/skill-docs-check/skill_docs_check.sh"
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT

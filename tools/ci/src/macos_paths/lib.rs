@@ -18,23 +18,65 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//! Generates and verifies the `detect-macos` path filter in `.github/workflows/ci.yaml`
-//! from the Bazel dependency graph of `macos-build`'s targets.
+//! Generates and verifies the `detect-macos` path filters in `.github/workflows/ci.yaml`
+//! from the Bazel dependency graph of `macos-build`'s targets, which
+//! `.github/workflows/_macos-build.yaml` names.
+//!
+//! There are two ([`FILTERS`]): one starts the job, from every target in it,
+//! and one adds Vitruvian Speaker's steps to it, from the targets of the steps
+//! that run only `if: inputs.speaker`.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::process::Command;
 
+/// The workflow whose filters are generated.
 pub const DEFAULT_WORKFLOW: &str = ".github/workflows/ci.yaml";
-pub const BEGIN_MARKER: &str = "# BEGIN generated: macos-paths";
-pub const END_MARKER: &str = "# END generated: macos-paths";
+/// The workflow with the `macos-build` job's steps, whose targets are read.
+pub const DEFAULT_JOB_WORKFLOW: &str = ".github/workflows/_macos-build.yaml";
+
+/// One generated path filter: the lines between `# BEGIN generated: <name>`
+/// and `# END generated: <name>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Filter {
+    pub name: &'static str,
+    /// The job input whose steps the filter speaks for: it is built from the
+    /// targets of every step with `inputs.<input>` in its `if:`. `None` is
+    /// every step of the job.
+    pub input: Option<&'static str>,
+}
+
+/// The filter that starts macos-build.
+pub const JOB_FILTER: Filter = Filter {
+    name: "macos-paths",
+    input: None,
+};
+/// The filter that adds Vitruvian Speaker's steps to it.
+pub const SPEAKER_FILTER: Filter = Filter {
+    name: "macos-speaker-paths",
+    input: Some("speaker"),
+};
+pub const FILTERS: &[Filter] = &[JOB_FILTER, SPEAKER_FILTER];
+
+impl Filter {
+    fn begin(&self) -> String {
+        format!("# BEGIN generated: {}", self.name)
+    }
+
+    fn end(&self) -> String {
+        format!("# END generated: {}", self.name)
+    }
+}
+
 pub const FIX_COMMAND: &str =
     "bazel build //tools/ci:macos_paths && bazel-bin/tools/ci/macos_paths --write";
 
 /// Files outside `tools/` that every macos-build run reads and no Bazel
 /// dependency edge names: the Xcode pin and the action that selects it, the
-/// Bazel version and configuration, the module graph, and the job itself.
+/// Bazel version and configuration, the module graph, and the job itself. Not
+/// ci.yaml, which only calls the job: every edit to another job there would
+/// start a Mac.
 pub const FIXED_ENTRIES: &[&str] = &[
     ".xcode-version",
     ".github/actions/select-xcode/**",
@@ -42,7 +84,7 @@ pub const FIXED_ENTRIES: &[&str] = &[
     ".bazelversion",
     "MODULE.bazel",
     "MODULE.bazel.lock",
-    ".github/workflows/ci.yaml",
+    DEFAULT_JOB_WORKFLOW,
 ];
 
 /// The `tools/` paths every macos-build run reads that `bazel query` cannot
@@ -148,10 +190,9 @@ fn strip_inline_comment(line: &str) -> &str {
     line
 }
 
-/// Parses Bazel targets from `bazel build`, `bazel test`, and `bazel run` lines
-/// inside the `macos-build:` job of `ci.yaml`.
-pub fn parse_macos_build_targets(ci_yaml: &str) -> Result<Vec<String>, String> {
-    let lines: Vec<&str> = ci_yaml.lines().collect();
+/// The lines of the `macos-build:` job.
+fn job_section(job_yaml: &str) -> Result<Vec<&str>, String> {
+    let lines: Vec<&str> = job_yaml.lines().collect();
     let start = lines
         .iter()
         .position(|l| l.trim_end() == "  macos-build:")
@@ -167,6 +208,41 @@ pub fn parse_macos_build_targets(ci_yaml: &str) -> Result<Vec<String>, String> {
             break;
         }
         section.push(line);
+    }
+    Ok(section)
+}
+
+/// The lines of the steps in `section` whose `if:` reads `inputs.<input>`.
+fn steps_reading<'a>(section: &[&'a str], input: &str) -> Vec<&'a str> {
+    let reads = format!("inputs.{input}");
+    let mut steps: Vec<Vec<&str>> = Vec::new();
+    for &line in section {
+        if line.starts_with("      - ") {
+            steps.push(Vec::new());
+        }
+        if let Some(step) = steps.last_mut() {
+            step.push(line);
+        }
+    }
+    steps
+        .into_iter()
+        .filter(|step| {
+            step.iter().any(|l| {
+                let key = l.strip_prefix("      - ").or(l.strip_prefix("        "));
+                key.and_then(|k| k.strip_prefix("if:"))
+                    .is_some_and(|cond| strip_inline_comment(cond).contains(&reads))
+            })
+        })
+        .flatten()
+        .collect()
+}
+
+/// Parses Bazel targets from `bazel build`, `bazel test`, and `bazel run` lines
+/// inside the `macos-build:` job, in the steps `filter` speaks for.
+pub fn parse_macos_build_targets(job_yaml: &str, filter: &Filter) -> Result<Vec<String>, String> {
+    let mut section = job_section(job_yaml)?;
+    if let Some(input) = filter.input {
+        section = steps_reading(&section, input);
     }
 
     let mut logical = Vec::new();
@@ -219,7 +295,10 @@ pub fn parse_macos_build_targets(ci_yaml: &str) -> Result<Vec<String>, String> {
     }
 
     if targets.is_empty() {
-        return Err("found no Bazel targets in `macos-build:` job".to_string());
+        return Err(match filter.input {
+            None => "found no Bazel targets in `macos-build:` job".to_string(),
+            Some(i) => format!("no `macos-build:` step with `if: inputs.{i}` runs a Bazel target"),
+        });
     }
     Ok(targets)
 }
@@ -661,23 +740,24 @@ fn verify_unit_covers(
     ))
 }
 
-fn find_marker_bounds(lines: &[&str]) -> Result<(usize, usize), String> {
+fn find_marker_bounds(lines: &[&str], filter: &Filter) -> Result<(usize, usize), String> {
+    let (begin_marker, end_marker) = (filter.begin(), filter.end());
     let begins: Vec<usize> = lines
         .iter()
         .enumerate()
-        .filter(|(_, l)| l.trim() == BEGIN_MARKER)
+        .filter(|(_, l)| l.trim() == begin_marker)
         .map(|(i, _)| i)
         .collect();
     let ends: Vec<usize> = lines
         .iter()
         .enumerate()
-        .filter(|(_, l)| l.trim() == END_MARKER)
+        .filter(|(_, l)| l.trim() == end_marker)
         .map(|(i, _)| i)
         .collect();
 
     if begins.len() != 1 || ends.len() != 1 {
         return Err(format!(
-            "expected exactly one `{BEGIN_MARKER}` and one `{END_MARKER}` (found {} begin, {} end)",
+            "expected exactly one `{begin_marker}` and one `{end_marker}` (found {} begin, {} end)",
             begins.len(),
             ends.len()
         ));
@@ -686,7 +766,7 @@ fn find_marker_bounds(lines: &[&str]) -> Result<(usize, usize), String> {
     let end = ends[0];
     if begin >= end {
         return Err(format!(
-            "`{BEGIN_MARKER}` (line {}) must appear before `{END_MARKER}` (line {})",
+            "`{begin_marker}` (line {}) must appear before `{end_marker}` (line {})",
             begin + 1,
             end + 1
         ));
@@ -694,10 +774,10 @@ fn find_marker_bounds(lines: &[&str]) -> Result<(usize, usize), String> {
     Ok((begin, end))
 }
 
-/// Extracts the YAML list entries between `BEGIN_MARKER` and `END_MARKER`.
-pub fn extract_marker_entries(content: &str) -> Result<Vec<String>, String> {
+/// Extracts the YAML list entries between `filter`'s markers.
+pub fn extract_marker_entries(content: &str, filter: &Filter) -> Result<Vec<String>, String> {
     let lines: Vec<&str> = content.lines().collect();
-    let (begin, end) = find_marker_bounds(&lines)?;
+    let (begin, end) = find_marker_bounds(&lines, filter)?;
     let mut entries = Vec::new();
     for &line in &lines[begin + 1..end] {
         let t = line.trim();
@@ -713,10 +793,14 @@ pub fn extract_marker_entries(content: &str) -> Result<Vec<String>, String> {
     Ok(entries)
 }
 
-/// Rewrites only the lines between `BEGIN_MARKER` and `END_MARKER`, preserving indentation.
-pub fn rewrite_marker_block(content: &str, globs: &[String]) -> Result<String, String> {
+/// Rewrites only the lines between `filter`'s markers, preserving indentation.
+pub fn rewrite_marker_block(
+    content: &str,
+    filter: &Filter,
+    globs: &[String],
+) -> Result<String, String> {
     let lines: Vec<&str> = content.lines().collect();
-    let (begin, end) = find_marker_bounds(&lines)?;
+    let (begin, end) = find_marker_bounds(&lines, filter)?;
     let begin_line = lines[begin];
     let indent_len = begin_line.len() - begin_line.trim_start().len();
     let indent = &begin_line[..indent_len];
@@ -739,7 +823,7 @@ pub fn rewrite_marker_block(content: &str, globs: &[String]) -> Result<String, S
 }
 
 fn usage() -> &'static str {
-    "Usage: macos_paths [--write | --check] [--workflow <path>] [--bazel <bin>]\n"
+    "Usage: macos_paths [--write | --check] [--workflow <path>] [--job-workflow <path>] [--bazel <bin>]\n"
 }
 
 /// `query` runs `bazel query` with `bazel` as the binary and the given
@@ -755,6 +839,7 @@ where
 {
     let mut mode = Mode::Print;
     let mut workflow = DEFAULT_WORKFLOW.to_string();
+    let mut job_workflow = DEFAULT_JOB_WORKFLOW.to_string();
     let mut bazel = "bazel".to_string();
 
     let mut i = 0;
@@ -782,6 +867,14 @@ where
                 }
                 workflow = args[i].clone();
             }
+            "--job-workflow" => {
+                i += 1;
+                if i >= args.len() {
+                    let _ = writeln!(err, "macos_paths: --job-workflow requires a path");
+                    return 2;
+                }
+                job_workflow = args[i].clone();
+            }
             "--bazel" => {
                 i += 1;
                 if i >= args.len() {
@@ -803,183 +896,240 @@ where
         i += 1;
     }
 
-    let content = match fs::read_to_string(&workflow) {
-        Ok(c) => c,
-        Err(e) => {
-            let _ = writeln!(err, "macos_paths: failed to read `{workflow}`: {e}");
-            return 1;
-        }
-    };
-
-    let targets = match parse_macos_build_targets(&content) {
-        Ok(t) => t,
+    let read =
+        |path: &str| fs::read_to_string(path).map_err(|e| format!("failed to read `{path}`: {e}"));
+    let (mut content, job) = match read(&workflow).and_then(|c| Ok((c, read(&job_workflow)?))) {
+        Ok(both) => both,
         Err(e) => {
             let _ = writeln!(err, "macos_paths: {e}");
             return 1;
         }
     };
 
-    let graph = match collect_graph(&targets, &mut |a: &[String]| query(&bazel, a)) {
-        Ok(g) => g,
-        Err(e) => {
-            let _ = writeln!(err, "macos_paths: {e}");
-            return 1;
+    let mut plans = Vec::new();
+    for filter in FILTERS {
+        match plan(&job, filter, &mut |a: &[String]| query(&bazel, a)) {
+            Ok(p) => plans.push(p),
+            Err(e) => {
+                let _ = writeln!(err, "macos_paths: {}: {e}", filter.name);
+                return 1;
+            }
         }
-    };
-
-    let globs = build_globs(&graph);
-    let excludes = build_excludes(&graph, &globs);
-    let mut entries = globs.clone();
-    entries.extend(excludes.iter().cloned());
-
-    // The generator's own guarantee, checked rather than assumed: every
-    // tools/ path the targets read is matched by what it writes.
-    let uncovered_generated: Vec<String> = graph
-        .required_tools_paths()
-        .into_iter()
-        .filter(|p| !filter_matches(&entries, p))
-        .collect();
-    if !uncovered_generated.is_empty() {
-        for p in &uncovered_generated {
-            let _ = writeln!(err, "macos_paths: generated filter does not cover {p}");
-        }
-        return 1;
     }
 
     match mode {
         Mode::Print => {
-            for g in &entries {
-                let _ = writeln!(out, "- '{g}'");
+            for p in &plans {
+                let _ = writeln!(out, "# {}", p.filter.name);
+                for g in p.entries() {
+                    let _ = writeln!(out, "- '{g}'");
+                }
             }
             0
         }
         Mode::Write => {
-            let updated = match rewrite_marker_block(&content, &entries) {
-                Ok(u) => u,
-                Err(e) => {
-                    let _ = writeln!(err, "macos_paths: {e}");
-                    return 1;
-                }
-            };
-            if let Err(e) = fs::write(&workflow, updated) {
+            for p in &plans {
+                content = match rewrite_marker_block(&content, &p.filter, &p.entries()) {
+                    Ok(u) => u,
+                    Err(e) => {
+                        let _ = writeln!(err, "macos_paths: {e}");
+                        return 1;
+                    }
+                };
+            }
+            if let Err(e) = fs::write(&workflow, content) {
                 let _ = writeln!(err, "macos_paths: failed to write `{workflow}`: {e}");
                 return 1;
             }
-            let _ = writeln!(
-                out,
-                "macos_paths: updated `{workflow}` ({} entries)",
-                entries.len()
-            );
-            0
-        }
-        Mode::Check => {
-            // The included paths must be exactly the generated ones. The `!`
-            // entries may be fewer than generated (that only skips less, so a
-            // planner change that marks a new tool inert does not force a
-            // workflow edit), but never one the planner calls global.
-            let actual = match extract_marker_entries(&content) {
-                Ok(a) => a,
-                Err(e) => {
-                    let _ = writeln!(err, "macos_paths: {e}");
-                    return 1;
-                }
-            };
-            let allowed: BTreeSet<&str> = excludes.iter().map(String::as_str).collect();
-            let kept: Vec<String> = actual
-                .iter()
-                .filter(|e| e.starts_with('!'))
-                .filter(|e| allowed.contains(e.as_str()))
-                .cloned()
-                .collect();
-            let unsafe_excludes: Vec<&String> = actual
-                .iter()
-                .filter(|e| e.starts_with('!') && !allowed.contains(e.as_str()))
-                .collect();
-            // Every tools/ file the targets' BUILD files load, and every
-            // tools/ package they depend on, must start macos-build.
-            let uncovered: Vec<String> = graph
-                .required_tools_paths()
-                .into_iter()
-                .filter(|p| !filter_matches(&actual, p))
-                .collect();
-            let mut want = globs.clone();
-            want.extend(excludes.iter().filter(|e| kept.contains(e)).cloned());
-            let expected = match rewrite_marker_block(&content, &want) {
-                Ok(u) => u,
-                Err(e) => {
-                    let _ = writeln!(err, "macos_paths: {e}");
-                    return 1;
-                }
-            };
-            let quantifier_missing = !kept.is_empty() && !content.contains(EXCLUDE_QUANTIFIER);
-            if content == expected
-                && unsafe_excludes.is_empty()
-                && uncovered.is_empty()
-                && !quantifier_missing
-            {
-                let skipped = excludes.len() - kept.len();
+            for p in &plans {
                 let _ = writeln!(
                     out,
-                    "macos_paths: `{workflow}` is up to date ({} entries{})",
-                    actual.len(),
-                    if skipped > 0 {
-                        format!("; {skipped} more tools/ path(s) could be excluded with --write")
-                    } else {
-                        String::new()
-                    }
+                    "macos_paths: updated {} in `{workflow}` ({} entries)",
+                    p.filter.name,
+                    p.entries().len()
                 );
-                return 0;
             }
+            0
+        }
+        // Every filter is checked, so one run names all the drift.
+        Mode::Check => plans
+            .iter()
+            .map(|p| check_filter(p, &workflow, &content, out, err))
+            .max()
+            .unwrap_or(1),
+    }
+}
 
+/// What one filter should hold, and the graph it came from.
+struct Plan {
+    filter: Filter,
+    graph: Graph,
+    globs: Vec<String>,
+    excludes: Vec<String>,
+}
+
+impl Plan {
+    fn entries(&self) -> Vec<String> {
+        [self.globs.clone(), self.excludes.clone()].concat()
+    }
+}
+
+fn plan(
+    job: &str,
+    filter: &Filter,
+    query: &mut dyn FnMut(&[String]) -> Result<Vec<String>, String>,
+) -> Result<Plan, String> {
+    let targets = parse_macos_build_targets(job, filter)?;
+    let graph = collect_graph(&targets, query)?;
+    let globs = build_globs(&graph);
+    let excludes = build_excludes(&graph, &globs);
+    let plan = Plan {
+        filter: *filter,
+        graph,
+        globs,
+        excludes,
+    };
+
+    // The generator's own guarantee, checked rather than assumed: every
+    // tools/ path the targets read is matched by what it writes.
+    let entries = plan.entries();
+    let uncovered: Vec<String> = plan
+        .graph
+        .required_tools_paths()
+        .into_iter()
+        .filter(|p| !filter_matches(&entries, p))
+        .collect();
+    if !uncovered.is_empty() {
+        return Err(format!(
+            "generated filter does not cover {}",
+            uncovered.join(", ")
+        ));
+    }
+    Ok(plan)
+}
+
+/// 0 when the committed filter is what `plan` asks for; otherwise 1, with
+/// every difference written to `err`.
+fn check_filter(
+    plan: &Plan,
+    workflow: &str,
+    content: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let Plan {
+        filter,
+        graph,
+        globs,
+        excludes,
+    } = plan;
+    // The included paths must be exactly the generated ones. The `!`
+    // entries may be fewer than generated (that only skips less, so a
+    // planner change that marks a new tool inert does not force a
+    // workflow edit), but never one the planner calls global.
+    let actual = match extract_marker_entries(content, filter) {
+        Ok(a) => a,
+        Err(e) => {
+            let _ = writeln!(err, "macos_paths: {e}");
+            return 1;
+        }
+    };
+    let allowed: BTreeSet<&str> = excludes.iter().map(String::as_str).collect();
+    let kept: Vec<String> = actual
+        .iter()
+        .filter(|e| e.starts_with('!'))
+        .filter(|e| allowed.contains(e.as_str()))
+        .cloned()
+        .collect();
+    let unsafe_excludes: Vec<&String> = actual
+        .iter()
+        .filter(|e| e.starts_with('!') && !allowed.contains(e.as_str()))
+        .collect();
+    // Every tools/ file the targets' BUILD files load, and every tools/
+    // package they depend on, must be matched.
+    let uncovered: Vec<String> = graph
+        .required_tools_paths()
+        .into_iter()
+        .filter(|p| !filter_matches(&actual, p))
+        .collect();
+    let mut want = globs.clone();
+    want.extend(excludes.iter().filter(|e| kept.contains(e)).cloned());
+    let expected = match rewrite_marker_block(content, filter, &want) {
+        Ok(u) => u,
+        Err(e) => {
+            let _ = writeln!(err, "macos_paths: {e}");
+            return 1;
+        }
+    };
+    let quantifier_missing = !kept.is_empty() && !content.contains(EXCLUDE_QUANTIFIER);
+    if content == expected
+        && unsafe_excludes.is_empty()
+        && uncovered.is_empty()
+        && !quantifier_missing
+    {
+        let skipped = excludes.len() - kept.len();
+        let _ = writeln!(
+            out,
+            "macos_paths: {} in `{workflow}` is up to date ({} entries{})",
+            filter.name,
+            actual.len(),
+            if skipped > 0 {
+                format!("; {skipped} more tools/ path(s) could be excluded with --write")
+            } else {
+                String::new()
+            }
+        );
+        return 0;
+    }
+
+    let _ = writeln!(
+        err,
+        "macos_paths: {} in `{workflow}` drifted from the Bazel graph.",
+        filter.name
+    );
+    let unreached: BTreeSet<String> = unreached_candidates(graph)
+        .into_iter()
+        .map(|(e, _)| e)
+        .collect();
+    for e in &unsafe_excludes {
+        if unreached.contains(e.as_str()) {
             let _ = writeln!(
                 err,
-                "macos_paths: `{workflow}` detect-macos filter drifted from the Bazel graph."
+                "  unneeded exclude: {e} (no included path covers it; drop it)"
             );
-            let unreached: BTreeSet<String> = unreached_candidates(&graph)
-                .into_iter()
-                .map(|(e, _)| e)
-                .collect();
-            for e in &unsafe_excludes {
-                if unreached.contains(e.as_str()) {
-                    let _ = writeln!(
-                        err,
-                        "  unneeded exclude: {e} (no included path covers it; drop it)"
-                    );
-                } else {
-                    let _ = writeln!(
-                        err,
-                        "  unsafe exclude: {e} (not an inert tool or an unused scoped toolchain)"
-                    );
-                }
-            }
-            for p in &uncovered {
-                let _ = writeln!(
-                    err,
-                    "  uncovered tools/ path: {p} (the macos-build targets load or depend on it)"
-                );
-            }
-            if quantifier_missing {
-                let _ = writeln!(
-                    err,
-                    "  the detect-macos step needs `{EXCLUDE_QUANTIFIER}` for its `!` entries to work"
-                );
-            }
-            let actual_set: BTreeSet<&str> = actual
-                .iter()
-                .filter(|e| !e.starts_with('!'))
-                .map(String::as_str)
-                .collect();
-            let expected_set: BTreeSet<&str> = globs.iter().map(String::as_str).collect();
-            for missing in expected_set.difference(&actual_set) {
-                let _ = writeln!(err, "  missing: {missing}");
-            }
-            for extra in actual_set.difference(&expected_set) {
-                let _ = writeln!(err, "  extra:   {extra}");
-            }
-            let _ = writeln!(err, "Fix by running:\n  {FIX_COMMAND}");
-            1
+        } else {
+            let _ = writeln!(
+                err,
+                "  unsafe exclude: {e} (not an inert tool or an unused scoped toolchain)"
+            );
         }
     }
+    for p in &uncovered {
+        let _ = writeln!(
+            err,
+            "  uncovered tools/ path: {p} (the macos-build targets load or depend on it)"
+        );
+    }
+    if quantifier_missing {
+        let _ = writeln!(
+            err,
+            "  the detect-macos step needs `{EXCLUDE_QUANTIFIER}` for its `!` entries to work"
+        );
+    }
+    let actual_set: BTreeSet<&str> = actual
+        .iter()
+        .filter(|e| !e.starts_with('!'))
+        .map(String::as_str)
+        .collect();
+    let expected_set: BTreeSet<&str> = globs.iter().map(String::as_str).collect();
+    for missing in expected_set.difference(&actual_set) {
+        let _ = writeln!(err, "  missing: {missing}");
+    }
+    for extra in actual_set.difference(&expected_set) {
+        let _ = writeln!(err, "  extra:   {extra}");
+    }
+    let _ = writeln!(err, "Fix by running:\n  {FIX_COMMAND}");
+    1
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -1020,6 +1170,8 @@ mod tests {
             fs::create_dir_all(&dir).unwrap();
             let path = dir.join(name);
             fs::write(&path, contents).unwrap();
+            // The job's own workflow, beside the one with the filters.
+            fs::write(dir.join("_macos-build.yaml"), SAMPLE_JOB).unwrap();
             Self { dir, path }
         }
     }
@@ -1044,24 +1196,42 @@ jobs:
               # BEGIN generated: macos-paths
               - 'stale/entry/**'
               # END generated: macos-paths
+            speaker:
+              # BEGIN generated: macos-speaker-paths
+              # END generated: macos-speaker-paths
 
   macos-build:
     needs: [queued, detect-macos]
+    uses: ./.github/workflows/_macos-build.yaml
+";
+
+    const SAMPLE_JOB: &str = "\
+name: macOS build
+jobs:
+  macos-build:
     runs-on: xcode-27
     steps:
-      - name: Build macOS app
+      - name: Restore a cache
+        if: inputs.speaker && github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@abc
+      - name: Build macOS apps
         run: |
           cache=()
           bazel build \"${cache[@]}\" --config=macos-app //apps/desktop/vitruvian-code/... //apps/desktop/vitruvian-code/macos:VitruvianCode
           bazel test \"${cache[@]}\" --config=macos-app //apps/desktop/vitruvian-code/macos:VitruvianCodeTests
-          bazel test \"${cache[@]}\" --config=macos-app --test_env=REQUIRE_BASH32=1 //tools/desktop-package:package-desktop_test
-          bazel run \"${cache[@]}\" --config=macos-app //apps/desktop/vitruvian-speaker:publish -- --dry-run
           bazel build \"${cache[@]}\" --config=macos-app \\
             //apps/mobile/vitruvian-remote/macmenu:VitruvianRemote \\
             //apps/desktop/vitruvian-atrium:VitruvianAtrium # trailing comment
+      # A comment on inputs.speaker belongs to no step's condition.
+      - name: Check Speaker
+        if: inputs.speaker # not on every change
+        run: |
+          bazel test \"${cache[@]}\" --config=macos-app --test_env=REQUIRE_BASH32=1 //tools/desktop-package:package-desktop_test
+          bazel run \"${cache[@]}\" --config=macos-app //apps/desktop/vitruvian-speaker:publish -- --dry-run
+      - if: github.event_name == 'push' # inputs.speaker is not read here
+        run: bazel build //apps/desktop/vitruvian-code/macos:VitruvianCode
 
-  build-macos:
-    needs: [macos-build]
+  other:
     steps:
       - run: bazel build //should/not/be/parsed:target
 ";
@@ -1085,6 +1255,9 @@ jobs:
         deps: Vec<String>,
         files: Vec<String>,
         meta: String,
+        /// The same answers for the Speaker steps' targets.
+        speaker_packages: Vec<String>,
+        speaker_files: Vec<String>,
         calls: Vec<Vec<String>>,
     }
 
@@ -1096,12 +1269,29 @@ jobs:
                 deps: lines(deps),
                 files: lines(files),
                 meta: ATRIUM_UNIT_META.to_string(),
+                speaker_packages: lines(&[
+                    "apps/desktop/vitruvian-speaker",
+                    "packages/colab-gpu",
+                    "tools/desktop-package",
+                ]),
+                speaker_files: lines(&["//tools/desktop-package:BUILD", "//tools/apple:defs.bzl"]),
                 calls: Vec::new(),
             }
         }
 
         fn answer(&mut self, args: &[String]) -> Result<Vec<String>, String> {
             self.calls.push(args.to_vec());
+            // The Speaker steps' queries name no other app.
+            if args
+                .last()
+                .is_some_and(|q| q.contains("vitruvian-speaker:") && !q.contains("vitruvian-code/"))
+            {
+                return Ok(if args[0] == "--output=label" {
+                    self.speaker_files.clone()
+                } else {
+                    self.speaker_packages.clone()
+                });
+            }
             match args[0].as_str() {
                 "--output=build" => Ok(self.meta.lines().map(str::to_string).collect()),
                 "--output=label" => Ok(self.files.clone()),
@@ -1175,7 +1365,13 @@ jobs:
     fn run_mode(wf: &str, mode: &str, fake: &mut Fake) -> (i32, String, String) {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = run_with_query(
-            &[mode.into(), "--workflow".into(), wf.to_string()],
+            &[
+                mode.into(),
+                "--workflow".into(),
+                wf.to_string(),
+                "--job-workflow".into(),
+                format!("{}/_macos-build.yaml", wf.rsplit_once('/').unwrap().0),
+            ],
             &mut out,
             &mut err,
             |_, a| fake.answer(a),
@@ -1325,17 +1521,17 @@ jobs:
 
     #[test]
     fn parses_targets_only_from_macos_build_and_stops_at_double_dash() {
-        let targets = parse_macos_build_targets(SAMPLE_CI).unwrap();
+        let targets = parse_macos_build_targets(SAMPLE_JOB, &JOB_FILTER).unwrap();
         assert_eq!(
             targets,
             vec![
                 "//apps/desktop/vitruvian-code/...",
                 "//apps/desktop/vitruvian-code/macos:VitruvianCode",
                 "//apps/desktop/vitruvian-code/macos:VitruvianCodeTests",
-                "//tools/desktop-package:package-desktop_test",
-                "//apps/desktop/vitruvian-speaker:publish",
                 "//apps/mobile/vitruvian-remote/macmenu:VitruvianRemote",
                 "//apps/desktop/vitruvian-atrium:VitruvianAtrium",
+                "//tools/desktop-package:package-desktop_test",
+                "//apps/desktop/vitruvian-speaker:publish",
             ]
         );
 
@@ -1348,9 +1544,84 @@ jobs:
     steps: []
 ";
         assert_eq!(
-            parse_macos_build_targets(with_run_arg).unwrap(),
+            parse_macos_build_targets(with_run_arg, &JOB_FILTER).unwrap(),
             vec!["//apps/desktop/vitruvian-speaker:publish"]
         );
+    }
+
+    #[test]
+    fn the_speaker_filter_reads_only_the_steps_its_input_gates() {
+        assert_eq!(
+            parse_macos_build_targets(SAMPLE_JOB, &SPEAKER_FILTER).unwrap(),
+            vec![
+                "//tools/desktop-package:package-desktop_test",
+                "//apps/desktop/vitruvian-speaker:publish",
+            ]
+        );
+        // A job that gates nothing on the input has no such filter to write.
+        let ungated = SAMPLE_JOB.replace("inputs.speaker", "inputs.other");
+        let err = parse_macos_build_targets(&ungated, &SPEAKER_FILTER).unwrap_err();
+        assert!(err.contains("if: inputs.speaker"), "{err}");
+    }
+
+    #[test]
+    fn each_filter_gets_its_own_paths() {
+        let tf = TempFile::new("ci.yaml", SAMPLE_CI);
+        let wf = tf.path.to_string_lossy().into_owned();
+        assert_eq!(run_mode(&wf, "--write", &mut sample_fake()).0, 0);
+        let written = fs::read_to_string(&tf.path).unwrap();
+        let job = extract_marker_entries(&written, &JOB_FILTER).unwrap();
+        let speaker = extract_marker_entries(&written, &SPEAKER_FILTER).unwrap();
+        for (path, starts_job, runs_speaker) in [
+            ("packages/sentry-lite/BUILD", true, false),
+            ("apps/desktop/vitruvian-code/macos/BUILD", true, false),
+            ("packages/colab-gpu/BUILD", false, true),
+            ("tools/desktop-package/BUILD", true, true),
+            // The Xcode pin, the module graph and the job itself reach both.
+            (".xcode-version", true, true),
+            ("MODULE.bazel", true, true),
+            (".github/workflows/_macos-build.yaml", true, true),
+            // Editing another job of ci.yaml starts no Mac.
+            (".github/workflows/ci.yaml", false, false),
+        ] {
+            assert_eq!(filter_matches(&job, path), starts_job, "{path}: {job:?}");
+            assert_eq!(
+                filter_matches(&speaker, path),
+                runs_speaker,
+                "{path}: {speaker:?}"
+            );
+        }
+
+        // --check reads both: drift in the second fails and is named.
+        assert_eq!(run_mode(&wf, "--check", &mut sample_fake()).0, 0);
+        let drifted = written.replace("              - 'packages/colab-gpu/**'\n", "");
+        assert_ne!(drifted, written);
+        fs::write(&tf.path, drifted).unwrap();
+        let (code, _, err) = run_mode(&wf, "--check", &mut sample_fake());
+        assert_eq!(code, 1);
+        assert!(err.contains("macos-speaker-paths in"), "{err}");
+        assert!(err.contains("missing: packages/colab-gpu/**"), "{err}");
+    }
+
+    /// The real workflows: the Speaker steps are left out only on a sure "no"
+    /// from the filter, never because its answer is missing.
+    #[test]
+    fn ci_yaml_leaves_speaker_out_only_on_an_explicit_no() {
+        let ci = fs::read_to_string(DEFAULT_WORKFLOW).unwrap();
+        let job = fs::read_to_string(DEFAULT_JOB_WORKFLOW).unwrap();
+        for line in [
+            "      speaker: ${{ steps.changes.outputs.speaker }}",
+            "    uses: ./.github/workflows/_macos-build.yaml",
+            "      speaker: ${{ needs.detect-macos.outputs.speaker != 'false' }}",
+        ] {
+            assert_eq!(ci.lines().filter(|l| *l == line).count(), 1, "{line}");
+        }
+        let speaker = parse_macos_build_targets(&job, &SPEAKER_FILTER).unwrap();
+        for t in parse_macos_build_targets(&job, &JOB_FILTER).unwrap() {
+            if t.starts_with("//apps/desktop/vitruvian-speaker") {
+                assert!(speaker.contains(&t), "{t} runs whatever changed");
+            }
+        }
     }
 
     #[test]
@@ -1360,22 +1631,22 @@ jobs:
             &["tools/apple"],
             &[],
         ));
-        let once = rewrite_marker_block(SAMPLE_CI, &globs).unwrap();
+        let once = rewrite_marker_block(SAMPLE_CI, &JOB_FILTER, &globs).unwrap();
         assert!(once.contains("# Explanatory comment kept outside markers."));
         assert!(!once.contains("stale/entry/**"));
         assert!(once.contains("\n              - 'packages/swift/SentryLite/**'\n"));
         assert!(once.contains("\n              - 'tools/apple/**'\n"));
 
-        let twice = rewrite_marker_block(&once, &globs).unwrap();
+        let twice = rewrite_marker_block(&once, &JOB_FILTER, &globs).unwrap();
         assert_eq!(once, twice);
 
-        assert!(rewrite_marker_block("no markers here", &globs).is_err());
+        assert!(rewrite_marker_block("no markers here", &JOB_FILTER, &globs).is_err());
     }
 
     #[test]
     fn atrium_drops_only_its_unit_home() {
         let mut fake = sample_fake();
-        let targets = parse_macos_build_targets(SAMPLE_CI).unwrap();
+        let targets = parse_macos_build_targets(SAMPLE_JOB, &JOB_FILTER).unwrap();
         let g = collect_graph(&targets, &mut |a: &[String]| fake.answer(a)).unwrap();
         let globs = build_globs(&g);
 
@@ -1463,7 +1734,7 @@ jobs:
             "packages/mcp-server",
             "apps/desktop/vitruvian-atrium/sub",
         ]));
-        let targets = parse_macos_build_targets(SAMPLE_CI).unwrap();
+        let targets = parse_macos_build_targets(SAMPLE_JOB, &JOB_FILTER).unwrap();
         let g = collect_graph(&targets, &mut |a: &[String]| fake.answer(a)).unwrap();
         let globs = build_globs(&g);
         for p in [
@@ -1646,7 +1917,8 @@ jobs:
         let wf = tf.path.to_string_lossy().into_owned();
         let (code, _, err) = run_mode(&wf, "--write", &mut sample_fake());
         assert_eq!(code, 0, "{err}");
-        let entries = extract_marker_entries(&fs::read_to_string(&tf.path).unwrap()).unwrap();
+        let entries =
+            extract_marker_entries(&fs::read_to_string(&tf.path).unwrap(), &JOB_FILTER).unwrap();
         assert!(!entries.iter().any(|e| e == "tools/**"), "{entries:?}");
         let first_exclude = entries.iter().position(|e| e.starts_with('!')).unwrap();
         assert!(entries[first_exclude..].iter().all(|e| e.starts_with('!')));

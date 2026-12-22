@@ -2307,8 +2307,8 @@ rust_test(
     deps = [":ci_testkit"],
 )
 
-# macos-paths: generates ci.yaml's detect-macos path filter from the Bazel
-# dependency graph of macos-build's targets and fails on drift. Shells out to
+# macos-paths: generates ci.yaml's detect-macos path filters from the Bazel
+# dependency graph of the targets _macos-build.yaml runs and fails on drift. Shells out to
 # `bazel query` itself, so build it and run `bazel-bin/tools/ci/macos_paths`
 # rather than `bazel run`.
 rust_library(
@@ -2332,6 +2332,8 @@ rust_test(
     name = "macos_paths_test",
     size = "small",
     crate = ":macos_paths_lib",
+    # One test reads how ci.yaml calls _macos-build.yaml.
+    data = ["//:workflow_files"],
     edition = "2021",
 )
 

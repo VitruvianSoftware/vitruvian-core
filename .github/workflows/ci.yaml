@@ -537,6 +537,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       macos: ${{ steps.changes.outputs.macos }}
+      # Whether macos-build's Speaker steps are needed. Empty on push.
+      speaker: ${{ steps.changes.outputs.speaker }}
       # Push lane only: 'false' when the whole diff is docs/gitops/markdown, so
       # macos-build can decline to claim a macOS runner for a change that
       # provably cannot affect it. Empty on PR/merge_group (falsy -> no effect).
@@ -601,7 +603,7 @@ jobs:
               - '.bazelrc'
               - '.bazelversion'
               - '.github/actions/select-xcode/**'
-              - '.github/workflows/ci.yaml'
+              - '.github/workflows/_macos-build.yaml'
               - '.xcode-version'
               - 'MODULE.bazel'
               - 'MODULE.bazel.lock'
@@ -621,12 +623,55 @@ jobs:
               - 'packages/vitruvian-sdk/**'
               - 'tools/apple/**'
               - 'tools/bazel'
-              - 'tools/conformance/**'
               - 'tools/crates/**'
               - 'tools/delivery/BUILD'
               - 'tools/delivery/defs.bzl'
               - 'tools/desktop-package/**'
               - 'tools/doctor/**'
+              - 'tools/downloader.cfg'
+              - 'tools/java17.bazelrc'
+              - 'tools/pipeline/BUILD'
+              - 'tools/pipeline/defs.bzl'
+              - 'tools/platforms/**'
+              - 'tools/pnpm/**'
+              - 'tools/preset.bazelrc'
+              - 'tools/pytest/BUILD'
+              - 'tools/pytest/defs.bzl'
+              - 'tools/remote.bazelrc'
+              - 'tools/rules_rs/**'
+              - 'tools/skill-docs-check/**'
+              - 'tools/swift-linux/BUILD'
+              - 'tools/swift-linux/defs.bzl'
+              - 'tools/swift-test-preferences/**'
+              - 'tools/sync-downloads/**'
+              - 'tools/toolchains/**'
+              - 'tools/workspace-status.sh'
+              - '!tools/toolchains/kotlin/**'
+              # END generated: macos-paths
+            speaker:
+              # The same, from the targets of the steps _macos-build.yaml runs
+              # only `if: inputs.speaker`. They are half of the job (6 of 11
+              # minutes, most of it a universal SwiftPM build), so a change
+              # that reaches none of them skips them.
+              # BEGIN generated: macos-speaker-paths
+              - '.bazelrc'
+              - '.bazelversion'
+              - '.github/actions/select-xcode/**'
+              - '.github/workflows/_macos-build.yaml'
+              - '.xcode-version'
+              - 'MODULE.bazel'
+              - 'MODULE.bazel.lock'
+              - 'apps/desktop/vitruvian-speaker/**'
+              - 'packages/colab-gpu/**'
+              - 'packages/macos-permissions/**'
+              - 'packages/macos-test-support/**'
+              - 'packages/pycompat/vitruvian-pycompat/**'
+              - 'packages/sentry-lite/**'
+              - 'packages/vitruvian-sdk/**'
+              - 'tools/apple/**'
+              - 'tools/bazel'
+              - 'tools/crates/**'
+              - 'tools/desktop-package/**'
               - 'tools/downloader.cfg'
               - 'tools/java17.bazelrc'
               - 'tools/pipeline/BUILD'
@@ -645,7 +690,7 @@ jobs:
               - 'tools/toolchains/**'
               - 'tools/workspace-status.sh'
               - '!tools/toolchains/kotlin/**'
-              # END generated: macos-paths
+              # END generated: macos-speaker-paths
 
   macos-build:
     # The ONLY job that needs a macOS runner, so the ONLY place one is claimed.
@@ -678,151 +723,17 @@ jobs:
        !(startsWith(github.head_ref, 'release-please--') &&
          github.event.pull_request.user.type == 'Bot' &&
          github.event.pull_request.head.repo.full_name == github.repository))) }}
-    # xcode-27: GitHub's macOS 27 image, which ships Xcode 27.0 (build 27A266a),
-    # 27.1 (27A9275, the image default) and 27.2 (27B48); select-xcode picks the
-    # one pinned in .xcode-version (currently 27.0, deliberately below the
-    # image's newest Xcode). The pin cannot follow 27.2 yet: the image's OS is
-    # 27.0.1 and Xcode 27.2 ships only the macosx27.2 SDK, so a 27.2-built
-    # XCTest aborts in dyld on the runner ("built for macOS 27.2 which is newer
-    # than running OS" -- PR #4068). Bump the pin when the image runs
-    # macOS >= 27.2.
-    # macos-latest (macOS 26) only has Xcode 26.x, whose Swift rejected
-    # code that 27.0 compiles (#2536).
-    runs-on: xcode-27
-    timeout-minutes: 45
-    env:
-      # The premium macOS runner was the one Bazel lane with NO action cache at
-      # all (setup-bazel gives only bazelisk + repository caches, which are
-      # DOWNLOAD caches). --config=remotecache-ci adds the BuildBuddy remote action
-      # cache and async BES but sets NO --remote_executor, so execution stays
-      # LOCAL -- mandatory here, since the Apple toolchain cannot run on the
-      # Linux RBE workers, and outputs stay materialised for the objc link and
-      # XCTest run. The cache is self-warming: this job runs on every push to
-      # main, so a vitruvian-code PR branched off recent main pulls most unchanged
-      # Swift/objc outputs instead of recompiling them. Content-addressed, so
-      # macOS action digests only ever hit from prior macOS runs; a cache error
-      # falls back to local execution (never slower, never incorrect).
+    # Its steps, runner and targets live in _macos-build.yaml, so a change to
+    # any other job in this file does not start it (detect-macos lists that
+    # file, not this one).
+    uses: ./.github/workflows/_macos-build.yaml
+    with:
+      # Only a sure "no Speaker change" leaves Speaker's steps out. The filter
+      # does not run on a push, so there they always do, which is what saves
+      # their SwiftPM cache.
+      speaker: ${{ needs.detect-macos.outputs.speaker != 'false' }}
+    secrets:
       BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Select the pinned Xcode
-        uses: ./.github/actions/select-xcode
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-      # SwiftPM's build tree for `vitruvian-speaker:publish -- --dry-run`
-      # below. Cold, that `swift build -c release` (universal) compiles about
-      # 473 targets, vitruvian-sdk and the local packages included: ~423s per
-      # run. Restoring .build (gitignored by the app's .gitignore) lets SwiftPM
-      # rebuild only what changed: it tracks compiler, flags and inputs itself
-      # inside .build, so a stale entry costs time, never correctness. The
-      # Xcode version sits in the restore prefix so a toolchain bump starts
-      # from a clean tree rather than one built by another compiler.
-      # Saved from main only, like the pnpm store in storybook-image.yaml: a
-      # PR or merge-queue cache is readable only from its own short-lived ref,
-      # so saving there would just crowd other lanes out of the shared cache
-      # budget. Release workflows stay uncached.
-      - name: Restore vitruvian-speaker SwiftPM build (read-only)
-        if: github.ref != 'refs/heads/main'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: apps/desktop/vitruvian-speaker/.build
-          key: speaker-swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.xcode-version') }}-${{ hashFiles('apps/desktop/vitruvian-speaker/Package.swift', 'apps/desktop/vitruvian-speaker/Sources/**', 'packages/colab-gpu/Package.swift', 'packages/colab-gpu/Sources/**', 'packages/macos-permissions/Package.swift', 'packages/macos-permissions/Sources/**', 'packages/macos-test-support/Package.swift', 'packages/macos-test-support/Sources/**') }}
-          restore-keys: |
-            speaker-swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.xcode-version') }}-
-      - name: Cache vitruvian-speaker SwiftPM build
-        if: github.ref == 'refs/heads/main'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: apps/desktop/vitruvian-speaker/.build
-          key: speaker-swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.xcode-version') }}-${{ hashFiles('apps/desktop/vitruvian-speaker/Package.swift', 'apps/desktop/vitruvian-speaker/Sources/**', 'packages/colab-gpu/Package.swift', 'packages/colab-gpu/Sources/**', 'packages/macos-permissions/Package.swift', 'packages/macos-permissions/Sources/**', 'packages/macos-test-support/Package.swift', 'packages/macos-test-support/Sources/**') }}
-          restore-keys: |
-            speaker-swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.xcode-version') }}-
-      # --config=macos-app activates Apple's CC toolchain (needed for the
-      # objc-executable link). VitruvianCode (macos_application) carries
-      # tags=["manual"], so the wildcard skips it -- build it explicitly by
-      # label. The wildcard still builds the rest of vitruvian-code (Swift lib,
-      # Node bridge, hooks) on macOS.
-      #
-      # The remote cache is only wired when the key is present: a fork PR has no
-      # secret, and passing an empty --remote_header would fail the build rather
-      # than degrade to local.
-      - name: Build macOS app
-        run: |
-          cache=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          else
-            echo "::notice::no BuildBuddy key (fork PR?) -- building without the remote cache."
-          fi
-          bazel build "${cache[@]}" --config=macos-app //apps/desktop/vitruvian-code/... //apps/desktop/vitruvian-code/macos:VitruvianCode
-          # Swift unit tests (VersionCompare etc.) -- macos-only + manual, so run
-          # by explicit label here where Xcode/XCTest is available (#807).
-          # app_holds_mermaid_test opens the VitruvianCode archive built just
-          # above and fails when the copy of Mermaid its diagrams draw with is
-          # missing; here, not in the vitruvian-code-macos unit, because this is
-          # the job that builds the app.
-          bazel test "${cache[@]}" --config=macos-app //apps/desktop/vitruvian-code/macos:VitruvianCodeTests //apps/desktop/vitruvian-code/macos:app_holds_mermaid_test //apps/desktop/vitruvian-code/macos:app_holds_bot_test //apps/desktop/vitruvian-code/macos:app_holds_node_test
-
-          # vitruvian-speaker build, unit tests & packaging validation
-          bazel build "${cache[@]}" --config=macos-app //apps/desktop/vitruvian-speaker/... //apps/desktop/vitruvian-speaker:VitruvianSpeaker
-          bazel test "${cache[@]}" --config=macos-app //apps/desktop/vitruvian-speaker:VitruvianSpeakerTests
-          # The Bitwarden -> Vitruvian Speaker secrets sync, against a fake `bw`.
-          # `bazel build .../...` above compiles it but never RUNS it.
-          bazel test "${cache[@]}" --config=macos-app //apps/desktop/vitruvian-speaker:sync_secrets_test
-          # The Vitruvian Speaker tool for the Vitruvian app: its tests, the built
-          # folder through the conformance script, and the release's zip of
-          # it. All `manual`, so named here.
-          bazel test "${cache[@]}" --config=macos-app //apps/desktop/vitruvian-speaker:VitruvianSpeakerToolTests //apps/desktop/vitruvian-speaker:tool_conformance_test //apps/desktop/vitruvian-speaker:tool_version_test //apps/desktop/vitruvian-speaker:zip_tool_test
-          # Release packaging, under the bash the release runner uses. A Mac's
-          # /bin/bash is 3.2, where an empty array under `set -u` ends a script
-          # and an EXIT trap can turn that into exit 0: Vitruvian Speaker 1.12.0 and
-          # 1.13.0 shipped with no files that way, and the dry run below was
-          # green throughout. The Linux lane runs these two tests as well, but
-          # its bash is too new to hit the case; REQUIRE_BASH32=1 makes them
-          # fail here if they ever stop finding a bash 3.
-          bazel test "${cache[@]}" --config=macos-app --test_env=REQUIRE_BASH32=1 //tools/desktop-package:package-desktop_test //apps/desktop/vitruvian-speaker:publish_test
-          # The whole of it for real (SwiftPM build, codesign, hdiutil), short
-          # of uploading. publish fails unless every artifact is in dist.
-          # --config=macos-app like every other bazel call in this step: it is
-          # the job's only analysis configuration. Without it Bazel discarded
-          # the analysis cache here and, resolving the hermetic LLVM CC
-          # toolchain instead of Apple's, fetched and extracted LLVM 19 just
-          # to link this Rust binary: 3m14s-3m42s per run.
-          bazel run "${cache[@]}" --config=macos-app //apps/desktop/vitruvian-speaker:publish -- --dry-run
-
-          # Vitruvian Remote menu bar app: the .app bundle is `manual`, so build
-          # it by label. Its tests run in the generated remote-mac-menu unit.
-          bazel build "${cache[@]}" --config=macos-app //apps/mobile/vitruvian-remote/macmenu:VitruvianRemote
-          # The release's tool zip for the Vitruvian catalog, short of
-          # uploading: both architectures built, joined, signed ad hoc and
-          # zipped, as vitruvian-remote-release.yaml does. Otherwise the Intel
-          # build would first run on release day. Uses the job's BuildBuddy
-          # key itself, like the release. --config=macos-app for the same
-          # reason as the Speaker publish above; the builds it runs itself
-          # add -c opt and a --platforms per architecture, which no flag here
-          # can share.
-          bazel run "${cache[@]}" --config=macos-app //apps/mobile/vitruvian-remote/macmenu:publish-tool -- --dry-run
-
-          # The shared up-front permissions step (packages/macos-permissions),
-          # used by Speaker, Code, Courier, Remote and Atrium. Its Swift tests
-          # need macOS and XCTest, so they run here by label; naming it here
-          # also puts the package in detect-macos's path filter.
-          bazel test "${cache[@]}" --config=macos-app //packages/macos-permissions:MacPermissionsTests
-
-          # Vitruvian desktop app (GPL fork, apps/desktop/vitruvian-atrium): build only.
-          # Changes to the app itself are built AND tested by the generated
-          # vitruvian-atrium-macos presubmit unit, so //tools/ci:macos_paths
-          # leaves the unit's home package out of the detect-macos filter
-          # (UNIT_COVERED_TARGETS; building it here too would compile it twice
-          # per PR). The shared packages it depends on stay in: without a
-          # current dependency map the planner wakes the unit only for its
-          # home. This line covers what the unit's planner does not: an
-          # Xcode or toolchain bump (.xcode-version, select-xcode, MODULE.bazel,
-          # tools/toolchains, the build rules it loads) and the push-to-main
-          # run that warms the remote cache for the unit.
-          bazel build "${cache[@]}" --config=macos-app //apps/desktop/vitruvian-atrium:VitruvianAtrium
 
   build-macos:
     # REQUIRED merge-queue check. Runs on cheap Linux and ALWAYS reports (so the
