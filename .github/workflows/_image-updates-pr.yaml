@@ -76,10 +76,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-          # Commits and trees only; git show of the values file lazy-fetches that single blob.
-          filter: blob:none
           persist-credentials: false
+      # Commits and trees only; git show of the values file lazy-fetches that single blob.
+      - uses: ./.github/actions/fetch-history
 
       - name: Build //tools/ci:image_bump_changelog (no Bazel on this job)
         id: changelog-bin

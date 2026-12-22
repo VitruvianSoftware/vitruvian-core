@@ -287,6 +287,18 @@ rust_test(
     edition = "2021",
 )
 
+# No actions/checkout uses a partial-clone `filter:` (its checkout would
+# download files in a request nothing retries); history comes from
+# ./.github/actions/fetch-history. Reads the real workflows.
+rust_test(
+    name = "workflow_checkout_history_test",
+    size = "small",
+    srcs = ["src/workflow_checkout_history/tests.rs"],
+    data = ["//:workflow_files"],
+    edition = "2021",
+    env = {"WORKFLOW_FILES": "$(rootpaths //:workflow_files)"},
+)
+
 # Structural and behavioral tests for homelab-tunnel workflows (sentry-apply
 # and Zitadel applies): loopback socat bindings, fail-closed stack select,
 # and atomic preview+guard+up retry on 409.

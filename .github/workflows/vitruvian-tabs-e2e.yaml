@@ -106,11 +106,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The relevant-paths gate (below) diffs HEAD against the PR merge-base
-          # or the pre-push tip on pull_request/push; schedule skips the gate
-          # and only needs a shallow checkout.
-          fetch-depth: ${{ github.event_name == 'schedule' && 1 || 0 }}
-          filter: blob:none
+      # The relevant-paths gate (below) diffs HEAD against the PR merge-base
+      # or the pre-push tip on pull_request/push; schedule skips the gate and
+      # only needs the shallow checkout.
+      - uses: ./.github/actions/fetch-history
+        if: github.event_name != 'schedule'
 
       # Changed-paths gate (CI lead-time optimisation, NOT a safety floor).
       # `vitruvian-tabs-e2e` must ALWAYS report a result -- a naive `paths-ignore` would
@@ -246,11 +246,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The relevant-paths gate (below) diffs HEAD against the PR merge-base
-          # or the pre-push tip, so that base must be present locally; full history
-          # makes it reliable.
-          fetch-depth: 0
-          filter: blob:none
+      # The relevant-paths gate (below) diffs HEAD against the PR merge-base
+      # or the pre-push tip, so that base must be present locally; full history
+      # makes it reliable.
+      - uses: ./.github/actions/fetch-history
 
       # Changed-paths gate (CI lead-time optimisation, NOT a safety floor).
       # When the diff is docs/gitops/markdown/metadata-only the heavy steps

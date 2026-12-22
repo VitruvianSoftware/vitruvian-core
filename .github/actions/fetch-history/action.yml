@@ -1,0 +1,58 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+name: Fetch history
+description: >-
+  Gives a job full git history without old file contents (a blobless clone),
+  after a plain shallow actions/checkout. Use it instead of `fetch-depth: 0` +
+  `filter: blob:none` on actions/checkout: that combination downloads the
+  checked-out files in a second request actions/checkout never retries, and a
+  stalled connection there fails the job after 5 minutes. Here HEAD's files
+  come in actions/checkout's own retried fetch, and the history fetch is
+  bounded and retried. The result is the same repository: every commit,
+  branch (origin/*) and tag, and old files fetched on demand. See
+  fetch_history.sh.
+inputs:
+  token:
+    description: Token for github.com; defaults to the job's GITHUB_TOKEN, as actions/checkout does.
+    required: false
+    default: ${{ github.token }}
+  attempts:
+    description: Attempts before the step fails.
+    required: false
+    default: "3"
+  timeout-seconds:
+    description: >-
+      Seconds one attempt may take before it is stopped and retried. A whole
+      blobless clone took 7-9 s on GitHub's hosted runners (PR #5046) and a
+      full clone up to 176 s on the queue runners; the limit is for a stalled
+      connection, which otherwise hangs for 300 s.
+    required: false
+    default: "180"
+runs:
+  using: composite
+  steps:
+    - name: Fetch history (blobless)
+      shell: bash
+      env:
+        FETCH_HISTORY_TOKEN: ${{ inputs.token }}
+        FETCH_HISTORY_ATTEMPTS: ${{ inputs.attempts }}
+        FETCH_HISTORY_TIMEOUT: ${{ inputs.timeout-seconds }}
+      run: bash "${GITHUB_ACTION_PATH}/fetch_history.sh"

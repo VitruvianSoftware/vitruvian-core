@@ -332,18 +332,23 @@ mod tests {
         assert!(got.contains("set +e -u -o pipefail"));
     }
 
-    /// Only the plan job diffs against a base, so only it clones history. A
-    /// unit that asks for it again pays for a full clone it never reads.
+    /// Only the plan job diffs against a base, so only it fetches history. A
+    /// unit that asks for it again pays for a clone it never reads.
     #[test]
     fn only_the_plan_job_clones_history() {
         let got = render(&[unit("alpha"), unit("beta")]);
-        assert_eq!(got.matches("fetch-depth").count(), 1, "{got}");
+        assert_eq!(got.matches("fetch-history").count(), 1, "{got}");
         let plan = &got[got.find("  plan:\n").unwrap()..got.find("  unit-alpha:\n").unwrap()];
-        assert!(plan.contains("          fetch-depth: 0\n"));
-        // ...and of that history only commits and trees: planning asks which
-        // paths changed, never what an old file held.
-        assert!(plan.contains("          fetch-depth: 0\n          filter: blob:none\n"));
-        assert_eq!(got.matches("filter: blob:none").count(), 1, "{got}");
+        // ...and of that history only commits and trees (planning asks which
+        // paths changed, never what an old file held), in a step that retries
+        // its fetch, after a plain shallow checkout.
+        assert!(plan.contains(
+            "          persist-credentials: false\n      - uses: ./.github/actions/fetch-history\n"
+        ));
+        // Never actions/checkout's own history or filter: its blobless
+        // checkout downloads files in a request nothing retries.
+        assert!(!got.contains("fetch-depth"), "{got}");
+        assert!(!got.contains("filter: blob:none"), "{got}");
     }
 
     /// In the merge queue, and only there, every unit's `bazel test` retries a

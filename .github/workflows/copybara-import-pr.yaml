@@ -242,10 +242,6 @@ jobs:
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                fetch-depth: 0
-                # Full history for `git checkout -B <import branch>` in the tidy
-                # step, without downloading every historical blob up front.
-                filter: blob:none
                 # CRITICAL: without this, checkout injects an http extraheader
                 # carrying the workflow GITHUB_TOKEN (here only contents:read) that
                 # SHADOWS the App-token ~/.git-credentials store for every host-side
@@ -254,6 +250,10 @@ jobs:
                 # the extraheader; host fetch/push then use the App token (the docker
                 # copybara step has its own container git config and is unaffected).
                 persist-credentials: false
+            # Full history for `git checkout -B <import branch>` in the tidy
+            # step, without downloading every historical blob up front. Its
+            # token reaches git only for this fetch, so it shadows nothing.
+            - uses: ./.github/actions/fetch-history
 
             - name: Install Bazel
               uses: ./.github/actions/setup-bazel

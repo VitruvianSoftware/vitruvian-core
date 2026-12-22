@@ -747,8 +747,8 @@ fn chart_render_gate_matches_pull_request_paths_and_fails_safe() {
         "changes job must run on merge_group: {changes_job}"
     );
     assert!(
-        changes_job.contains("fetch-depth: 0"),
-        "changes job needs fetch-depth: 0 for merge_group base_sha diff: {changes_job}"
+        changes_job.contains("uses: ./.github/actions/fetch-history"),
+        "changes job needs full history (fetch-history) for merge_group base_sha diff: {changes_job}"
     );
     assert!(
         changes_job.contains("github.event.merge_group.base_sha"),

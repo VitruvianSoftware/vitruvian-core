@@ -116,13 +116,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The scan always covers the WHOLE tree; the base is used only to ask
-          # whether this change touched a dependency manifest, which decides
-          # block-vs-report when advisories are found. See tools/osv-scan.
-          fetch-depth: 0
-          # Treeless (blob:none): this job runs on schedule/dispatch only, where
-          # no diff base resolves, so it scans the checkout and nothing else.
-          filter: blob:none
+      # The scan always covers the WHOLE tree; the base is used only to ask
+      # whether this change touched a dependency manifest, which decides
+      # block-vs-report when advisories are found. See tools/osv-scan. Blobless:
+      # this job runs on schedule/dispatch only, where no diff base resolves,
+      # so it scans the checkout and nothing else.
+      - uses: ./.github/actions/fetch-history
 
       # Shared with actionlint, gitops-validate, chart-render and
       # vitruvian-slack-mcp-image: .github/actions/install-pinned-tool.
@@ -165,11 +164,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The scan range is resolved against the merge-base / before-rev.
-          fetch-depth: 0
-          # Treeless (blob:none): gitleaks reads only the patches of the commits
-          # in the scan range, and git batch-fetches those blobs on demand.
-          filter: blob:none
+      # The scan range is resolved against the merge-base / before-rev.
+      # Blobless: gitleaks reads only the patches of the commits in the scan
+      # range, and git batch-fetches those blobs on demand.
+      - uses: ./.github/actions/fetch-history
 
       # Skipped on the nightly schedule: this gate is DIFF-scoped, and a schedule
       # run has no diff base at all (both vars below resolve empty), so it would

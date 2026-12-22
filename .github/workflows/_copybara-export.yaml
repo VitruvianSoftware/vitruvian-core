@@ -73,8 +73,9 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
-                  fetch-depth: 0 # full history so the conflict pre-check can reach the rev-id baseline
-                  filter: blob:none # history without old file contents; git fetches a blob only when asked
+            # Full history so the conflict pre-check can reach the rev-id
+            # baseline, without old file contents (git fetches one when asked).
+            - uses: ./.github/actions/fetch-history
 
             # Both tools are standard library plus vitruvian_gocompat (and, for
             # sync, vitruvian_pycompat), so plain rustc builds them in about a

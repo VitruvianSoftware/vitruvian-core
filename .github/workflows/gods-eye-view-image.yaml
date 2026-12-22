@@ -122,14 +122,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-          filter: blob:none
           sparse-checkout: |
             .github/actions/build-ci-tool
+            .github/actions/fetch-history
             .github/workflows
             tools/ci/src/pnpm_lock_gate
             tools/ci/src/resolve_deploy_base
             tools/shell-compat
+      # Full history for the diff base, without old file contents.
+      - uses: ./.github/actions/fetch-history
 
       - name: Build //tools/ci:resolve_deploy_base (no Bazel on this job)
         id: base-bin

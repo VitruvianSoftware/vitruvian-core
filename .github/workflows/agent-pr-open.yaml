@@ -59,10 +59,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # origin/main must be there to tell which commits are new.
-          fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
+      # origin/main must be there to tell which commits are new.
+      - uses: ./.github/actions/fetch-history
 
       - name: Build //tools/ci:agent_pr_open (no Bazel on this job)
         id: tool

@@ -183,20 +183,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # SAFETY INVARIANT (issue #81): affected-target selection needs the PR
-          # merge-base with origin/main present locally. The default shallow
-          # fetch (depth 1) lacks it and would break the diff guard. Full
-          # history makes the merge-base + before-rev reliable.
-          fetch-depth: 0
-          # Every commit and tree, but file contents only for what is checked
-          # out. //tools/ci:affected_targets and the gate below only ask git
-          # which paths changed (rev-parse, merge-base, rev-list,
-          # diff --name-only), and nothing here checks an old commit out any
-          # more. Git fetches an old file on demand if something does ask.
-          # Measured on hosted Linux (PR #5046): the clone took 7-9 s instead
-          # of 13-17 s and .git was 115 MB instead of 436 MB. On the queue
-          # runners this job's full clone was a median 36 s (p90 76 s).
-          filter: blob:none
+      # SAFETY INVARIANT (issue #81): affected-target selection needs the PR
+      # merge-base with origin/main present locally. The shallow checkout above
+      # lacks it and would break the diff guard; this step adds every commit and
+      # tree, so the merge-base + before-rev are reliable. File contents stay on
+      # the server except HEAD's: //tools/ci:affected_targets and the gate below
+      # only ask git which paths changed (rev-parse, merge-base, rev-list,
+      # diff --name-only), and git fetches an old file on demand if something
+      # does ask. Measured on hosted Linux (PR #5046): a blobless clone took
+      # 7-9 s instead of 13-17 s and .git was 115 MB instead of 436 MB. On the
+      # queue runners this job's full clone was a median 36 s (p90 76 s). Why
+      # this is a step of its own and not actions/checkout's `filter`: see
+      # .github/actions/fetch-history.
+      - uses: ./.github/actions/fetch-history
 
       # Changed-paths gate (CI lead-time optimisation, NOT a safety floor).
       # `build-test` is a REQUIRED status check behind the merge queue, so it
@@ -546,11 +545,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Need history so the path filter can diff against the merge-base.
-          fetch-depth: 0
-          # Treeless (blob:none): the path gate and paths-filter only ask git
-          # which paths changed, so old file contents are never read.
-          filter: blob:none
+      # History so the path filter can diff against the merge-base; the gate
+      # and paths-filter only ask git which paths changed, so old file
+      # contents are never read.
+      - uses: ./.github/actions/fetch-history
       # dorny/paths-filter does a cheap name-only diff and never fails the job;
       # it only decides whether macos-build runs. Skipped on push (the postsubmit
       # floor always builds), so outputs.macos is empty there and macos-build's
@@ -935,19 +933,21 @@ jobs:
       osv-scan: ${{ steps.verdict.outputs.osv-scan }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        id: checkout
+        id: clone
         with:
           persist-credentials: false
-          # Full history: license-check's gate diffs against the merge-base /
-          # before-rev, migration-safety and dupcheck diff `<base>...HEAD`, and
-          # osv-scan asks whether the change touched a dependency manifest.
-          # Treeless (blob:none): those diffs ask git for paths, and the few
-          # blobs a diff or osv-scan's base tree needs are fetched on demand, so
-          # file contents of old commits stay on the server (see the note on
-          # build-test's checkout). The tree at HEAD is checked out in full:
-          # license-check, lint-naming's go_test_lanes and osv-scan read it all.
-          fetch-depth: 0
-          filter: blob:none
+      # Full history: license-check's gate diffs against the merge-base /
+      # before-rev, migration-safety and dupcheck diff `<base>...HEAD`, and
+      # osv-scan asks whether the change touched a dependency manifest. Blobless:
+      # those diffs ask git for paths, and the few blobs a diff or osv-scan's
+      # base tree needs are fetched on demand, so file contents of old commits
+      # stay on the server (see the note on build-test's checkout). The tree at
+      # HEAD is checked out in full: license-check, lint-naming's go_test_lanes
+      # and osv-scan read it all. Its id is `checkout` because the steps below
+      # need the repository AND its history: it is skipped, so not `success`,
+      # when the clone failed.
+      - uses: ./.github/actions/fetch-history
+        id: checkout
 
       # --- license-check -------------------------------------------------------
       # Whole-repo MIT license-header check, with no Bazel. Two tools:
@@ -1307,7 +1307,7 @@ jobs:
         id: verdict
         if: ${{ always() }}
         env:
-          CHECKOUT: "s=${{ steps.checkout.outcome }}"
+          CHECKOUT: "s=${{ steps.clone.outcome }} s=${{ steps.checkout.outcome }}"
           LICENSE_CHECK: "s=${{ steps.license-selftest.outcome }} s=${{ steps.license-gate.outcome }} s=${{ steps.license-install.outcome }} s=${{ steps.license-headers.outcome }} s=${{ steps.license-content.outcome }}"
           LINT_NAMING: "s=${{ steps.naming-unit.outcome }} s=${{ steps.go-test-lanes-bin.outcome }} s=${{ steps.go-test-lanes.outcome }}"
           DUPCHECK: "s=${{ steps.dupcheck.outcome }}"
@@ -1505,12 +1505,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # merge_group diffs need the base_sha reachable locally, and the push
-          # gate diffs against github.event.before.
-          fetch-depth: 0
-          # Treeless (blob:none): the gates and paths-filter only ask git which
-          # paths changed.
-          filter: blob:none
+      # merge_group diffs need the base_sha reachable locally, and the push
+      # gate diffs against github.event.before. The gates and paths-filter only
+      # ask git which paths changed.
+      - uses: ./.github/actions/fetch-history
       # Postsubmit docs/gitops-only skip (mirrors build-test). Measured on
       # 69436a56 (ONE line of gitops/argocd/platform/buzz/values.yaml):
       # example-build 452s + macos-build 156s + go-race 144s = 12.5 min of

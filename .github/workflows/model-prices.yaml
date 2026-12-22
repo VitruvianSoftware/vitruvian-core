@@ -46,9 +46,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-          fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
+      - uses: ./.github/actions/fetch-history
 
       # Plain rustc via rustc-build.sh (standard library + vitruvian_pycompat
       # only): no Bazel, no LLVM toolchain. The binaries go to $RUNNER_TEMP so
