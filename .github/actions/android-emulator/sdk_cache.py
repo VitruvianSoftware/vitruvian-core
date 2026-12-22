@@ -698,6 +698,39 @@ def measure_sdk_cache_bytes(
     return uncompressed, compressed, comp_name, rel_paths
 
 
+def wait_for_main_cache(
+    api,
+    key: str,
+    *,
+    max_attempts: int = 5,
+    retry_delay_seconds: float = 2.0,
+    sleep_fn=time.sleep,
+) -> tuple[bool, str | None]:
+    """Ask GitHub whether `key` is cached on `refs/heads/main`.
+
+    A new entry can take a moment to be listed, so this asks a few times.
+    Returns (found, error from the last attempt or None).
+    """
+    last_error = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            entries = api.list_caches(key=key)
+            last_error = None
+        except Exception as exc:
+            entries = []
+            last_error = str(exc)
+        if any(
+            isinstance(e, dict)
+            and e.get("key") == key
+            and e.get("ref") == "refs/heads/main"
+            for e in entries
+        ):
+            return True, None
+        if attempt < max_attempts and retry_delay_seconds > 0:
+            sleep_fn(retry_delay_seconds)
+    return False, last_error
+
+
 def confirm_and_prune_superseded_sdk_caches(
     api,
     *,
@@ -711,24 +744,13 @@ def confirm_and_prune_superseded_sdk_caches(
     if not matches_sdk_key_prefix(keep_key, key_prefix):
         raise ValueError("keep_key must be non-empty and match delimited key_prefix")
 
-    confirmed = False
-    last_error = None
-    for attempt in range(1, max_confirm_attempts + 1):
-        try:
-            entries = api.list_caches(key=keep_key)
-        except Exception as exc:
-            last_error = str(exc)
-            entries = []
-        if any(
-            isinstance(e, dict)
-            and e.get("key") == keep_key
-            and e.get("ref") == "refs/heads/main"
-            for e in entries
-        ):
-            confirmed = True
-            break
-        if attempt < max_confirm_attempts and retry_delay_seconds > 0:
-            sleep_fn(retry_delay_seconds)
+    confirmed, last_error = wait_for_main_cache(
+        api,
+        keep_key,
+        max_attempts=max_confirm_attempts,
+        retry_delay_seconds=retry_delay_seconds,
+        sleep_fn=sleep_fn,
+    )
 
     if not confirmed:
         detail = f" (last error: {last_error})" if last_error else ""
@@ -966,6 +988,15 @@ def _cmd_measure(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cache_api(api_url: str, repo: str, token: str):
+    guard_dir = Path(__file__).resolve().parent.parent / "setup-bazel"
+    if str(guard_dir) not in sys.path:
+        sys.path.insert(0, str(guard_dir))
+    from cache_capacity_guard import GitHubCacheApi  # type: ignore
+
+    return GitHubCacheApi(api_url, repo, token)
+
+
 def _cmd_prune(args: argparse.Namespace, sleep_fn=time.sleep) -> int:
     ref = os.environ.get("GITHUB_REF", "")
     if ref != "refs/heads/main":
@@ -984,12 +1015,7 @@ def _cmd_prune(args: argparse.Namespace, sleep_fn=time.sleep) -> int:
         )
         return 0
 
-    guard_dir = Path(__file__).resolve().parent.parent / "setup-bazel"
-    if str(guard_dir) not in sys.path:
-        sys.path.insert(0, str(guard_dir))
-    from cache_capacity_guard import GitHubCacheApi  # type: ignore
-
-    api = GitHubCacheApi(api_url, repo, token)
+    api = _cache_api(api_url, repo, token)
     res = confirm_and_prune_superseded_sdk_caches(
         api,
         key_prefix=args.key_prefix,
@@ -1020,6 +1046,74 @@ def _cmd_check_warm_keys(args: argparse.Namespace) -> int:
         print(f"::error::{mismatch}", file=sys.stderr, flush=True)
         return 1
     return 0
+
+
+def _why_not_saved(api, allow_save: str, compressed_bytes: str, limit_gb: str) -> str:
+    """Say in plain words why the image is missing from the cache."""
+    if not limit_gb:
+        return (
+            "the repository variable ACTIONS_CACHE_LIMIT_CONFIRMED_GB is empty, "
+            "so the save was skipped"
+        )
+    if allow_save == "true":
+        return (
+            "the save step ran but GitHub did not keep the entry; see that step's log"
+        )
+    if allow_save != "false":
+        return "the save step never ran"
+    try:
+        used, needed, limit = api.get_usage(), int(compressed_bytes), int(limit_gb)
+    except Exception:
+        used = needed = limit = 0
+    if used + needed > limit * 1_000_000_000:
+        return (
+            f"the Actions cache is full: {used / 1e9:.2f} GB used + "
+            f"{needed / 1e9:.2f} GB for this image is over the {limit} GB limit"
+        )
+    return "the cache space check refused the save; see its warning above"
+
+
+def _cmd_check_saved(args: argparse.Namespace, sleep_fn=time.sleep) -> int:
+    """Fail the warm-up when its image is not in the cache at the end of the run.
+
+    Asks GitHub instead of trusting the earlier steps: actions/cache/save
+    reports success even when the save failed.
+    """
+
+    def fail(reason: str) -> int:
+        print(
+            f"::error::Android image {args.system_image} was not saved to the cache: {reason}. "
+            "Until it is, jobs that boot it may download it from Google on every run.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 1
+
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    token = os.environ.get("GH_TOKEN", "")
+    api_url = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+    if not args.resolved_key:
+        return fail("the run produced no cache key for it")
+    if not repo or not token:
+        return fail(
+            "it could not be confirmed, GITHUB_REPOSITORY or GH_TOKEN is missing"
+        )
+
+    api = _cache_api(api_url, repo, token)
+    found, error = wait_for_main_cache(
+        api,
+        args.resolved_key,
+        retry_delay_seconds=args.retry_delay,
+        sleep_fn=sleep_fn,
+    )
+    if found:
+        print(f"Android image {args.system_image} is cached.", flush=True)
+        return 0
+    if error:
+        return fail(f"it could not be confirmed, GitHub's cache list failed ({error})")
+    return fail(
+        _why_not_saved(api, args.allow_save, args.compressed_bytes, args.limit_gb)
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1085,6 +1179,14 @@ def main(argv: list[str] | None = None) -> int:
     p_check_warm.add_argument("--target-key", default=None)
     p_check_warm.add_argument("--resolved-key", default=None)
 
+    p_check_saved = sub.add_parser("check-saved")
+    p_check_saved.add_argument("--system-image", required=True)
+    p_check_saved.add_argument("--resolved-key", required=True)
+    p_check_saved.add_argument("--allow-save", default="")
+    p_check_saved.add_argument("--compressed-bytes", default="")
+    p_check_saved.add_argument("--limit-gb", default="")
+    p_check_saved.add_argument("--retry-delay", type=float, default=2.0)
+
     args = parser.parse_args(argv)
     if args.cmd == "metadata":
         return _cmd_metadata(args)
@@ -1102,6 +1204,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_prune(args)
     if args.cmd == "check-warm-keys":
         return _cmd_check_warm_keys(args)
+    if args.cmd == "check-saved":
+        return _cmd_check_saved(args)
     return 2
 
 

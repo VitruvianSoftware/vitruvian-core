@@ -333,6 +333,30 @@ runs:
           --keep-key "${RESOLVED_KEY}" \
           --summary-file "${GITHUB_STEP_SUMMARY}"
 
+    # Warm-up only: saving the image is its whole job, so a skipped save (for
+    # example a full cache) must turn it red. It used to only warn, and the
+    # Wear OS image went uncached for weeks. Jobs that boot the emulator never
+    # run this, so a full cache cannot fail them.
+    - name: Fail if the image is not in the cache (main warm)
+      id: check-saved
+      if: github.ref == 'refs/heads/main' && inputs.boot == 'false' && steps.warm-lookup.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        SYSTEM_IMAGE: ${{ inputs.system-image }}
+        RESOLVED_KEY: ${{ steps.resolved.outputs.resolved-key }}
+        ALLOW_SAVE: ${{ steps.capacity-guard.outputs.allow_save }}
+        COMPRESSED_BYTES: ${{ steps.measure.outputs.compressed-bytes }}
+        LIMIT_GB: ${{ inputs.cache-limit-gb }}
+      run: |
+        set -euo pipefail
+        python3 "${GITHUB_ACTION_PATH}/sdk_cache.py" check-saved \
+          --system-image "${SYSTEM_IMAGE}" \
+          --resolved-key "${RESOLVED_KEY}" \
+          --allow-save "${ALLOW_SAVE}" \
+          --compressed-bytes "${COMPRESSED_BYTES}" \
+          --limit-gb "${LIMIT_GB}"
+
     - name: Verify warm target key matches resolved key (main warm)
       id: check-warm-keys
       if: github.ref == 'refs/heads/main' && inputs.boot == 'false' && steps.warm-target.outputs.target-key != '' && steps.resolved.outputs.resolved-key != '' && steps.warm-lookup.outputs.cache-hit != 'true' && steps.verify-restore.outputs.usable != 'true'

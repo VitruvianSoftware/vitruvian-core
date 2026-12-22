@@ -1261,6 +1261,151 @@ def test_warm_key_mismatch_and_cli(capsys):
         assert "::error::" not in captured.err
 
 
+_WEAR_IMAGE = "system-images;android-37.2;android-wear-signed;x86_64"
+_WEAR_KEY = (
+    "android-emulator-sdk-v2-Linux-X64-api37.2-system-images_android-37.2_"
+    "android-wear-signed_x86_64-rev-pt37.0.3-emu37.3.10-plat2-img1"
+)
+
+
+@pytest.fixture
+def cache_api(monkeypatch):
+    """A fake GitHub cache API; tests set the entries, usage and status."""
+    state = {"entries": [], "usage": 0, "status": 200}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(state["status"])
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            if self.path.endswith("/actions/cache/usage"):
+                body = {"active_caches_size_in_bytes": state["usage"]}
+            else:
+                body = {"actions_caches": state["entries"]}
+            self.wfile.write(json.dumps(body).encode("utf-8"))
+
+        def log_message(self, _fmt, *_args):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GH_TOKEN", "tok")
+    monkeypatch.setenv("GITHUB_API_URL", f"http://127.0.0.1:{srv.server_address[1]}")
+    try:
+        yield state
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def _check_saved(**overrides) -> int:
+    args = {
+        "system-image": _WEAR_IMAGE,
+        "resolved-key": _WEAR_KEY,
+        "allow-save": "true",
+        "compressed-bytes": "1726515682",
+        "limit-gb": "20",
+        "retry-delay": "0",
+        **overrides,
+    }
+    return sdk_cache.main(
+        ["check-saved", *(a for k, v in args.items() for a in (f"--{k}", v))]
+    )
+
+
+def test_check_saved_passes_when_the_image_is_cached_on_main(cache_api, capsys):
+    cache_api["entries"] = [{"id": 1, "ref": "refs/heads/main", "key": _WEAR_KEY}]
+    assert _check_saved() == 0
+    assert "::error::" not in capsys.readouterr().err
+
+
+def test_check_saved_fails_when_a_full_cache_skipped_the_save(cache_api, capsys):
+    # The warm-up of 2026-12-21: 19.95 GB used, 1.73 GB needed, 20 GB limit.
+    # The save was skipped with a warning and the run stayed green.
+    cache_api["usage"] = 19948104318
+    assert _check_saved(**{"allow-save": "false"}) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("::error::") and err.count("\n") == 1
+    assert _WEAR_IMAGE in err
+    assert "cache is full" in err
+    for size in ("19.95 GB", "1.73 GB", "20 GB"):
+        assert size in err
+
+
+@pytest.mark.parametrize(
+    ("overrides", "reason"),
+    [
+        ({"allow-save": "false"}, "space check refused"),
+        ({"allow-save": "true"}, "save step ran"),
+        ({"allow-save": ""}, "save step never ran"),
+        ({"limit-gb": "", "allow-save": ""}, "ACTIONS_CACHE_LIMIT_CONFIRMED_GB"),
+        ({"resolved-key": ""}, "no cache key"),
+    ],
+)
+def test_check_saved_fails_for_any_other_reason(cache_api, capsys, overrides, reason):
+    # Only a pull request holds the key, and nothing else can read that entry.
+    cache_api["entries"] = [{"id": 1, "ref": "refs/pull/1/merge", "key": _WEAR_KEY}]
+    assert _check_saved(**overrides) == 1
+    err = capsys.readouterr().err
+    assert _WEAR_IMAGE in err
+    assert reason in err
+
+
+def test_check_saved_fails_when_github_cannot_be_asked(cache_api, capsys, monkeypatch):
+    cache_api["status"] = 500
+    assert _check_saved() == 1
+    err = capsys.readouterr().err
+    assert _WEAR_IMAGE in err
+    assert "could not be confirmed" in err and "500" in err
+
+    monkeypatch.setenv("GH_TOKEN", "")
+    assert _check_saved() == 1
+    assert "GH_TOKEN" in capsys.readouterr().err
+
+
+def test_action_checks_the_save_on_warm_runs_only():
+    main_warm = {
+        "github_ref": "refs/heads/main",
+        "boot": "false",
+        "github_token": "tok",
+        "cache_limit_gb": "20",
+    }
+    # Every way of not saving still reaches the check.
+    for skipped in (
+        {},
+        {"allow_save": "false"},
+        {"exact_hit": "true"},
+        {"resolved_key": ""},
+        {"target_key": ""},
+        {"cache_limit_gb": ""},
+        {"github_token": ""},
+    ):
+        steps = _simulate_action_steps(**{**main_warm, **skipped})
+        assert "check-saved" in steps, skipped
+        if "cache-save" in steps:
+            assert steps.index("cache-save") < steps.index("check-saved")
+
+    # Already cached: nothing to save, nothing to check.
+    assert "check-saved" not in _simulate_action_steps(**main_warm, warm_hit="true")
+
+    # Presubmit and the merge queue boot the emulator, and must never fail
+    # because the cache is full.
+    for ref in (
+        "refs/pull/1/merge",
+        "refs/heads/gh-readonly-queue/main/pr-1-abc",
+        "refs/heads/main",
+    ):
+        steps = _simulate_action_steps(
+            github_ref=ref,
+            boot="true",
+            github_token="tok",
+            cache_limit_gb="20",
+            allow_save="false",
+        )
+        assert "check-saved" not in steps, ref
+
+
 def test_action_and_workflow_consistency():
     action_path = Path(os.environ["ANDROID_EMULATOR_ACTION_PATH"])
     wf_path = Path(os.environ["ANDROID_EMULATOR_WORKFLOW_PATH"])
