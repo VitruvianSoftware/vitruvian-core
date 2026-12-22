@@ -46,7 +46,7 @@ spec:
           version: v3
           values: |
             image:
-              tag: v0.29.8
+              tag: v0.29.9
             automountServiceAccountToken: false
             podSecurityContext:
               fsGroup: 65533
@@ -123,7 +123,7 @@ spec:
                     key: oidc-client-secret
             sidecars:
               policy-sync:
-                image: ghcr.io/juanfont/headscale:v0.29.8-debug@sha256:942e6abf4decda8ab7326c4666d89760084859ecbd5f18150b31f34b5a8e03e8
+                image: ghcr.io/juanfont/headscale:v0.29.9-debug@sha256:2d76819bd095287a689ff02d9cd61791baf0c6d59794bcdab6be67a9ce59c6ad
                 imagePullPolicy: IfNotPresent
                 env:
                   HEADSCALE_CONFIG: /tmp/headscale-cli.yaml
