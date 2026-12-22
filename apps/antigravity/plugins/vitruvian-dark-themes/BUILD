@@ -6,7 +6,7 @@
 wallpapers and syntax palettes built on top of the #101010 / #007acc dark theme.
 """
 
-load("@rules_rust//rust:defs.bzl", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
 
 # gazelle:ignore
 
@@ -38,6 +38,20 @@ rust_test(
     deps = [
         "@crates//:serde_json",
     ],
+)
+
+# Draws assets/*-v2.svg in place: bazel run :wallpapers_v2_gen
+rust_binary(
+    name = "wallpapers_v2_gen",
+    srcs = ["wallpapers_v2_gen.rs"],
+    edition = "2021",
+)
+
+rust_test(
+    name = "wallpapers_v2_gen_test",
+    size = "small",
+    crate = ":wallpapers_v2_gen",
+    edition = "2021",
 )
 
 filegroup(

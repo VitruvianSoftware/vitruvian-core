@@ -1,0 +1,54 @@
+{
+  "id": "abrial-radar-v2",
+  "label": "Abrial Radar v2",
+  "mode": "dark",
+  "seeds": {
+    "background": "#101010",
+    "foreground": "#cccccc",
+    "primary": "#007acc",
+    "homeGlow": "#38bdf81a",
+    "sidebar": "#0e1316",
+    "card": "#131b20",
+    "border": "#38bdf822",
+    "cardBorder": "#38bdf82e",
+    "codeForeground": "#bae6fd",
+    "link": "#7dd3fc",
+    "success": "#6ee7b7",
+    "warning": "#fbbf24",
+    "error": "#fb7185"
+  },
+  "syntax": {
+    "comment": "#6b8599",
+    "punctuation": "#94a3b8",
+    "property": "#7dd3fc",
+    "deleted": "#fb7185",
+    "inserted": "#6ee7b7",
+    "tag": "#38bdf8",
+    "constant": "#fda4af",
+    "number": "#fda4af",
+    "string": "#6ee7b7",
+    "attrName": "#fbbf24",
+    "builtin": "#7dd3fc",
+    "operator": "#cbd5e1",
+    "variable": "#e2e8f0",
+    "attrValue": "#6ee7b7",
+    "keyword": "#38bdf8",
+    "function": "#fbbf24",
+    "className": "#7dd3fc",
+    "regex": "#f59e0b"
+  },
+  "wallpapers": {
+    "home": {
+      "src": "assets/abrial-home-v2.svg",
+      "opacity": 1
+    },
+    "chat": {
+      "src": "assets/abrial-chat-v2.svg",
+      "opacity": 0.6
+    },
+    "chatColumn": {
+      "src": "assets/abrial-column-v2.svg",
+      "opacity": 0.6
+    }
+  }
+}
