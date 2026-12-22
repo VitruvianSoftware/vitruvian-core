@@ -20,7 +20,7 @@
 
 # Reclaim closed-PR, dead merge-queue, and superseded main LLVM Actions caches (#1450).
 #
-# The repo shares ONE Actions cache budget (20 GB, configured in
+# The repo shares ONE Actions cache budget (sized by
 # infrastructure/pulumi/platform/repo-config/actions-cache-limit-gb.txt) and
 # GitHub evicts by LRU once it is exceeded -- so orphaned or superseded entries
 # do not merely waste space, they evict the caches other lanes depend on. A
