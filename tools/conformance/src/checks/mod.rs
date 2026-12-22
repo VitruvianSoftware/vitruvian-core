@@ -31,6 +31,7 @@ mod governance;
 mod iac;
 mod labels;
 mod layout;
+mod mac_cache;
 mod maven_pin;
 mod node_toolcache;
 mod quarantine;
@@ -131,6 +132,7 @@ pub fn run_all(ctx: &Context) {
     rust_test_env::check_test_env(ctx);
     rust_test_tmp::check_test_temp_dirs(ctx);
     quarantine::check_quarantine(ctx);
+    mac_cache::check_mac_cache(ctx);
     maven_pin::check_maven_lock_files(ctx);
     toolchain_registration::check_toolchain_registration(ctx);
 }

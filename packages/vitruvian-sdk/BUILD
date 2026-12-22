@@ -762,9 +762,13 @@ rust_test(
 # this package, so the package's `Package.swift` is built here too. Then
 # `validate` and `run` are held to pass on what was built.
 #
-# Not hermetic, so `no-sandbox` and `no-remote`, as the app's unit tests are,
-# and `manual` and macOS-only: the pipeline unit names it. It needs no
+# Not hermetic, so `no-sandbox` and `no-remote-exec`, as the app's unit tests
+# are, and `manual` and macOS-only: the pipeline unit names it. It needs no
 # network: the tool's one dependency is the copy of this package beside it.
+# Its result may be shared through the remote cache (`no-remote-exec`, not
+# `no-remote`): it was 65 to 90 seconds of every mac-tools run, on inputs that
+# had not changed. Everything it reads is declared below except the Mac's own
+# Swift, which `.xcode-version` stands for: a new Xcode runs it fresh.
 # What it gives `swift build`, and why, all of it inside the test's own
 # temporary folder, which it deletes:
 #   HOME, CFFIXED_USER_HOME  SwiftPM's caches and configuration go under the
@@ -786,6 +790,7 @@ rust_test(
     data = [
         "Package.swift",
         ":vitruvian-tool",
+        "//:.xcode-version",
     ] + glob([
         "Sources/**",
         "Tests/**",
@@ -794,7 +799,7 @@ rust_test(
     edition = "2021",
     tags = [
         "manual",
-        "no-remote",
+        "no-remote-exec",
         "no-sandbox",
     ],
     target_compatible_with = ["@platforms//os:macos"],

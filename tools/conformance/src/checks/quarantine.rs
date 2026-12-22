@@ -143,7 +143,7 @@ pub fn tagged(pkg: &str, text: &str) -> Vec<Tagged> {
     out
 }
 
-fn opens_rule(line: &str) -> bool {
+pub(super) fn opens_rule(line: &str) -> bool {
     let Some(paren) = line.find('(') else {
         return false;
     };
@@ -159,7 +159,7 @@ fn opens_rule(line: &str) -> bool {
 }
 
 /// `name = "x"` on this line, as `x`.
-fn name_of(line: &str) -> Option<String> {
+pub(super) fn name_of(line: &str) -> Option<String> {
     let t = line.trim_start();
     let rest = t
         .strip_prefix("name")?

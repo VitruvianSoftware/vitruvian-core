@@ -654,20 +654,126 @@ fn queued_misses_when_github_cannot_answer() {
     assert_miss(&q.run(&[]), "the changed files cannot be listed");
 }
 
-#[test]
-fn queued_misses_on_300_or_more_changed_files() {
-    let q = Queued::new();
-    let mut body = String::from(r#"{"files":["#);
-    for _ in 0..300 {
-        body.push_str(r#"{"filename":"x"},"#);
+// --- queued: pushes whose files the compare answer does not list whole
+
+/// `n` changed files named `<stem><i>`, as GitHub lists them.
+fn file_list(stem: &str, n: usize) -> String {
+    (0..n)
+        .map(|i| format!(r#"{{"filename":"{stem}{i}"}}"#))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+impl Queued {
+    /// A compare answer cut short at 300 files, for a push of `shas`.
+    fn long_compare(&self, shas: &[&str], total_commits: usize) {
+        let commits: Vec<String> = shas.iter().map(|s| format!(r#"{{"sha":"{s}"}}"#)).collect();
+        self.compare(&format!(
+            r#"{{"total_commits":{total_commits},"commits":[{}],"files":[{}]}}"#,
+            commits.join(","),
+            file_list("x", 300)
+        ));
     }
-    body.push_str(r#"{"filename":"last"}]}"#);
-    q.compare(&body);
+
+    fn commit_page(&self, sha: &str, page: usize, files: &str) {
+        self.g.reply(
+            &format!("repos/o/r/commits/{sha}?per_page=100&page={page}"),
+            &format!(r#"{{"sha":"{sha}","files":[{files}]}}"#),
+        );
+    }
+}
+
+/// An upstream sync changes hundreds of files. The queue passed this exact
+/// tree, so main must not run it all again (four times on 2026-12-21).
+#[test]
+fn a_push_of_300_or_more_files_is_read_commit_by_commit() {
+    let q = Queued::new();
     q.queue_runs(&q.matching(300));
-    assert_miss(
-        &q.run(&[]),
-        "300 or more changed files (the list may be cut short)",
+    let (one, two) = (q.before.clone(), q.head.clone());
+    q.long_compare(&[&one, &two], 2);
+    q.commit_page(&one, 1, &file_list("a", 100));
+    q.commit_page(&one, 2, &file_list("b", 100));
+    q.commit_page(&one, 3, &file_list("c", 30));
+    q.commit_page(&two, 1, &file_list("d", 80));
+    let o = q.run(&[]);
+    assert!(
+        said(&o, "verdict=hit") && said(&o, "run=300"),
+        "{o:?}\nasked: {}",
+        q.g.calls()
     );
+
+    // A cache key's file on the last page of the last commit still counts.
+    q.commit_page(
+        &two,
+        1,
+        &format!(r#"{},{{"filename":"MODULE.bazel"}}"#, file_list("d", 80)),
+    );
+    assert_hit_cache_key(&q.run(&[]), "MODULE.bazel in a long push");
+    // And so does one on a full middle page, whose last file it is.
+    q.commit_page(&two, 1, &file_list("d", 80));
+    q.commit_page(
+        &one,
+        2,
+        &format!(r#"{},{{"filename":"go.sum"}}"#, file_list("b", 99)),
+    );
+    assert_hit_cache_key(&q.run(&[]), "go.sum on a middle page");
+}
+
+#[test]
+fn a_long_push_that_cannot_be_listed_whole_is_a_miss() {
+    let q = Queued::new();
+    q.queue_runs(&q.matching(300));
+    let head = q.head.clone();
+
+    q.long_compare(&[&head], 1);
+    assert_miss(&q.run(&[]), "the commit's files cannot be read");
+
+    q.commit_page(&head, 1, &file_list("a", 100));
+    assert_miss(&q.run(&[]), "the second page cannot be read");
+
+    q.g.reply(
+        &format!("repos/o/r/commits/{head}?per_page=100&page=2"),
+        r#"{"message":"Server Error"}"#,
+    );
+    assert_miss(&q.run(&[]), "the second page is not a commit");
+
+    q.commit_page(&head, 2, "");
+    assert!(said(&q.run(&[]), "verdict=hit"), "both pages are there");
+
+    q.long_compare(&[&head], 2);
+    assert_miss(&q.run(&[]), "the push holds a commit the answer leaves out");
+
+    q.long_compare(&[], 0);
+    assert_miss(&q.run(&[]), "300 files and no commit");
+
+    // GitHub stops at 3,000 files of a commit: a full last page is a doubt.
+    q.long_compare(&[&head], 1);
+    for page in 1..=30 {
+        q.commit_page(&head, page, &file_list("a", 100));
+    }
+    assert_miss(&q.run(&[]), "a commit of 3,000 files or more");
+    q.commit_page(&head, 30, &file_list("a", 99));
+    assert!(
+        said(&q.run(&[]), "verdict=hit"),
+        "2,999 files are all listed"
+    );
+}
+
+/// Two syncs of one upstream version: the second lands with nothing left to
+/// change.
+#[test]
+fn a_push_that_changed_no_file_is_a_hit() {
+    let q = Queued::new();
+    q.queue_runs(&q.matching(300));
+    q.changed(&[]);
+    let o = q.run(&[]);
+    assert!(said(&o, "verdict=hit") && said(&o, "run=300"), "{o:?}");
+
+    // An answer with no file list at all is not "no files".
+    for body in ["{}", r#"{"files":null}"#, r#"{"message":"Not Found"}"#] {
+        q.compare(body);
+        assert_miss(&q.run(&[]), body);
+    }
 }
 
 // --- queued: a main-only cache key moved (hit-cache-key)

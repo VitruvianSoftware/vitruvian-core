@@ -365,6 +365,7 @@ impl Context {
             ("RUSTTESTENV", "Rust tests and the process environment (no test calls set_var/remove_var: tests run as threads of one process)"),
             ("RUSTTESTTMP", "Rust test scratch folders (no test joins a fixed name onto the system temp dir: copies that run at once share it)"),
             ("QUARANTINE", "Quarantined tests (each cites its tracking issue; none guards signing, notarizing, release packaging, security or migration safety; no e2e suite)"),
+            ("MACCACHE", "Mac test results (a test in a Mac unit shares its result through the remote cache, or says why not)"),
             ("DISPATCHGATE", "Dispatch gate (a hand-started run of a branch never reaches a GitHub Environment: those jobs require main)"),
             ("RELEASETAGS", "Release-tag exemptions (no rolling tag starts with a release-please release tag prefix)"),
             ("OCIBASE", "Container base images (no oci.pull from Docker Hub, which rate-limits shared runners)"),
