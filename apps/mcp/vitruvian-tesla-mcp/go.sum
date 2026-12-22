@@ -1,7 +1,7 @@
 github.com/JuulLabs-OSS/cbgo v0.0.1 h1:A5JdglvFot1J9qYR0POZ4qInttpsVPN9lqatjaPp2ro=
 github.com/JuulLabs-OSS/cbgo v0.0.1/go.mod h1:L4YtGP+gnyD84w7+jN66ncspFRfOYB5aj9QSXaFHmBA=
-github.com/VitruvianSoftware/vitruvian-sdk/go v1.12.0 h1:TKfb86D4ge1t1g4dfHNnrsTaCS/6rYcumj2fB8UG3hU=
-github.com/VitruvianSoftware/vitruvian-sdk/go v1.12.0/go.mod h1:I7XdJ4LGYrfy1h2t1m+7e6N1bIjH5NOb8Qp05Jn+6W4=
+github.com/VitruvianSoftware/vitruvian-sdk/go v1.13.0 h1:bRZbXXk4yr2IHeJyE0HPJHz55rJZ5hA7mWDDuv8EoQc=
+github.com/VitruvianSoftware/vitruvian-sdk/go v1.13.0/go.mod h1:I7XdJ4LGYrfy1h2t1m+7e6N1bIjH5NOb8Qp05Jn+6W4=
 github.com/cronokirby/saferith v0.33.0 h1:TgoQlfsD4LIwx71+ChfRcIpjkw+RPOapDEVxa+LhwLo=
 github.com/cronokirby/saferith v0.33.0/go.mod h1:QKJhjoqUtBsXCAVEjw38mFqoi7DebT7kthcD7UzbnoA=
 github.com/go-ble/ble v0.0.0-20240122180141-8c5522f54333 h1:bQK6D51cNzMSTyAf0HtM30V2IbljHTDam7jru9JNlJA=
