@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.32](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.31...vitruvian-pilot-v0.1.32) (2026-12-22)
+
+
+### Bug Fixes
+
+* **vitruvian-pilot:** count Allow only from a person, and re-check the screen after it ([#7160](https://github.com/VitruvianSoftware/vitruvian-core/issues/7160)) ([8ac7beb](https://github.com/VitruvianSoftware/vitruvian-core/commit/8ac7beb16e13c479c9aadc307b0df496baac833d))
+
 ## [0.1.31](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.30...vitruvian-pilot-v0.1.31) (2026-12-20)
 
 
