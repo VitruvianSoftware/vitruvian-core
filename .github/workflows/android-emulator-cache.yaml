@@ -31,6 +31,9 @@ name: Android Emulator SDK Cache
 # One entry per system image a unit boots: the phone default, and the Wear OS
 # image vitruvian-watch-launch names with emulator_system_image. A unit whose
 # image is not listed here downloads it on every run.
+#
+# A job here goes red when its image is not in the cache at the end of the run,
+# for example because the shared cache is full.
 
 on:
   push:
