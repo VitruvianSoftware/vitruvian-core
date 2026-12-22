@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 //! Draws the v2 wallpapers. Gear meshing, radar timing and the rollout cascade
-//! are computed, so change a constant here and regenerate, not the SVGs:
+//! are computed, so change a constant here and regenerate, not the SVGs.
+//! Leonardo's machines are in `inventions.rs`:
 //!
 //!   bazel run //apps/antigravity/plugins/vitruvian-dark-themes:wallpapers_v2_gen
 //!
@@ -15,6 +16,8 @@ use std::f64::consts::TAU;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
+
+mod inventions;
 
 const PKG: &str = "apps/antigravity/plugins/vitruvian-dark-themes";
 
@@ -188,37 +191,6 @@ fn draw_gear(css: &mut String, id: &str, g: &Gear, tick: f64, spokes: u32) -> St
     s
 }
 
-/// Leonardo's aerial screw seen from the side at rotation `turn` (0..1).
-/// Returns (sail surface, outer edge with ribs).
-fn aerial_screw(turn: f64) -> (String, String) {
-    const STEPS: usize = 72;
-    const TURNS: f64 = 2.0;
-    let at = |i: usize| {
-        let t = i as f64 / STEPS as f64;
-        let a = TAU * (TURNS * t + turn);
-        let r = 98.0 - 66.0 * t;
-        let y = 68.0 - 146.0 * t;
-        (r * a.cos(), y + r * 0.24 * a.sin(), y)
-    };
-    let (mut sail, mut lines) = (String::new(), String::new());
-    for i in 0..=STEPS {
-        let (x, y, axis) = at(i);
-        let _ = write!(lines, "{}{x:.0} {y:.1}", if i == 0 { 'M' } else { 'L' });
-        if i < STEPS {
-            let (x2, y2, axis2) = at(i + 1);
-            let _ = write!(
-                sail,
-                "M0 {axis:.0}L{x:.0} {y:.0}L{x2:.0} {y2:.0}L0 {axis2:.0}Z"
-            );
-        }
-    }
-    for i in (0..=STEPS).step_by(4) {
-        let (x, y, axis) = at(i);
-        let _ = write!(lines, "M0 {axis:.1}L{x:.0} {y:.1}");
-    }
-    (sail, lines)
-}
-
 fn drafting_home(medallion: &str) -> String {
     let mut css = String::from(SPIN);
     let ring = Gear {
@@ -241,41 +213,32 @@ fn drafting_home(medallion: &str) -> String {
     gears += &draw_gear(&mut css, "g-small", &small, 1.0, 3);
     gears += &draw_gear(&mut css, "g-output", &output, 1.0, 4);
 
-    // The screw turns with the output pinion: same shaft, same 20 second turn.
-    const FRAMES: usize = 20;
-    let (mut kf_sail, mut kf_lines) = (
-        String::from("@keyframes sail {"),
-        String::from("@keyframes rig {"),
-    );
-    for f in 0..=FRAMES {
-        let (sail, lines) = aerial_screw(-(f as f64) / FRAMES as f64);
-        let pct = 100.0 * f as f64 / FRAMES as f64;
-        let _ = write!(kf_sail, "{pct:.0}%{{d:path('{sail}')}}");
-        let _ = write!(kf_lines, "{pct:.0}%{{d:path('{lines}')}}");
-    }
-    let _ = write!(
-        css,
-        "{kf_sail}}}\n{kf_lines}}}\n.sail {{ animation: sail 20s linear infinite; }}\n.rig {{ animation: rig 20s linear infinite; }}\n"
-    );
     // One entrance: the construction lines are drawn, then the machine runs.
     css += "@keyframes draw { from { stroke-dashoffset: 1; } }\n.ink { animation: draw 2.6s cubic-bezier(.3,0,.2,1) backwards; }\n";
 
-    let (sail, rig) = aerial_screw(0.0);
-    let (sx, sy) = (1136.0, 166.0);
     let mut body = String::from("<rect width=\"1600\" height=\"900\" fill=\"url(#lamp)\"/>\n");
 
     // Construction: centre lines, and the line of centres through each mesh.
     body += "<g fill=\"none\" stroke=\"#d6b370\" stroke-opacity=\".3\" stroke-width=\".9\">\n";
     for d in [
-        format!("M{:.0} {:.0}H{:.0}", small.x - 90.0, ring.y, sx + 170.0),
+        format!(
+            "M{:.0} {:.0}H{:.0}",
+            small.x - 90.0,
+            ring.y,
+            output.x + 48.0
+        ),
         format!("M{:.0} 0V420", ring.x),
         format!(
             "M{:.1} {:.1}L{:.1} {:.1}L{:.1} {:.1}L{:.1} {:.1}",
             ring.x, ring.y, pinion.x, pinion.y, wheel.x, wheel.y, small.x, small.y
         ),
         format!(
-            "M{:.1} {:.1}L{:.1} {:.1}H{sx:.0}",
-            ring.x, ring.y, output.x, output.y
+            "M{:.1} {:.1}L{:.1} {:.1}H{:.0}",
+            ring.x,
+            ring.y,
+            output.x,
+            output.y,
+            output.x + 48.0
         ),
         // The square and circle of the Vitruvian canon, struck around the ring gear.
         format!(
@@ -301,15 +264,7 @@ fn drafting_home(medallion: &str) -> String {
         ring.x, ring.y, ring.x - 153.0, ring.y - 153.0
     );
 
-    // Aerial screw: shaft, deck and stays stand still, the sail turns.
-    let _ = write!(
-        body,
-        "<g transform=\"translate({sx} {sy})\" fill=\"none\" stroke=\"#d6b370\">\n\
-         <g stroke-opacity=\".5\"><path d=\"M0 -92V118\" stroke-width=\"2.2\"/><ellipse cy=\"126\" rx=\"86\" ry=\"20\"/><ellipse cy=\"132\" rx=\"86\" ry=\"20\" stroke-opacity=\".25\"/><ellipse cy=\"126\" rx=\"30\" ry=\"7\"/>\
-         <path d=\"M0 80L-62 140M0 80L62 140M0 80L-40 109M0 80L40 109\" stroke-opacity=\".35\"/></g>\n\
-         <path class=\"sail\" d=\"{sail}\" fill=\"#e8d9b8\" fill-opacity=\".10\" stroke=\"none\"/>\n\
-         <path class=\"rig\" d=\"{rig}\" stroke=\"#f0e2c4\" stroke-opacity=\".72\" stroke-width=\"1.1\" stroke-linejoin=\"round\"/></g>\n"
-    );
+    body += &inventions::gallery(&mut css);
 
     // Tooth counts, the way a drawing would call them out.
     body += "<g font-family=\"Iowan Old Style, Palatino, Georgia, serif\" font-style=\"italic\" font-size=\"13\" fill=\"#d6b370\" fill-opacity=\".75\" text-anchor=\"middle\">\n";

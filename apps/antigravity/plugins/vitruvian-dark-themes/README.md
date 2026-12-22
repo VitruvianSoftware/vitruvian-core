@@ -19,7 +19,7 @@ The originals stay as the baseline. Each v2 sits next to its original in the pre
 
 | Preset | What drives the scene |
 | --- | --- |
-| **Vitruvian Drafting v2** | The medallion is the hub of a gear train that turns Leonardo's aerial screw. Every gear moves one tooth per second, so each takes as many seconds to turn as it has teeth. |
+| **Vitruvian Drafting v2** | The medallion is the hub of a gear train where every gear moves one tooth per second. Around it, fifteen of Leonardo's machines take turns, each one working: three at a time in a wide window, one in a narrow one, twelve seconds each. |
 | **Abrial Radar v2** | A scope rises behind the composer. Aircraft only move when the beam reaches them, and leave a trail of past positions. |
 | **k3s Mesh v2** | A commit reaches Argo CD, fans out to six apps, and their pods are replaced one at a time. |
 
@@ -27,7 +27,8 @@ Antigravity fades Home art from top to bottom and covers the middle with the
 greeting and composer, so v2 scenes keep their subject in the top 40%. The v2
 themes also color the sidebar, cards, borders and links.
 
-The v2 SVGs are generated. Edit `wallpapers_v2_gen.rs`, then run:
+The v2 SVGs are generated. Edit `wallpapers_v2_gen.rs`, or `inventions.rs` for
+Leonardo's machines, then run:
 
 ```bash
 bazel run //apps/antigravity/plugins/vitruvian-dark-themes:wallpapers_v2_gen

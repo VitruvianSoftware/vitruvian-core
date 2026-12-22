@@ -43,7 +43,11 @@ rust_test(
 # Draws assets/*-v2.svg in place: bazel run :wallpapers_v2_gen
 rust_binary(
     name = "wallpapers_v2_gen",
-    srcs = ["wallpapers_v2_gen.rs"],
+    srcs = [
+        "inventions.rs",
+        "wallpapers_v2_gen.rs",
+    ],
+    crate_root = "wallpapers_v2_gen.rs",
     edition = "2021",
 )
 
