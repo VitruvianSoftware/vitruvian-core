@@ -216,6 +216,10 @@ public final class ClientSession {
         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
         connection = BrainConnection(url: config.brainURL)
         history = FrameHistory(staleMs: config.staleMs)
+        if rechecksAfterConfirm {
+            history.capacity = FrameHistory.confirmCapacity
+            history.forgottenIsStale = true
+        }
         let browser: () -> URL? = { [weak self] in
             guard let self, let target = self.config.targetApp else { return nil }
             let bound = self.capturer?.bound
@@ -268,6 +272,47 @@ public final class ClientSession {
     /// numbered badges on the target app's controls all at once, on their own
     /// layer (`ink.draw` shape `numbers`, `numberBadges`). Unset, as upstream.
     public var drawsNumberBadges: Bool = ProcessInfo.processInfo.environment["FREEFALL_NUMBER_BADGES"] == "1"
+
+    /// Patch 010 (`FREEFALL_RECHECK_AFTER_CONFIRM=1`): a line the user had to
+    /// allow is checked against the screen again before it runs, however long
+    /// the answer took: a point the way every point is (`history`, which then
+    /// keeps enough frames), typed text and keys by where they would land
+    /// (`readKeyTarget`). Unset, as upstream.
+    public let rechecksAfterConfirm: Bool = ProcessInfo.processInfo.environment["FREEFALL_RECHECK_AFTER_CONFIRM"] == "1"
+    /// Where the keys of an app go now. Tests replace it so they never read
+    /// the real screen.
+    public var readKeyTarget: (pid_t?) -> KeyTarget = KeyTarget.read
+    /// The line the user was last asked about and where its keys would have
+    /// gone then. Only the `work` queue touches it.
+    private var asked: (cmdID: String, keys: KeyTarget)?
+    /// That line's id, for the main thread.
+    private var askedID: String?
+    /// The apps whose windows offer Allow. Answering there can bring one to
+    /// the front, and the keys go back to the app the user was asked about.
+    public var offersAllow: (pid_t) -> Bool = { _ in false }
+
+    /// The app keys go to: Drive types into whatever is in front.
+    private func keysPID() -> pid_t? {
+        config.mode == .drive ? Apps.frontmost?.processIdentifier : executor.targetPID(at: nil)
+    }
+
+    /// Why the keys of a line the user allowed would now land somewhere else
+    /// than when they were asked, or nil. On the `work` queue.
+    private func keysMoved(_ cmd: WireCommand, _ command: Command) -> String? {
+        guard rechecksAfterConfirm, command.sendsKeys, let asked, asked.cmdID == cmd.cmd_id else { return nil }
+        var front = keysPID()
+        if config.mode == .drive, let was = asked.keys.pid, let f = front, f != was, offersAllow(f) {
+            executor.activateApp(was)
+            _ = executor.waitFrontmost(was)
+            front = keysPID()
+        }
+        var now = readKeyTarget(front)
+        if asked.keys.field != nil, now.field == nil {
+            usleep(100_000)  // the app may just be slow to answer: ask once more
+            now = readKeyTarget(keysPID())
+        }
+        return asked.keys.changed(to: now)
+    }
 
     /// What this client tells the brain it can do.
     var capabilities: [String] {
@@ -763,7 +808,7 @@ public final class ClientSession {
         send(EventType.mediaFrameMeta, f.meta)
         history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
         frames[f.seq] = f.mapping
-        if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
+        if frames.count > history.capacity, let oldest = frames.keys.min() { frames[oldest] = nil }
         latest = f.mapping
         events.frame(f)
         refreshElements(seq: f.seq, mapping: f.mapping)
@@ -1072,6 +1117,13 @@ public final class ClientSession {
     }
 
     func confirm(_ r: ConfirmRequest) {
+        if rechecksAfterConfirm, let id = r.cmd_id {
+            askedID = id
+            work.async { [weak self] in
+                guard let self else { return }
+                self.asked = (id, self.readKeyTarget(self.keysPID()))
+            }
+        }
         if let o = overlay {
             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
                                    countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
@@ -1331,7 +1383,14 @@ public final class ClientSession {
         // own frame: a screen that changed since is not a reason to fail it
         // (public #938).
         let readsItsFrame: Bool = { if case .inspect = command { return true } else { return false } }()
-        if !readsItsFrame, let pt = command.point, history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt) {
+        let grace = askedID != cmd.cmd_id  // patch 010: none for a line the user was asked about
+        if !readsItsFrame, let pt = command.point, history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt, grace: grace) {
+            finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+            return
+        }
+        // Patch 010: where a drag lets go counts as much as where it starts.
+        if rechecksAfterConfirm, case .drag(_, _, let x, let y) = command,
+           history.isStale(seq: cmd.frame_seq, now: clock.now(), point: (x, y), grace: grace) {
             finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
             return
         }
@@ -1363,7 +1422,11 @@ public final class ClientSession {
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
-            let out = backend.execute(command, mapping: mapping)
+            let moved = self.keysMoved(cmd, command)
+            // Reading takes a moment: a Stop meanwhile still wins.
+            guard self.generation == ticket else { return }
+            let out = moved.map { ExecOutcome(ok: false, error: "stale_target", via: "none", observed: ["detail": $0]) }
+                ?? backend.execute(command, mapping: mapping)
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
                 self.finish(cmd, out)

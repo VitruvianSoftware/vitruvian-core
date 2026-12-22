@@ -173,6 +173,10 @@ public final class BuddyModel: ObservableObject {
     /// Why the input being handled now cannot be the user's (it was posted
     /// by Freefall, or the executor is acting), or nil.
     var injectedReason: () -> String? = { BuddyModel.liveInjectedReason() }
+    /// Patch 010: the app's own check of a "yes" (Pilot: a person gave it, not
+    /// another program). Returns why it does not count, or nil. Unset, as
+    /// upstream.
+    public var approvalCheck: ((ConfirmSource) -> String?)?
     /// Local log lines (approvals and ignored approvals, with their source).
     public var onLog: ((String) -> Void)?
 
@@ -200,7 +204,8 @@ public final class BuddyModel: ObservableObject {
     public func answerConfirm(_ approved: Bool, source: ConfirmSource = .program) {
         guard let c = confirm else { return }
         if approved {
-            if let why = Self.approvalRefusal(sinceShown: clock() - c.start, injected: injectedReason()) {
+            let unchecked = approvalCheck?(source)  // asked every time: a press answers once
+            if let why = Self.approvalRefusal(sinceShown: clock() - c.start, injected: injectedReason()) ?? unchecked {
                 onLog?("confirmation \(c.id): approval by \(source.rawValue) ignored: \(why)")
                 return
             }

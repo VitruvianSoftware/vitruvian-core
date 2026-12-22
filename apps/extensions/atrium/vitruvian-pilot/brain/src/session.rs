@@ -184,6 +184,10 @@ const RECOVERY_HINTS: &[(&str, &str)] = &[
     ),
 ];
 const MAX_RECOVERIES: u32 = 2;
+/// Pilot's own (Freefall stops the task): the client found another screen than
+/// the one the user allowed the line on, and ran nothing. The planner looks
+/// again and the user is asked again, in every mode.
+const CHANGED_SINCE_ASKED: &str = "the screen changed while the user was deciding, so nothing was done. Look at the new screenshot and write the line again only if it still fits; the user is asked again.";
 
 /// `RECOVERY_HINTS`: the planner hint for a client refusal it may work
 /// around, by its code (whether the mode allows it: `modes::may_recover`).
@@ -3560,6 +3564,9 @@ impl Session {
             // a confirmation names them, and a line the user declines leaves
             // them so (gate.py `finalize` counts a hold only once it may run).
             let held_before = st.rules.held.clone();
+            // The text typed so far on the line, for the same reason: a Return
+            // that did not run must not make the gate forget what it would send.
+            let typed_before = self.inner.lock().unwrap().typed.clone();
             // With no known point, a refused release could not move back to
             // where the button went down: the hold is refused instead,
             // without asking the gate.
@@ -3647,14 +3654,17 @@ impl Session {
             // Live, a line the gate would ask about is asked about: the user
             // answers in the app (`WireGate.ask`, `SafetyGate.finalize`).
             let mut verdict = verdict;
+            let mut allowed_by_user = false;
             if verdict.outcome == "confirm" && st.mode != "dry-run" {
                 if self.ask_user(cmd, &verdict, &cmd_id, &held_before).await {
+                    allowed_by_user = true;
                     verdict.outcome = "allow";
                     verdict.reason += " (confirmed by user)";
                 } else {
                     verdict.outcome = "block";
                     verdict.reason += " (not confirmed)";
-                    st.rules.held = held_before;
+                    st.rules.held = held_before.clone();
+                    self.inner.lock().unwrap().typed = typed_before.clone();
                 }
             }
             let clock = |posted_t: f64| {
@@ -3985,8 +3995,24 @@ impl Session {
                     // verify the refused step (no early done next turn).
                     st.refused_turn = true;
                     let code = error.split(':').next().unwrap_or("").trim().to_string();
-                    if let Some(hint) = recovery_hint(&code)
-                        && crate::modes::may_recover(&st.mode)
+                    {
+                        // Nor did a refused Return run the text typed before it.
+                        let mut s = self.inner.lock().unwrap();
+                        if s.typed == Default::default() {
+                            s.typed = typed_before.clone();
+                        }
+                    }
+                    let hint = if allowed_by_user && code == "stale_target" {
+                        // It did nothing, so writing it again is no repeat:
+                        // the guard would skip it as one that already ran.
+                        out.actions.pop();
+                        st.rules.held = held_before;
+                        self.inner.lock().unwrap().typed = typed_before;
+                        Some(CHANGED_SINCE_ASKED)
+                    } else {
+                        recovery_hint(&code).filter(|_| crate::modes::may_recover(&st.mode))
+                    };
+                    if let Some(hint) = hint
                         && st.recoveries < MAX_RECOVERIES
                     {
                         // A refusal the planner can work around: the rest of

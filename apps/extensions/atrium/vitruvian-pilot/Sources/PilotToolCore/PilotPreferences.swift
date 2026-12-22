@@ -45,6 +45,7 @@ public enum PilotPointer: String, CaseIterable, Sendable {
 public struct PilotPreferences: Equatable, Sendable {
     public static let confirmationsKey = "confirmations"
     public static let askEveryActionKey = "askEveryAction"
+    public static let onlyPeopleAllowKey = "onlyPeopleAllow"
     public static let pointerKey = "pointer"
     public static let speakRepliesKey = "speakReplies"
     public static let drawingsVisibleKey = "drawingsVisible"
@@ -56,7 +57,7 @@ public struct PilotPreferences: Equatable, Sendable {
     public static let languageKey = "speechLanguage"
     public static let hideAppsKey = "hideApps"
     public static let liveKey = "live"
-    public static let keys = [confirmationsKey, askEveryActionKey, pointerKey, speakRepliesKey,
+    public static let keys = [confirmationsKey, askEveryActionKey, onlyPeopleAllowKey, pointerKey, speakRepliesKey,
                               drawingsVisibleKey, flyToTargetsKey, azureResourceKey, numbersKey, routinesKey, memoryKey,
                               languageKey, hideAppsKey, liveKey]
     /// Freefall's Live models (`live_provider`): off unless one is picked.
@@ -76,6 +77,9 @@ public struct PilotPreferences: Equatable, Sendable {
     public var confirmations = true
     /// Ask before every click and keystroke (OpenSky's Ask before).
     public var askEveryAction = false
+    /// Allow counts only from a person, not from another program that clicks
+    /// it (`ApprovalOrigin`; on). Off for a remote desktop Pilot does not know.
+    public var onlyPeopleAllow = true
     public var pointer: PilotPointer = .standard
     /// Speak replies aloud with the Mac's own voice (Freefall's Speak replies).
     public var speakReplies = false
@@ -129,6 +133,7 @@ public struct PilotPreferences: Equatable, Sendable {
         var p = PilotPreferences()
         if let v = bool(confirmationsKey) { p.confirmations = v }
         if let v = bool(askEveryActionKey) { p.askEveryAction = v }
+        if let v = bool(onlyPeopleAllowKey) { p.onlyPeopleAllow = v }
         if let v = string(pointerKey).flatMap(PilotPointer.init(rawValue:)) { p.pointer = v }
         if let v = bool(speakRepliesKey) { p.speakReplies = v }
         if let v = bool(drawingsVisibleKey) { p.drawingsVisible = v }

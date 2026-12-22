@@ -165,6 +165,14 @@
       "default": false
     },
     {
+      "id": "onlyPeopleAllow",
+      "title": {
+        "en": "Only a person can press Allow (not another program)"
+      },
+      "type": "boolean",
+      "default": true
+    },
+    {
       "id": "pointer",
       "title": {
         "en": "When I move the mouse while Pilot works"
