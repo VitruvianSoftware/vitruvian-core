@@ -218,6 +218,14 @@ public struct FrameHistory: Sendable {
     public var capacity: Int
     public private(set) var entries: [Entry] = []
 
+    /// Patch 010 (`FREEFALL_RECHECK_AFTER_CONFIRM=1`): frames kept so a
+    /// confirmation's wait, however busy the screen, never outlasts them
+    /// (over four minutes at four frames a second).
+    public static let confirmCapacity = 1024
+    /// Patch 010: a frame older than every one kept counts as changed: what
+    /// happened since is unknown. Off, as upstream (it counts as unchanged).
+    public var forgottenIsStale = false
+
     public init(staleMs: Double = 1500, capacity: Int = 64) {
         self.staleMs = staleMs
         self.capacity = capacity
@@ -233,9 +241,13 @@ public struct FrameHistory: Sendable {
     /// True when the command written against `seq` should be dropped. `point`
     /// is the command's target in frame pixels; when given, only changes that
     /// touch a small box around it count.
-    public func isStale(seq: UInt32?, now: Double, point: (x: Int, y: Int)? = nil, radius: Int = 48) -> Bool {
-        guard let seq, let base = entries.first(where: { $0.seq == seq }) else { return false }
-        guard (now - base.ts) * 1000 > staleMs else { return false }
+    /// Patch 010: `grace` false counts a change however young the frame is.
+    public func isStale(seq: UInt32?, now: Double, point: (x: Int, y: Int)? = nil, radius: Int = 48, grace: Bool = true) -> Bool {
+        guard let seq else { return false }
+        guard let base = entries.first(where: { $0.seq == seq }) else {
+            return forgottenIsStale && entries.first.map { seq < $0.seq } == true
+        }
+        guard !grace || (now - base.ts) * 1000 > staleMs else { return false }
         let later = entries.filter { $0.seq > seq }
         guard !later.isEmpty else { return false }
         guard let p = point else { return true }

@@ -1229,3 +1229,144 @@ async fn a_refusal_in_drive_stops_the_task() {
         "a second turn was planned"
     );
 }
+
+/// A model that presses Return again until it ran, as long as it is told why
+/// the last one did not; then it says it is done.
+struct PressesUntilItRuns;
+
+impl pilot_brain::planner::Planner for PressesUntilItRuns {
+    fn provider(&self) -> &str {
+        "test:presses"
+    }
+
+    fn stream(
+        &self,
+        call: &pilot_brain::planner::ModelCall,
+        sink: &mut dyn FnMut(pilot_brain::planner::Chunk) -> bool,
+    ) -> Result<(), String> {
+        let call = format!("{call:?}");
+        let untold = call.contains("(error: stale_target)")
+            && !call.contains("the screen changed while the user was deciding");
+        let reply = if call.contains("press return (ok)") || untold {
+            "done \"sent\"\n"
+        } else {
+            "press return\n"
+        };
+        sink(pilot_brain::planner::Chunk::Plain(reply.into()));
+        Ok(())
+    }
+}
+
+/// A model that types `sudo ls` in two halves, with a Return after each.
+#[derive(Default)]
+struct TypesInHalves(std::sync::atomic::AtomicUsize);
+
+impl pilot_brain::planner::Planner for TypesInHalves {
+    fn provider(&self) -> &str {
+        "test:halves"
+    }
+
+    fn stream(
+        &self,
+        _call: &pilot_brain::planner::ModelCall,
+        sink: &mut dyn FnMut(pilot_brain::planner::Chunk) -> bool,
+    ) -> Result<(), String> {
+        let half = match self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+            0 => "su",
+            _ => "do ls",
+        };
+        let reply = format!("type \"{half}\"\npress return\n");
+        sink(pilot_brain::planner::Chunk::Plain(reply));
+        Ok(())
+    }
+}
+
+/// The user is asked about each Return. They decline the first `declined`
+/// and allow the rest, but for the next `stale`
+/// the client finds the screen changed since it asked and runs nothing
+/// (`error`). Returns how often they were asked, every verdict of the
+/// gate, and how the last task ended: after
+/// a decline or another error than `stale_target` the task is asked for again.
+async fn returns_asked_about(
+    planner: Arc<dyn pilot_brain::planner::Planner>,
+    declined: usize,
+    stale: usize,
+    error: &str,
+) -> (usize, Vec<String>, String) {
+    let _one = ONE_DRIVE.lock().await;
+    let (mut tx, mut rx, session) = drive_session(planner).await;
+    let go = || event(&session, "input.text.append", json!({"text": "send it"}));
+    tx.send(go()).await.unwrap();
+    let (mut asked, mut verdicts, mut left, mut seq) =
+        (0, Vec::new(), declined > 0 || error != "stale_target", 17);
+    loop {
+        let ev = tokio::time::timeout(Duration::from_secs(20), next_text(&mut rx))
+            .await
+            .expect("the brain went quiet")
+            .expect("the session ended");
+        let data = &ev["data"];
+        match ev["type"].as_str().unwrap_or("") {
+            "computer.safety.finished" => {
+                let text = |k: &str| data[k].as_str().unwrap_or("").to_string();
+                verdicts.push(format!("{}: {}", text("outcome"), text("reason")));
+            }
+            "confirm.request" => {
+                let of_return = data["summary"].as_str().unwrap().contains("return");
+                asked += usize::from(of_return);
+                let no = of_return && asked <= declined;
+                let r = json!({"confirm_id": data["confirm_id"], "approved": !no});
+                tx.send(event(&session, "confirm.reply", r)).await.unwrap();
+            }
+            "computer.commands" => {
+                for c in data["cmds"].as_array().unwrap() {
+                    let changed = c["line"] == "press return" && asked <= declined + stale;
+                    let mut r = json!({"cmd_id": c["cmd_id"], "ok": !changed, "at": 0.3});
+                    if changed {
+                        r["error"] = json!(error);
+                    }
+                    let results = json!({"results": [r]});
+                    tx.send(event(&session, "computer.command.results", results))
+                        .await
+                        .unwrap();
+                    seq += 1;
+                    tx.send(frame_message(seq)).await.unwrap();
+                }
+            }
+            "task.updated" => {
+                let state = data["state"].as_str().unwrap_or("");
+                if state == "stopped" && left {
+                    left = false;
+                    tx.send(go()).await.unwrap();
+                } else if ["done", "stopped"].contains(&state) {
+                    return (asked, verdicts, state.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_allowed_on_a_changed_screen_is_asked_about_again() {
+    let (asked, _, ended) =
+        returns_asked_about(Arc::new(PressesUntilItRuns), 0, 1, "stale_target").await;
+    assert_eq!((asked, ended.as_str()), (2, "done"));
+    // A screen that never settles ends the task instead of asking forever.
+    let (asked, _, ended) =
+        returns_asked_about(Arc::new(PressesUntilItRuns), 0, 99, "stale_target").await;
+    assert_eq!((asked, ended.as_str()), (3, "stopped"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_return_that_did_not_run_leaves_the_typed_line_to_the_gate() {
+    for (declined, stale, error) in [(0, 1, "stale_target"), (1, 0, ""), (0, 1, "secure_input")] {
+        let halves = Arc::new(TypesInHalves::default());
+        let (asked, verdicts, ended) = returns_asked_about(halves, declined, stale, error).await;
+        assert_eq!((asked, ended.as_str()), (1, "stopped"), "{verdicts:?}");
+        let last = verdicts.last().unwrap();
+        assert!(
+            last.starts_with("block: dangerous shell text"),
+            "{verdicts:?}"
+        );
+    }
+}

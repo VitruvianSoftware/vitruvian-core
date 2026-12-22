@@ -67,6 +67,7 @@ public final class AgentRunner {
     private var session: ClientSession?
     private var overlay: OverlayController?
     private var confirms: ConfirmBridge?
+    private var approvals: ApprovalOrigin?
     private var celebratingOverlay: OverlayController?
     private var celebrateToken: UInt64 = 0
     private var needsBrainRestart = false
@@ -336,8 +337,8 @@ public final class AgentRunner {
             note("confirm answer for \(id) ignored: it is not the one waiting")
             return
         }
-        note("confirm \(approved ? "allowed" : "denied") by the user: \(c.summary)")
-        confirms?.answer(c.id, approved: approved)
+        let counted = confirms?.answer(c.id, approved: approved) == true
+        note("confirm \(approved ? "allowed" : "denied") in the panel\(counted ? "" : ", not counted"): \(c.summary)")
     }
 
     /// Stops the running task (as Esc twice or the app's Stop do).
@@ -743,6 +744,7 @@ public final class AgentRunner {
         session?.close()
         session = nil
         confirms = nil
+        approvals = nil
         overlay?.hide()
         overlay = nil
         brainInput = nil  // closing our end of its stdin ends the brain
@@ -881,11 +883,22 @@ public final class AgentRunner {
             ConfirmBridge(model: o.model) { [weak self] c in
                 guard let self else { return }
                 self.state.confirm = c
+                self.state.allowIgnored = nil
+                self.approvals?.listen(c != nil && self.preferences.onlyPeopleAllow)
                 self.note(c.map { "confirm asked: \($0.summary)" } ?? "confirm answered or gone")
                 self.changed()
             }
         }
+        approvals = overlay.map { _ in ApprovalOrigin() }
+        overlay?.model.approvalCheck = { [weak self] source in
+            guard let self, self.preferences.onlyPeopleAllow, let why = self.approvals?.refusal(viaAccessibility: source == .accessibility) else { return nil }
+            // Nothing else would show why the button did nothing.
+            self.state.allowIgnored = "Allow was ignored: \(why)."
+            self.changed()
+            return why
+        }
         let s = ClientSession(config: config, overlay: overlay)
+        s.offersAllow = ApprovalOrigin.offersAllow
         s.events.connected = { [weak self] _ in
             guard let self else { return }
             self.state.phase = .ready

@@ -104,6 +104,8 @@ public struct AgentState: Equatable, Sendable {
     public var heard: String?
     /// A line the brain waits for the user to allow (Allow / Deny).
     public var confirm: AgentConfirm?
+    /// Why the last Allow did not count, while the confirmation still waits.
+    public var allowIgnored: String?
     public var model: String = AgentModels.defaultSpec
     /// An API key is saved in the Keychain for the model's vendor.
     public var hasKey = false

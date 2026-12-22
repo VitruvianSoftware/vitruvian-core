@@ -130,6 +130,7 @@ public extension AgentState {
         row(nil, .plain(statusTitle), subtitle: statusDetail.map { .plain($0) }, icon: statusIcon)
         if let confirm {
             text(.plain("Pilot wants to: \(confirm.summary)"))
+            if let allowIgnored { text(.plain(allowIgnored), style: .secondary) }
             button(AgentBlocks.allow(confirm.id), "Allow")
             button(AgentBlocks.deny(confirm.id), "Deny")
         }

@@ -134,6 +134,21 @@ does upstream.
   position captured when Talk started and sends `input.text.append` with
   `spoken: true`, so spoken instant commands ("click", "scroll here") act
   where the user pointed. Unset, behaves identically to `sendText`.
+- **010, `patches/010-recheck-after-confirm-env.patch`:** the user can take a
+  while to allow a line. Upstream forgets a frame after 64 newer ones (16
+  seconds of a busy screen) and then lets a click through unchecked, and never
+  checks typed text or keys. With `FREEFALL_RECHECK_AFTER_CONFIRM=1`
+  `FrameHistory` (`Safety.swift`) keeps 1,024 frames and counts a forgotten
+  one as changed, a line the user was asked about gets none of `isStale`'s
+  1.5 seconds of grace, a drag's end is checked like its start, and typed text
+  or a key the user allowed runs only while the same app, front window and field
+  have the keyboard as when they were asked (`KeyTarget`,
+  `app/Sources/FreefallClient/ConfirmRecheck.swift`, added). Otherwise the
+  line is refused as `stale_target`. When answering brought an app that
+  offers Allow to the front (`ClientSession.offersAllow`), Drive first brings
+  back the app the user was asked about. `BuddyModel.approvalCheck` lets the app
+  refuse a yes; Pilot's `ApprovalOrigin` uses it. Pilot's `bin/tool` sets the
+  variable. Unset (and with no `approvalCheck`), as upstream.
 
 ### Branding
 

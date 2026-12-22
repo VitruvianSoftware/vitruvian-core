@@ -1,0 +1,246 @@
+diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/FreefallClient/ClientSession.swift
+index 0000000..0000000 100644
+--- a/app/Sources/FreefallClient/ClientSession.swift
++++ b/app/Sources/FreefallClient/ClientSession.swift
+@@ -216,6 +216,10 @@ public final class ClientSession {
+         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
+         connection = BrainConnection(url: config.brainURL)
+         history = FrameHistory(staleMs: config.staleMs)
++        if rechecksAfterConfirm {
++            history.capacity = FrameHistory.confirmCapacity
++            history.forgottenIsStale = true
++        }
+         let browser: () -> URL? = { [weak self] in
+             guard let self, let target = self.config.targetApp else { return nil }
+             let bound = self.capturer?.bound
+@@ -269,6 +273,47 @@ public final class ClientSession {
+     /// layer (`ink.draw` shape `numbers`, `numberBadges`). Unset, as upstream.
+     public var drawsNumberBadges: Bool = ProcessInfo.processInfo.environment["FREEFALL_NUMBER_BADGES"] == "1"
+ 
++    /// Patch 010 (`FREEFALL_RECHECK_AFTER_CONFIRM=1`): a line the user had to
++    /// allow is checked against the screen again before it runs, however long
++    /// the answer took: a point the way every point is (`history`, which then
++    /// keeps enough frames), typed text and keys by where they would land
++    /// (`readKeyTarget`). Unset, as upstream.
++    public let rechecksAfterConfirm: Bool = ProcessInfo.processInfo.environment["FREEFALL_RECHECK_AFTER_CONFIRM"] == "1"
++    /// Where the keys of an app go now. Tests replace it so they never read
++    /// the real screen.
++    public var readKeyTarget: (pid_t?) -> KeyTarget = KeyTarget.read
++    /// The line the user was last asked about and where its keys would have
++    /// gone then. Only the `work` queue touches it.
++    private var asked: (cmdID: String, keys: KeyTarget)?
++    /// That line's id, for the main thread.
++    private var askedID: String?
++    /// The apps whose windows offer Allow. Answering there can bring one to
++    /// the front, and the keys go back to the app the user was asked about.
++    public var offersAllow: (pid_t) -> Bool = { _ in false }
++
++    /// The app keys go to: Drive types into whatever is in front.
++    private func keysPID() -> pid_t? {
++        config.mode == .drive ? Apps.frontmost?.processIdentifier : executor.targetPID(at: nil)
++    }
++
++    /// Why the keys of a line the user allowed would now land somewhere else
++    /// than when they were asked, or nil. On the `work` queue.
++    private func keysMoved(_ cmd: WireCommand, _ command: Command) -> String? {
++        guard rechecksAfterConfirm, command.sendsKeys, let asked, asked.cmdID == cmd.cmd_id else { return nil }
++        var front = keysPID()
++        if config.mode == .drive, let was = asked.keys.pid, let f = front, f != was, offersAllow(f) {
++            executor.activateApp(was)
++            _ = executor.waitFrontmost(was)
++            front = keysPID()
++        }
++        var now = readKeyTarget(front)
++        if asked.keys.field != nil, now.field == nil {
++            usleep(100_000)  // the app may just be slow to answer: ask once more
++            now = readKeyTarget(keysPID())
++        }
++        return asked.keys.changed(to: now)
++    }
++
+     /// What this client tells the brain it can do.
+     var capabilities: [String] {
+         var c = Freefall.capabilities
+@@ -763,7 +808,7 @@ public final class ClientSession {
+         send(EventType.mediaFrameMeta, f.meta)
+         history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
+         frames[f.seq] = f.mapping
+-        if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
++        if frames.count > history.capacity, let oldest = frames.keys.min() { frames[oldest] = nil }
+         latest = f.mapping
+         events.frame(f)
+         refreshElements(seq: f.seq, mapping: f.mapping)
+@@ -1072,6 +1117,13 @@ public final class ClientSession {
+     }
+ 
+     func confirm(_ r: ConfirmRequest) {
++        if rechecksAfterConfirm, let id = r.cmd_id {
++            askedID = id
++            work.async { [weak self] in
++                guard let self else { return }
++                self.asked = (id, self.readKeyTarget(self.keysPID()))
++            }
++        }
+         if let o = overlay {
+             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
+                                    countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
+@@ -1331,7 +1383,14 @@ public final class ClientSession {
+         // own frame: a screen that changed since is not a reason to fail it
+         // (public #938).
+         let readsItsFrame: Bool = { if case .inspect = command { return true } else { return false } }()
+-        if !readsItsFrame, let pt = command.point, history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt) {
++        let grace = askedID != cmd.cmd_id  // patch 010: none for a line the user was asked about
++        if !readsItsFrame, let pt = command.point, history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt, grace: grace) {
++            finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
++            return
++        }
++        // Patch 010: where a drag lets go counts as much as where it starts.
++        if rechecksAfterConfirm, case .drag(_, _, let x, let y) = command,
++           history.isStale(seq: cmd.frame_seq, now: clock.now(), point: (x, y), grace: grace) {
+             finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+             return
+         }
+@@ -1363,7 +1422,11 @@ public final class ClientSession {
+         work.async { [weak self] in
+             // Stopped while this waited on the queue: post nothing.
+             guard let self, self.generation == ticket else { return }
+-            let out = backend.execute(command, mapping: mapping)
++            let moved = self.keysMoved(cmd, command)
++            // Reading takes a moment: a Stop meanwhile still wins.
++            guard self.generation == ticket else { return }
++            let out = moved.map { ExecOutcome(ok: false, error: "stale_target", via: "none", observed: ["detail": $0]) }
++                ?? backend.execute(command, mapping: mapping)
+             DispatchQueue.main.async {
+                 guard self.generation == ticket else { return }
+                 self.finish(cmd, out)
+diff --git a/app/Sources/FreefallClient/UI/BuddyModel.swift b/app/Sources/FreefallClient/UI/BuddyModel.swift
+index 0000000..0000000 100644
+--- a/app/Sources/FreefallClient/UI/BuddyModel.swift
++++ b/app/Sources/FreefallClient/UI/BuddyModel.swift
+@@ -173,6 +173,10 @@ public final class BuddyModel: ObservableObject {
+     /// Why the input being handled now cannot be the user's (it was posted
+     /// by Freefall, or the executor is acting), or nil.
+     var injectedReason: () -> String? = { BuddyModel.liveInjectedReason() }
++    /// Patch 010: the app's own check of a "yes" (Pilot: a person gave it, not
++    /// another program). Returns why it does not count, or nil. Unset, as
++    /// upstream.
++    public var approvalCheck: ((ConfirmSource) -> String?)?
+     /// Local log lines (approvals and ignored approvals, with their source).
+     public var onLog: ((String) -> Void)?
+ 
+@@ -200,7 +204,8 @@ public final class BuddyModel: ObservableObject {
+     public func answerConfirm(_ approved: Bool, source: ConfirmSource = .program) {
+         guard let c = confirm else { return }
+         if approved {
+-            if let why = Self.approvalRefusal(sinceShown: clock() - c.start, injected: injectedReason()) {
++            let unchecked = approvalCheck?(source)  // asked every time: a press answers once
++            if let why = Self.approvalRefusal(sinceShown: clock() - c.start, injected: injectedReason()) ?? unchecked {
+                 onLog?("confirmation \(c.id): approval by \(source.rawValue) ignored: \(why)")
+                 return
+             }
+diff --git a/app/Sources/FreefallCore/Safety.swift b/app/Sources/FreefallCore/Safety.swift
+index 0000000..0000000 100644
+--- a/app/Sources/FreefallCore/Safety.swift
++++ b/app/Sources/FreefallCore/Safety.swift
+@@ -218,6 +218,14 @@ public struct FrameHistory: Sendable {
+     public var capacity: Int
+     public private(set) var entries: [Entry] = []
+ 
++    /// Patch 010 (`FREEFALL_RECHECK_AFTER_CONFIRM=1`): frames kept so a
++    /// confirmation's wait, however busy the screen, never outlasts them
++    /// (over four minutes at four frames a second).
++    public static let confirmCapacity = 1024
++    /// Patch 010: a frame older than every one kept counts as changed: what
++    /// happened since is unknown. Off, as upstream (it counts as unchanged).
++    public var forgottenIsStale = false
++
+     public init(staleMs: Double = 1500, capacity: Int = 64) {
+         self.staleMs = staleMs
+         self.capacity = capacity
+@@ -233,9 +241,13 @@ public struct FrameHistory: Sendable {
+     /// True when the command written against `seq` should be dropped. `point`
+     /// is the command's target in frame pixels; when given, only changes that
+     /// touch a small box around it count.
+-    public func isStale(seq: UInt32?, now: Double, point: (x: Int, y: Int)? = nil, radius: Int = 48) -> Bool {
+-        guard let seq, let base = entries.first(where: { $0.seq == seq }) else { return false }
+-        guard (now - base.ts) * 1000 > staleMs else { return false }
++    /// Patch 010: `grace` false counts a change however young the frame is.
++    public func isStale(seq: UInt32?, now: Double, point: (x: Int, y: Int)? = nil, radius: Int = 48, grace: Bool = true) -> Bool {
++        guard let seq else { return false }
++        guard let base = entries.first(where: { $0.seq == seq }) else {
++            return forgottenIsStale && entries.first.map { seq < $0.seq } == true
++        }
++        guard !grace || (now - base.ts) * 1000 > staleMs else { return false }
+         let later = entries.filter { $0.seq > seq }
+         guard !later.isEmpty else { return false }
+         guard let p = point else { return true }
+diff --git a/app/Sources/FreefallClient/ConfirmRecheck.swift b/app/Sources/FreefallClient/ConfirmRecheck.swift
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/app/Sources/FreefallClient/ConfirmRecheck.swift
+@@ -0,0 +1,64 @@
++import AppKit
++import CoreGraphics
++import Foundation
++import FreefallCore
++
++// Patch 010 (`FREEFALL_RECHECK_AFTER_CONFIRM=1`): the user can take a while to
++// allow a line, and the screen moves on meanwhile. Typed text and keys name no
++// point to compare, so what counts is where they would land.
++
++/// Where typed keys land: the app, its front window and the field in focus.
++public struct KeyTarget: Equatable, Sendable {
++    /// The field in focus as the safety gate names it. Never its value.
++    public struct Field: Equatable, Sendable {
++        public var role: String
++        public var title: String
++        public var dialog: String
++        public init(role: String, title: String, dialog: String = "") {
++            self.role = role
++            self.title = title
++            self.dialog = dialog
++        }
++    }
++
++    public var pid: pid_t?
++    public var window: UInt32?
++    /// nil: the app names no field (or did not answer).
++    public var field: Field?
++
++    public init(pid: pid_t?, window: UInt32? = nil, field: Field? = nil) {
++        self.pid = pid
++        self.window = window
++        self.field = field
++    }
++
++    /// Why keys would land somewhere else in `now`, or nil. An app that named
++    /// no field when the user was asked is compared by its window alone.
++    public func changed(to now: KeyTarget) -> String? {
++        if pid != now.pid { return "another app has the keyboard now" }
++        if window != now.window { return "another window is in front now" }
++        guard let field else { return nil }
++        return field == now.field ? nil : "another field has the keyboard now"
++    }
++
++    /// Reads it for the app `pid`. Off the main thread: a hung app answers late.
++    public static func read(pid: pid_t?) -> KeyTarget {
++        guard let pid else { return KeyTarget(pid: nil) }
++        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
++        let front = info?.first { $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0 }
++        let focus = AXPermission.trusted ? AXSearch.focus(of: NSRunningApplication(processIdentifier: pid)) : nil
++        return KeyTarget(pid: pid, window: front?[kCGWindowNumber as String] as? UInt32,
++                         field: focus.map { Field(role: $0.role, title: $0.title, dialog: $0.context) })
++    }
++}
++
++extension Command {
++    /// Typed text and key presses: they go wherever the keyboard focus is.
++    /// Releasing a key is left out: a key must never stay down.
++    var sendsKeys: Bool {
++        switch self {
++        case .type, .press, .hold: return true
++        default: return false
++        }
++    }
++}

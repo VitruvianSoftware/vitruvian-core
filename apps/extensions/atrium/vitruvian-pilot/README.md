@@ -43,6 +43,21 @@ panel and Pilot plans it with a model and acts:
   shows "Pilot wants to: …" with Allow and Deny, and a macOS notification
   says the same (clicking it allows that one line), as does the companion's
   own pill on screen. No answer is a no.
+  *Only a person's Allow counts* (`Sources/PilotToolCore/ApprovalOrigin.swift`):
+  macOS marks each click and key with the program that posted it and the app
+  it goes to. Pilot ignores an Allow that another program clicked, or that
+  came with no click or key of yours in Pilot, Atrium or a notification just
+  before it, and says so in the panel. Vitruvian Remote, Vitruvian Wand,
+  Apple's screen sharing and Universal Control still count. For another
+  remote desktop, turn off "Only a person can press Allow" in Settings.
+  Two gaps: a program that presses the button through accessibility in the
+  second and a half after your own click there, and any such press while
+  VoiceOver or Switch Control is on, since those press buttons the same way.
+  And it is a guard against agents and clickers, not malware: a program that
+  replaces Vitruvian Remote's helper on your Mac would pass for it.
+  *The screen is checked again after Allow* (patch 010): if the spot, or the
+  field that would get the keys, changed since the screenshot you were asked
+  about, nothing runs; Pilot looks again and asks again, twice at most.
 - **Modes.** Dry run (the default: Pilot shows what it would do and sends
   nothing), Background (it clicks and types inside app windows while your
   pointer and keyboard stay yours) and Drive (it moves your pointer and types;
