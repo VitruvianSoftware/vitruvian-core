@@ -30,8 +30,10 @@ package final class PeripheralBatterySampler {
     private var request: BoundedProcessCancellation?
     // The reader itself belongs only to bluetoothQueue.
     private var bluetoothBatteryRead: (request: BoundedProcessCancellation, reader: PeripheralBluetoothReading)?
+    package static let defaultBluetoothCacheInterval: TimeInterval = 1800
+
     private let fastCacheInterval: TimeInterval = 15
-    private let bluetoothCacheInterval: TimeInterval = 300
+    private let bluetoothCacheInterval: TimeInterval
     /// Called on the Bluetooth queue after a refresh stores new devices, so
     /// the owner can read them now instead of at its next sampling stride.
     /// Set once before sampling starts.
@@ -43,12 +45,25 @@ package final class PeripheralBatterySampler {
          makeBluetoothRead: @escaping (DispatchQueue, BoundedProcessCancellation, @escaping ([BluetoothBatteryReading]) -> Void) -> PeripheralBluetoothReading = {
              BluetoothBatteryRead(queue: $0, cancellation: $1, completion: $2)
          },
-         currentTime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+         currentTime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         bluetoothCacheInterval: TimeInterval = PeripheralBatterySampler.defaultBluetoothCacheInterval) {
         self.bluetoothQueue = bluetoothQueue
         self.readFast = readFast
         self.readProfiler = readProfiler
         self.makeBluetoothRead = makeBluetoothRead
         self.currentTime = currentTime
+        self.bluetoothCacheInterval = bluetoothCacheInterval
+    }
+
+    /// Clears the Bluetooth refresh cooldown so the next sample starts a fresh
+    /// sweep immediately (for example, after a Bluetooth accessory connects or
+    /// disconnects). Any in-flight refresh keeps running.
+    package func invalidateBluetoothCache() {
+        lock.lock()
+        bluetoothStartedAt = -.greatestFiniteMagnitude
+        bluetoothFinishedAt = -.greatestFiniteMagnitude
+        cachedAt = -.greatestFiniteMagnitude
+        lock.unlock()
     }
 
     /// SystemMonitor supplies the combined demand, not one surface's demand.

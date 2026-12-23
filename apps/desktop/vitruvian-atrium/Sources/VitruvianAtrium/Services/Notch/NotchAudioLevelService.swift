@@ -62,12 +62,15 @@ package final class NotchAudioLevelService: ObservableObject {
         }
     }
 
-    package static let shared = NotchAudioLevelService()
+    package static let shared = NotchAudioLevelService(requiresVisibleSurface: true)
 
     /// Band levels from 0 to 1 while a player is being read, nil otherwise.
     @Published package private(set) var levels: [Double]?
 
     private var enabled = false
+    private let requiresVisibleSurface: Bool
+    private var visibleSurfaces = 0
+    private var hasVisibleSurface: Bool { !requiresVisibleSurface || visibleSurfaces > 0 }
     private var subscription: AnyCancellable?
     private var reader: (any NotchAudioLevelReading)?
     private var readerPID: pid_t = 0
@@ -76,12 +79,27 @@ package final class NotchAudioLevelService: ObservableObject {
     private var stopWork: DispatchWorkItem?
     private let environment: Environment
 
-    package init(environment: Environment = .system) {
+    package init(environment: Environment = .system, requiresVisibleSurface: Bool = false) {
         self.environment = environment
+        self.requiresVisibleSurface = requiresVisibleSurface
+    }
+
+    package func surfaceDidAppear() {
+        visibleSurfaces += 1
+        if visibleSurfaces == 1 {
+            syncWithPreferences()
+        }
+    }
+
+    package func surfaceDidDisappear() {
+        visibleSurfaces = max(0, visibleSurfaces - 1)
+        if visibleSurfaces == 0 {
+            syncWithPreferences()
+        }
     }
 
     package func syncWithPreferences() {
-        enabled = environment.isChosen() && !environment.reducesMotion()
+        enabled = environment.isChosen() && !environment.reducesMotion() && hasVisibleSurface
         if enabled {
             if subscription == nil {
                 silence.rearm()

@@ -24,6 +24,8 @@ package struct NotchLiveEqualizerBars: View {
     package var body: some View {
         NotchEqualizerBars(isPlaying: isPlaying, bars: bars, barWidth: barWidth, height: height, tint: tint,
                            live: audio.levels)
+            .onAppear { audio.surfaceDidAppear() }
+            .onDisappear { audio.surfaceDidDisappear() }
     }
 }
 

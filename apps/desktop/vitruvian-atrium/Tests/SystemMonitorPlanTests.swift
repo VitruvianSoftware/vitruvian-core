@@ -96,5 +96,27 @@ enum SystemMonitorPlanTests {
                      "the Battery detail still lists peripherals with the Power row hidden")
         suite.expect(readsPeripherals(MetricDetailKind.battery.monitorNeeds),
                      "the island's Battery detail still lists peripherals with the Power row hidden")
+
+        let awake = NotchSessionState()
+        let displaysAsleep = NotchSessionState(displaysSleeping: true)
+        let locked = NotchSessionState(locked: true)
+        let offConsole = NotchSessionState(onConsole: false)
+        let sleeping = NotchSessionState(sleeping: true)
+        suite.expect(!SystemMonitor.shouldPauseForSession(awake, alertsActive: false),
+                     "SystemMonitor runs while awake, unlocked, and on console")
+        suite.expect(SystemMonitor.shouldPauseForSession(displaysAsleep, alertsActive: false),
+                     "SystemMonitor pauses when displays sleep without active alerts")
+        suite.expect(SystemMonitor.shouldPauseForSession(locked, alertsActive: false),
+                     "SystemMonitor pauses when the screen is locked without active alerts")
+        suite.expect(SystemMonitor.shouldPauseForSession(offConsole, alertsActive: false),
+                     "SystemMonitor pauses when the user resigns the console without active alerts")
+        suite.expect(SystemMonitor.shouldPauseForSession(sleeping, alertsActive: false),
+                     "SystemMonitor pauses when the Mac sleeps")
+        suite.expect(!SystemMonitor.shouldPauseForSession(displaysAsleep, alertsActive: true),
+                     "active alerts keep SystemMonitor sampling through display sleep")
+        suite.expect(!SystemMonitor.shouldPauseForSession(locked, alertsActive: true),
+                     "active alerts keep SystemMonitor sampling while locked")
+        suite.expect(SystemMonitor.shouldPauseForSession(sleeping, alertsActive: true),
+                     "SystemMonitor pauses even with active alerts during full system sleep")
     }
 }

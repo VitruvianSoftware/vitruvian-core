@@ -212,6 +212,8 @@ package final class SystemMonitor: ObservableObject {
     private var notchAccessoryMonitoring = false
     private var menuBarActive = false
     private var alertsActive = false
+    private let sessionTracker = NotchSessionTracker()
+    private var sessionState = NotchSessionState()
     private var refreshInFlight = false
     private var pendingRefresh = false
     private var pendingRefreshSuppressesGPU = false
@@ -314,6 +316,21 @@ package final class SystemMonitor: ObservableObject {
                 self.refresh(suppressImmediateGPU: true)
             }
         }
+        sessionTracker.start { [weak self] change in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let wasPaused = self.sessionPaused
+                change(&self.sessionState)
+                let isPaused = self.sessionPaused
+                guard wasPaused != isPaused else { return }
+                if isPaused {
+                    self.stopTimerIfIdle()
+                } else if self.shouldSample() {
+                    self.ensureTimer()
+                    self.refresh(suppressImmediateGPU: true)
+                }
+            }
+        }
     }
 
     deinit {
@@ -364,6 +381,18 @@ package final class SystemMonitor: ObservableObject {
             self.stopTimerIfIdle()
             self.ensureTimer()
             if enabled { self.refresh(suppressImmediateGPU: true) }
+        }
+    }
+
+    /// Triggers an immediate peripheral battery refresh (including a fresh
+    /// Bluetooth sweep) when an accessory connects or disconnects.
+    package func refreshPeripheralBatteriesNow() {
+        runOnMain { [weak self] in
+            guard let self, self.shouldRun,
+                  self.currentPlan(defaults: .standard).needPeripheralBattery else { return }
+            self.peripheralBatterySampler.invalidateBluetoothCache()
+            self.peripheralSampleDue = true
+            self.refresh(suppressImmediateGPU: true)
         }
     }
 
@@ -546,7 +575,19 @@ package final class SystemMonitor: ObservableObject {
     /// independent surfaces cannot desync.
     private var fullMonitorVisible: Bool { panelClients > 0 }
 
-    private var shouldRun: Bool { fullMonitorVisible || menuPanelNeeds.any || notchDetailNeeds.any || notchVisible || notchAccessoryMonitoring || menuBarActive || alertsActive }
+    /// Background monitor sampling pauses while no UI can be seen (display asleep,
+    /// screen locked, console inactive, or Mac sleeping). When alert rules are
+    /// active, sampling continues through display sleep/lock and only pauses on
+    /// full system sleep.
+    package static func shouldPauseForSession(_ state: NotchSessionState, alertsActive: Bool) -> Bool {
+        alertsActive ? state.sleeping : !state.canPresent
+    }
+
+    private var sessionPaused: Bool { Self.shouldPauseForSession(sessionState, alertsActive: alertsActive) }
+
+    private var shouldRun: Bool {
+        !sessionPaused && (fullMonitorVisible || menuPanelNeeds.any || notchDetailNeeds.any || notchVisible || notchAccessoryMonitoring || menuBarActive || alertsActive)
+    }
 
     private func shouldSample(defaults: UserDefaults = .standard) -> Bool {
         shouldRun && currentPlan(defaults: defaults).any
@@ -828,7 +869,7 @@ package final class SystemMonitor: ObservableObject {
         let defaults = UserDefaults.standard
         let plan = currentPlan(defaults: defaults)
         syncPeripheralBatterySampling()
-        guard plan.any else {
+        guard shouldRun, plan.any else {
             stopTimerIfIdle()
             return
         }
