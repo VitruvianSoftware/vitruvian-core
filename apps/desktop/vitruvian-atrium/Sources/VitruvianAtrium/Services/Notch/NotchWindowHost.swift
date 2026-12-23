@@ -38,6 +38,46 @@ package final class NotchWindowHost: NSObject, @preconcurrency CAAnimationDelega
     private let canvas: NotchCanvas
     private let quickAccessContainer: NotchQuickAccessContainer?
     private var quickAccessConfiguration: NotchQuickAccessConfiguration?
+
+    /// Scans a `CGWindowListCopyWindowInfo` array directly via CoreFoundation so
+    /// Mission Control polling avoids bridging every on-screen window dictionary
+    /// into Swift collections on each tick.
+    nonisolated package static func overviewIsVisible(in list: CFArray, on screen: CGRect) -> Bool {
+        let count = CFArrayGetCount(list)
+        guard count > 0 else { return false }
+        let layerKey = Unmanaged.passUnretained(kCGWindowLayer).toOpaque()
+        let ownerKey = Unmanaged.passUnretained(kCGWindowOwnerName).toOpaque()
+        let boundsKey = Unmanaged.passUnretained(kCGWindowBounds).toOpaque()
+        let dockName: CFString = "Dock" as CFString
+        let windowManagerName: CFString = "WindowManager" as CFString
+        for index in 0..<count {
+            guard let rawEntry = CFArrayGetValueAtIndex(list, index) else { continue }
+            let entryObj = Unmanaged<AnyObject>.fromOpaque(rawEntry).takeUnretainedValue()
+            guard CFGetTypeID(entryObj) == CFDictionaryGetTypeID() else { continue }
+            let dict = unsafeBitCast(entryObj, to: CFDictionary.self)
+            guard let rawLayer = CFDictionaryGetValue(dict, layerKey) else { continue }
+            let layerObj = Unmanaged<AnyObject>.fromOpaque(rawLayer).takeUnretainedValue()
+            guard CFGetTypeID(layerObj) == CFNumberGetTypeID() else { continue }
+            var layer: Int64 = 0
+            guard CFNumberGetValue(unsafeBitCast(layerObj, to: CFNumber.self), .sInt64Type, &layer),
+                  layer == 18 || layer == 19 else { continue }
+            guard let rawOwner = CFDictionaryGetValue(dict, ownerKey) else { continue }
+            let ownerObj = Unmanaged<AnyObject>.fromOpaque(rawOwner).takeUnretainedValue()
+            guard CFGetTypeID(ownerObj) == CFStringGetTypeID() else { continue }
+            let owner = unsafeBitCast(ownerObj, to: CFString.self)
+            if layer == 18 {
+                if CFEqual(owner, dockName) { return true }
+                continue
+            }
+            guard CFEqual(owner, windowManagerName),
+                  let rawBounds = CFDictionaryGetValue(dict, boundsKey) else { continue }
+            let boundsObj = Unmanaged<AnyObject>.fromOpaque(rawBounds).takeUnretainedValue()
+            guard CFGetTypeID(boundsObj) == CFDictionaryGetTypeID(),
+                  let rect = CGRect(dictionaryRepresentation: unsafeBitCast(boundsObj, to: CFDictionary.self)) else { continue }
+            if rect.width >= screen.width - 1 && rect.height >= screen.height - 1 { return true }
+        }
+        return false
+    }
     private var quickAccessNotchSize = CGSize.zero
     private var quickAccessAnimate = false
     private var currentGeometry: NotchGeometry
@@ -890,16 +930,8 @@ private final class NotchFrameProbe {
     /// to run the frame probe, never a visibility decision by itself, and the
     /// size check leaves Stage Manager's strip out.
     static func overviewIsVisible(on screen: CGRect) -> Bool {
-        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
-                as? [[String: Any]] else { return false }
-        return windows.contains { window in
-            let owner = window[kCGWindowOwnerName as String] as? String
-            let layer = window[kCGWindowLayer as String] as? Int
-            if owner == "Dock" { return layer == 18 }
-            guard owner == "WindowManager", layer == 19,
-                  let bounds = window[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
-            return (bounds["Width"] ?? 0) >= screen.width - 1 && (bounds["Height"] ?? 0) >= screen.height - 1
-        }
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) else { return false }
+        return NotchWindowHost.overviewIsVisible(in: list, on: screen)
     }
 
     /// Keeps the probe on the island's display, below its menu bar so the

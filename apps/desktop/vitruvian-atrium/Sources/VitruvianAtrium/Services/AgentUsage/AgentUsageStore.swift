@@ -10,6 +10,9 @@ import VitruvianAtriumDesign
 /// Everything read so far, one record per response. Not thread-safe: the
 /// usage service confines it to its own queue.
 package final class AgentUsageStore {
+    /// Unique per store instance so caches cannot collide when a newly
+    /// allocated store reuses a freed store's memory address.
+    package let instanceID = UUID()
     package private(set) var records: [AgentUsageRecord] = []
     private var billables: [AgentBillable] = []
     /// The logs each response was read from: most in one, a resumed or

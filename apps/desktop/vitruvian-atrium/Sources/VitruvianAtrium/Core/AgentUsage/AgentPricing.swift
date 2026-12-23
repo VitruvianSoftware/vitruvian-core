@@ -248,6 +248,8 @@ package enum AgentPricing {
     private static let lock = NSLock()
     /// Read and written only under `lock`.
     nonisolated(unsafe) private static var installed = AgentPriceList.empty
+    /// Read and written only under `lock`.
+    nonisolated(unsafe) private static var priceCache: [String: AgentPrice?] = [:]
 
     /// The list prices come from, safe to read from any thread.
     package static var list: AgentPriceList { lock.withLock { installed } }
@@ -258,7 +260,21 @@ package enum AgentPricing {
         lock.withLock {
             guard installed != list else { return false }
             installed = list
+            priceCache.removeAll(keepingCapacity: true)
             return true
+        }
+    }
+
+    private static func cachedPricing(for model: String) -> (price: AgentPrice?, webSearch: Double, usOnlyMultiplier: Double) {
+        lock.withLock {
+            let resolved: AgentPrice?
+            if let hit = priceCache[model] {
+                resolved = hit
+            } else {
+                resolved = price(for: model, in: installed)
+                priceCache[model] = resolved
+            }
+            return (resolved, installed.webSearch, installed.usOnlyMultiplier)
         }
     }
 
@@ -340,12 +356,12 @@ package enum AgentPricing {
         if isLocalProvider(upstreamProvider, model: model) { return (0, 0) }
         // Activity-only records establish a date, not unpriced token usage.
         if billable.isAggregate && billable.tokens.total == 0 { return (0, 0) }
-        let list = self.list
-        guard let price = price(for: model, in: list) else { return (nil, 0) }
+        let (resolvedPrice, webSearchRate, usOnlyMultiplier) = cachedPricing(for: model)
+        guard let price = resolvedPrice else { return (nil, 0) }
         let tokens = billable.tokens
         let long = min(max(0, billable.longCacheWrite), tokens.cacheWrite)
         var multiplier = billable.fast ? price.fastMultiplier : 1
-        if billable.domestic { multiplier *= list.usOnlyMultiplier }
+        if billable.domestic { multiplier *= usOnlyMultiplier }
         var inputRate = multiplier
         var outputRate = multiplier
         if !billable.isAggregate, let long = price.longContext, tokens.prompt > long.above {
@@ -357,7 +373,7 @@ package enum AgentPricing {
                     + Double(long) * price.cacheWriteLong * inputRate
                     + Double(tokens.cacheRead) * price.cacheRead * inputRate
                     + Double(tokens.output) * price.output * outputRate) / 1_000_000
-            + Double(max(0, billable.webSearches)) * list.webSearch
+            + Double(max(0, billable.webSearches)) * webSearchRate
         let savings = Double(tokens.cacheRead) * max(0, price.input - price.cacheRead) * inputRate / 1_000_000
         return (cost, savings)
     }

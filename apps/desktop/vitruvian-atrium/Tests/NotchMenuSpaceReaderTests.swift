@@ -182,5 +182,47 @@ enum NotchMenuSpaceReaderTests {
         temporary?.start()
         temporary = nil
         suite.expect(released.cancels == 1, "a released reader cancels its ticks")
+
+        let statusLevel = Int64(CGWindowLevelForKey(.statusWindow))
+        let windows: [[String: Any]] = [
+            [
+                kCGWindowLayer as String: statusLevel,
+                kCGWindowNumber as String: Int64(10),
+                kCGWindowAlpha as String: Double(1.0),
+                kCGWindowBounds as String: CGRect(x: 1200, y: 0, width: 32, height: 24).dictionaryRepresentation,
+            ],
+            [
+                kCGWindowLayer as String: statusLevel,
+                kCGWindowNumber as String: Int64(7),
+                kCGWindowAlpha as String: Double(1.0),
+                kCGWindowBounds as String: CGRect(x: 1100, y: 0, width: 40, height: 24).dictionaryRepresentation,
+            ],
+            [
+                kCGWindowLayer as String: Int64(0),
+                kCGWindowNumber as String: Int64(11),
+                kCGWindowBounds as String: CGRect(x: 100, y: 100, width: 400, height: 24).dictionaryRepresentation,
+            ],
+            [
+                kCGWindowLayer as String: statusLevel,
+                kCGWindowNumber as String: Int64(12),
+                kCGWindowAlpha as String: Double(0.0),
+                kCGWindowBounds as String: CGRect(x: 1000, y: 0, width: 28, height: 24).dictionaryRepresentation,
+            ],
+            [
+                kCGWindowLayer as String: statusLevel,
+                kCGWindowNumber as String: Int64(13),
+                kCGWindowBounds as String: CGRect(x: 0, y: 0, width: 1440, height: 24).dictionaryRepresentation,
+            ],
+            [
+                kCGWindowLayer as String: statusLevel,
+                kCGWindowNumber as String: Int64(14),
+                kCGWindowBounds as String: CGRect(x: 900, y: 0, width: 28, height: 60).dictionaryRepresentation,
+            ],
+        ]
+        let parsed = NotchMenuBarSpace.parseStatusItemWindows(from: windows as CFArray, ownWindow: 7,
+                                                              screenWidth: 1440, menuBarHeight: 32,
+                                                              primaryTop: 900)
+        suite.expect(parsed == [CGRect(x: 1200, y: 876, width: 32, height: 24)],
+                     "status-item CF parser returns flipped visible status windows and skips own/hidden/oversized/non-status entries")
     }
 }

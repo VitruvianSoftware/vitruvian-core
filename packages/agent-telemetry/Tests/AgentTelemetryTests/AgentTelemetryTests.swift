@@ -299,4 +299,31 @@ final class AgentTelemetryTests: XCTestCase {
         XCTAssertEqual(decodedLive.source, "cli")
         XCTAssertEqual(decodedLive.providers.map(\.id), ["claude", "antigravity"])
     }
+
+    func testParseISO8601CachedAndConcurrent() {
+        let fractional = AgentTelemetryCoding.parseISO8601("2026-12-10T06:00:00.428949+00:00")
+        XCTAssertNotNil(fractional)
+        let plain = AgentTelemetryCoding.parseISO8601(" 2026-12-08T10:51:51Z ")
+        XCTAssertNotNil(plain)
+        XCTAssertNil(AgentTelemetryCoding.parseISO8601("1970-01-01T00:00:00Z"))
+        XCTAssertNil(AgentTelemetryCoding.parseISO8601(""))
+        XCTAssertNil(AgentTelemetryCoding.parseISO8601("not-a-date"))
+
+        final class FlagBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var ok = true
+            func fail() { lock.withLock { ok = false } }
+        }
+        let status = FlagBox()
+        DispatchQueue.concurrentPerform(iterations: 64) { index in
+            let sample = index.isMultiple(of: 2)
+                ? "2026-12-10T06:00:00.428949+00:00"
+                : "2026-12-08T10:51:51Z"
+            let expected = index.isMultiple(of: 2) ? fractional : plain
+            if AgentTelemetryCoding.parseISO8601(sample) != expected {
+                status.fail()
+            }
+        }
+        XCTAssertTrue(status.ok)
+    }
 }

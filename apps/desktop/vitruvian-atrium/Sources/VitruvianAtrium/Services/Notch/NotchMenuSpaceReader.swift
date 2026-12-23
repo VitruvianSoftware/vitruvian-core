@@ -6,8 +6,8 @@ import VitruvianAtriumCore
 import VitruvianAtriumDesign
 
 /// Reads how much of the menu bar beside the camera the menus leave free:
-/// at once when started, then about once a second until stopped, and again
-/// whenever the island asks.
+/// at once when started, then as a 5-second fallback until stopped, and again
+/// whenever the island asks (app switch, launch/terminate, geometry change).
 ///
 /// Each read measures off the main thread, through the accessibility API, and
 /// hands its answer back on the main thread. One read runs at a time. An
@@ -45,8 +45,8 @@ package final class NotchMenuSpaceReader {
         package var background: (@escaping () -> Void) -> Void
         /// Brings an answer back to the main thread.
         package var main: (@escaping () -> Void) -> Void
-        /// Calls its closure about once a second until the returned closure
-        /// cancels it.
+        /// Calls its closure every 5 seconds until the returned closure
+        /// cancels it. Event-driven triggers handle immediate updates.
         package var ticks: (@escaping () -> Void) -> () -> Void
         /// Calls its closure on the main thread once `delay` seconds have
         /// passed, unless the returned closure cancels it first.
@@ -85,8 +85,8 @@ package final class NotchMenuSpaceReader {
                     DispatchQueue.main.async { work() }
                 },
                 ticks: { tick in
-                    let timer = Timer(timeInterval: 1, repeats: true) { _ in tick() }
-                    timer.tolerance = 0.2
+                    let timer = Timer(timeInterval: 5, repeats: true) { _ in tick() }
+                    timer.tolerance = 1.5
                     RunLoop.main.add(timer, forMode: .common)
                     return { timer.invalidate() }
                 },

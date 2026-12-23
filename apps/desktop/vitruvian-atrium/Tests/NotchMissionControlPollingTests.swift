@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Vorssaint
 
+import CoreGraphics
 import Foundation
 import VitruvianAtriumCore
 import VitruvianAtriumDesign
@@ -84,5 +85,33 @@ enum NotchMissionControlPollingTests {
         reopening.refresh()
         suite.expect(reopened.frameReads == 2,
                      "an overview that opens again is probed at once, sooner than a lasting one")
+
+        // CoreFoundation window-list overview checks (zero Swift dictionary bridging).
+        let screen = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let normalEntry: [String: Any] = [
+            kCGWindowLayer as String: 0,
+            kCGWindowOwnerName as String: "Finder",
+            kCGWindowBounds as String: screen.dictionaryRepresentation,
+        ]
+        let stageStripEntry: [String: Any] = [
+            kCGWindowLayer as String: 19,
+            kCGWindowOwnerName as String: "WindowManager",
+            kCGWindowBounds as String: CGRect(x: 0, y: 0, width: 220, height: 1117).dictionaryRepresentation,
+        ]
+        let dockOverviewEntry: [String: Any] = [
+            kCGWindowLayer as String: 18,
+            kCGWindowOwnerName as String: "Dock",
+        ]
+        let wmOverviewEntry: [String: Any] = [
+            kCGWindowLayer as String: 19,
+            kCGWindowOwnerName as String: "WindowManager",
+            kCGWindowBounds as String: CGRect(x: 0, y: 0, width: 1728, height: 1117).dictionaryRepresentation,
+        ]
+        suite.expect(!NotchWindowHost.overviewIsVisible(in: [normalEntry, stageStripEntry] as CFArray, on: screen),
+                     "normal windows and narrow Stage Manager strips do not trigger overview detection")
+        suite.expect(NotchWindowHost.overviewIsVisible(in: [normalEntry, dockOverviewEntry] as CFArray, on: screen),
+                     "Dock layer 18 window triggers overview detection")
+        suite.expect(NotchWindowHost.overviewIsVisible(in: [normalEntry, wmOverviewEntry] as CFArray, on: screen),
+                     "full-screen WindowManager layer 19 window triggers overview detection")
     }
 }

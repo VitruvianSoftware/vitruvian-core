@@ -163,10 +163,30 @@ package struct NotchAgentRestingWing: View {
                                 nexusRunning: false, language: l10n.language)
     }
 
-    package var body: some View {
-        TimelineView(.periodic(from: .now, by: RestingStatus.ticksEverySecond(restingWing) ? 1 : 6)) { context in
-            content(now: context.date)
+    /// Refresh interval for the resting wing timeline: 1s for running timers,
+    /// nil for static tool words with no cycling agent mark, 6s when cycling
+    /// across multiple providers, and 60s when showing a single provider.
+    nonisolated package static func refreshInterval(restingWing: RestingStatus.RightWing?,
+                                                    providerCount: Int) -> TimeInterval? {
+        if RestingStatus.ticksEverySecond(restingWing) { return 1 }
+        if case .words = restingWing, !RestingStatus.showsAgentMark(restingWing) { return nil }
+        return providerCount > 1 ? 6 : 60
+    }
+
+    @ViewBuilder private var restingBody: some View {
+        let wing = restingWing
+        let providers = activeRestingProviders(snapshot: usage.snapshot)
+        if let interval = Self.refreshInterval(restingWing: wing, providerCount: providers.count) {
+            TimelineView(.periodic(from: .now, by: interval)) { context in
+                content(now: context.date)
+            }
+        } else {
+            content(now: Date())
         }
+    }
+
+    package var body: some View {
+        restingBody
         .contentShape(Rectangle())
         .onTapGesture {
             // A tool's mark that is not green opens that tool's island

@@ -48,6 +48,31 @@ extension NotchPresentationRefreshContract {
         defaults.set(false, forKey: DefaultsKey.notchHideInFullscreen)
         fixture.island.syncWithPreferences()
         suite.expect(fixture.appFullscreenTick == nil, "turning full-screen hiding off stops the reads")
+
+        let winRect = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let rawList: [[String: Any]] = [
+            [
+                kCGWindowOwnerPID as String: Int32(101),
+                kCGWindowNumber as String: Int64(42),
+                kCGWindowLayer as String: Int64(0),
+                kCGWindowAlpha as String: Double(0.75),
+                kCGWindowBounds as String: winRect.dictionaryRepresentation,
+            ],
+            [
+                kCGWindowOwnerPID as String: Int32(202),
+                kCGWindowNumber as String: Int64(99),
+                kCGWindowLayer as String: Int64(3),
+                kCGWindowBounds as String: winRect.dictionaryRepresentation,
+            ],
+        ]
+        let allParsed = NotchAppFullscreen.parseWindows(from: rawList as CFArray)
+        suite.expect(allParsed.count == 2
+                     && allParsed[0] == NotchAppFullscreen.WindowInfo(number: 42, ownerPID: 101, layer: 0, alpha: 0.75, bounds: winRect)
+                     && allParsed[1] == NotchAppFullscreen.WindowInfo(number: 99, ownerPID: 202, layer: 3, alpha: 1.0, bounds: winRect),
+                     "CoreFoundation window parser decodes all fields and defaults missing alpha to 1")
+        let filtered = NotchAppFullscreen.parseWindows(from: rawList as CFArray, ownerPID: 202)
+        suite.expect(filtered.count == 1 && filtered[0].number == 99,
+                     "CoreFoundation window parser filters by ownerPID before building entries")
         fixture.island.stop()
     }
 }
