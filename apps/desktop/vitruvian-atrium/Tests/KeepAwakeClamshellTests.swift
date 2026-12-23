@@ -510,5 +510,36 @@ enum KeepAwakeClamshellTests {
         expect(installing.commands == [Sudoers.installCommand, Sudoers.installCommand]
                && installed.value == [false, true],
                "an installed rule counts only once its passwordless path proves itself")
+
+        expect(KeepAwakeManager.shouldRunMouseJiggle(
+            isActive: true, pausedForScreenLock: false, mouseJiggleEnabled: true, allowDisplaySleep: false),
+               "mouse jiggle runs when active, unlocked, enabled, and display sleep is disallowed")
+        expect(!KeepAwakeManager.shouldRunMouseJiggle(
+            isActive: true, pausedForScreenLock: false, mouseJiggleEnabled: true, allowDisplaySleep: true),
+               "mouse jiggle pauses when Allow display sleep is enabled")
+        expect(!KeepAwakeManager.shouldRunMouseJiggle(
+            isActive: true, pausedForScreenLock: true, mouseJiggleEnabled: true, allowDisplaySleep: false),
+               "mouse jiggle pauses when the screen is locked")
+        expect(!KeepAwakeManager.shouldRunMouseJiggle(
+            isActive: false, pausedForScreenLock: false, mouseJiggleEnabled: true, allowDisplaySleep: false),
+               "mouse jiggle does not run without an active session")
+
+        let jiggle = C.make()
+        jiggle.defaults.set(true, forKey: DefaultsKey.keepAwakeMouseJiggleEnabled)
+        jiggle.defaults.set(false, forKey: DefaultsKey.keepAwakeAllowDisplaySleep)
+        jiggle.manager.activate(minutes: 0)
+        // Battery watch uses a 30s repeating timer; the mouse jiggle timer runs at minutes * 60 (>= 60s).
+        expect(jiggle.machine.timers.contains(where: { $0.isValid && $0.timeInterval >= 60 }),
+               "activating with mouse jiggle enabled and display sleep off schedules a jiggle timer")
+        jiggle.defaults.set(true, forKey: DefaultsKey.keepAwakeAllowDisplaySleep)
+        jiggle.manager.syncWithPreferences()
+        expect(!jiggle.machine.timers.contains(where: { $0.isValid && $0.timeInterval >= 60 }),
+               "enabling Allow display sleep invalidates the active mouse jiggle timer")
+        jiggle.defaults.set(false, forKey: DefaultsKey.keepAwakeAllowDisplaySleep)
+        jiggle.manager.syncWithPreferences()
+        expect(jiggle.machine.timers.contains(where: { $0.isValid && $0.timeInterval >= 60 }),
+               "disabling Allow display sleep reschedules the mouse jiggle timer")
+        jiggle.manager.deactivate(reason: .manual)
+        jiggle.machine.drain()
     }
 }

@@ -303,5 +303,39 @@ enum NotchAudioLevelLifecycleContract {
         drain()
         expect(Reader.instances.count == beforeAudiblePause + 1 && Reader.instances.last?.stopped == false,
                "restoring motion resumes the chosen live equalizer on the current player")
+
+        // Visibility gating on the production shared-style configuration.
+        settings.chosen = true
+        let gated = NotchAudioLevelService(environment: .init(
+            isChosen: { settings.chosen },
+            reducesMotion: { settings.reducesMotion },
+            playback: { music.eraseToAnyPublisher() },
+            makeReader: { _, events in Reader(events) }), requiresVisibleSurface: true)
+        let beforeGated = Reader.instances.count
+        gated.syncWithPreferences()
+        drain()
+        expect(Reader.instances.count == beforeGated,
+               "no audio reader starts while no equalizer view is visible")
+        gated.surfaceDidAppear()
+        drain()
+        guard let visibleReader = Reader.instances.last, Reader.instances.count == beforeGated + 1 else {
+            expect(false, "showing an equalizer view starts the audio reader")
+            return
+        }
+        gated.surfaceDidAppear()
+        gated.surfaceDidDisappear()
+        drain()
+        expect(!visibleReader.stopped && Reader.instances.count == beforeGated + 1,
+               "overlapping equalizer views keep the same audio reader alive")
+        gated.surfaceDidDisappear()
+        drain()
+        expect(visibleReader.stopped && gated.levels == nil,
+               "hiding the last equalizer view stops the audio reader and clears levels")
+        gated.surfaceDidAppear()
+        drain()
+        expect(Reader.instances.count == beforeGated + 2 && Reader.instances.last?.stopped == false,
+               "showing an equalizer view again starts a fresh audio reader")
+        gated.surfaceDidDisappear()
+        drain()
     }
 }

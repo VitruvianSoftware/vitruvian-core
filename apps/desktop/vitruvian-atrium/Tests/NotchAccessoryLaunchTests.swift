@@ -18,15 +18,19 @@ enum NotchAccessoryLaunchTests {
     private nonisolated final class Source: NotchAccessoryConnectionSource {
         var starts = 0
         var stops = 0
+        var onEvent: ((NotchAccessoryConnectionEvent) -> Void)?
         func start(isCancelled: @escaping () -> Bool, onEvent: @escaping (NotchAccessoryConnectionEvent) -> Void) {
             starts += 1
+            self.onEvent = onEvent
         }
+        func emit(_ event: NotchAccessoryConnectionEvent) { onEvent?(event) }
         func stop() { stops += 1 }
     }
 
     private final class Fixture {
         var enabled = true
         var monitoring: [Bool] = []
+        var refreshes = 0
         /// Work handed to the Bluetooth thread, run when the test says.
         var worker: [() -> Void] = []
         var sources: [Source] = []
@@ -43,7 +47,8 @@ enum NotchAccessoryLaunchTests {
                     })
             },
             batterySamples: { Empty(completeImmediately: false).eraseToAnyPublisher() },
-            setBatteryMonitoring: { [unowned self] in self.monitoring.append($0) }))
+            setBatteryMonitoring: { [unowned self] in self.monitoring.append($0) },
+            refreshBatteries: { [unowned self] in self.refreshes += 1 }))
 
         /// The Bluetooth thread catches up.
         func drain() { while !worker.isEmpty { worker.removeFirst()() } }
@@ -59,6 +64,11 @@ enum NotchAccessoryLaunchTests {
         fixture.drain()
         suite.expect(fixture.sources.count == 1 && fixture.sources[0].starts == 1,
                      "the Bluetooth thread then reads and watches connections")
+
+        fixture.sources[0].emit(.connected(name: "Headphones", majorClass: 4, minorClass: 1))
+        fixture.sources[0].emit(.disconnected(name: "Headphones"))
+        suite.expect(fixture.refreshes == 2,
+                     "connection and disconnection events trigger an immediate battery refresh")
 
         fixture.service.syncWithPreferences()
         fixture.drain()

@@ -1329,10 +1329,24 @@ package final class KeepAwakeManager: ObservableObject {
 
     // MARK: - Optional pointer activity
 
+    /// Mouse jiggle posts synthetic pointer movement that keeps the display awake,
+    /// so it is suppressed whenever the user allows the display to sleep.
+    package static func shouldRunMouseJiggle(
+        isActive: Bool,
+        pausedForScreenLock: Bool,
+        mouseJiggleEnabled: Bool,
+        allowDisplaySleep: Bool
+    ) -> Bool {
+        isActive && !pausedForScreenLock && mouseJiggleEnabled && !allowDisplaySleep
+    }
+
     private func syncMouseJiggleTimer() {
-        guard isActive,
-              !sessionPausedForScreenLock,
-              system.defaults[Preferences.keepAwakeMouseJiggleEnabled]
+        guard Self.shouldRunMouseJiggle(
+            isActive: isActive,
+            pausedForScreenLock: sessionPausedForScreenLock,
+            mouseJiggleEnabled: system.defaults[Preferences.keepAwakeMouseJiggleEnabled],
+            allowDisplaySleep: system.defaults[Preferences.keepAwakeAllowDisplaySleep]
+        )
         else {
             stopMouseJiggleTimer()
             return
@@ -1374,8 +1388,12 @@ package final class KeepAwakeManager: ObservableObject {
     }
 
     private func jiggleMousePointer() {
-        guard isActive,
-              system.defaults[Preferences.keepAwakeMouseJiggleEnabled],
+        guard Self.shouldRunMouseJiggle(
+            isActive: isActive,
+            pausedForScreenLock: sessionPausedForScreenLock,
+            mouseJiggleEnabled: system.defaults[Preferences.keepAwakeMouseJiggleEnabled],
+            allowDisplaySleep: system.defaults[Preferences.keepAwakeAllowDisplaySleep]
+        ),
               let original = Self.currentMouseLocation(),
               let target = Self.mouseJiggleTarget(from: original)
         else {

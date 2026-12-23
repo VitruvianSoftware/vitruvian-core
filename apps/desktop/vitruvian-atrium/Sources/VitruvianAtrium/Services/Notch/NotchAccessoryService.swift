@@ -18,15 +18,18 @@ package struct NotchAccessoryEnvironment {
     package var makeConnectionMonitor: @MainActor () -> NotchAccessoryConnectionMonitor
     package var batterySamples: @MainActor () -> AnyPublisher<PeripheralBatterySample, Never>
     package var setBatteryMonitoring: @MainActor (Bool) -> Void
+    package var refreshBatteries: @MainActor () -> Void
 
     package init(isEnabled: @escaping @MainActor () -> Bool,
                  makeConnectionMonitor: @escaping @MainActor () -> NotchAccessoryConnectionMonitor,
                  batterySamples: @escaping @MainActor () -> AnyPublisher<PeripheralBatterySample, Never>,
-                 setBatteryMonitoring: @escaping @MainActor (Bool) -> Void) {
+                 setBatteryMonitoring: @escaping @MainActor (Bool) -> Void,
+                 refreshBatteries: @escaping @MainActor () -> Void = {}) {
         self.isEnabled = isEnabled
         self.makeConnectionMonitor = makeConnectionMonitor
         self.batterySamples = batterySamples
         self.setBatteryMonitoring = setBatteryMonitoring
+        self.refreshBatteries = refreshBatteries
     }
 
     package static let system = NotchAccessoryEnvironment(
@@ -35,7 +38,8 @@ package struct NotchAccessoryEnvironment {
         batterySamples: {
             SystemMonitor.shared.$snapshot.map(\.peripheralBatterySample).eraseToAnyPublisher()
         },
-        setBatteryMonitoring: { SystemMonitor.shared.setNotchAccessoryMonitoring($0) })
+        setBatteryMonitoring: { SystemMonitor.shared.setNotchAccessoryMonitoring($0) },
+        refreshBatteries: { SystemMonitor.shared.refreshPeripheralBatteriesNow() })
 }
 
 /// The system monitor remains the only battery sampler. Native connection
@@ -126,6 +130,7 @@ package final class NotchAccessoryService: NSObject {
         case let .disconnected(name):
             if let name { pending.removeAll { $0.device == name } }
         }
+        environment.refreshBatteries()
     }
 
     private func enqueue(_ notice: NotchNotice, device: String) {

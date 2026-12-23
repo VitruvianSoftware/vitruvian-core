@@ -29,6 +29,7 @@ enum PeripheralBatteryLifecycleTests {
         freshness(suite)
         cachedSources(suite)
         refreshHandoff(suite)
+        bluetoothInvalidation(suite)
         cancellation(suite)
         cancelledProfiler(suite)
         cancelledFastRead(suite)
@@ -101,13 +102,18 @@ enum PeripheralBatteryLifecycleTests {
         _ = state.consume(mixed, observedAfter: 10)
         clock = 302
         _ = sampler.sample(now: clock)
+        queue.sync {}
+        suite.expect(readers.count == 1,
+               "the default Bluetooth cache interval avoids sweeping again at 5 minutes")
+        clock = PeripheralBatterySampler.defaultBluetoothCacheInterval + 2
+        _ = sampler.sample(now: clock)
         queue.sync { readers[1].emit(19) }
         let actual = sampler.sample(now: clock)
         suite.expect(state.consume(actual, observedAfter: 10).isEmpty,
                "the production sampler's old Bluetooth 35 then actual 19 is silent on first observation")
-        suite.expect(actual.observedAt["BluetoothGATT:fixture"] == 302,
+        suite.expect(actual.observedAt["BluetoothGATT:fixture"] == clock,
                "the completed refresh supplies its own observation time")
-        clock = 303
+        clock = PeripheralBatterySampler.defaultBluetoothCacheInterval + 3
         suite.expect(sampler.sample(now: clock).observedAt == actual.observedAt,
                "the fast cache preserves source timestamps exactly")
     }
@@ -141,19 +147,43 @@ enum PeripheralBatteryLifecycleTests {
         suite.expect(sampler.sample(now: clock).devices.first?.percent == 35 && readers.count == 1,
                "a short pause keeps Bluetooth devices within their refresh interval")
         sampler.setEnabled(false)
-        clock = 400
+        clock = PeripheralBatterySampler.defaultBluetoothCacheInterval + 100
         sampler.setEnabled(true)
         suite.expect(sampler.sample(now: clock).devices.isEmpty,
                "a Bluetooth cache older than its refresh interval is not shown after a pause")
         queue.sync { readers[1].emit(19) }
         suite.expect(refreshes == 2 && sampler.sample(now: clock).devices.first?.percent == 19,
                "the refresh started after the pause brings the devices back")
-        clock = 800
+        clock = PeripheralBatterySampler.defaultBluetoothCacheInterval * 2 + 200
         _ = sampler.sample(now: clock)
         queue.sync {}
         sampler.setEnabled(false)
         queue.sync { readers[2].emit(50) }
         suite.expect(refreshes == 2, "a Bluetooth refresh cancelled by a disable does not ask for a read")
+    }
+
+    private static func bluetoothInvalidation(_ suite: TestSuite) {
+        let queue = DispatchQueue(label: "com.vitruviansoftware.vitruvian.tests.battery-invalidate")
+        var clock: TimeInterval = 1
+        var readers: [Reader] = []
+        let sampler = PeripheralBatterySampler(bluetoothQueue: queue, readFast: { [] },
+            readProfiler: { _ in Data() }, makeBluetoothRead: { _, cancellation, completion in
+                let reader = Reader(cancellation: cancellation, completion: completion)
+                readers.append(reader)
+                return reader
+            }, currentTime: { clock })
+        defer { sampler.setEnabled(false); queue.sync {} }
+        sampler.setEnabled(true)
+        _ = sampler.sample(now: clock)
+        queue.sync { readers[0].emit(40) }
+        clock = 50
+        _ = sampler.sample(now: clock)
+        queue.sync {}
+        suite.expect(readers.count == 1, "sampling inside the 30-minute cooldown reuses cached Bluetooth state")
+        sampler.invalidateBluetoothCache()
+        _ = sampler.sample(now: clock)
+        queue.sync {}
+        suite.expect(readers.count == 2, "invalidating the Bluetooth cache starts a fresh sweep immediately")
     }
 
     private static func cancellation(_ suite: TestSuite) {
