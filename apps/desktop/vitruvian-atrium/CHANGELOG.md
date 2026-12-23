@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.117.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.117.0...vitruvian-atrium-v3.117.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **vitruvian-atrium:** cut idle CPU and power drain without UX changes ([#7169](https://github.com/VitruvianSoftware/vitruvian-core/issues/7169)) ([f54fb59](https://github.com/VitruvianSoftware/vitruvian-core/commit/f54fb5999eb73749badc314c406eda887ebbabe5))
+
 ## [3.117.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.116.0...vitruvian-atrium-v3.117.0) (2026-12-21)
 
 
