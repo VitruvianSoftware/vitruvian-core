@@ -93,24 +93,64 @@ package enum NotchAppFullscreen {
         return result.displays
     }
 
+    /// Reads a `CGWindowListCopyWindowInfo` array directly via CoreFoundation to
+    /// avoid bridging every window dictionary into Swift collections.
+    package static func parseWindows(from list: CFArray, ownerPID: pid_t? = nil) -> [WindowInfo] {
+        let count = CFArrayGetCount(list)
+        guard count > 0 else { return [] }
+        var result: [WindowInfo] = []
+        result.reserveCapacity(count)
+        let pidKey = Unmanaged.passUnretained(kCGWindowOwnerPID).toOpaque()
+        let numberKey = Unmanaged.passUnretained(kCGWindowNumber).toOpaque()
+        let layerKey = Unmanaged.passUnretained(kCGWindowLayer).toOpaque()
+        let boundsKey = Unmanaged.passUnretained(kCGWindowBounds).toOpaque()
+        let alphaKey = Unmanaged.passUnretained(kCGWindowAlpha).toOpaque()
+        for index in 0..<count {
+            guard let rawEntry = CFArrayGetValueAtIndex(list, index) else { continue }
+            let entryObj = Unmanaged<AnyObject>.fromOpaque(rawEntry).takeUnretainedValue()
+            guard CFGetTypeID(entryObj) == CFDictionaryGetTypeID() else { continue }
+            let dict = unsafeBitCast(entryObj, to: CFDictionary.self)
+            guard let rawPID = CFDictionaryGetValue(dict, pidKey) else { continue }
+            let pidObj = Unmanaged<AnyObject>.fromOpaque(rawPID).takeUnretainedValue()
+            guard CFGetTypeID(pidObj) == CFNumberGetTypeID() else { continue }
+            var pid: Int32 = 0
+            guard CFNumberGetValue(unsafeBitCast(pidObj, to: CFNumber.self), .sInt32Type, &pid) else { continue }
+            if let ownerPID, ownerPID != pid { continue }
+            guard let rawNumber = CFDictionaryGetValue(dict, numberKey) else { continue }
+            let numberObj = Unmanaged<AnyObject>.fromOpaque(rawNumber).takeUnretainedValue()
+            guard CFGetTypeID(numberObj) == CFNumberGetTypeID() else { continue }
+            var number: Int64 = 0
+            guard CFNumberGetValue(unsafeBitCast(numberObj, to: CFNumber.self), .sInt64Type, &number) else { continue }
+            guard let rawLayer = CFDictionaryGetValue(dict, layerKey) else { continue }
+            let layerObj = Unmanaged<AnyObject>.fromOpaque(rawLayer).takeUnretainedValue()
+            guard CFGetTypeID(layerObj) == CFNumberGetTypeID() else { continue }
+            var layer: Int64 = 0
+            guard CFNumberGetValue(unsafeBitCast(layerObj, to: CFNumber.self), .sInt64Type, &layer) else { continue }
+            guard let rawBounds = CFDictionaryGetValue(dict, boundsKey) else { continue }
+            let boundsObj = Unmanaged<AnyObject>.fromOpaque(rawBounds).takeUnretainedValue()
+            guard CFGetTypeID(boundsObj) == CFDictionaryGetTypeID(),
+                  let rect = CGRect(dictionaryRepresentation: unsafeBitCast(boundsObj, to: CFDictionary.self)) else { continue }
+            var alpha: Double = 1
+            if let rawAlpha = CFDictionaryGetValue(dict, alphaKey) {
+                let alphaObj = Unmanaged<AnyObject>.fromOpaque(rawAlpha).takeUnretainedValue()
+                if CFGetTypeID(alphaObj) == CFNumberGetTypeID() {
+                    _ = CFNumberGetValue(unsafeBitCast(alphaObj, to: CFNumber.self), .doubleType, &alpha)
+                }
+            }
+            result.append(WindowInfo(number: CGWindowID(truncatingIfNeeded: number),
+                                     ownerPID: pid, layer: Int(layer), alpha: alpha, bounds: rect))
+        }
+        return result
+    }
+
     /// The windows on screen, front to back, or nil when the window server
     /// did not answer. Shared with the window switcher's exclusive full
     /// screen check.
     package static func onScreenWindows(ownerPID: pid_t? = nil) -> [WindowInfo]? {
-        guard let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                       kCGNullWindowID) as? [[String: Any]]
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                    kCGNullWindowID)
         else { return nil }
-        return entries.compactMap { entry in
-            guard let pid = (entry[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
-                  ownerPID == nil || ownerPID == pid,
-                  let number = (entry[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
-                  let layer = (entry[kCGWindowLayer as String] as? NSNumber)?.intValue,
-                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary)
-            else { return nil }
-            let alpha = (entry[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
-            return WindowInfo(number: number, ownerPID: pid, layer: layer, alpha: alpha, bounds: rect)
-        }
+        return parseWindows(from: list, ownerPID: ownerPID)
     }
 
     package static func activeDisplays() -> [CGDirectDisplayID: CGRect] {

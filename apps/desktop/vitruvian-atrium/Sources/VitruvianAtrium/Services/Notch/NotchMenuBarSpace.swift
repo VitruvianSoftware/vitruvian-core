@@ -9,6 +9,55 @@ import VitruvianAtriumDesign
 /// Geometry only: never reads menu titles, opens menus or requests permission.
 /// Run off-main. Missing geometry fails closed rather than covering a menu.
 package enum NotchMenuBarSpace {
+    /// Extracts status-layer window frames directly via CoreFoundation so
+    /// menu-bar measurement avoids bridging every on-screen window dictionary.
+    package static func parseStatusItemWindows(from list: CFArray, ownWindow: Int,
+                                               screenWidth: CGFloat, menuBarHeight: CGFloat,
+                                               primaryTop: CGFloat) -> [CGRect] {
+        let count = CFArrayGetCount(list)
+        guard count > 0 else { return [] }
+        let statusLevel = Int64(CGWindowLevelForKey(.statusWindow))
+        let layerKey = Unmanaged.passUnretained(kCGWindowLayer).toOpaque()
+        let numberKey = Unmanaged.passUnretained(kCGWindowNumber).toOpaque()
+        let alphaKey = Unmanaged.passUnretained(kCGWindowAlpha).toOpaque()
+        let boundsKey = Unmanaged.passUnretained(kCGWindowBounds).toOpaque()
+        var statusItems: [CGRect] = []
+        for index in 0..<count {
+            guard let rawEntry = CFArrayGetValueAtIndex(list, index) else { continue }
+            let entryObj = Unmanaged<AnyObject>.fromOpaque(rawEntry).takeUnretainedValue()
+            guard CFGetTypeID(entryObj) == CFDictionaryGetTypeID() else { continue }
+            let dict = unsafeBitCast(entryObj, to: CFDictionary.self)
+            guard let rawLayer = CFDictionaryGetValue(dict, layerKey) else { continue }
+            let layerObj = Unmanaged<AnyObject>.fromOpaque(rawLayer).takeUnretainedValue()
+            guard CFGetTypeID(layerObj) == CFNumberGetTypeID() else { continue }
+            var layer: Int64 = 0
+            guard CFNumberGetValue(unsafeBitCast(layerObj, to: CFNumber.self), .sInt64Type, &layer),
+                  layer >= statusLevel, layer <= statusLevel + 1 else { continue }
+            guard let rawNumber = CFDictionaryGetValue(dict, numberKey) else { continue }
+            let numberObj = Unmanaged<AnyObject>.fromOpaque(rawNumber).takeUnretainedValue()
+            guard CFGetTypeID(numberObj) == CFNumberGetTypeID() else { continue }
+            var number: Int64 = 0
+            guard CFNumberGetValue(unsafeBitCast(numberObj, to: CFNumber.self), .sInt64Type, &number),
+                  Int(number) != ownWindow else { continue }
+            var alpha: Double = 1
+            if let rawAlpha = CFDictionaryGetValue(dict, alphaKey) {
+                let alphaObj = Unmanaged<AnyObject>.fromOpaque(rawAlpha).takeUnretainedValue()
+                if CFGetTypeID(alphaObj) == CFNumberGetTypeID() {
+                    _ = CFNumberGetValue(unsafeBitCast(alphaObj, to: CFNumber.self), .doubleType, &alpha)
+                }
+            }
+            guard alpha > 0, let rawBounds = CFDictionaryGetValue(dict, boundsKey) else { continue }
+            let boundsObj = Unmanaged<AnyObject>.fromOpaque(rawBounds).takeUnretainedValue()
+            guard CFGetTypeID(boundsObj) == CFDictionaryGetTypeID(),
+                  let rect = CGRect(dictionaryRepresentation: unsafeBitCast(boundsObj, to: CFDictionary.self)),
+                  rect.width > 0, rect.width < screenWidth - 2,
+                  rect.height > 0, rect.height <= menuBarHeight + 2 else { continue }
+            statusItems.append(CGRect(x: rect.minX, y: primaryTop - rect.minY - rect.height,
+                                      width: rect.width, height: rect.height))
+        }
+        return statusItems
+    }
+
     package static func measure(pid: pid_t, geometry: NotchGeometry, primaryTop: CGFloat,
                         ownWindow: Int, hasAccessibility: () -> Bool = AXIsProcessTrusted) -> CGFloat? {
         guard hasAccessibility() else { return nil }
@@ -18,21 +67,11 @@ package enum NotchMenuBarSpace {
               let items = reader.children(menu), !items.isEmpty,
               let menuItems = NotchMenuBarLayout.completeFrames(items, limit: 64, read: reader.frame)
         else { return nil }
-        var statusItems: [CGRect] = []
-        guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return nil }
-        for window in windows {
-            guard let number = window[kCGWindowNumber as String] as? Int, number != ownWindow,
-                  let layer = window[kCGWindowLayer as String] as? Int,
-                  layer >= Int(CGWindowLevelForKey(.statusWindow)),
-                  layer <= Int(CGWindowLevelForKey(.statusWindow)) + 1,
-                  (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
-                  let bounds = window[kCGWindowBounds as String] as? [String: CGFloat],
-                  let x = bounds["X"], let y = bounds["Y"],
-                  let width = bounds["Width"], let height = bounds["Height"],
-                  width > 0, width < geometry.screen.width - 2,
-                  height > 0, height <= geometry.menuBarHeight + 2 else { continue }
-            statusItems.append(CGRect(x: x, y: primaryTop - y - height, width: width, height: height))
-        }
+        guard let windowList = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) else { return nil }
+        let statusItems = parseStatusItemWindows(from: windowList, ownWindow: ownWindow,
+                                                 screenWidth: geometry.screen.width,
+                                                 menuBarHeight: geometry.menuBarHeight,
+                                                 primaryTop: primaryTop)
         let requiresExtras: Bool
         if #available(macOS 27, *) { requiresExtras = true } else { requiresExtras = false }
         guard let measured = NotchMenuBarLayout.statusFrames(

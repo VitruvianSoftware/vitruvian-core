@@ -3491,6 +3491,183 @@ enum NotchAgentTests {
         let claudeIdentity = AgentClaudeAppUsage.readIdentity(home: tempDir)
         suite.expect(claudeIdentity.email == "claude-dev@example.com" && claudeIdentity.planTier == "Max 20x",
                      "Claude identity badge dynamically parses from ~/.claude.json")
+
+        // 4. Antigravity horizon filtering, incremental diff, and store isolation
+        let agHome = FileManager.default.temporaryDirectory.appendingPathComponent("ag-read-" + UUID().uuidString)
+        let agDir = agHome.appendingPathComponent(".gemini/antigravity", isDirectory: true)
+        try? FileManager.default.createDirectory(at: agDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: agHome) }
+        AgentAntigravityReader.resetCache()
+        let stateFile = agDir.appendingPathComponent(AgentAntigravityReader.telemetryStateFile)
+        let freshMtime = now.timeIntervalSince1970 - 60
+        let staleMtime = now.timeIntervalSince1970 - (14 * 7 * 86_400)
+        let cutoff = now.addingTimeInterval(-AgentUsageService.horizon)
+        func writeTelemetry(freshOutput: Int, extraKey: String? = nil) {
+            var dict: [String: Any] = [
+                "/tmp/.gemini/antigravity/brain/conv-fresh/transcript.jsonl": [
+                    "model": "gemini-3.8-flash",
+                    "turns": 2,
+                    "mtime": freshMtime,
+                    "tokens": ["input": 1000, "output": freshOutput, "cached": 100, "thinking": 10],
+                ],
+                "/tmp/.gemini/antigravity/brain/conv-stale/transcript.jsonl": [
+                    "model": "gemini-3.8-flash",
+                    "turns": 1,
+                    "mtime": staleMtime,
+                    "tokens": ["input": 500, "output": 50, "cached": 0, "thinking": 0],
+                ],
+            ]
+            if let extraKey {
+                dict[extraKey] = [
+                    "model": "gemini-3.8-flash",
+                    "turns": 1,
+                    "mtime": staleMtime,
+                    "tokens": ["input": 10, "output": 10, "cached": 0, "thinking": 0],
+                ]
+            }
+            if let data = try? JSONSerialization.data(withJSONObject: dict) {
+                try? data.write(to: stateFile)
+            }
+        }
+        writeTelemetry(freshOutput: 200)
+        let agStore1 = AgentUsageStore()
+        suite.expect(AgentAntigravityReader.read(store: agStore1, enabled: [.antigravity], home: agHome, now: now, since: cutoff)
+                     && agStore1.records.count == 1
+                     && agStore1.records[0].session == "conv-fresh"
+                     && agStore1.records[0].tokens.output == 200,
+                     "Antigravity reader drops entries older than the 13-week horizon")
+        suite.expect(!AgentAntigravityReader.read(store: agStore1, enabled: [.antigravity], home: agHome, now: now, since: cutoff),
+                     "Antigravity reader skips unchanged telemetry state files")
+        // Touch file with identical in-horizon entry and a new out-of-horizon entry.
+        Thread.sleep(forTimeInterval: 1.05)
+        writeTelemetry(freshOutput: 200, extraKey: "/tmp/.gemini/antigravity/brain/conv-stale-2/transcript.jsonl")
+        suite.expect(!AgentAntigravityReader.read(store: agStore1, enabled: [.antigravity], home: agHome, now: now, since: cutoff),
+                     "Antigravity reader returns false when only expired entries change")
+        // Change an in-horizon entry and verify incremental update applies.
+        Thread.sleep(forTimeInterval: 1.05)
+        writeTelemetry(freshOutput: 350)
+        suite.expect(AgentAntigravityReader.read(store: agStore1, enabled: [.antigravity], home: agHome, now: now, since: cutoff)
+                     && agStore1.records.count == 1
+                     && agStore1.records[0].tokens.output == 350,
+                     "Antigravity reader applies changed in-horizon entries incrementally")
+        // Brand-new store must still be populated even when the file did not change on disk.
+        let agStore2 = AgentUsageStore()
+        suite.expect(AgentAntigravityReader.read(store: agStore2, enabled: [.antigravity], home: agHome, now: now, since: cutoff)
+                     && agStore2.records.count == 1
+                     && agStore2.records[0].tokens.output == 350,
+                     "Antigravity reader populates a brand-new store even if the file is unchanged")
+
+        // 5. AgentPricing cache invalidates when a new price list is installed
+        let originalPrices = AgentPricing.list
+        defer { AgentPricing.install(originalPrices) }
+        let modelID = "gemini-cache-test-flash"
+        let firstList = AgentPriceList(
+            updated: now,
+            claude: originalPrices.claude,
+            codex: originalPrices.codex,
+            gemini: [AgentPriceList.Model(id: modelID, price: AgentPrice(input: 1.0, output: 2.0, cacheRead: 0, cacheWrite: 1.0, cacheWriteLong: 1.0))],
+            claudePlans: originalPrices.claudePlans,
+            codexPlans: originalPrices.codexPlans,
+            webSearch: originalPrices.webSearch,
+            usOnlyMultiplier: originalPrices.usOnlyMultiplier
+        )
+        let secondList = AgentPriceList(
+            updated: now.addingTimeInterval(86_400),
+            claude: originalPrices.claude,
+            codex: originalPrices.codex,
+            gemini: [AgentPriceList.Model(id: modelID, price: AgentPrice(input: 10.0, output: 20.0, cacheRead: 0, cacheWrite: 10.0, cacheWriteLong: 10.0))],
+            claudePlans: originalPrices.claudePlans,
+            codexPlans: originalPrices.codexPlans,
+            webSearch: originalPrices.webSearch,
+            usOnlyMultiplier: originalPrices.usOnlyMultiplier
+        )
+        let cacheBillable = AgentBillable(tokens: AgentTokens(input: 1_000_000, output: 0))
+        AgentPricing.install(firstList)
+        let firstCost = AgentPricing.cost(cacheBillable, model: modelID).cost
+        let repeatedCost = AgentPricing.cost(cacheBillable, model: modelID).cost
+        AgentPricing.install(secondList)
+        let updatedCost = AgentPricing.cost(cacheBillable, model: modelID).cost
+        suite.expect(firstCost == 1.0 && repeatedCost == 1.0 && updatedCost == 10.0,
+                     "AgentPricing caches resolved model prices and clears cache on install")
+
+        // 6. Antigravity quota polling policy
+        suite.expect(!AgentUsageService.antigravityQuotaDue(at: now, attempted: .distantPast, failures: 0, online: false, pageVisible: true, limitsInUse: true),
+                     "Antigravity quota polling pauses while offline")
+        suite.expect(!AgentUsageService.antigravityQuotaDue(at: now, attempted: .distantPast, failures: 0, online: true, pageVisible: false, limitsInUse: false),
+                     "Antigravity quota polling pauses when limits are not in use")
+        suite.expect(!AgentUsageService.antigravityQuotaDue(at: now, attempted: now.addingTimeInterval(-299), failures: 0, online: true, pageVisible: false, limitsInUse: true)
+                     && AgentUsageService.antigravityQuotaDue(at: now, attempted: now.addingTimeInterval(-300), failures: 0, online: true, pageVisible: false, limitsInUse: true),
+                     "Antigravity quota polling waits 300s in the background")
+        suite.expect(AgentUsageService.antigravityQuotaDue(at: now, attempted: now.addingTimeInterval(-60), failures: 0, online: true, pageVisible: true, limitsInUse: true)
+                     && !AgentUsageService.antigravityQuotaDue(at: now, attempted: now.addingTimeInterval(-59), failures: 0, online: true, pageVisible: true, limitsInUse: true),
+                     "Antigravity quota polling waits 60s when the Agents page is visible")
+        suite.expect(AgentUsageService.antigravityQuotaDue(at: now, attempted: now.addingTimeInterval(-60), failures: 0, online: true, pageVisible: false, limitsInUse: true, activityDetected: true)
+                     && !AgentUsageService.antigravityQuotaDue(at: now, attempted: now.addingTimeInterval(-59), failures: 0, online: true, pageVisible: false, limitsInUse: true, activityDetected: true),
+                     "Antigravity quota polling refreshes after 60s when activity was detected")
+        suite.expect(AgentUsageService.antigravityQuotaInterval(failures: 1, pageVisible: true) == 300
+                     && AgentUsageService.antigravityQuotaInterval(failures: 2, pageVisible: true) == 600
+                     && AgentUsageService.antigravityQuotaInterval(failures: 3, pageVisible: true) == 1200
+                     && AgentUsageService.antigravityQuotaInterval(failures: 4, pageVisible: true) == 1800
+                     && AgentUsageService.antigravityQuotaInterval(failures: 8, pageVisible: false) == 1800,
+                     "Antigravity quota polling backs off exponentially from 300s up to 1800s")
+
+        // 7. Resting wing timeline interval
+        suite.expect(NotchAgentRestingWing.refreshInterval(restingWing: .seconds(since: now), providerCount: 1) == 1,
+                     "resting wing ticks every second for a running timer status")
+        suite.expect(NotchAgentRestingWing.refreshInterval(restingWing: .words("OK"), providerCount: 2) == nil,
+                     "resting wing skips periodic TimelineView for static word statuses")
+        suite.expect(NotchAgentRestingWing.refreshInterval(restingWing: nil, providerCount: 2) == 6,
+                     "resting wing refreshes every 6s when cycling multiple providers")
+        suite.expect(NotchAgentRestingWing.refreshInterval(restingWing: nil, providerCount: 1) == 60,
+                     "resting wing refreshes every 60s when only one provider is active")
+
+        // 8. Opus 5.6 review regressions: lossy decode, token clamping, missing mtime fingerprint, jiggle skip
+        let mixedPayload = #"""
+        {
+          "/tmp/.gemini/antigravity/brain/conv-bad/transcript.jsonl": {
+            "model": 12345,
+            "mtime": "not-a-number",
+            "tokens": "bad"
+          },
+          "/tmp/.gemini/antigravity/brain/conv-clamp/transcript.jsonl": {
+            "model": "gemini-3.8-flash",
+            "turns": 1,
+            "tokens": {
+              "input": 1e300,
+              "output": -42,
+              "cached": "500",
+              "thinking": 1000000000005
+            }
+          }
+        }
+        """#
+        let mixedRecords = AgentAntigravityReader.parseTelemetryState(Data(mixedPayload.utf8), projects: [:])
+        suite.expect(mixedRecords.count == 1
+                     && mixedRecords[0].session == "conv-clamp"
+                     && mixedRecords[0].tokens.input == 1_000_000_000_000
+                     && mixedRecords[0].tokens.output == 0
+                     && mixedRecords[0].tokens.cacheRead == 500
+                     && mixedRecords[0].tokens.reasoning == 1_000_000_000_000,
+                     "Antigravity reader skips malformed entries and clamps overflowing or negative token counts")
+
+        let noMtimeFile = agDir.appendingPathComponent(AgentAntigravityReader.telemetryStateFile)
+        try? Data(mixedPayload.utf8).write(to: noMtimeFile)
+        AgentAntigravityReader.resetCache()
+        let noMtimeStore = AgentUsageStore()
+        suite.expect(AgentAntigravityReader.read(store: noMtimeStore, enabled: [.antigravity], home: agHome, now: now, since: cutoff),
+                     "Antigravity reader applies entry missing mtime on initial read")
+        Thread.sleep(forTimeInterval: 1.05)
+        try? Data(mixedPayload.utf8).write(to: noMtimeFile)
+        suite.expect(!AgentAntigravityReader.read(store: noMtimeStore, enabled: [.antigravity], home: agHome, now: now.addingTimeInterval(10), since: cutoff),
+                     "Antigravity reader does not re-apply unchanged entry missing mtime")
+
+        suite.expect(KeepAwakeManager.shouldSkipMouseJiggle(secondsSinceLastInput: 30, interval: 120),
+                     "Keep Awake skips mouse jiggle when user was recently active")
+        suite.expect(!KeepAwakeManager.shouldSkipMouseJiggle(secondsSinceLastInput: 100, interval: 120)
+                     && !KeepAwakeManager.shouldSkipMouseJiggle(secondsSinceLastInput: 120, interval: 120)
+                     && !KeepAwakeManager.shouldSkipMouseJiggle(secondsSinceLastInput: -1, interval: 120)
+                     && !KeepAwakeManager.shouldSkipMouseJiggle(secondsSinceLastInput: .nan, interval: 120),
+                     "Keep Awake runs mouse jiggle when idle past 75% of interval or input age is invalid")
     }
 }
 

@@ -1361,6 +1361,18 @@ package final class KeepAwakeManager: ObservableObject {
         pendingMouseReturn = nil
     }
 
+    /// Skips a synthetic mouse jiggle when real user input already happened
+    /// recently inside the current interval.
+    package static func shouldSkipMouseJiggle(secondsSinceLastInput: TimeInterval, interval: TimeInterval) -> Bool {
+        guard secondsSinceLastInput.isFinite, secondsSinceLastInput >= 0, interval > 0 else { return false }
+        return secondsSinceLastInput < interval * 0.75
+    }
+
+    private static func secondsSinceLastUserInput() -> TimeInterval {
+        guard let anyEvent = CGEventType(rawValue: UInt32.max) else { return .infinity }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyEvent)
+    }
+
     private func jiggleMousePointer() {
         guard isActive,
               system.defaults[Preferences.keepAwakeMouseJiggleEnabled],
@@ -1368,6 +1380,14 @@ package final class KeepAwakeManager: ObservableObject {
               let target = Self.mouseJiggleTarget(from: original)
         else {
             syncMouseJiggleTimer()
+            return
+        }
+
+        let minutes = Defaults.sanitizedKeepAwakeMouseJiggleInterval(
+            system.defaults[Preferences.keepAwakeMouseJiggleInterval]
+        )
+        let interval = TimeInterval(minutes * 60)
+        if Self.shouldSkipMouseJiggle(secondsSinceLastInput: Self.secondsSinceLastUserInput(), interval: interval) {
             return
         }
 

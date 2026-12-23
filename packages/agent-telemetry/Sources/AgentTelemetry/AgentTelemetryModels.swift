@@ -209,22 +209,39 @@ public enum AgentTelemetryCoding {
         return decoder
     }
 
+    private final class ISO8601ParserCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private let fractional: ISO8601DateFormatter
+        private let plain: ISO8601DateFormatter
+
+        init() {
+            let frac = ISO8601DateFormatter()
+            frac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            self.fractional = frac
+
+            let std = ISO8601DateFormatter()
+            std.formatOptions = [.withInternetDateTime]
+            self.plain = std
+        }
+
+        func parse(_ trimmed: String) -> Date? {
+            lock.withLock {
+                if let date = fractional.date(from: trimmed) {
+                    return date.timeIntervalSince1970 > 0 ? date : nil
+                }
+                if let date = plain.date(from: trimmed) {
+                    return date.timeIntervalSince1970 > 0 ? date : nil
+                }
+                return nil
+            }
+        }
+    }
+
+    private static let iso8601Cache = ISO8601ParserCache()
+
     public static func parseISO8601(_ string: String) -> Date? {
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: trimmed) {
-            return date.timeIntervalSince1970 > 0 ? date : nil
-        }
-
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        if let date = plain.date(from: trimmed) {
-            return date.timeIntervalSince1970 > 0 ? date : nil
-        }
-
-        return nil
+        return iso8601Cache.parse(trimmed)
     }
 }

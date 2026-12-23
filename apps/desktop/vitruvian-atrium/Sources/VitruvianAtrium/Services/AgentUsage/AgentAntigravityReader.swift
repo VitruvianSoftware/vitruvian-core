@@ -14,13 +14,67 @@ package enum AgentAntigravityReader {
     package static let telemetryStateFile = ".telemetry_state.json"
     package static let conversationDBFile = "conversation_summaries.db"
 
+    private struct FlexibleInt: Decodable {
+        private static let maxTokens = 1_000_000_000_000
+        let value: Int
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let intVal = try? container.decode(Int.self) {
+                value = max(0, min(intVal, Self.maxTokens))
+            } else if let doubleVal = try? container.decode(Double.self) {
+                value = doubleVal.isFinite ? Int(min(max(0.0, doubleVal), Double(Self.maxTokens))) : 0
+            } else if let strVal = try? container.decode(String.self), let parsed = Int(strVal) {
+                value = max(0, min(parsed, Self.maxTokens))
+            } else {
+                value = 0
+            }
+        }
+    }
+
+    private struct RawTokens: Decodable {
+        let input: FlexibleInt?
+        let output: FlexibleInt?
+        let cached: FlexibleInt?
+        let thinking: FlexibleInt?
+    }
+
+    private struct RawTelemetryEntry: Decodable {
+        let tokens: RawTokens?
+        let model: String?
+        let turns: FlexibleInt?
+        let mtime: Double?
+    }
+
+    private struct LossyTelemetryEntry: Decodable {
+        let entry: RawTelemetryEntry?
+
+        init(from decoder: Decoder) {
+            self.entry = try? RawTelemetryEntry(from: decoder)
+        }
+    }
+
+    private struct EntryFingerprint: Equatable {
+        let rawMtime: Double?
+        let input: Int
+        let output: Int
+        let cached: Int
+        let thinking: Int
+        let turns: Int
+        let model: String
+        let project: String
+    }
+
     private final class CacheState: @unchecked Sendable {
         let lock = NSLock()
         var lastDBMtime: time_t = 0
         var lastDBSize: off_t = -1
         var lastStateMtime: time_t = 0
         var lastStateSize: off_t = -1
+        var lastStoreID: UUID?
+        var lastStatePath: String = ""
         var cachedProjects: [String: String] = [:]
+        var appliedFingerprints: [String: EntryFingerprint] = [:]
     }
 
     private static let cache = CacheState()
@@ -31,7 +85,10 @@ package enum AgentAntigravityReader {
             cache.lastDBSize = -1
             cache.lastStateMtime = 0
             cache.lastStateSize = -1
+            cache.lastStoreID = nil
+            cache.lastStatePath = ""
             cache.cachedProjects = [:]
+            cache.appliedFingerprints = [:]
         }
         AgentTelemetry.AntigravityQuotaReader.resetCache()
     }
@@ -88,46 +145,74 @@ package enum AgentAntigravityReader {
         return name.isEmpty ? "Workspace" : AgentLogParser.projectName(name)
     }
 
+    private static func conversationID(from transcriptPath: String) -> String {
+        guard let brainRange = transcriptPath.range(of: "/brain/", options: .literal) else {
+            return "unknown"
+        }
+        let after = transcriptPath[brainRange.upperBound...]
+        if let slash = after.firstIndex(of: "/") {
+            return String(after[..<slash])
+        }
+        return String(after)
+    }
+
+    private static func parsedEntry(
+        transcriptPath: String,
+        item: RawTelemetryEntry,
+        projects: [String: String],
+        since: Date,
+        fallbackNow: TimeInterval
+    ) -> (convID: String, project: String, model: String, turns: Int, tokens: AgentTokens, mtime: Double, fingerprint: EntryFingerprint)? {
+        guard let tokensObj = item.tokens else { return nil }
+        let mtime = item.mtime ?? fallbackNow
+        if since != .distantPast && mtime < since.timeIntervalSince1970 { return nil }
+
+        let input = tokensObj.input?.value ?? 0
+        let output = tokensObj.output?.value ?? 0
+        let cached = tokensObj.cached?.value ?? 0
+        let thinking = tokensObj.thinking?.value ?? 0
+        let model = item.model ?? "gemini-3.7-flash"
+        let turns = item.turns?.value ?? 0
+        let convID = conversationID(from: transcriptPath)
+        let project = projects[convID] ?? "Workspace"
+        let fingerprint = EntryFingerprint(
+            rawMtime: item.mtime,
+            input: input,
+            output: output,
+            cached: cached,
+            thinking: thinking,
+            turns: turns,
+            model: model,
+            project: project
+        )
+        let tokens = AgentTokens(input: input, cacheRead: cached, output: output, reasoning: thinking)
+        return (convID, project, model, turns, tokens, mtime, fingerprint)
+    }
+
     /// Parses telemetry state JSON data into records.
-    package static func parseTelemetryState(_ data: Data, projects: [String: String]) -> [AgentUsageRecord] {
-        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: [String: Any]] else {
+    package static func parseTelemetryState(_ data: Data, projects: [String: String], since: Date = .distantPast) -> [AgentUsageRecord] {
+        guard let json = try? JSONDecoder().decode([String: LossyTelemetryEntry].self, from: data) else {
             return []
         }
 
+        let fallbackNow = Date().timeIntervalSince1970
         var records: [AgentUsageRecord] = []
-        for (transcriptPath, item) in json {
-            guard let tokensObj = item["tokens"] as? [String: Any] else { continue }
-            let input = AgentLogParser.int(tokensObj["input"])
-            let output = AgentLogParser.int(tokensObj["output"])
-            let cached = AgentLogParser.int(tokensObj["cached"])
-            let thinking = AgentLogParser.int(tokensObj["thinking"])
-            let model = (item["model"] as? String) ?? "gemini-3.7-flash"
-            let turns = AgentLogParser.int(item["turns"])
-            let mtime = (item["mtime"] as? NSNumber)?.doubleValue ?? Date().timeIntervalSince1970
-
-            var convID = "unknown"
-            if let brainRange = transcriptPath.range(of: "/brain/") {
-                let after = transcriptPath[brainRange.upperBound...]
-                if let slash = after.firstIndex(of: "/") {
-                    convID = String(after[..<slash])
-                } else {
-                    convID = String(after)
-                }
-            }
-
-            let project = projects[convID] ?? "Workspace"
-            let tokens = AgentTokens(input: input, cacheRead: cached, output: output, reasoning: thinking)
-            let billable = AgentBillable(tokens: tokens)
-            let priced = AgentPricing.cost(billable, model: model)
+        records.reserveCapacity(json.count)
+        for (transcriptPath, wrapped) in json {
+            guard let item = wrapped.entry,
+                  let parsed = parsedEntry(transcriptPath: transcriptPath, item: item, projects: projects,
+                                           since: since, fallbackNow: fallbackNow) else { continue }
+            let billable = AgentBillable(tokens: parsed.tokens)
+            let priced = AgentPricing.cost(billable, model: parsed.model)
 
             let record = AgentUsageRecord(
                 provider: .antigravity,
-                date: Date(timeIntervalSince1970: mtime),
-                model: model,
-                project: project,
-                session: convID,
-                requests: max(1, turns),
-                tokens: tokens,
+                date: Date(timeIntervalSince1970: parsed.mtime),
+                model: parsed.model,
+                project: parsed.project,
+                session: parsed.convID,
+                requests: max(1, parsed.turns),
+                tokens: parsed.tokens,
                 cost: priced.cost,
                 savings: priced.savings
             )
@@ -139,7 +224,7 @@ package enum AgentAntigravityReader {
     /// Reads telemetry state and conversation DB, applying usage records to the store.
     /// Returns true if changes were applied to store, false if unchanged or unneeded.
     @discardableResult
-    package static func read(store: AgentUsageStore, enabled: Set<AgentProvider>, home: URL, now: Date) -> Bool {
+    package static func read(store: AgentUsageStore, enabled: Set<AgentProvider>, home: URL, now: Date, since: Date = .distantPast) -> Bool {
         guard enabled.contains(.antigravity) else { return false }
         let base = home.appending(path: ".gemini/antigravity", directoryHint: .isDirectory)
         let dbURL = base.appending(path: conversationDBFile, directoryHint: .notDirectory)
@@ -148,27 +233,45 @@ package enum AgentAntigravityReader {
         var stateInfo = stat()
         guard stat(stateURL.path, &stateInfo) == 0 else { return false }
 
+        let storeID = store.instanceID
         var shouldRead = false
         var currentProjects: [String: String] = [:]
+        var previousFingerprints: [String: EntryFingerprint] = [:]
 
         cache.lock.withLock {
+            var dbChanged = false
             var dbInfo = stat()
             if stat(dbURL.path, &dbInfo) == 0 {
                 if dbInfo.st_mtimespec.tv_sec != cache.lastDBMtime || dbInfo.st_size != cache.lastDBSize {
                     cache.lastDBMtime = dbInfo.st_mtimespec.tv_sec
                     cache.lastDBSize = dbInfo.st_size
-                    cache.cachedProjects = readProjects(from: dbURL)
+                    let updated = readProjects(from: dbURL)
+                    if updated != cache.cachedProjects {
+                        cache.cachedProjects = updated
+                        dbChanged = true
+                    }
                 }
             } else {
                 cache.lastDBMtime = 0
                 cache.lastDBSize = -1
-                cache.cachedProjects = [:]
+                if !cache.cachedProjects.isEmpty {
+                    cache.cachedProjects = [:]
+                    dbChanged = true
+                }
             }
-            currentProjects = cache.cachedProjects
 
-            if stateInfo.st_mtimespec.tv_sec <= cache.lastStateMtime && stateInfo.st_size == cache.lastStateSize {
-                shouldRead = false
-            } else {
+            if cache.lastStoreID != storeID || cache.lastStatePath != stateURL.path {
+                cache.lastStateMtime = 0
+                cache.lastStateSize = -1
+                cache.appliedFingerprints.removeAll(keepingCapacity: true)
+                cache.lastStoreID = storeID
+                cache.lastStatePath = stateURL.path
+            }
+
+            currentProjects = cache.cachedProjects
+            previousFingerprints = cache.appliedFingerprints
+
+            if dbChanged || stateInfo.st_mtimespec.tv_sec > cache.lastStateMtime || stateInfo.st_size != cache.lastStateSize {
                 cache.lastStateMtime = stateInfo.st_mtimespec.tv_sec
                 cache.lastStateSize = stateInfo.st_size
                 shouldRead = true
@@ -176,17 +279,51 @@ package enum AgentAntigravityReader {
         }
 
         guard shouldRead else { return false }
-        guard let data = try? Data(contentsOf: stateURL), !data.isEmpty else { return false }
-        let records = parseTelemetryState(data, projects: currentProjects)
-        guard !records.isEmpty else { return false }
+        guard let data = try? Data(contentsOf: stateURL), !data.isEmpty,
+              let json = try? JSONDecoder().decode([String: LossyTelemetryEntry].self, from: data) else {
+            return false
+        }
 
-        for record in records {
-            let billable = AgentBillable(tokens: record.tokens)
+        let fallbackNow = now.timeIntervalSince1970
+        var nextFingerprints: [String: EntryFingerprint] = [:]
+        nextFingerprints.reserveCapacity(json.count)
+        var appliedAny = false
+
+        for (transcriptPath, wrapped) in json {
+            guard let item = wrapped.entry,
+                  let parsed = parsedEntry(transcriptPath: transcriptPath, item: item, projects: currentProjects,
+                                           since: since, fallbackNow: fallbackNow) else { continue }
+            nextFingerprints[transcriptPath] = parsed.fingerprint
+
+            if previousFingerprints[transcriptPath] == parsed.fingerprint {
+                continue
+            }
+
+            let billable = AgentBillable(tokens: parsed.tokens)
+            let priced = AgentPricing.cost(billable, model: parsed.model)
+            let record = AgentUsageRecord(
+                provider: .antigravity,
+                date: Date(timeIntervalSince1970: parsed.mtime),
+                model: parsed.model,
+                project: parsed.project,
+                session: parsed.convID,
+                requests: max(1, parsed.turns),
+                tokens: parsed.tokens,
+                cost: priced.cost,
+                savings: priced.savings
+            )
             let key = "antigravity:\(record.session):\(record.model)"
             let entry: AgentLogEntry = .usage(key: key, record: record, billable: billable)
             store.apply([entry], file: record.session, provider: .antigravity, tracksTurns: false, modified: record.date, now: now)
+            appliedAny = true
         }
-        return true
+
+        cache.lock.withLock {
+            if cache.lastStoreID == storeID && cache.lastStatePath == stateURL.path {
+                cache.appliedFingerprints = nextFingerprints
+            }
+        }
+        return appliedAny
     }
 
     // MARK: - Live Quota Probe (Shared via AgentTelemetry)

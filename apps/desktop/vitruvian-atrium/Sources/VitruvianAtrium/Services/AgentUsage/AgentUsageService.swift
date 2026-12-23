@@ -125,6 +125,9 @@ package final class AgentUsageService: ObservableObject {
     nonisolated(unsafe) private var identities: [AgentProvider: AgentIdentity] = [:]
     nonisolated(unsafe) private var cachedCredits: [AgentProvider: Double] = [:]
     nonisolated(unsafe) private var isProbingAntigravity = false
+    nonisolated(unsafe) private var antigravityQuotaAttempted = Date.distantPast
+    nonisolated(unsafe) private var antigravityQuotaFailures = 0
+    nonisolated(unsafe) private var antigravityActivityPending = false
     /// Claude's limits as Claude Code last read them from the account.
     nonisolated(unsafe) private var claudeAccountLimits: AgentLimits?
     nonisolated(unsafe) private var lastExportedTelemetry: AgentTelemetrySnapshot?
@@ -233,6 +236,9 @@ package final class AgentUsageService: ObservableObject {
             store = AgentUsageStore()
             claudeAccountLimits = nil
             isProbingAntigravity = false
+            antigravityQuotaAttempted = .distantPast
+            antigravityQuotaFailures = 0
+            antigravityActivityPending = false
             cursors.removeAll()
             published = AgentUsageSnapshot()
             previousLimits.removeAll()
@@ -270,12 +276,20 @@ package final class AgentUsageService: ObservableObject {
         if !preview { pageVisible = true }
         guard running else { return }
         refreshClaudeLimits(pageShows: true)
+        let isOnline = online
+        let limitsInUse = NotchAgentSupport.limitsInUse(pageShown: true)
         queue.async { [self] in
             guard readerSession >= 0 else { return }
             let now = Date()
             readClaudePlan()
             readClaudeApp(now: now)
-            readAntigravityQuota(now: now, force: true)
+            if Self.antigravityQuotaDue(at: now, attempted: antigravityQuotaAttempted,
+                                        failures: antigravityQuotaFailures, online: isOnline,
+                                        pageVisible: true, limitsInUse: limitsInUse,
+                                        activityDetected: antigravityActivityPending) {
+                antigravityActivityPending = false
+                readAntigravityQuota(now: now, force: true)
+            }
             checkLimits()
             publish()
         }
@@ -336,7 +350,9 @@ package final class AgentUsageService: ObservableObject {
             guard !cancellation.isCancelled else { return }
             let now = Date()
             if providers.contains(.antigravity) {
-                _ = AgentAntigravityReader.read(store: store, enabled: providers, home: home, now: now)
+                AgentAntigravityReader.resetCache()
+                _ = AgentAntigravityReader.read(store: store, enabled: providers, home: home, now: now,
+                                                 since: now.addingTimeInterval(-Self.horizon))
                 readAntigravityQuota(now: now, force: true)
             }
             // A turn left open by a crash would otherwise stay working.
@@ -509,7 +525,9 @@ package final class AgentUsageService: ObservableObject {
             if read(path, provider: cursor.provider) { changed = true }
         }
         if enabled.contains(.antigravity) {
-            if AgentAntigravityReader.read(store: store, enabled: enabled, home: home, now: now) {
+            if AgentAntigravityReader.read(store: store, enabled: enabled, home: home, now: now,
+                                            since: now.addingTimeInterval(-Self.horizon)) {
+                antigravityActivityPending = true
                 changed = true
             }
         }
@@ -685,6 +703,9 @@ package final class AgentUsageService: ObservableObject {
         guard running else { return }
         syncPrices()
         refreshClaudeLimits()
+        let isOnline = online
+        let isPageVisible = pageVisible
+        let limitsInUse = NotchAgentSupport.limitsInUse(pageShown: isPageVisible)
         queue.async { [self] in
             guard readerSession >= 0 else { return }
             let now = Date()
@@ -711,7 +732,13 @@ package final class AgentUsageService: ObservableObject {
             }
             readClaudePlan()
             readClaudeApp(now: now)
-            readAntigravityQuota(now: now)
+            if Self.antigravityQuotaDue(at: now, attempted: antigravityQuotaAttempted,
+                                        failures: antigravityQuotaFailures, online: isOnline,
+                                        pageVisible: isPageVisible, limitsInUse: limitsInUse,
+                                        activityDetected: antigravityActivityPending) {
+                antigravityActivityPending = false
+                readAntigravityQuota(now: now, force: true)
+            }
             checkLimits()
             reportRenewals(now: now)
             if now.timeIntervalSince(lastSave) >= Self.saveInterval { saveProgress() }
@@ -1107,6 +1134,28 @@ package final class AgentUsageService: ObservableObject {
         return latest.source == .claudeApp ? AgentClaudeAppUsage.merged(latest, with: account, now: now) : latest
     }
 
+    /// How long after the last Antigravity quota probe another is allowed.
+    nonisolated package static func antigravityQuotaInterval(failures: Int, pageVisible: Bool) -> TimeInterval {
+        if failures > 0 {
+            return min(AgentClaudeServer.settledRetry,
+                       AgentClaudeServer.retryAfter * Double(1 << min(3, failures - 1)))
+        }
+        return pageVisible ? AgentClaudeServer.freshness : AgentClaudeServer.backgroundFreshness
+    }
+
+    /// Whether an Antigravity quota probe should run now: never offline or
+    /// when nothing shows/alerts on limits; 60s when visible or after
+    /// activity, 5m in the background, and exponential backoff on failures.
+    nonisolated package static func antigravityQuotaDue(at now: Date, attempted: Date, failures: Int,
+                                                        online: Bool, pageVisible: Bool, limitsInUse: Bool,
+                                                        activityDetected: Bool = false) -> Bool {
+        guard limitsInUse, online else { return false }
+        let wait = activityDetected && failures == 0
+            ? AgentClaudeServer.freshness
+            : antigravityQuotaInterval(failures: failures, pageVisible: pageVisible)
+        return now.timeIntervalSince(attempted) >= wait
+    }
+
     /// Probes live quota limits for Antigravity without blocking `queue`.
     /// Runs on `queue`.
     nonisolated private func readAntigravityQuota(now: Date, force: Bool = false) {
@@ -1117,6 +1166,7 @@ package final class AgentUsageService: ObservableObject {
         )
         guard !isProbingAntigravity else { return }
         isProbingAntigravity = true
+        antigravityQuotaAttempted = now
         let currentSession = readerSession
         let home = self.home
 
@@ -1128,12 +1178,15 @@ package final class AgentUsageService: ObservableObject {
                 defer { self.isProbingAntigravity = false }
                 guard self.enabled.contains(.antigravity) else { return }
                 if let limits {
+                    self.antigravityQuotaFailures = 0
                     let previous = self.store.limits[.antigravity]
                     self.store.updateLimits(limits)
                     if self.store.limits[.antigravity] != previous {
                         self.checkLimits()
                         self.schedulePublish()
                     }
+                } else {
+                    self.antigravityQuotaFailures += 1
                 }
             }
         }
@@ -1234,6 +1287,11 @@ package final class AgentUsageService: ObservableObject {
         guard online != self.online else { return }
         self.online = online
         claudeAccountUnreachable = Self.unreachableChecks(online: online, previous: claudeAccountUnreachable)
+        if online {
+            queue.async { [self] in
+                antigravityQuotaFailures = 0
+            }
+        }
     }
 
     // MARK: Prices
