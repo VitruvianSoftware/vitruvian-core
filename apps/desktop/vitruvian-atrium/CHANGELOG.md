@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.117.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.117.1...vitruvian-atrium-v3.117.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **vitruvian-atrium:** pause idle audio tap, Bluetooth sweeps, monitor on sleep, and display-waking jiggle ([#7171](https://github.com/VitruvianSoftware/vitruvian-core/issues/7171)) ([137a0af](https://github.com/VitruvianSoftware/vitruvian-core/commit/137a0afe89759ab6943dfee6bb15694a908cab14))
+
 ## [3.117.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.117.0...vitruvian-atrium-v3.117.1) (2026-12-23)
 
 
