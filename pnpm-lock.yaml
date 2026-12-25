@@ -157,7 +157,7 @@ overrides:
   '@prisma/config>deepmerge-ts': ^8.0.0
   '@prisma/config>effect': ^3.22.5
   adm-zip@0.6: ^0.6.1
-  axios@1: ^1.20.0
+  axios@1: ^1.22.0
   body-parser@1: ^1.20.9
   body-parser@2: ^2.4.0
   brace-expansion@1: ^1.1.21
@@ -180,7 +180,7 @@ overrides:
   glob@13: ^14.0.6
   glob@14: ^14.0.6
   handlebars@4: ^4.7.10
-  hono@4: ^4.13.16
+  hono@4: ^4.13.26
   http-cache-semantics@4: ^4.3.0
   http-proxy-middleware@2: ^2.0.12
   ip-address@10: ^10.7.4
@@ -195,12 +195,13 @@ overrides:
   minimatch@3: ^3.1.5
   minimatch@9: ^11.0.10
   multer@2: ^2.5.0
-  mysql2@3: ^3.24.2
+  mysql2@3: ^3.25.0
   nanoid@3: ^3.3.20
   node-forge@1: ^1.4.4
+  parse5@8: ^8.1.1
   pbkdf2@3: ^3.1.7
-  postcss-selector-parser@6: ^7.1.6
-  postcss-selector-parser@7: ^7.1.6
+  postcss-selector-parser@6: ^7.1.8
+  postcss-selector-parser@7: ^7.1.8
   postcss@8: ^8.5.23
   prismjs@1: ^1.30.0
   proxy-addr@2: ^2.0.8
@@ -3913,7 +3914,7 @@ packages:
     resolution: {integrity: sha512-jdf7FHh6A1lzjpHHQUgxsg2GeER2vMetnAOfeActzcoli6jamlK+NAwL6Dsr5Fl3BS3tYUQzCdtZjU8Qxv7bEA==}
     engines: {node: '>=20'}
     peerDependencies:
-      hono: ^4.13.16
+      hono: ^4.13.26
 
   '@httptoolkit/httpolyglot@2.2.2':
     resolution: {integrity: sha512-Mm75bidN/jrUsuhBjHAMoQbmR52zQYi8xr/+0mQYGW+dQelg+sdJR/kGRKKZGeAoPgp/1rrZWJqdohZP0xm18g==}
@@ -10122,8 +10123,8 @@ packages:
   axios-cached-dns-resolve@0.5.2:
     resolution: {integrity: sha512-yPTnMRel6YMux5lrMsqzSck7qD8pJMnZDa1eHLGH5CrHA7/ACr4IRJCGJgX3leEuSe7uuzBQymYoTIgtNPfV8Q==}
 
-  axios@1.20.0:
-    resolution: {integrity: sha512-r8aOh8j9cGKpgQAqpzrUHnSIc6a59Y3Xf/cv8sy1DrHCkZHzQGEuoq1tARk6qSyDdtQGSDgpb9kFlruzPvrgwg==}
+  axios@1.23.0:
+    resolution: {integrity: sha512-S/cGPf+AbgUwF3JU0/oGMEcYCKIcO7srHhHN+Y72g1cP/3pk/S0a7jF8plEXjc+d4QxmTshmK3m7tvSYnEYuCQ==}
 
   axobject-query@4.1.0:
     resolution: {integrity: sha512-qIj0G9wZbMGNLjLmg1PT6v2mE9AH2zlnADJD/2tC6E00hgmhUOfEB6greHPAfLRSufHqROIUTkw6E+M3lH0PTQ==}
@@ -11242,11 +11243,6 @@ packages:
 
   css.escape@1.5.1:
     resolution: {integrity: sha512-YUifsXXuknHlUsmlgyY0PKzgPOr7/FjCePfHNt0jxm83wHZi44VDMQ7/fGNkjY3/jV1MC+1CmZbaHzugyeRtpg==}
-
-  cssesc@3.0.0:
-    resolution: {integrity: sha512-/Tb/JcjK111nNScGob5MNtsntNM1aCNUDipB/TkwZFhyDrrE47SOx/18wF2bbjgc3ZzCSKW1T5nt5EbFoAz/Vg==}
-    engines: {node: '>=4'}
-    hasBin: true
 
   cssnano-preset-default@5.2.14:
     resolution: {integrity: sha512-t0SFesj/ZV2OTylqQVOrFgEh5uanxbO6ZAdeCrNsUQ6fVuXwYTxJPNAGvGTxHbD68ldIJNec7PyYZDBrfDQ+6A==}
@@ -13360,8 +13356,8 @@ packages:
   hoist-non-react-statics@3.3.2:
     resolution: {integrity: sha512-/gGivxi8JPKWNm/W0jSmzcMPpfpPLc3dY/6GxhX2hQ9iGj3aDfklV4ET7NjKpSinLpJ5vafa9iiGIEZg10SfBw==}
 
-  hono@4.13.18:
-    resolution: {integrity: sha512-H9q/E1XizaWstJxUW881dmLxEj+t/TrGGnyxINkm4+sK0qUwsMtFdo2BWI9Vs3cIS19MU6b6iCijoUoEf4f3DA==}
+  hono@4.13.28:
+    resolution: {integrity: sha512-LasKPaq2ZPkVTAOZj374th7lD1UXJx3Pl6dBmGzMi1KAoLd9JIiRABP8mlA3oKKF5JQmVD3EtBMUjVY6CtCwtw==}
     engines: {node: '>=16.9.0'}
 
   hookified@1.15.1:
@@ -15701,18 +15697,14 @@ packages:
     resolution: {integrity: sha512-gSrprq0fJ3EiOErzjdIZrjysVVmJ4uu1QWfCDss5LypA5OXvrMje5Ym5z6V6RLyJ2eF87lasX7t6a0AnFvZblg==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
 
-  mysql2@3.24.5:
-    resolution: {integrity: sha512-X6Ujsr2QSkkLpkQGjxzpKRAPn9nu4axpR63ntBzquFVEvPOArgbUQ1sJjFKI7hnaYtiVZxa17Z7q18KSubW0IQ==}
+  mysql2@3.27.0:
+    resolution: {integrity: sha512-KpQtTHxL5zxnAgkxeTGxqD7IJozLIXleWLXw814ic07jY/+1N6r2CFjdvzdwGmN8hmKRbkFzWSPigEhpubliLw==}
     engines: {node: '>= 8.0'}
     peerDependencies:
       '@types/node': '>= 8'
 
   mz@2.7.0:
     resolution: {integrity: sha512-z81GNO7nnYMEhrGh9LeymoE4+Yr0Wn5McHIZMK5cfQCl+NDX08sCZgUc9/6MHni9IWuFLm1Z3HTCXu2z9fN62Q==}
-
-  named-placeholders@1.1.6:
-    resolution: {integrity: sha512-Tz09sEL2EEuv5fFowm419c1+a/jSMiBjI9gHxVLrVdbUkkNUUfjsVYs9pVZu5oCon/kmRh9TfLEObFtkVxmY0w==}
-    engines: {node: '>=8.0.0'}
 
   nan@2.29.0:
     resolution: {integrity: sha512-GlGk3HIvitbvs+LT3g6XUP1kpirKNvmDFwF/bmo6XNWSb/eYEs/O4bfgIEIXCZ+lIOTS5xNwDvSGMw6FJdAhtA==}
@@ -16397,8 +16389,8 @@ packages:
   parse5@7.3.0:
     resolution: {integrity: sha512-IInvU7fabl34qmi9gY8XOVxhYyMyuH2xUNpb2q8/Y+7552KlejkRvqvD19nMoUW/uQGGbqNpA6Tufu5FL5BZgw==}
 
-  parse5@8.1.0:
-    resolution: {integrity: sha512-sq3qBFpee5jeocbFbO48VHlGr8sT7mbXS0vxlKN6sottBtJzrOG3998sr0llSZcQAGgfpdmEYAIZE0P9z0dE8w==}
+  parse5@8.1.1:
+    resolution: {integrity: sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==}
 
   parseurl@1.3.3:
     resolution: {integrity: sha512-CiyeOxFT/JZyN5m0z9PfXw4SCBJ6Sygz1Dpl0wqjlhDEGGBP1GnsUVEL0p63hoG1fcj3fHynXi9NYO4nWOL+qQ==}
@@ -16895,8 +16887,8 @@ packages:
     peerDependencies:
       postcss: ^8.5.23
 
-  postcss-selector-parser@7.1.6:
-    resolution: {integrity: sha512-7qASPzhKF2l2KLboRZux8CCTRMdGiV08vWmyKzPz22qZ7ZjQBOeY7rNzNoCLSUiftJ7HUq0GERHmxw/t0dCdMw==}
+  postcss-selector-parser@7.2.1:
+    resolution: {integrity: sha512-GwxlMgTTXwIom+ebC7an3k6RaJDwklRQQnfiXsLPGicu8FYV/k/+1/9YY2OU2+r938H2t4X0TDxoif+HP2rjzQ==}
     engines: {node: '>=4'}
 
   postcss-svgo@5.1.0:
@@ -17092,10 +17084,6 @@ packages:
   proxy-addr@2.0.8:
     resolution: {integrity: sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==}
     engines: {node: '>= 0.10'}
-
-  proxy-from-env@2.1.0:
-    resolution: {integrity: sha512-cJ+oHTW1VAEa8cJslgmUZrc+sjRKgAKl3Zyse6+PV38hZe/V6Z14TbCuXcan9F9ghlz4QrFr2c92TNF82UkYHA==}
-    engines: {node: '>=10'}
 
   pstree.remy@1.1.8:
     resolution: {integrity: sha512-77DZwxQmxKnu3aR542U+X8FypNzbfJ+C5XQDk3uWjWxn6151aIMGthWYRXTqT1E5oJvg+ljaa2OJi+VfvCOQ8w==}
@@ -18498,8 +18486,8 @@ packages:
   sprintf-js@1.1.3:
     resolution: {integrity: sha512-Oo+0REFV59/rz3gfJNKQiBlwfHaSESl1pcGyABQsnnIfWOFt6JNj5gCog2U6MLZ//IGYD+nA8nI+mTShREReaA==}
 
-  sql-escaper@1.5.2:
-    resolution: {integrity: sha512-6CKD38c31SENivxOADeMNLdukOnUxUcflKtzVWzace7Riv1v7cAEym5Cx9Q7gYZ3ezIJI7ZpqecQq8cqNeSSFg==}
+  sql-escaper@1.10.5:
+    resolution: {integrity: sha512-DotNgN3M23/3vqZnryYwphKRx5gzKLgc/9jVQ73ZaD3JkgTvqLJh2dc+pXH//EbLbvORU9ibedWFbKUN389EFg==}
     engines: {bun: '>=1.0.0', deno: '>=2.0.0', node: '>=12.0.0'}
 
   ssh2@1.17.0:
@@ -21482,9 +21470,9 @@ snapshots:
       - react-native
       - supports-color
 
-  '@backstage/backend-app-api@1.7.4(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)':
+  '@backstage/backend-app-api@1.7.4(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)':
     dependencies:
-      '@backstage/backend-plugin-api': 1.10.1(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      '@backstage/backend-plugin-api': 1.10.1(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       '@backstage/config': 1.3.9
       '@backstage/connections': 0.4.0
       '@backstage/errors': 1.3.2
@@ -21513,19 +21501,19 @@ snapshots:
       '@aws-sdk/types': 3.974.6
       '@azure/identity': 4.13.3
       '@azure/storage-blob': 12.34.0
-      '@backstage/backend-app-api': 1.7.4(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      '@backstage/backend-app-api': 1.7.4(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       '@backstage/backend-dev-utils': 0.1.7
-      '@backstage/backend-plugin-api': 1.10.1(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      '@backstage/backend-plugin-api': 1.10.1(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       '@backstage/cli-node': 0.3.4(@swc/core@1.16.22(@swc/helpers@0.5.24))
       '@backstage/config': 1.3.9
       '@backstage/config-loader': 1.11.3
       '@backstage/errors': 1.3.1
       '@backstage/integration': 2.1.3(encoding@0.1.13)
       '@backstage/integration-aws-node': 0.2.2
-      '@backstage/plugin-auth-node': 0.7.6(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
-      '@backstage/plugin-events-node': 0.4.26(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      '@backstage/plugin-auth-node': 0.7.6(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
+      '@backstage/plugin-events-node': 0.4.26(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       '@backstage/plugin-permission-common': 0.9.11(encoding@0.1.13)
-      '@backstage/plugin-permission-node': 0.11.4(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      '@backstage/plugin-permission-node': 0.11.4(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       '@backstage/types': 1.2.2
       '@google-cloud/storage': 7.22.0(encoding@0.1.13)
       '@keyv/memcache': 2.0.2(keyv@5.6.0)
@@ -21554,12 +21542,12 @@ snapshots:
       is-glob: 4.0.3
       jose: 5.10.0
       keyv: 5.6.0
-      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       lodash: 4.18.1
       logform: 2.7.0
       luxon: 3.7.2
       minimatch: 11.0.13
-      mysql2: 3.24.5(@types/node@26.6.6)
+      mysql2: 3.27.0(@types/node@26.6.6)
       node-fetch: 2.7.0(encoding@0.1.13)
       node-forge: 1.4.4
       p-limit: 3.1.0
@@ -21667,19 +21655,19 @@ snapshots:
       - tedious
       - utf-8-validate
 
-  '@backstage/backend-plugin-api@1.10.1(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)':
+  '@backstage/backend-plugin-api@1.10.1(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)':
     dependencies:
       '@backstage/cli-common': 0.3.1
       '@backstage/config': 1.3.9
       '@backstage/errors': 1.3.1
-      '@backstage/plugin-auth-node': 0.7.6(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      '@backstage/plugin-auth-node': 0.7.6(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       '@backstage/plugin-permission-common': 0.9.11(encoding@0.1.13)
-      '@backstage/plugin-permission-node': 0.11.4(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      '@backstage/plugin-permission-node': 0.11.4(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       '@backstage/types': 1.2.2
       '@types/express': 4.17.25
       '@types/json-schema': 7.0.15
       '@types/luxon': 3.7.6
-      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       luxon: 3.7.2
       zod: 4.6.7
     transitivePeerDependencies:
@@ -21707,7 +21695,7 @@ snapshots:
       '@types/express': 4.17.25
       '@types/json-schema': 7.0.15
       '@types/luxon': 3.7.6
-      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       luxon: 3.7.2
       zod: 4.6.7
     transitivePeerDependencies:
@@ -23084,7 +23072,7 @@ snapshots:
       fs-extra: 11.4.1
       globby: 11.1.0
       helmet: 6.2.0
-      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       lodash: 4.18.1
       luxon: 3.7.2
     transitivePeerDependencies:
@@ -23183,7 +23171,7 @@ snapshots:
       express-session: 1.19.0
       ipaddr.js: 2.5.0
       jose: 5.10.0
-      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       lodash: 4.18.1
       luxon: 3.7.2
       matcher: 4.0.0
@@ -23206,9 +23194,9 @@ snapshots:
       - supports-color
       - tedious
 
-  '@backstage/plugin-auth-node@0.7.6(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)':
+  '@backstage/plugin-auth-node@0.7.6(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)':
     dependencies:
-      '@backstage/backend-plugin-api': 1.10.1(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      '@backstage/backend-plugin-api': 1.10.1(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       '@backstage/catalog-client': 1.16.2(encoding@0.1.13)
       '@backstage/catalog-model': 1.10.1
       '@backstage/config': 1.3.9
@@ -23387,7 +23375,7 @@ snapshots:
       fs-extra: 11.4.1
       git-url-parse: 15.0.0
       glob: 14.0.6
-      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       lodash: 4.18.1
       luxon: 3.7.2
       minimatch: 11.0.13
@@ -23696,9 +23684,9 @@ snapshots:
       - react-native
       - supports-color
 
-  '@backstage/plugin-events-node@0.4.26(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)':
+  '@backstage/plugin-events-node@0.4.26(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)':
     dependencies:
-      '@backstage/backend-plugin-api': 1.10.1(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      '@backstage/backend-plugin-api': 1.10.1(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       '@backstage/errors': 1.3.2
       '@backstage/types': 1.2.2
       '@types/content-type': 1.1.9
@@ -24072,9 +24060,9 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  '@backstage/plugin-permission-node@0.11.4(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)':
+  '@backstage/plugin-permission-node@0.11.4(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)':
     dependencies:
-      '@backstage/backend-plugin-api': 1.10.1(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      '@backstage/backend-plugin-api': 1.10.1(better-sqlite3@13.2.0)(encoding@0.1.13)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       '@backstage/config': 1.3.9
       '@backstage/errors': 1.3.1
       '@backstage/plugin-permission-common': 0.9.11(encoding@0.1.13)
@@ -24272,7 +24260,7 @@ snapshots:
       globby: 11.1.0
       isbinaryfile: 5.0.7
       jsonschema: 1.5.0
-      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       lodash: 4.18.1
       logform: 2.7.0
       luxon: 3.7.2
@@ -24694,7 +24682,7 @@ snapshots:
       express: 4.22.3
       express-promise-router: 4.1.1(@types/express@4.17.25)(express@4.22.3)
       fs-extra: 11.4.1
-      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       p-limit: 3.1.0
       winston: 3.19.0
     transitivePeerDependencies:
@@ -25804,9 +25792,9 @@ snapshots:
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
 
-  '@hono/node-server@2.1.8(hono@4.13.18)':
+  '@hono/node-server@2.1.8(hono@4.13.28)':
     dependencies:
-      hono: 4.13.18
+      hono: 4.13.28
 
   '@httptoolkit/httpolyglot@2.2.2':
     dependencies:
@@ -27338,7 +27326,7 @@ snapshots:
 
   '@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(zod@4.6.7)':
     dependencies:
-      '@hono/node-server': 2.1.8(hono@4.13.18)
+      '@hono/node-server': 2.1.8(hono@4.13.28)
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
@@ -27348,7 +27336,7 @@ snapshots:
       eventsource-parser: 3.1.1
       express: 5.3.0
       express-rate-limit: 8.7.1(express@5.3.0)
-      hono: 4.13.18
+      hono: 4.13.28
       jose: 6.2.13
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
@@ -27903,7 +27891,7 @@ snapshots:
 
   '@npmcli/query@5.0.0':
     dependencies:
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.2.1
 
   '@npmcli/redact@4.0.0': {}
 
@@ -28536,7 +28524,7 @@ snapshots:
       '@types/express': 4.17.25
       express: 4.22.3
       express-promise-router: 4.1.1(@types/express@4.17.25)(express@4.22.3)
-      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       luxon: 3.7.2
       node-fetch: 2.7.0(encoding@0.1.13)
       uuid: 11.1.1
@@ -30971,7 +30959,7 @@ snapshots:
       '@swagger-api/apidom-core': 1.12.0
       '@swagger-api/apidom-error': 1.12.0
       '@types/ramda': 0.30.2
-      axios: 1.20.0
+      axios: 1.23.0
       minimatch: 11.0.13
       ramda: 0.30.1
       ramda-adjunct: 5.1.0(ramda@0.30.1)
@@ -31357,7 +31345,7 @@ snapshots:
   '@trendyol-js/openstack-swift-sdk@0.0.7':
     dependencies:
       agentkeepalive: 4.6.0
-      axios: 1.20.0
+      axios: 1.23.0
       axios-cached-dns-resolve: 0.5.2
       file-type: 16.5.4
     transitivePeerDependencies:
@@ -33819,12 +33807,11 @@ snapshots:
       pino: 5.17.0
       pino-pretty: 2.6.1
 
-  axios@1.20.0:
+  axios@1.23.0:
     dependencies:
       follow-redirects: 1.16.2
       form-data: 4.0.6
       https-proxy-agent: 5.0.1
-      proxy-from-env: 2.1.0
     transitivePeerDependencies:
       - debug
       - supports-color
@@ -34780,7 +34767,7 @@ snapshots:
   connect-session-knex@4.0.2(better-sqlite3@13.2.0)(pg@8.23.1):
     dependencies:
       bluebird: 3.7.2
-      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1)
+      knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
     transitivePeerDependencies:
       - better-sqlite3
       - mariadb
@@ -35055,8 +35042,6 @@ snapshots:
   css-what@6.2.2: {}
 
   css.escape@1.5.1: {}
-
-  cssesc@3.0.0: {}
 
   cssnano-preset-default@5.2.14(postcss@8.5.33):
     dependencies:
@@ -37761,7 +37746,7 @@ snapshots:
     dependencies:
       react-is: 16.13.1
 
-  hono@4.13.18: {}
+  hono@4.13.28: {}
 
   hookified@1.15.1: {}
 
@@ -39610,7 +39595,7 @@ snapshots:
       http-proxy-agent: 7.0.2
       https-proxy-agent: 7.0.6
       is-potential-custom-element-name: 1.0.1
-      parse5: 8.1.0
+      parse5: 8.1.1
       saxes: 6.0.0
       symbol-tree: 3.2.4
       tough-cookie: 6.0.2
@@ -39839,7 +39824,7 @@ snapshots:
 
   kleur@4.1.5: {}
 
-  knex@3.3.0(better-sqlite3@13.2.0)(mysql2@3.24.5(@types/node@26.6.6))(pg@8.23.1):
+  knex@3.3.0(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1):
     dependencies:
       colorette: 2.0.19
       commander: 10.0.1
@@ -39857,7 +39842,7 @@ snapshots:
       tildify: 2.0.0
     optionalDependencies:
       better-sqlite3: 13.2.0
-      mysql2: 3.24.5(@types/node@26.6.6)
+      mysql2: 3.27.0(@types/node@26.6.6)
       pg: 8.23.1
     transitivePeerDependencies:
       - supports-color
@@ -41032,7 +41017,7 @@ snapshots:
 
   mute-stream@4.0.0: {}
 
-  mysql2@3.24.5(@types/node@26.6.6):
+  mysql2@3.27.0(@types/node@26.6.6):
     dependencies:
       '@types/node': 26.6.6
       aws-ssl-profiles: 1.1.2
@@ -41040,18 +41025,13 @@ snapshots:
       iconv-lite: 0.7.3
       long: 5.3.2
       lru.min: 1.1.5
-      named-placeholders: 1.1.6
-      sql-escaper: 1.5.2
+      sql-escaper: 1.10.5
 
   mz@2.7.0:
     dependencies:
       any-promise: 1.3.0
       object-assign: 4.1.1
       thenify-all: 1.6.0
-
-  named-placeholders@1.1.6:
-    dependencies:
-      lru.min: 1.1.5
 
   nan@2.29.0:
     optional: true
@@ -41934,7 +41914,7 @@ snapshots:
     dependencies:
       entities: 6.0.1
 
-  parse5@8.1.0:
+  parse5@8.1.1:
     dependencies:
       entities: 9.0.0
 
@@ -42229,7 +42209,7 @@ snapshots:
   postcss-calc@8.2.4(postcss@8.5.33):
     dependencies:
       postcss: 8.5.33
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.2.1
       postcss-value-parser: 4.2.0
 
   postcss-colormin@5.3.1(postcss@8.5.33):
@@ -42297,7 +42277,7 @@ snapshots:
       caniuse-api: 3.0.0
       cssnano-utils: 3.1.0(postcss@8.5.33)
       postcss: 8.5.33
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.2.1
 
   postcss-minify-font-values@5.1.0(postcss@8.5.33):
     dependencies:
@@ -42321,7 +42301,7 @@ snapshots:
   postcss-minify-selectors@5.2.1(postcss@8.5.33):
     dependencies:
       postcss: 8.5.33
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.2.1
 
   postcss-modules-extract-imports@3.1.0(postcss@8.5.29):
     dependencies:
@@ -42335,25 +42315,25 @@ snapshots:
     dependencies:
       icss-utils: 5.1.0(postcss@8.5.29)
       postcss: 8.5.29
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.2.1
       postcss-value-parser: 4.2.0
 
   postcss-modules-local-by-default@4.2.0(postcss@8.5.33):
     dependencies:
       icss-utils: 5.1.0(postcss@8.5.33)
       postcss: 8.5.33
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.2.1
       postcss-value-parser: 4.2.0
 
   postcss-modules-scope@3.2.1(postcss@8.5.29):
     dependencies:
       postcss: 8.5.29
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.2.1
 
   postcss-modules-scope@3.2.1(postcss@8.5.33):
     dependencies:
       postcss: 8.5.33
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.2.1
 
   postcss-modules-values@4.0.0(postcss@8.5.29):
     dependencies:
@@ -42440,9 +42420,8 @@ snapshots:
       postcss: 8.5.33
       postcss-value-parser: 4.2.0
 
-  postcss-selector-parser@7.1.6:
+  postcss-selector-parser@7.2.1:
     dependencies:
-      cssesc: 3.0.0
       util-deprecate: 1.0.2
 
   postcss-svgo@5.1.0(postcss@8.5.33):
@@ -42454,7 +42433,7 @@ snapshots:
   postcss-unique-selectors@5.1.1(postcss@8.5.33):
     dependencies:
       postcss: 8.5.33
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.2.1
 
   postcss-value-parser@4.2.0: {}
 
@@ -42545,7 +42524,7 @@ snapshots:
       '@prisma/dev': 0.24.17(typescript@6.0.3)
       '@prisma/engines': 7.10.1
       '@prisma/studio-core': 0.33.0(@types/react-dom@19.2.4(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
-      mysql2: 3.24.5(@types/node@26.6.6)
+      mysql2: 3.27.0(@types/node@26.6.6)
       postgres: 3.4.7
     optionalDependencies:
       better-sqlite3: 13.2.0
@@ -42644,8 +42623,6 @@ snapshots:
     dependencies:
       forwarded: 0.2.0
       ipaddr.js: 1.9.1
-
-  proxy-from-env@2.1.0: {}
 
   pstree.remy@1.1.8: {}
 
@@ -44604,7 +44581,7 @@ snapshots:
 
   sprintf-js@1.1.3: {}
 
-  sql-escaper@1.5.2: {}
+  sql-escaper@1.10.5: {}
 
   ssh2@1.17.0:
     dependencies:
@@ -44928,7 +44905,7 @@ snapshots:
     dependencies:
       browserslist: 4.29.6
       postcss: 8.5.33
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.2.1
 
   stylis@4.2.0: {}
 
