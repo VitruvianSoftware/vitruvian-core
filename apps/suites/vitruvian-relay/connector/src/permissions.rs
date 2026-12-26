@@ -497,12 +497,16 @@ pub fn ask_and_read(
     asker: Arc<dyn Asker + Send + Sync>,
     probe: &dyn Probe,
     now: &dyn Fn() -> u64,
+    uptime: &dyn Fn() -> Duration,
     log: Log,
     done: &ReadAgain,
 ) -> Report {
     asking.start(dir, home, asker, now(), log, done.clone());
+    // In this order: see `Report::began`.
+    let began = uptime();
     let (now_asking, handled) = asking.snapshot();
     let mut r = privacy::report(probe, now());
+    r.began = Some(began);
     r.asking = now_asking;
     r.handled = handled.last().cloned();
     r.handled_recent = handled;
@@ -541,6 +545,7 @@ pub fn agent_check(
             asker.clone(),
             &probe,
             &*now,
+            &crate::state::uptime,
             log.clone(),
             done,
         )
@@ -1238,13 +1243,13 @@ pub(crate) fn is_asking(a: &AskingNow, id: &str, items: &[Service], created: u64
 /// Nothing would ever answer such a request.
 ///
 /// The agent removes the file and notes what it is asking under one lock,
-/// which every report takes too ([`Asking`]). So a report read after the file
-/// went names the request, as being asked about or as handled, for as long as
-/// the agent has it. Which reports those are is told by counting new ones, not
-/// by their times: the Mac's clock can be set back. The first new one may
-/// still be from before (the agent writes a report out while it starts the
-/// next read); the second is not. If neither names the request, it is lost.
-/// Once a report has named it, the next one that doesn't is enough.
+/// which every report takes too ([`Asking`]). So a report begun after the file
+/// was seen gone names the request, as being asked about or as handled, for as
+/// long as the agent has it. The first such report that doesn't means it is
+/// lost. Older reports say nothing, however late they land. "After" is told on
+/// the clock that agent and command share ([`Report::began`]), not by the time
+/// of day, which can be set back. An agent too old to say when its reports
+/// began is never taken to have lost one.
 #[derive(Default)]
 pub(crate) struct LostWatch {
     /// None while the file still holds the request.
@@ -1252,11 +1257,9 @@ pub(crate) struct LostWatch {
 }
 
 struct Gone {
-    /// When the newest report so far was read: another time is a new report.
-    read_at: Option<u64>,
-    /// How many new reports that don't name the request mean it is lost.
-    left: u8,
-    /// Looks since the last new report (or since the file went).
+    /// When the file was first seen gone.
+    at: Duration,
+    /// Looks since then at which no report named the request.
     looks: u32,
 }
 
@@ -1266,9 +1269,10 @@ const NUDGE_EVERY_LOOKS: u32 = 10;
 
 impl LostWatch {
     /// Looks once; the waits call it every second. `on_disk`: the file still
-    /// holds the request. `known`: `report` names it. While it doesn't, this
-    /// asks the agent for the next report, so a loss shows within seconds and
-    /// not at the agent's own reads (once a minute).
+    /// holds the request. `known`: `report` names it. `uptime`: read after
+    /// `on_disk` was. While no report names it, this asks the agent for the
+    /// next one, so a loss shows within seconds and not at the agent's own
+    /// reads (once a minute).
     pub(crate) fn lost(
         &mut self,
         agent: &dyn AgentStatus,
@@ -1276,29 +1280,23 @@ impl LostWatch {
         on_disk: bool,
         known: bool,
         now: u64,
+        uptime: Duration,
     ) -> bool {
         if on_disk {
             self.gone = None;
             return false;
         }
-        let read_at = report.map(|r| r.checked_at);
-        let gone = self.gone.get_or_insert_with(|| Gone {
-            // Not `report`: that was read before the file was seen gone, and
-            // newer ones may have come in between.
-            read_at: agent.permissions(now).map(|r| r.checked_at),
-            left: 2,
+        let gone = self.gone.get_or_insert(Gone {
+            at: uptime,
             looks: 0,
         });
-        if gone.looks > 0 && read_at.is_some() && read_at != gone.read_at {
-            gone.read_at = read_at;
-            gone.left -= 1;
-            gone.looks = 0;
-        }
         if known {
-            gone.left = 1;
-        } else if gone.left == 0 {
+            return false;
+        }
+        if report.and_then(|r| r.began).is_some_and(|b| b >= gone.at) {
             return true;
-        } else if gone.looks.is_multiple_of(NUDGE_EVERY_LOOKS) {
+        }
+        if gone.looks.is_multiple_of(NUDGE_EVERY_LOOKS) {
             agent.nudge(now);
         }
         gone.looks += 1;
@@ -1315,7 +1313,7 @@ impl LostWatch {
 /// expired waits ([`EXIT_BUSY`]; the check and the write are one atomic step,
 /// see [`create_request`]).
 ///
-/// The waits, on `mono`: while the request is still in the file the agent
+/// The waits, on `mono` ([`crate::state::uptime`]): while the request is still in the file the agent
 /// may be busy with another dialog, and the window's own wait is
 /// [`TAKE_SECS`], so at that mark the request is withdrawn (removed, but only
 /// if the file still holds this id) and the command fails, so no dialog
@@ -1394,7 +1392,7 @@ pub fn ask_one(
         let on_disk = request_id_on_disk(dir).as_deref() == Some(id.as_str());
         let asking = report.as_ref().and_then(|r| r.asking.as_ref());
         let asking_ours = asking.is_some_and(ours);
-        if watch.lost(agent, report.as_ref(), on_disk, asking_ours, now()) {
+        if watch.lost(agent, report.as_ref(), on_disk, asking_ours, now(), mono()) {
             return Err(Failure::new(EXIT_LOST, LOST));
         }
         if !on_disk && asking_ours {
@@ -1422,9 +1420,9 @@ pub fn ask_one(
 
 /// `vrelay permissions`, reading the agent's `status.json` in `cfg.dir`.
 /// `now` is the wall clock (it stamps the request and the nudges, which
-/// reports are compared with); `mono` is a clock that only runs forward, from
-/// anywhere, which the waits are timed on, so a clock change or a Mac's sleep
-/// cannot cut one short or stretch it.
+/// reports are compared with); `mono` is [`crate::state::uptime`], which the
+/// waits are timed on, so a clock change or a Mac's sleep cannot cut one short
+/// or stretch it, and which says whether a report is new ([`LostWatch`]).
 #[allow(clippy::too_many_arguments)]
 pub fn run(
     cfg: &Config,
@@ -1597,7 +1595,7 @@ pub fn run_with(
             .asking
             .as_ref()
             .is_some_and(|a| is_asking(a, &id, &chosen, asked_at));
-        lost = watch.lost(agent, Some(&r), on_disk, answered || asking, now());
+        lost = watch.lost(agent, Some(&r), on_disk, answered || asking, now(), mono());
         last = Some(r);
         if answered || lost {
             break;

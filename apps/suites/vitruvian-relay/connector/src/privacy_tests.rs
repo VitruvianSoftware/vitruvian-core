@@ -61,6 +61,7 @@ const APP: &str = "/Users/me/.local/share/vrelay/Vitruvian Desktop Relay.app/Con
 fn fixed() -> Report {
     Report {
         checked_at: 1_765_400_000,
+        began: Some(std::time::Duration::from_nanos(12_345_678_901_234_567)),
         responsible: Some(APP.into()),
         items: vec![
             (Service::FullDiskAccess, State::NotAllowed),
@@ -190,7 +191,13 @@ fn report_uses_probe() {
         responsible: Some(APP.into()),
         ..FakeProbe::default()
     };
-    assert_eq!(report(&probe, 1_765_400_000), fixed());
+    assert_eq!(
+        report(&probe, 1_765_400_000),
+        Report {
+            began: None,
+            ..fixed()
+        }
+    );
     // AppleScript is not a TCC preflight: it is never asked for one.
     assert_eq!(probe.asked.borrow().len(), 6);
     let probe = FakeProbe {
@@ -221,6 +228,7 @@ fn json_round_trip() {
         v,
         json!({
             "checked_at": 1_765_400_000u64,
+            "began_ns": 12_345_678_901_234_567u64,
             "responsible": APP,
             "items": {
                 "full_disk_access": "not_allowed",

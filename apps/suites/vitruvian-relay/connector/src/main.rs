@@ -99,7 +99,6 @@ fn cmd_permissions(cfg: &Config, terminal: bool) -> Result<()> {
     }
     let stdin = std::io::stdin();
     let interactive = stdin.is_terminal();
-    let started = std::time::Instant::now();
     let result = permissions::run(
         cfg,
         interactive,
@@ -107,7 +106,7 @@ fn cmd_permissions(cfg: &Config, terminal: bool) -> Result<()> {
         &mut std::io::stdout(),
         &permissions::SystemOpener,
         &now_unix,
-        &|| started.elapsed(),
+        &vitruvian_relay_connector::state::uptime,
         &std::thread::sleep,
         &permissions::Stop::system(),
     );
@@ -136,7 +135,6 @@ fn cmd_permissions_probe() -> Result<()> {
 /// `vrelay permissions --ask <key>` (not in the usage text): see
 /// [`permissions::ask_one`].
 fn cmd_permissions_ask(cfg: &Config, key: &str) -> std::result::Result<(), permissions::Failure> {
-    let started = std::time::Instant::now();
     // The setup window may stop this on its own timeout: take the request
     // back first (see `permissions::ask_one`).
     permissions::catch_stop_signals();
@@ -145,7 +143,7 @@ fn cmd_permissions_ask(cfg: &Config, key: &str) -> std::result::Result<(), permi
         &permissions::SystemStatus { dir: &cfg.dir },
         key,
         &now_unix,
-        &|| started.elapsed(),
+        &vitruvian_relay_connector::state::uptime,
         &std::thread::sleep,
         &permissions::stop_exit_code,
     )

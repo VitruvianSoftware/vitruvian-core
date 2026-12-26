@@ -31,6 +31,24 @@ use serde_json::{json, Value};
 use crate::secrets::{self, SecretStore};
 use crate::Result;
 
+/// Time since the Mac started, on a clock that only runs forward (it stands
+/// still while the Mac sleeps) and is the same for every process, which
+/// [`std::time::Instant`]'s value is not promised to be.
+pub fn uptime() -> std::time::Duration {
+    #[cfg(target_os = "macos")]
+    const CLOCK: libc::clockid_t = libc::CLOCK_UPTIME_RAW;
+    #[cfg(not(target_os = "macos"))]
+    const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC;
+    let mut t = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `t` is a valid timespec to write to. This clock always exists,
+    // so the call can't fail.
+    unsafe { libc::clock_gettime(CLOCK, &mut t) };
+    std::time::Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+}
+
 pub fn now_unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

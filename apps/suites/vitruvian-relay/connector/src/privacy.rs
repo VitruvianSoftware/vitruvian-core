@@ -578,6 +578,10 @@ pub struct AskingNow {
 pub struct Report {
     /// Seconds since the epoch.
     pub checked_at: u64,
+    /// When the read began, on [`crate::state::uptime`]: just before the agent
+    /// looked at what it is asking about, so this report knows of everything
+    /// it took by then. None from an older agent, which doesn't write it.
+    pub began: Option<std::time::Duration>,
     pub responsible: Option<String>,
     /// In [`ALL`]'s order.
     pub items: Vec<(Service, State)>,
@@ -609,7 +613,8 @@ impl Report {
     }
 
     /// `{"checked_at": N, "responsible": "…" | null, "items": {"desktop": "allowed", …}}`,
-    /// the shared crate's report format, plus `"asking": {"id": "<id>",
+    /// the shared crate's report format, plus `"began_ns": N` (see
+    /// [`Report::began`]), `"asking": {"id": "<id>",
     /// "items": ["applescript", …], "since": N}` while a request is being asked about, `"handled": "<id>"`
     /// once one has been, and `"applescript_remembered": true` while the
     /// AppleScript state is a remembered one (the key is absent otherwise).
@@ -625,6 +630,9 @@ impl Report {
         }
         .to_json();
         if let Some(o) = v.as_object_mut() {
+            if let Some(at) = self.began {
+                o.insert("began_ns".into(), serde_json::json!(at.as_nanos() as u64));
+            }
             if let Some(a) = &self.asking {
                 let keys: Vec<&str> = a.items.iter().map(|s| s.key()).collect();
                 let mut asking = serde_json::json!({"items": keys, "since": a.since});
@@ -674,6 +682,10 @@ impl Report {
         });
         Some(Report {
             checked_at: r.checked_at,
+            began: v
+                .get("began_ns")
+                .and_then(serde_json::Value::as_u64)
+                .map(std::time::Duration::from_nanos),
             responsible: r.responsible,
             items: ALL
                 .into_iter()
@@ -727,6 +739,7 @@ pub fn report(probe: &dyn Probe, now: u64) -> Report {
         .collect();
     Report {
         checked_at: now,
+        began: None,
         responsible: probe.responsible(),
         items,
         asking: None,

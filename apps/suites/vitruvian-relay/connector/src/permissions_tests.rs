@@ -78,6 +78,8 @@ fn setup(name: &str, allowed: &[&str]) -> (PathBuf, Config) {
 fn report_with(checked_at: u64, f: impl Fn(Service) -> State) -> Report {
     Report {
         checked_at,
+        // (These tests' two clocks agree unless one says otherwise.)
+        began: Some(Duration::from_secs(checked_at)),
         responsible: Some(
             "/Users/me/.local/share/vrelay/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay"
                 .into(),
@@ -586,6 +588,7 @@ fn read_at(
             asker,
             &PlainProbe,
             &|| now,
+            &|| Duration::from_secs(now),
             Arc::new(|_| {}),
             &read_again,
         );
@@ -2139,6 +2142,7 @@ impl AgentStatus for ScriptedAgent {
         if let Some((id, items)) = &*self.taken.borrow() {
             if self.stuck || now < self.visible_from {
                 r.checked_at = self.take_at;
+                r.began = Some(Duration::from_secs(self.take_at) - Duration::from_nanos(1));
             }
             if self.loses_at.is_some_and(|l| now >= l) {
                 return Some(r);
@@ -2385,7 +2389,7 @@ fn another_dialog_does_not_hold_ask_for_600_seconds() {
         ("ask-older", false, Some(4000)),
     ] {
         for (stuck, code, message, until) in [
-            (false, 3, LOST, 5012),
+            (false, 3, LOST, 5010),
             (
                 true,
                 2,
@@ -3300,15 +3304,15 @@ impl AgentStatus for ReadsWhenNudged {
 /// setup window off until then.
 #[test]
 fn ask_stops_within_seconds_when_the_agent_loses_the_request() {
-    // Taken at once and dropped. The report at hand and the next may be from
-    // before that, so two more are asked for, and the second settles it.
+    // Taken at once and dropped. The report at hand may be from before that, so
+    // one more is asked for, and it settles it.
     let (_root, cfg) = setup("ask-dropped", &["~"]);
     let agent = ReadsWhenNudged::new(&cfg.dir, Then::Drops);
     let clock = Clock::at(5000);
     let f = ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap_err();
     assert_eq!((f.code, f.message.as_str()), (3, LOST));
-    assert_eq!(clock.mono(), Duration::from_secs(5003));
-    assert_eq!(*agent.nudged_at.borrow(), vec![5000, 5001, 5002]);
+    assert_eq!(clock.mono(), Duration::from_secs(5002));
+    assert_eq!(*agent.nudged_at.borrow(), vec![5000, 5001]);
 
     // The agent restarts with the dialog up, long after the 120 seconds.
     let (_root, cfg) = setup("ask-restart", &["~"]);
@@ -3353,105 +3357,129 @@ fn the_terminal_flow_stops_waiting_for_a_lost_request() {
         "{out}"
     );
     assert!(!out.contains(TIMEOUT), "{out}");
-    assert_eq!(clock.mono(), Duration::from_secs(5003));
+    assert_eq!(clock.mono(), Duration::from_secs(5002));
 }
 
-/// An agent whose newest report was read at `newest`, for [`LostWatch`] alone.
-struct NewestReport {
-    newest: Cell<Option<u64>>,
-    nudges: Cell<u32>,
-}
+/// Counts its nudges, for [`LostWatch`] alone.
+#[derive(Default)]
+struct Nudged(Cell<u32>);
 
-impl AgentStatus for NewestReport {
+impl AgentStatus for Nudged {
     fn running(&self, _now: u64) -> bool {
         true
     }
     fn nudge(&self, _now: u64) -> bool {
-        self.nudges.set(self.nudges.get() + 1);
+        self.0.set(self.0.get() + 1);
         true
     }
     fn permissions(&self, _now: u64) -> Option<Report> {
-        self.newest
-            .get()
-            .map(|t| report_with(t, |_| State::NotAsked))
+        unreachable!("it is handed the report")
     }
 }
 
-impl NewestReport {
-    fn new(newest: u64) -> NewestReport {
-        NewestReport {
-            newest: Cell::new(Some(newest)),
-            nudges: Cell::new(0),
-        }
-    }
-    /// One look of `w`, with the file gone and a report read at `read_at`.
-    fn look(&self, w: &mut LostWatch, read_at: Option<u64>, known: bool) -> bool {
-        let report = read_at.map(|t| report_with(t, |_| State::NotAsked));
-        w.lost(self, report.as_ref(), false, known, 5000)
+impl Nudged {
+    /// One look of `w` at `at` seconds, with the file gone and a report begun
+    /// at `began` seconds.
+    fn look(&self, w: &mut LostWatch, at: u64, began: Option<u64>, known: bool) -> bool {
+        // Its time of day says nothing: the Mac's clock was set back.
+        let mut r = report_with(7, |_| State::NotAsked);
+        r.began = began.map(Duration::from_secs);
+        w.lost(self, Some(&r), false, known, 5000, Duration::from_secs(at))
     }
 }
 
 #[test]
-fn a_request_is_lost_only_by_a_report_read_after_it_was_taken() {
-    // The report at hand is not new, nor is one that came before the first
-    // look (newest: 1005). The next may still be from before the agent took
-    // the file; the second is not. Their times don't matter, only that they
-    // are new: here the Mac's clock was set back by a day in between.
-    let agent = NewestReport::new(100_005);
+fn a_request_is_lost_only_by_a_report_begun_after_it_went() {
+    let agent = Nudged::default();
+    // However many reports from before that land late, they say nothing.
     let mut w = LostWatch::default();
-    assert!(!agent.look(&mut w, Some(100_000), false));
-    assert!(!agent.look(&mut w, Some(100_005), false));
-    assert!(!agent.look(&mut w, Some(13_606), false), "one new report");
-    assert!(!agent.look(&mut w, Some(13_606), false), "still one");
-    assert!(!agent.look(&mut w, None, false), "none to read is not new");
-    assert!(agent.look(&mut w, Some(13_608), false), "two");
-
-    // Named in between: it was taken by then, so the next one without it is
-    // enough (the agent restarted).
-    let agent = NewestReport::new(1000);
-    let mut w = LostWatch::default();
-    assert!(!agent.look(&mut w, Some(1000), false));
-    for t in [1001, 1060, 1120] {
-        assert!(!agent.look(&mut w, Some(t), true));
+    for (at, began) in [(1000, 990), (1001, 997), (1002, 998), (1003, 999)] {
+        assert!(!agent.look(&mut w, at, Some(began), false), "{began}");
     }
-    assert!(!agent.look(&mut w, Some(1120), false), "not a new report");
-    assert!(agent.look(&mut w, Some(1121), false));
+    assert!(!w.lost(&agent, None, false, false, 5000, Duration::from_secs(1004)));
+    // The first one from after settles it.
+    assert!(agent.look(&mut w, 1005, Some(1000), false));
+
+    // Named, for as long as the dialog is up; then the agent restarts.
+    let mut w = LostWatch::default();
+    for (at, began) in [(1000, 1000), (1060, 1059), (1120, 1119)] {
+        assert!(!agent.look(&mut w, at, Some(began), true));
+    }
+    assert!(agent.look(&mut w, 1121, Some(1121), false));
 
     // The file is there after all (one read of it failed): it starts over.
     let mut w = LostWatch::default();
-    assert!(!agent.look(&mut w, Some(1000), false));
-    assert!(!agent.look(&mut w, Some(1010), false));
-    let r = report_with(1011, |_| State::NotAsked);
-    assert!(!w.lost(&agent, Some(&r), true, false, 5000));
-    assert!(!agent.look(&mut w, Some(1011), false));
-    assert!(!agent.look(&mut w, Some(1012), false));
-    assert!(agent.look(&mut w, Some(1013), false));
+    assert!(!agent.look(&mut w, 1000, Some(999), false));
+    let r = report_with(1005, |_| State::NotAsked);
+    assert!(!w.lost(
+        &agent,
+        Some(&r),
+        true,
+        false,
+        5000,
+        Duration::from_secs(1005)
+    ));
+    assert!(!agent.look(&mut w, 1010, Some(1005), false));
+    assert!(agent.look(&mut w, 1011, Some(1010), false));
+
+    // An older agent doesn't say.
+    let mut w = LostWatch::default();
+    for at in 1000..1100 {
+        assert!(!agent.look(&mut w, at, None, false));
+    }
+}
+
+/// What [`LostWatch`] relies on: a request taken by the time a report says it
+/// began is in that report. Here one is taken while that time is read.
+#[test]
+fn a_report_names_every_request_taken_before_it_began() {
+    let (_root, cfg) = setup("began", &["~"]);
+    let asking = Arc::new(Asking::default());
+    let (asker, _release) = BlockingAsker::new();
+    let id = RefCell::new(String::new());
+    let r = ask_and_read(
+        &asking,
+        &cfg.dir,
+        &cfg.home,
+        asker.clone(),
+        &PlainProbe,
+        &|| 5000,
+        &|| {
+            *id.borrow_mut() = write_request(&cfg.dir, &[Service::Desktop], 5000).unwrap();
+            let log: crate::bridge::Log = Arc::new(|_| {});
+            let done: crate::link::ReadAgain = Arc::new(|| {});
+            assert!(asking.start(&cfg.dir, &cfg.home, asker.clone(), 5000, log, done));
+            Duration::from_secs(77)
+        },
+        Arc::new(|_| {}),
+        &(Arc::new(|| {}) as crate::link::ReadAgain),
+    );
+    assert_eq!(r.began, Some(Duration::from_secs(77)));
+    let named = r.asking.and_then(|a| a.id).or(r.handled);
+    assert_eq!(named, Some(id.into_inner()));
 }
 
 #[test]
-fn the_agent_is_asked_for_each_report_that_is_still_needed() {
-    let agent = NewestReport::new(1000);
-    let mut w = LostWatch::default();
+fn the_agent_is_asked_for_a_report_until_one_settles_it() {
     // At once, then every ten seconds if none comes: a nudge can be missed.
+    let agent = Nudged::default();
+    let mut w = LostWatch::default();
     let mut nudged = Vec::new();
     for look in 0..21 {
-        let before = agent.nudges.get();
-        assert!(!agent.look(&mut w, Some(1000), false));
-        if agent.nudges.get() > before {
+        let before = agent.0.get();
+        assert!(!agent.look(&mut w, 1000 + look, Some(999), false));
+        if agent.0.get() > before {
             nudged.push(look);
         }
     }
     assert_eq!(nudged, vec![0, 10, 20]);
-    // At once again when one came that didn't settle it.
-    assert!(!agent.look(&mut w, Some(1021), false));
-    assert_eq!(agent.nudges.get(), 4);
     // Never while the dialog is up.
-    let agent = NewestReport::new(1000);
+    let agent = Nudged::default();
     let mut w = LostWatch::default();
     for t in 1000..1100 {
-        assert!(!agent.look(&mut w, Some(t), true));
+        assert!(!agent.look(&mut w, t, Some(t), true));
     }
-    assert_eq!(agent.nudges.get(), 0);
+    assert_eq!(agent.0.get(), 0);
 }
 
 #[test]
