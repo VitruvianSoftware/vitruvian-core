@@ -176,7 +176,9 @@ impl Session {
                         .iter()
                         .map(|l| l.as_str().map(String::from))
                         .collect::<Option<Vec<String>>>()
-                        .ok_or(FAILED)?,
+                        .ok_or_else(|| {
+                            "invalid command batch: every line must be a string".to_string()
+                        })?,
                     _ => return Err(FAILED.into()),
                 };
                 self.act(lines).await
@@ -344,6 +346,13 @@ impl Session {
         let Some(frame) = frame.filter(|_| !lines.is_empty()) else {
             return Err("need a frame and at least one command".into());
         };
+        if lines.len() > crate::live::agent::MAX_ACT_LINES {
+            return Err(format!(
+                "invalid command batch: {} lines; one act call takes at most {} and none ran",
+                lines.len(),
+                crate::live::agent::MAX_ACT_LINES
+            ));
+        }
         // The table read for this frame, as a planner turn waits for it.
         let table = self
             .table_for(frame.seq, frame.width, frame.height)

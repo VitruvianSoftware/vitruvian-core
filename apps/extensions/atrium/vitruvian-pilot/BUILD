@@ -751,6 +751,21 @@ rust_test(
     ],
 )
 
+rust_test(
+    name = "pilot_brain_live_echo_parity_test",
+    size = "small",
+    srcs = ["brain/tests/live_echo_parity.rs"],
+    data = ["brain/tests/fixtures/live_echo.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"LIVE_ECHO": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/live_echo.json"},
+    deps = [
+        ":pilot_brain",
+        "@crates//:base64",
+        "@crates//:serde_json",
+        "@crates//:sha2",
+    ],
+)
+
 # The owner-only control channel MCP clients reach the app's session
 # through (brain/src/control.rs, `pilot-brain mcp`): a real brain, an app
 # session over WebSocket, requests over the control socket.

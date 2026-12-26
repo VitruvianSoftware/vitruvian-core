@@ -49,6 +49,7 @@
 
 pub mod agent;
 pub mod duplex;
+pub mod echo;
 pub mod fake;
 pub mod gemini;
 pub mod openai;
@@ -271,9 +272,12 @@ pub struct ToolSpec {
 #[derive(Debug, Clone, PartialEq)]
 pub enum LiveEvent {
     /// What the user said, as heard so far; `is_final` once the utterance ends.
+    /// `last` carries the last non-empty piece for backends (Gemini) that
+    /// accumulate pieces into the full utterance on `is_final`.
     TranscriptIn {
         text: String,
         is_final: bool,
+        last: Option<String>,
     },
     /// More of the agent's reply, as text.
     TranscriptOut(String),

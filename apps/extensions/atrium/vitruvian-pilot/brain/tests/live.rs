@@ -249,6 +249,13 @@ async fn the_app_names_the_users_choice_and_a_missing_key_says_so() {
         state["error"].as_str().unwrap().contains("GEMINI_API_KEY"),
         "{state}"
     );
+    assert!(
+        state["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Live needs a Gemini API key: add one in Settings > Models"),
+        "{state}"
+    );
     // The session stays available: the brain's own provider then starts.
     app.send("live.start", json!({}));
     let state = app.next("live.state").await;
@@ -537,7 +544,7 @@ async fn a_batch_holds_the_turn_and_stop_frees_it() {
         results[1],
         (
             "act".into(),
-            json!({"ok": false, "error": "stopped by the user"})
+            json!({"ok": false, "cancelled": true, "error": "stopped by the user"})
         )
     );
     // The turn is free again: a typed instant command runs.
@@ -1040,4 +1047,429 @@ async fn openai_realtime_updates_the_session_and_answers_calls() {
         app.next("live.state").await,
         json!({"on": false, "provider": "openai-realtime:gpt-realtime-2.1", "error": "live session closed"})
     );
+}
+
+#[tokio::test]
+async fn openai_missing_key_says_where_to_add_it() {
+    let (modes, mode) = dry();
+    let mut app = App::new(settings("fake:fixture"), true, modes, mode, true);
+    app.send(
+        "live.start",
+        json!({"provider": "openai-realtime:gpt-realtime-2.1"}),
+    );
+    let state = app.next("live.state").await;
+    assert_eq!(state["on"], false);
+    assert_eq!(
+        state["error"],
+        "Live needs a OpenAI API key: add one in Settings > Models (OPENAI_API_KEY), then turn Live on again"
+    );
+}
+
+#[tokio::test]
+async fn openai_cancelled_tool_omits_response_create() {
+    use pilot_brain::live::{BackendOptions, make_backend};
+    let (port, mut conns) = stand_in("authorization").await;
+    let env = pilot_brain::providers::Env(
+        [
+            ("OPENAI_API_KEY".to_string(), KEY.into()),
+            (
+                "FREEFALL_OPENAI_BASE_URL".to_string(),
+                format!("http://127.0.0.1:{port}/v1"),
+            ),
+        ]
+        .into(),
+    );
+    let b = make_backend(
+        "openai-realtime:gpt-realtime-2.1",
+        &env,
+        BackendOptions {
+            silence_ms: 300,
+            speak: true,
+        },
+    )
+    .unwrap();
+    let connect = tokio::spawn({
+        let b = Arc::clone(&b);
+        async move { b.connect("sys", &[]).await }
+    });
+    let mut c = accept(&mut conns).await;
+    let update = c.next().await;
+    assert_eq!(
+        update["session"]["audio"]["input"]["noise_reduction"],
+        json!({"type": "far_field"})
+    );
+    connect.await.unwrap().unwrap();
+    b.send_tool_result("c1", "act", &json!({"ok": true}))
+        .await
+        .unwrap();
+    assert_eq!(c.next().await["type"], "conversation.item.create");
+    assert_eq!(c.next().await["type"], "response.create");
+    b.send_tool_result(
+        "c2",
+        "act",
+        &json!({"ok": false, "cancelled": true, "error": "stopped by the user"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(c.next().await["type"], "conversation.item.create");
+    b.send_tool_result("c3", "act", &json!({"ok": false, "error": "denied"}))
+        .await
+        .unwrap();
+    assert_eq!(c.next().await["type"], "conversation.item.create");
+    assert_eq!(c.next().await["type"], "response.create");
+    b.close().await;
+}
+
+/// A minimal backend whose send_audio / send_frame can fail or return false.
+struct FailingBackend {
+    fail_audio: bool,
+    fail_frame: bool,
+    skip_frame: bool,
+    closed: std::sync::atomic::AtomicBool,
+}
+
+impl pilot_brain::live::Backend for FailingBackend {
+    fn name(&self) -> String {
+        "fake:failing".into()
+    }
+    fn model(&self) -> String {
+        "failing".into()
+    }
+    fn max_fps(&self) -> f64 {
+        10.0
+    }
+    fn audio_rate(&self) -> u32 {
+        24_000
+    }
+    fn prefers_crops(&self) -> bool {
+        false
+    }
+    fn connect<'a>(
+        &'a self,
+        _system: &'a str,
+        _tools: &'a [pilot_brain::live::ToolSpec],
+    ) -> pilot_brain::live::BoxFuture<'a, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn send_audio<'a>(
+        &'a self,
+        _pcm: &'a [u8],
+        _rate: u32,
+    ) -> pilot_brain::live::BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            if self.fail_audio {
+                Err("provider socket closed".into())
+            } else {
+                Ok(())
+            }
+        })
+    }
+    fn send_frame<'a>(
+        &'a self,
+        _frame: &'a pilot_brain::live::LiveFrame,
+        _note: &'a str,
+    ) -> pilot_brain::live::BoxFuture<'a, Result<bool, String>> {
+        Box::pin(async move {
+            if self.fail_frame {
+                Err("provider socket closed".into())
+            } else {
+                Ok(!self.skip_frame)
+            }
+        })
+    }
+    fn send_text<'a>(&'a self, _text: &'a str) -> pilot_brain::live::BoxFuture<'a, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn send_tool_result<'a>(
+        &'a self,
+        _call_id: &'a str,
+        _name: &'a str,
+        _result: &'a Value,
+    ) -> pilot_brain::live::BoxFuture<'a, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn next_event(&self) -> pilot_brain::live::BoxFuture<'_, LiveEvent> {
+        Box::pin(async move {
+            while !self.closed.load(std::sync::atomic::Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            LiveEvent::Closed
+        })
+    }
+    fn close(&self) -> pilot_brain::live::BoxFuture<'_, ()> {
+        Box::pin(async move {
+            self.closed.store(true, std::sync::atomic::Ordering::Relaxed);
+        })
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+struct MiniHost {
+    t0: std::time::Instant,
+    ended: std::sync::Mutex<Option<Option<String>>>,
+    frames: std::sync::Mutex<Vec<pilot_brain::frame::Frame>>,
+    arrived: tokio::sync::Notify,
+}
+
+impl pilot_brain::live::agent::Host for MiniHost {
+    fn now(&self) -> f64 {
+        self.t0.elapsed().as_secs_f64()
+    }
+    fn emit(&self, _kind: &str, _data: Value) {}
+    fn emit_voice(&self, _pcm: &[u8]) {}
+    fn newest_frame(&self) -> Option<pilot_brain::frame::Frame> {
+        self.frames.lock().unwrap().last().cloned()
+    }
+    fn next_frame(
+        &self,
+        after: u64,
+        timeout: Duration,
+    ) -> pilot_brain::live::BoxFuture<'_, Option<pilot_brain::frame::Frame>> {
+        Box::pin(async move {
+            let deadline = tokio::time::Instant::now() + timeout;
+            loop {
+                let w = self.arrived.notified();
+                if let Some(f) = self
+                    .frames
+                    .lock()
+                    .unwrap()
+                    .last()
+                    .filter(|f| f.seq > after)
+                {
+                    return Some(f.clone());
+                }
+                if tokio::time::timeout_at(deadline, w).await.is_err() {
+                    return None;
+                }
+            }
+        })
+    }
+    fn frame_after(
+        &self,
+        _t: f64,
+        _timeout: Duration,
+    ) -> pilot_brain::live::BoxFuture<'_, Option<pilot_brain::frame::Frame>> {
+        Box::pin(async { None })
+    }
+    fn holding_frames(&self) -> bool {
+        false
+    }
+    fn frame_held(&self, _f: &pilot_brain::frame::Frame) -> bool {
+        false
+    }
+    fn run_turn(
+        &self,
+        batch: pilot_brain::live::BoxFuture<'static, Value>,
+    ) -> pilot_brain::live::BoxFuture<'_, pilot_brain::live::agent::Turn> {
+        Box::pin(async move { pilot_brain::live::agent::Turn::Ran(batch.await) })
+    }
+    fn live_act(&self, lines: Vec<String>) -> pilot_brain::live::BoxFuture<'_, Vec<String>> {
+        Box::pin(async move { lines.into_iter().map(|l| format!("{l} (ok)")).collect() })
+    }
+    fn delegate(&self, _text: &str) -> Result<(i64, String), String> {
+        Err("no".into())
+    }
+    fn wait_task(&self, _task: i64) -> pilot_brain::live::BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+    fn cancel_delegate(&self, _task: i64) {}
+    fn describe_task(&self, _task: i64) -> Option<Value> {
+        None
+    }
+    fn add_task(&self, _text: &str) -> i64 {
+        1
+    }
+    fn recent_tasks(&self, _n: usize) -> Vec<Value> {
+        vec![]
+    }
+    fn stop(&self) {}
+    fn ended(&self, _agent: &Arc<pilot_brain::live::agent::LiveAgent>, reason: Option<String>) {
+        *self.ended.lock().unwrap() = Some(reason);
+    }
+}
+
+struct EmptyAx;
+
+impl pilot_brain::live::resolve::AxSource for EmptyAx {
+    fn query(&self) -> pilot_brain::live::BoxFuture<'_, Option<Vec<serde_json::Map<String, Value>>>> {
+        Box::pin(async { None })
+    }
+    fn table(&self) -> Option<pilot_brain::live::resolve::ElementTable> {
+        None
+    }
+    fn seq(&self) -> u64 {
+        0
+    }
+    fn changed_after(&self, _seq: u64) -> bool {
+        false
+    }
+    fn arrival(&self, _delay: Duration) -> pilot_brain::live::BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+    fn newest(&self) -> Option<pilot_brain::frame::Frame> {
+        None
+    }
+}
+
+#[tokio::test]
+async fn pump_send_failures_end_live_with_a_reason_and_skip_does_not() {
+    use pilot_brain::live::agent::{Host, LiveAgent};
+    use pilot_brain::live::resolve::Resolver;
+
+    // Audio send failure.
+    let host = Arc::new(MiniHost {
+        t0: std::time::Instant::now(),
+        ended: std::sync::Mutex::new(None),
+        frames: std::sync::Mutex::new(vec![]),
+        arrived: tokio::sync::Notify::new(),
+    });
+    let h: Arc<dyn Host> = host.clone();
+    let fb = Arc::new(FailingBackend {
+        fail_audio: true,
+        fail_frame: false,
+        skip_frame: false,
+        closed: std::sync::atomic::AtomicBool::new(false),
+    });
+    let a = LiveAgent::new(
+        Arc::downgrade(&h),
+        fb,
+        Resolver::new(
+            Arc::new(EmptyAx),
+            None,
+        ),
+        None,
+        false,
+        false,
+    );
+    a.start().await.unwrap();
+    a.feed_audio(tone(0.05));
+    for _ in 0..100 {
+        if host.ended.lock().unwrap().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        *host.ended.lock().unwrap(),
+        Some(Some("Live stopped: audio could not be sent".into()))
+    );
+    a.close().await;
+
+    // Frame send failure.
+    let host = Arc::new(MiniHost {
+        t0: std::time::Instant::now(),
+        ended: std::sync::Mutex::new(None),
+        frames: std::sync::Mutex::new(vec![pilot_brain::frame::Frame {
+            seq: 1,
+            t: 0.1,
+            width: 64,
+            height: 64,
+            display: 0,
+            jpeg: jpeg(64, 64),
+            label: String::new(),
+        }]),
+        arrived: tokio::sync::Notify::new(),
+    });
+    let h: Arc<dyn Host> = host.clone();
+    let fb = Arc::new(FailingBackend {
+        fail_audio: false,
+        fail_frame: true,
+        skip_frame: false,
+        closed: std::sync::atomic::AtomicBool::new(false),
+    });
+    let a = LiveAgent::new(
+        Arc::downgrade(&h),
+        fb,
+        Resolver::new(
+            Arc::new(EmptyAx),
+            None,
+        ),
+        None,
+        false,
+        false,
+    );
+    a.start().await.unwrap();
+    host.arrived.notify_waiters();
+    for _ in 0..100 {
+        if host.ended.lock().unwrap().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        *host.ended.lock().unwrap(),
+        Some(Some("Live stopped: screen could not be sent".into()))
+    );
+    a.close().await;
+
+    // send_frame returning Ok(false) is not an error.
+    let host = Arc::new(MiniHost {
+        t0: std::time::Instant::now(),
+        ended: std::sync::Mutex::new(None),
+        frames: std::sync::Mutex::new(vec![pilot_brain::frame::Frame {
+            seq: 1,
+            t: 0.1,
+            width: 64,
+            height: 64,
+            display: 0,
+            jpeg: jpeg(64, 64),
+            label: String::new(),
+        }]),
+        arrived: tokio::sync::Notify::new(),
+    });
+    let h: Arc<dyn Host> = host.clone();
+    let fb = Arc::new(FailingBackend {
+        fail_audio: false,
+        fail_frame: false,
+        skip_frame: true,
+        closed: std::sync::atomic::AtomicBool::new(false),
+    });
+    let a = LiveAgent::new(
+        Arc::downgrade(&h),
+        fb,
+        Resolver::new(
+            Arc::new(EmptyAx),
+            None,
+        ),
+        None,
+        false,
+        false,
+    );
+    a.start().await.unwrap();
+    host.arrived.notify_waiters();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(host.ended.lock().unwrap().is_none());
+    a.close().await;
+}
+
+#[tokio::test]
+async fn direct_act_refuses_oversized_and_non_string_batches() {
+    let (modes, mode) = dry();
+    let app = App::new(LiveSettings::default(), false, modes, mode, true);
+    let too_many: Vec<Value> = (0..13)
+        .map(|i| json!(format!("click {} 10", 10 + i)))
+        .collect();
+    let err = app
+        .session
+        .call(
+            "act",
+            json!({"lines": too_many}).as_object().unwrap(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.contains("at most 12") && err.contains("13 lines") && err.contains("none ran"),
+        "{err}"
+    );
+    let non_str = app
+        .session
+        .call(
+            "act",
+            json!({"lines": ["click 10 10", 42]}).as_object().unwrap(),
+        )
+        .await
+        .unwrap_err();
+    assert!(non_str.contains("every line must be a string"), "{non_str}");
 }

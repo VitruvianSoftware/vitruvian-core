@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use freefall_lines::commands::{GRID, POINTER, grid_to_frame};
-use freefall_lines::elements::ElementTable;
+pub use freefall_lines::elements::ElementTable;
 use freefall_lines::{Parsed, parse_line};
 use freefall_pycompat::text::round;
 use serde_json::{Map, Value, json};
@@ -43,7 +43,13 @@ use crate::decide::{ChoiceQuestion, Decider, gemini::OTHER_CHOICE_KEY};
 use crate::frame::Frame;
 use crate::planner::{Message, ModelCall, Planner};
 
-const TEXT_ROLES: &[&str] = &["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"];
+const TEXT_ROLES: &[&str] = &[
+    "AXTextField",
+    "AXTextArea",
+    "AXSearchField",
+    "AXComboBox",
+    "AXSecureTextField",
+];
 const BUTTON_ROLES: &[&str] = &[
     "AXButton",
     "AXMenuButton",
@@ -60,6 +66,7 @@ fn role_word(w: &str) -> Option<&'static [&'static str]> {
     Some(match w {
         "field" | "box" | "input" | "textbox" | "searchbox" | "bar" => TEXT_ROLES,
         "button" => BUTTON_ROLES,
+        "password" => &["AXSecureTextField"],
         "link" => &["AXLink"],
         "checkbox" => &["AXCheckBox"],
         "tab" => &["AXTab", "AXRadioButton"],
@@ -1013,5 +1020,26 @@ pub(crate) mod tests {
                 .is_none()
         );
         assert_eq!(r_low.stats().ax_choice, 0);
+    }
+
+    #[tokio::test]
+    async fn password_target_matches_secure_text_field() {
+        let els: Vec<Map<String, Value>> = [json!({
+            "role": "AXSecureTextField",
+            "placeholder": "Enter password",
+            "x": 100,
+            "y": 40,
+            "w": 160,
+            "h": 24,
+        })]
+        .into_iter()
+        .map(|v| v.as_object().unwrap().clone())
+        .collect();
+        let r = Resolver::new(Scripted::new(vec![els]), None);
+        let found = r
+            .find("password field", Duration::ZERO)
+            .await
+            .expect("should resolve AXSecureTextField");
+        assert_eq!((found.x, found.y, found.via.as_str()), (180, 52, "ax"));
     }
 }

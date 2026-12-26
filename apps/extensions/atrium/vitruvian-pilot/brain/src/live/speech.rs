@@ -40,7 +40,9 @@ pub fn voiced_above(pcm: &[u8], threshold: f64) -> bool {
     let even = &pcm[..pcm.len() / 2 * 2];
     let head = &even[..even.len().min(4800)];
     let samples: Vec<i64> = head
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|b| i64::from(i16::from_le_bytes([b[0], b[1]])))
         .collect();
     let every_fourth: Vec<i64> = samples.iter().step_by(4).copied().collect();
@@ -58,7 +60,9 @@ pub fn resample_pcm16(pcm: &[u8], src: u32, dst: u32) -> Vec<u8> {
         return pcm.to_vec();
     }
     let a: Vec<i32> = pcm[..pcm.len() / 2 * 2]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|b| i32::from(i16::from_le_bytes([b[0], b[1]])))
         .collect();
     let n = a.len();
@@ -80,9 +84,69 @@ pub fn resample_pcm16(pcm: &[u8], src: u32, dst: u32) -> Vec<u8> {
     out
 }
 
-/// `[BLANK_AUDIO]`, `[ Silence ]`, `(coughs)`, `*laughs*`, `♪ ... ♪`.
-static TAGS: LazyLock<Regex> =
+/// A recognizer writes what it did not hear as words in brackets: `[BLANK_AUDIO]`,
+/// `[ Silence ]`, `(coughs)`, `(upbeat music)`, `*laughs*`, `♪ ... ♪`, and the
+/// fullwidth brackets Japanese and Chinese engines use.
+static TAGS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[[^\]]*\]|\([^)]*\)|（[^）]*）|［[^］]*］|【[^】]*】|\*[^*]*\*|[♪♫]+")
+        .expect("a valid pattern")
+});
+/// The ASCII-only brackets the stop check removed before the fullwidth ones
+/// were added to `TAGS`. A fullwidth group such as `（停止）` or `【停止】` is a
+/// stop under this clean, and a stop must never be lost by a wider tag list.
+static ASCII_TAGS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|[♪♫]+").expect("a valid pattern"));
+
+/// The words noise annotations are made of (`_TAG_WORDS`).
+const TAG_WORDS: &[&str] = &[
+    "blank",
+    "audio",
+    "silence",
+    "silent",
+    "pause",
+    "noise",
+    "noises",
+    "music",
+    "laughs",
+    "laughing",
+    "laughter",
+    "cough",
+    "coughs",
+    "coughing",
+    "sigh",
+    "sighs",
+    "sighing",
+    "applause",
+    "clapping",
+    "claps",
+    "beep",
+    "beeps",
+    "static",
+    "gunshot",
+    "gunshots",
+    "rustling",
+    "shuffling",
+    "unintelligible",
+    "inaudible",
+    "indistinct",
+    "mumbling",
+    "humming",
+    "singing",
+    "breathing",
+    "typing",
+    "ringing",
+    "barking",
+    // the fullwidth forms (the same tags in Japanese and Chinese engines)
+    "音楽",
+    "雑音",
+    "拍手",
+    "無音",
+    "咳",
+    "笑い",
+];
+
+/// A word, and `BLANK_AUDIO` as two (`_WORD`).
+static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\W_]+").expect("a valid pattern"));
 
 fn category(c: char) -> GeneralCategory {
     CodePointMapData::<GeneralCategory>::new().get(c)
@@ -115,10 +179,53 @@ fn is_punctuation(c: char) -> bool {
     )
 }
 
+fn is_digit(c: char) -> bool {
+    c.is_ascii_digit() || category(c) == GeneralCategory::DecimalNumber
+}
+
+/// `_drop_tag`: what a bracketed group becomes: `" "` when it is an
+/// annotation, else itself.
+fn drop_tag(text: &str) -> &str {
+    let words: Vec<&str> = WORD.find_iter(text).flatten().map(|m| m.as_str()).collect();
+    if words.is_empty() {
+        return " ";
+    }
+    if text.chars().any(is_digit) {
+        return text;
+    }
+    if words
+        .iter()
+        .any(|w| TAG_WORDS.contains(&freefall_pycompat::text::lower(w).as_str()))
+    {
+        " "
+    } else {
+        text
+    }
+}
+
 /// `clean_transcript`: the spoken words only; "" when the transcript holds
 /// nothing but the noise tags speech-to-text writes.
+///
+/// Whether there is speech at all is decided with every bracketed group
+/// removed, as before: "(chuckles)", "[SOUND]" or "(2)" alone is not a
+/// request, whatever the group says. Only when there are spoken words outside
+/// the groups are the dictated groups kept beside them ("translate (hello)").
 pub fn clean_transcript(text: &str) -> String {
-    let words = TAGS.replace_all(text, " ");
+    if !TAGS
+        .replace_all(text, " ")
+        .chars()
+        .any(is_letter_or_number)
+    {
+        return String::new();
+    }
+    let replaced = TAGS.replace_all(text, |caps: &fancy_regex::Captures<'_, str>| {
+        drop_tag(&caps[0]).to_string()
+    });
+    replaced.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn ascii_clean(text: &str) -> String {
+    let words = ASCII_TAGS.replace_all(text, " ");
     if !words.chars().any(is_letter_or_number) {
         return String::new();
     }
@@ -127,7 +234,7 @@ pub fn clean_transcript(text: &str) -> String {
 
 /// `_norm`: lower case, no punctuation but ' and -, no combining marks,
 /// single spaces.
-fn norm(text: &str) -> String {
+pub(crate) fn norm(text: &str) -> String {
     let lowered = freefall_pycompat::text::lower(&text.replace('’', "'"));
     let nfd = DecomposingNormalizerBorrowed::new_nfd().normalize(&lowered);
     let s: String = nfd
@@ -224,6 +331,10 @@ const STOP_WORDS: &[&str] = &[
 static STOPS: LazyLock<BTreeSet<String>> =
     LazyLock::new(|| STOP_WORDS.iter().map(|w| norm(w)).collect());
 
+pub(crate) fn stop_words() -> &'static BTreeSet<String> {
+    &STOPS
+}
+
 /// Polite words around a stop ("hey pilot, stop please"): Freefall's, with
 /// the assistant's name as the person says it here.
 const POLITE: &str =
@@ -234,10 +345,8 @@ static LEAD: LazyLock<Regex> =
 static TRAIL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(&format!(r"(?:\s+(?:{POLITE}))+$")).expect("a valid pattern"));
 
-/// `is_stop`: the whole utterance is a stop word ("stop", "arrête",
-/// "توقف"...), so "stop the timer" stays a request.
-pub fn is_stop(text: &str) -> bool {
-    let s = norm(&clean_transcript(text));
+fn is_stop_words(cleaned: &str) -> bool {
+    let s = norm(cleaned);
     let s = LEAD.replace(&s, "");
     let s = TRAIL.replace(&s, "");
     let s = s.trim();
@@ -247,6 +356,17 @@ pub fn is_stop(text: &str) -> bool {
     // "stop, stop" / "arrête arrête"
     let parts: Vec<&str> = s.split_whitespace().collect();
     matches!(parts.len(), 2 | 3) && parts.iter().all(|p| *p == parts[0]) && STOPS.contains(parts[0])
+}
+
+/// `is_stop`: the whole utterance is a stop word ("stop", "arrête",
+/// "توقف"...), so "stop the timer" stays a request.
+pub fn is_stop(text: &str) -> bool {
+    // Every bracketed group is removed before matching, dictated or not:
+    // "(clears throat) Stop." and "stop (2)" are a stop, and a running task
+    // must not go on acting after the person said it. The text is also checked
+    // with only ASCII brackets removed, so a fullwidth "（停止）" still stops.
+    is_stop_words(&TAGS.replace_all(&clean_transcript(text), " "))
+        || is_stop_words(&ascii_clean(text))
 }
 
 #[cfg(test)]

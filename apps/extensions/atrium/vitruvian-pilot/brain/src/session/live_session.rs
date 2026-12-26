@@ -54,6 +54,33 @@ pub const KIND_AUDIO: u8 = 2;
 /// What `live.state` says when nothing turns Live on.
 pub const LIVE_OFF: &str = "Live mode is off: no Live provider is set (start the brain with \
 --live <provider>, or set FREEFALL_LIVE)";
+/// Live vendor -> (company, Keychain account) for "Live needs a ... key".
+pub const LIVE_KEYS: &[(&str, (&str, &str))] = &[
+    ("gemini-live", ("Gemini", "GEMINI_API_KEY")),
+    ("openai-realtime", ("OpenAI", "OPENAI_API_KEY")),
+    ("realtime", ("OpenAI", "OPENAI_API_KEY")),
+    ("openai", ("OpenAI", "OPENAI_API_KEY")),
+];
+
+/// One line for the app when Live does not start. A missing key says which
+/// key and where to add it; anything else keeps the error, scrubbed.
+pub fn live_start_reason(err: &str, spec: &str, secrets: &[String]) -> String {
+    let vendor = if spec.contains(':') {
+        split_spec(spec).0
+    } else {
+        spec.trim().to_lowercase()
+    };
+    if let Some((_, (company, account))) = LIVE_KEYS.iter().find(|(v, _)| *v == vendor)
+        && err.starts_with("no ")
+        && err.contains("API key")
+    {
+        return format!(
+            "Live needs a {company} API key: add one in Settings > Models ({account}), then turn Live on again"
+        );
+    }
+    redact::error_line(err, secrets, 300)
+}
+
 /// How long `ax.query` waits for the client (`request(..., 2.0)`).
 const AX_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -148,10 +175,17 @@ impl Session {
         let Some(agent) = self.live_agent() else {
             return Ok(false);
         };
-        if payload.len() % 2 != 0 {
+        if !payload.len().is_multiple_of(2) {
             return Err("invalid PCM16".into());
         }
+        let was_overrun = agent.audio_overrun();
         agent.feed_audio(payload.to_vec());
+        if agent.audio_overrun() && !was_overrun {
+            self.emit(
+                "error",
+                json!({"code": "audio", "message": "Live lost audio. Check before retrying."}),
+            );
+        }
         Ok(true)
     }
 
@@ -197,7 +231,7 @@ impl Session {
             self.label("Listening");
         }
         if stop_now {
-            self.live_stop(Some(&agent), true, false).await;
+            self.live_stop(Some(&agent), true, false, None).await;
         }
     }
 
@@ -302,7 +336,7 @@ impl Session {
                     return Some(agent);
                 }
                 Err(e) => {
-                    let reason = clean(&e);
+                    let reason = live_start_reason(&e, candidate, &secrets);
                     eprintln!(
                         "pilot-brain: Live startup failed ({}): {reason}",
                         clean(candidate)
@@ -363,7 +397,7 @@ impl Session {
             }
         }
         let me = Arc::clone(self);
-        tokio::spawn(async move { me.live_stop(None, true, false).await });
+        tokio::spawn(async move { me.live_stop(None, true, false, None).await });
     }
 
     /// `live_stop`: Live ends; `expected` (when given) is the agent meant,
@@ -373,6 +407,7 @@ impl Session {
         expected: Option<&Arc<LiveAgent>>,
         notify: bool,
         disconnected: bool,
+        reason: Option<&str>,
     ) {
         let (agent, starts) = {
             let mut slot = self.live.lock().unwrap();
@@ -403,8 +438,13 @@ impl Session {
         };
         if report {
             let mut data = json!({"on": false, "provider": agent.backend().name()});
-            if disconnected {
-                data["error"] = json!("live session closed");
+            let why = reason.filter(|r| !r.is_empty()).or(if disconnected {
+                Some("live session closed")
+            } else {
+                None
+            });
+            if let Some(why) = why {
+                data["error"] = json!(why);
             }
             self.emit("live.state", data);
         }
@@ -690,10 +730,13 @@ impl Host for Session {
         Session::stop(self);
     }
 
-    fn ended(&self, agent: &Arc<LiveAgent>) {
+    fn ended(&self, agent: &Arc<LiveAgent>, reason: Option<String>) {
         let Some(me) = self.me.upgrade() else { return };
         let agent = Arc::clone(agent);
-        tokio::spawn(async move { me.live_stop(Some(&agent), true, true).await });
+        tokio::spawn(async move {
+            me.live_stop(Some(&agent), true, true, reason.as_deref())
+                .await
+        });
     }
 
     fn fastlane_tool(&self) -> Option<crate::live::ToolSpec> {

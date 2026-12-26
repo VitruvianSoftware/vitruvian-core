@@ -41,11 +41,13 @@
 
 use std::any::Any;
 use std::sync::Mutex;
+use std::time::Instant;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Map, Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
+use super::echo::PlaybackMatch;
 use super::speech::resample_pcm16;
 use super::ws::{self, Sink, Stream};
 use super::{Backend, BackendOptions, BoxFuture, LiveEvent, LiveFrame, ToolSpec, Usage, b64decode};
@@ -195,10 +197,12 @@ fn events_for(flavor: Flavor, ev: &Map<String, Value>) -> Vec<LiveEvent> {
         "conversation.item.input_audio_transcription.delta" => vec![LiveEvent::TranscriptIn {
             text: s(ev, "delta"),
             is_final: false,
+            last: None,
         }],
         "conversation.item.input_audio_transcription.completed" => vec![LiveEvent::TranscriptIn {
             text: s(ev, "transcript"),
             is_final: true,
+            last: None,
         }],
         "input_audio_buffer.speech_started" => vec![LiveEvent::Activity(true)],
         "input_audio_buffer.speech_stopped" => vec![LiveEvent::Activity(false)],
@@ -265,6 +269,7 @@ fn events_for(flavor: Flavor, ev: &Map<String, Value>) -> Vec<LiveEvent> {
 #[derive(Default)]
 struct State {
     images: Images,
+    playback: Option<PlaybackMatch>,
     queued: std::collections::VecDeque<LiveEvent>,
     ended: bool,
     frames_sent: u64,
@@ -278,6 +283,7 @@ pub struct RealtimeBackend {
     options: BackendOptions,
     /// OpenAI transcribes the user with this model (`transcribe`).
     transcribe: Option<&'static str>,
+    t0: Instant,
     sink: tokio::sync::Mutex<Option<Sink>>,
     stream: tokio::sync::Mutex<Option<Stream>>,
     state: Mutex<State>,
@@ -336,6 +342,7 @@ impl RealtimeBackend {
         options: BackendOptions,
         transcribe: Option<&'static str>,
     ) -> RealtimeBackend {
+        let playback = (options.speak && flavor == Flavor::OpenAi).then(PlaybackMatch::new);
         RealtimeBackend {
             flavor,
             model: model.into(),
@@ -343,13 +350,19 @@ impl RealtimeBackend {
             base_url: base_url.trim_end_matches('/').to_string(),
             options,
             transcribe,
+            t0: Instant::now(),
             sink: tokio::sync::Mutex::new(None),
             stream: tokio::sync::Mutex::new(None),
             state: Mutex::new(State {
                 images: Images::new(2),
+                playback,
                 ..State::default()
             }),
         }
+    }
+
+    fn now(&self) -> f64 {
+        self.t0.elapsed().as_secs_f64()
     }
 
     pub fn url(&self) -> String {
@@ -374,6 +387,11 @@ impl RealtimeBackend {
                         "interrupt_response": true,
                     },
                 });
+                if self.options.speak {
+                    // The server's own speech threshold (0.5) is kept: a higher
+                    // one also misses a soft "stop" said over the reply.
+                    audio_in["noise_reduction"] = json!({"type": "far_field"});
+                }
                 if let Some(t) = self.transcribe {
                     audio_in["transcription"] = json!({"model": t});
                 }
@@ -476,7 +494,11 @@ impl Backend for RealtimeBackend {
 
     fn send_audio<'a>(&'a self, pcm: &'a [u8], rate: u32) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
-            let chunk = resample_pcm16(pcm, rate, self.audio_rate());
+            let mut chunk = resample_pcm16(pcm, rate, self.audio_rate());
+            let now = self.now();
+            if let Some(pb) = self.state.lock().unwrap().playback.as_mut() {
+                chunk = pb.filter(&chunk, now);
+            }
             let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &chunk);
             self.send(&json!({"type": "input_audio_buffer.append", "audio": data}))
                 .await
@@ -523,7 +545,11 @@ impl Backend for RealtimeBackend {
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
             self.send(&tool_output(call_id, result)).await?;
-            self.send(&json!({"type": "response.create"})).await
+            // A stopped tool must not start another spoken turn during teardown.
+            if result.get("cancelled").and_then(Value::as_bool) != Some(true) {
+                self.send(&json!({"type": "response.create"})).await?;
+            }
+            Ok(())
         })
     }
 
@@ -570,7 +596,18 @@ impl Backend for RealtimeBackend {
                 };
                 if let Ok(Value::Object(ev)) = serde_json::from_str::<Value>(&msg) {
                     let evs = events_for(self.flavor, &ev);
-                    self.state.lock().unwrap().queued.extend(evs);
+                    let now = self.now();
+                    let mut s = self.state.lock().unwrap();
+                    if let Some(pb) = s.playback.as_mut() {
+                        for e in &evs {
+                            match e {
+                                LiveEvent::AudioOut(audio) => pb.append(audio, now),
+                                LiveEvent::Interrupted => pb.clear(),
+                                _ => {}
+                            }
+                        }
+                    }
+                    s.queued.extend(evs);
                 }
             }
         })
@@ -578,6 +615,9 @@ impl Backend for RealtimeBackend {
 
     fn close(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
+            if let Some(pb) = self.state.lock().unwrap().playback.as_mut() {
+                pb.clear();
+            }
             let sink = self.sink.lock().await.take();
             if let Some(mut sink) = sink {
                 let _ = sink.close().await;
@@ -746,11 +786,13 @@ mod tests {
                 LiveEvent::Activity(true),
                 LiveEvent::TranscriptIn {
                     text: "sea".into(),
-                    is_final: false
+                    is_final: false,
+                    last: None,
                 },
                 LiveEvent::TranscriptIn {
                     text: "search".into(),
-                    is_final: true
+                    is_final: true,
+                    last: None,
                 },
                 LiveEvent::Activity(false),
                 LiveEvent::TranscriptOut("On it".into()),
@@ -805,5 +847,54 @@ mod tests {
         let first = images.add(&frame(5, false), "").unwrap();
         // No delete names an image from the old conversation.
         assert_eq!(first.len(), 1);
+    }
+
+    #[test]
+    fn spoken_openai_enables_far_field_and_playback_matching() {
+        let silent = RealtimeBackend::make(
+            Flavor::OpenAi,
+            "gpt-realtime-2.1",
+            "k".into(),
+            "https://x.test/v1",
+            BackendOptions {
+                silence_ms: 300,
+                speak: false,
+            },
+            None,
+        );
+        assert!(silent.state.lock().unwrap().playback.is_none());
+        let silent_in = &silent.session_update("", &[])["session"]["audio"]["input"];
+        assert!(silent_in.get("noise_reduction").is_none());
+
+        let speaking = RealtimeBackend::make(
+            Flavor::OpenAi,
+            "gpt-realtime-2.1",
+            "k".into(),
+            "https://x.test/v1",
+            BackendOptions {
+                silence_ms: 300,
+                speak: true,
+            },
+            None,
+        );
+        assert!(speaking.state.lock().unwrap().playback.is_some());
+        let audio_in = &speaking.session_update("", &[])["session"]["audio"]["input"];
+        assert_eq!(audio_in["noise_reduction"], json!({"type": "far_field"}));
+        assert!(audio_in["turn_detection"].get("threshold").is_none());
+        assert_eq!(audio_in["turn_detection"]["interrupt_response"], true);
+        assert_eq!(audio_in["turn_detection"]["create_response"], true);
+
+        let qwen_speaking = RealtimeBackend::make(
+            Flavor::Qwen,
+            "qwen3.8-omni-flash-realtime",
+            "k".into(),
+            QWEN_BASE_URL,
+            BackendOptions {
+                silence_ms: 300,
+                speak: true,
+            },
+            None,
+        );
+        assert!(qwen_speaking.state.lock().unwrap().playback.is_none());
     }
 }

@@ -47,32 +47,51 @@ use image::imageops::{self, FilterType};
 use image::{GrayImage, ImageFormat, RgbImage};
 use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc};
-use tokio::task::AbortHandle;
+use tokio::task::JoinHandle;
 
+use super::echo::TranscriptEcho;
 use super::resolve::{Found, Resolver};
 use super::speech::{is_stop, voiced};
 use super::{Backend, BoxFuture, LiveEvent, LiveFrame, ToolSpec, per_minute};
 use crate::decide::{Decider, Kind, Question};
 use crate::frame::Frame;
 
+pub const DEFAULT_TURN: &str = "Act with tools as soon as the request is clear, even mid-sentence; harmless steps need no permission. Keep spoken replies to a few words and never read out coordinates.";
+pub const SPOKEN_TURN: &str = "Wait for a clear request directed to you. Ignore background chatter, your own voice and screen changes alone. Let the user finish before acting. Respond once in a short, complete sentence unless asked for detail. Avoid narrating routine steps and never read out coordinates.";
+
 /// `LIVE_PROMPT`, for the client's computer (Windows keys use ctrl).
 pub fn prompt(windows: bool) -> String {
-    let (computer, cmd) = if windows {
-        ("Windows PC", "ctrl")
+    prompt_for(windows, false)
+}
+
+/// `LIVE_PROMPT`, with `SPOKEN_TURN` when `spoken_turn` is true (OpenAI
+/// Realtime voice output).
+pub fn prompt_for(windows: bool, spoken_turn: bool) -> String {
+    let (computer, cmd, open_hint) = if windows {
+        ("Windows PC", "ctrl", "")
     } else {
-        ("Mac", "cmd")
+        (
+            "Mac",
+            "cmd",
+            "\n  To launch an app or bring it to the front: open \"App Name\" (open \"Notes\"). Never press cmd+space or cmd+tab: app search and the app switcher are refused in Background mode.",
+        )
+    };
+    let turn = if spoken_turn {
+        SPOKEN_TURN
+    } else {
+        DEFAULT_TURN
     };
     format!(
         r#"You are Vitruvian Pilot, a voice and screen assistant on the user's {computer}. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
 
-Act with tools as soon as the request is clear, even mid-sentence; harmless steps need no permission. Keep spoken replies to a few words and never read out coordinates.
+{turn}
 
 Tools:
 - act(lines): run Vitruvian Pilot command lines in order, one per item:
     click @"target"    double @"target"    move @"target"    scroll @"target" 0 5
     type "text"        press enter         press {cmd}+a       wait 300
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Vitruvian Pilot locates it. A ref from find (@t1) also works. Never write pixel coordinates.
-  To fill a field: click @"the field", then type "text", then press enter if it should submit.
+  To fill a field: click @"the field", then type "text", then press enter if it should submit.{open_hint}
 - find(target): check whether an element exists and where; returns a ref like t1.
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
 - say(text): show a short message on screen (for things the user must read).
@@ -86,8 +105,15 @@ If a tool fails, fix it or tell the user in a few words. If the user corrects yo
     )
 }
 
+/// The shared act batch cap (`freefall.commands.MAX_ACT_LINES`): both `act`
+/// and `Session::direct` enforce this same limit.
+pub const MAX_ACT_LINES: usize = 12;
 /// The most lines one `act` call may run.
-pub const ACT_LINE_LIMIT: usize = 12;
+pub const ACT_LINE_LIMIT: usize = MAX_ACT_LINES;
+/// The most lines one `draw` call may run.
+pub const DRAW_LINE_LIMIT: usize = 12;
+/// How long Live's close waits for its pumps to finish a send and stop.
+pub const PUMP_CLOSE_WAIT_S: Duration = Duration::from_secs(2);
 /// The agent's voice to the client: PCM16 mono at 24 kHz.
 pub const OUT_RATE: f64 = 24_000.0;
 /// The agent's voice counts as still playing this long after its estimated
@@ -95,6 +121,7 @@ pub const OUT_RATE: f64 = 24_000.0;
 const PLAYBACK_SLACK: f64 = 1.0;
 pub const BARGED_IN: &str = "stopped: the user started talking over you";
 pub const HEARD_STOP: &str = "refused: the user said stop; nothing runs until they ask again";
+pub const HEARD_ECHO: &str = "refused: that was Vitruvian Pilot's own words coming back, not the user; nothing runs until the user speaks";
 pub const QUEUED_AFTER_DENY: &str =
     "skipped: an earlier action was denied, so this one did not run";
 pub const BUSY: &str = "busy: another action is running (task stop to cancel it)";
@@ -109,7 +136,7 @@ pub fn tools() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "act",
-            description: r#"Run Vitruvian Pilot command lines in order (click @"target", type "text", press KEY, scroll, wait). Use @"description" or a find ref instead of coordinates."#.into(),
+            description: r#"Run Vitruvian Pilot command lines in order (click @"target", type "text", press KEY, scroll, wait; on a Mac open "App Name" to launch or switch apps). Use @"description" or a find ref instead of coordinates."#.into(),
             parameters: lines(&format!("One command per item, at most {ACT_LINE_LIMIT} per call.")),
         },
         ToolSpec {
@@ -130,7 +157,7 @@ pub fn tools() -> Vec<ToolSpec> {
         ToolSpec {
             name: "draw",
             description: r#"Draw on the user's screen to show where (circle, arrow, step badge, label, answer card, clear). Never acts. Use @"description" for a place."#.into(),
-            parameters: lines("One draw line per item."),
+            parameters: lines(&format!("One draw line per item, at most {DRAW_LINE_LIMIT} per call.")),
         },
         ToolSpec {
             name: "task",
@@ -140,6 +167,23 @@ pub fn tools() -> Vec<ToolSpec> {
                 "text": {"type": "string"}}, "required": ["op"]}),
         },
     ]
+}
+
+static QUOTED_TEXT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#""[^"]*""#).expect("a valid pattern"));
+
+/// Formats a single Live tool call summary line for the console log without
+/// leaking its arguments or quoted text inside errors (public #1359).
+pub fn format_tool_log(name: &str, result: &Value, ms: f64) -> String {
+    let ok = result.get("ok").and_then(Value::as_bool).unwrap_or(true);
+    let outcome = if ok {
+        "ok".to_string()
+    } else {
+        let raw = result.get("error").and_then(Value::as_str).unwrap_or("");
+        let scrubbed = QUOTED_TEXT.replace_all(raw, "\"...\"");
+        format!("error: {}", first_chars(&scrubbed, 160))
+    };
+    format!("live tool {name}: {outcome} ({} ms)", ms.round() as i64)
 }
 
 static VERB: LazyLock<Regex> = LazyLock::new(|| {
@@ -168,7 +212,7 @@ fn ref_verb(verb: &str) -> bool {
 /// `_escaped`: the quote at `i` follows an odd run of backslashes.
 fn escaped(chars: &[char], i: usize) -> bool {
     let mut n = 0;
-    while i >= n + 1 && chars[i - n - 1] == '\\' {
+    while i > n && chars[i - n - 1] == '\\' {
         n += 1;
     }
     n % 2 == 1
@@ -332,6 +376,8 @@ enum Why {
     Stopped,
     /// The user talked over a full-duplex model.
     BargedIn,
+    /// The final user transcript was Vitruvian Pilot's own words coming back.
+    Echo,
     /// The provider cancelled the call: it gets no answer.
     Provider,
 }
@@ -408,8 +454,8 @@ pub trait Host: Send + Sync {
     fn recent_tasks(&self, n: usize) -> Vec<Value>;
     /// The session's Stop (Esc twice).
     fn stop(&self);
-    /// The provider ended the session.
-    fn ended(&self, agent: &Arc<LiveAgent>);
+    /// The provider ended the session (or a pump send failed with `reason`).
+    fn ended(&self, agent: &Arc<LiveAgent>, reason: Option<String>);
     /// Optional fast-lane tool spec exposed when Fast-Lane is enabled.
     fn fastlane_tool(&self) -> Option<ToolSpec> {
         None
@@ -463,6 +509,7 @@ struct Metrics {
     frames_skipped: u64,
     crops_sent: u64,
     audio_s: f64,
+    dropped_audio_chunks: u64,
     tool_calls: u64,
     decisions: u64,
     interrupts: u64,
@@ -498,6 +545,13 @@ struct State {
     playing_until: f64,
     /// Set by a spoken "stop" until the user speaks again.
     heard_stop: bool,
+    /// Vitruvian Pilot's own recent words (replies, say lines) to drop echoes.
+    echo: TranscriptEcho,
+    echo_turn: bool,
+    speech_start_t: f64,
+    tool_start: HashMap<String, f64>,
+    echoes_dropped: u64,
+    audio_overrun: bool,
     /// The `task stop` call that is stopping the session (not cancelled).
     stopping_run: Option<u64>,
     metrics: Metrics,
@@ -517,7 +571,7 @@ pub struct LiveAgent {
     act_lock: tokio::sync::Mutex<()>,
     audio_tx: mpsc::Sender<Vec<u8>>,
     audio_rx: Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
-    loops: Mutex<Vec<AbortHandle>>,
+    loops: Mutex<Vec<JoinHandle<()>>>,
 }
 
 fn round_to(x: f64, places: i32) -> f64 {
@@ -626,6 +680,12 @@ impl LiveAgent {
                 closed: false,
                 playing_until: f64::NEG_INFINITY,
                 heard_stop: false,
+                echo: TranscriptEcho::default(),
+                echo_turn: false,
+                speech_start_t: f64::NEG_INFINITY,
+                tool_start: HashMap::new(),
+                echoes_dropped: 0,
+                audio_overrun: false,
                 stopping_run: None,
                 metrics: Metrics::default(),
                 trace: VecDeque::new(),
@@ -691,6 +751,22 @@ impl LiveAgent {
         self.st.lock().unwrap().heard_stop
     }
 
+    pub fn is_closed(&self) -> bool {
+        self.st.lock().unwrap().closed
+    }
+
+    pub fn echoes_dropped(&self) -> u64 {
+        self.st.lock().unwrap().echoes_dropped
+    }
+
+    pub fn echo_turn(&self) -> bool {
+        self.st.lock().unwrap().echo_turn
+    }
+
+    pub fn audio_overrun(&self) -> bool {
+        self.st.lock().unwrap().audio_overrun
+    }
+
     pub fn agent_text(&self) -> String {
         self.st.lock().unwrap().agent_text.clone()
     }
@@ -726,7 +802,8 @@ impl LiveAgent {
     /// Connects the backend and starts the event, frame and audio pumps.
     pub async fn start(&self) -> Result<(), String> {
         let mut tools = tools();
-        let mut p = prompt(self.windows);
+        let spoken_turn = self.speak && self.backend.name().starts_with("openai-realtime:");
+        let mut p = prompt_for(self.windows, spoken_turn);
         if let Some(h) = self.host() {
             if let Some(extra_tool) = h.fastlane_tool() {
                 tools.push(extra_tool);
@@ -740,23 +817,35 @@ impl LiveAgent {
         let me = self.arc();
         let rx = self.audio_rx.lock().unwrap().take();
         let mut loops = vec![
-            tokio::spawn(Arc::clone(&me).events_loop()).abort_handle(),
-            tokio::spawn(Arc::clone(&me).frames_loop()).abort_handle(),
+            tokio::spawn(Arc::clone(&me).events_loop()),
+            tokio::spawn(Arc::clone(&me).frames_loop()),
         ];
         if let Some(rx) = rx {
-            loops.push(tokio::spawn(me.audio_loop(rx)).abort_handle());
+            loops.push(tokio::spawn(me.audio_loop(rx)));
         }
         *self.loops.lock().unwrap() = loops;
         Ok(())
     }
 
     /// Ends the session: running tools stop (they answer that the user
-    /// stopped them), the pumps end, the backend closes.
+    /// stopped them), the pumps end (bounded by `PUMP_CLOSE_WAIT_S`), and
+    /// the backend closes.
     pub async fn close(&self) {
         self.st.lock().unwrap().closed = true;
         self.cancel_tools();
-        for h in self.loops.lock().unwrap().drain(..) {
+        let current = tokio::task::try_id();
+        let handles: Vec<JoinHandle<()>> = self.loops.lock().unwrap().drain(..).collect();
+        let others: Vec<JoinHandle<()>> = handles
+            .into_iter()
+            .filter(|h| current.is_none_or(|id| h.id() != id))
+            .collect();
+        for h in &others {
             h.abort();
+        }
+        if !others.is_empty() {
+            let _ =
+                tokio::time::timeout(PUMP_CLOSE_WAIT_S, futures_util::future::join_all(others))
+                    .await;
         }
         self.backend.close().await;
     }
@@ -773,12 +862,29 @@ impl LiveAgent {
     }
 
     /// Client microphone PCM16 at 24 kHz. Never blocks the receive loop:
-    /// when the provider falls behind, audio is dropped.
+    /// when the provider falls behind, audio is dropped and counted.
     pub fn feed_audio(&self, pcm: Vec<u8>) {
-        let _ = self.audio_tx.try_send(pcm);
+        if pcm.is_empty() {
+            return;
+        }
+        if matches!(self.audio_tx.try_send(pcm), Err(mpsc::error::TrySendError::Full(_))) {
+            let mut st = self.st.lock().unwrap();
+            st.audio_overrun = true;
+            st.metrics.dropped_audio_chunks += 1;
+        }
     }
 
     // ---------------------------------------------------------------- pumps
+
+    async fn send_failed(&self, what: &str, err: &str) {
+        self.error(format!("{what}: {err}"));
+        if let Some(h) = self.host() {
+            h.ended(
+                &self.arc(),
+                Some(format!("Live stopped: {what} could not be sent")),
+            );
+        }
+    }
 
     async fn audio_loop(self: Arc<Self>, mut rx: mpsc::Receiver<Vec<u8>>) {
         while let Some(pcm) = rx.recv().await {
@@ -792,7 +898,11 @@ impl LiveAgent {
                 }
             }
             if let Err(e) = self.backend.send_audio(&pcm, 24_000).await {
-                self.error(format!("audio: {e}"));
+                self.send_failed("audio", &e).await;
+                return;
+            }
+            if rx.is_empty() {
+                self.st.lock().unwrap().audio_overrun = false;
             }
         }
     }
@@ -881,7 +991,10 @@ impl LiveAgent {
                     prev = Some(img);
                 }
                 Ok(false) => {}
-                Err(e) => self.error(format!("frame: {e}")),
+                Err(e) => {
+                    self.send_failed("screen", &e).await;
+                    return;
+                }
             }
         }
     }
@@ -893,7 +1006,7 @@ impl LiveAgent {
             self.on_event(ev).await;
             if closed {
                 if let Some(h) = self.host() {
-                    h.ended(&self);
+                    h.ended(&self, None);
                 }
                 return;
             }
@@ -911,7 +1024,7 @@ impl LiveAgent {
                 name,
                 args,
             } => {
-                let (repeat, stopped) = {
+                let (closed, repeat, stopped, echoed) = {
                     let st = self.st.lock().unwrap();
                     let answered = st
                         .answered
@@ -921,8 +1034,12 @@ impl LiveAgent {
                     let running = st.calls.contains_key(&call_id);
                     let repeat = (!call_id.is_empty() && (running || answered.is_some()))
                         .then_some(answered);
-                    (repeat, st.heard_stop)
+                    (st.closed, repeat, st.heard_stop, st.echo_turn)
                 };
+                if closed {
+                    self.trace(json!({"t": t, "after_close": name}));
+                    return;
+                }
                 if let Some(answer) = repeat {
                     // The same call again (a reconnect that resends it):
                     // never a second click. A running call answers when done.
@@ -938,7 +1055,12 @@ impl LiveAgent {
                     self.reply(&call_id, &name, &failed(HEARD_STOP)).await;
                     return;
                 }
-                self.spawn_tool(call_id, name, args);
+                if echoed {
+                    self.trace(json!({"t": t, "refused_echo": name}));
+                    self.reply(&call_id, &name, &failed(HEARD_ECHO)).await;
+                    return;
+                }
+                self.spawn_tool(call_id, name, args, now);
             }
             LiveEvent::ToolCancel(ids) => {
                 let st = self.st.lock().unwrap();
@@ -948,22 +1070,45 @@ impl LiveAgent {
                     }
                 }
             }
-            LiveEvent::TranscriptIn { text, is_final } => {
-                let shown = {
+            LiveEvent::TranscriptIn {
+                text,
+                is_final,
+                last,
+            } => {
+                let (shown, is_echo) = {
                     let mut st = self.st.lock().unwrap();
-                    st.user_text = if is_final {
+                    let shown = if is_final {
                         text.clone()
                     } else {
                         format!("{}{text}", st.user_text)
                     };
-                    st.user_text.clone()
+                    // A final transcript is the whole utterance, so the next
+                    // partial starts a new caption, even with no speech start
+                    // in between.
+                    st.user_text = if is_final {
+                        String::new()
+                    } else {
+                        shown.clone()
+                    };
+                    let echo = is_final && st.echo.is_echo(&text, now);
+                    if is_final && !echo {
+                        st.echo_turn = false;
+                    }
+                    (shown, echo)
                 };
+                if is_echo {
+                    self.heard_echo(&text, now);
+                    return;
+                }
                 self.trace(json!({"t": t, "user": last_chars(&shown, 200)}));
                 host.emit(
                     "live.transcript",
                     json!({"role": "user", "text": last_chars(&shown, 400), "final": is_final}),
                 );
-                if is_final && self.backend.full_duplex() && is_stop(&text) {
+                if is_final
+                    && self.backend.full_duplex()
+                    && (is_stop(&text) || last.as_deref().is_some_and(is_stop))
+                {
                     self.spoken_stop(&host);
                 }
             }
@@ -998,9 +1143,16 @@ impl LiveAgent {
             LiveEvent::Activity(active) => {
                 self.trace(json!({"t": t, "vad": if active { "start" } else { "end" }}));
                 if active {
-                    self.st.lock().unwrap().user_text.clear();
+                    {
+                        let mut st = self.st.lock().unwrap();
+                        st.user_text.clear();
+                        st.echo_turn = false;
+                        st.speech_start_t = now;
+                        if self.backend.full_duplex() {
+                            st.heard_stop = false;
+                        }
+                    }
                     if self.backend.full_duplex() {
-                        self.st.lock().unwrap().heard_stop = false;
                         self.barge_in(&host);
                     }
                 }
@@ -1009,8 +1161,9 @@ impl LiveAgent {
             LiveEvent::Interrupted => {
                 {
                     let mut st = self.st.lock().unwrap();
-                    // The partial reply goes before turn_complete or the next reply.
-                    st.agent_text.clear();
+                    // What was already said can still come back as an echo.
+                    let prev = std::mem::take(&mut st.agent_text);
+                    st.echo.note(&prev, now);
                     st.playing_until = f64::NEG_INFINITY;
                     st.metrics.interrupts += 1;
                 }
@@ -1020,7 +1173,14 @@ impl LiveAgent {
                 );
             }
             LiveEvent::TurnComplete => {
-                let text = std::mem::take(&mut self.st.lock().unwrap().agent_text);
+                let text = {
+                    let mut st = self.st.lock().unwrap();
+                    let text = std::mem::take(&mut st.agent_text);
+                    if !text.trim().is_empty() {
+                        st.echo.note(&text, now);
+                    }
+                    text
+                };
                 if !text.trim().is_empty() {
                     self.trace(json!({"t": t, "agent": last_chars(&text, 200)}));
                     host.emit(
@@ -1033,6 +1193,33 @@ impl LiveAgent {
             LiveEvent::Error(text) => self.error(text),
             LiveEvent::Closed => {}
         }
+    }
+
+    /// `_heard_echo`: a final user transcript that is Vitruvian Pilot's own
+    /// recent words: not shown as the user, tool calls started since that
+    /// speech began are cancelled, and new ones are refused until the user
+    /// speaks again.
+    fn heard_echo(&self, text: &str, now: f64) {
+        {
+            let mut st = self.st.lock().unwrap();
+            st.echo_turn = true;
+            st.echoes_dropped += 1;
+            let speech_start = st.speech_start_t;
+            let to_cancel: Vec<u64> = st
+                .calls
+                .iter()
+                .filter_map(|(cid, run_id)| {
+                    let started = st.tool_start.get(cid).copied().unwrap_or(f64::NEG_INFINITY);
+                    (started >= speech_start).then_some(*run_id)
+                })
+                .collect();
+            for run_id in to_cancel {
+                if let Some(run) = st.runs.get(&run_id) {
+                    run.cancel.cancel(Why::Echo);
+                }
+            }
+        }
+        self.trace(json!({"t": round_to(now, 3), "echo_dropped": last_chars(text, 200)}));
     }
 
     /// `_barge_in`: the user started talking on a full-duplex model, which
@@ -1083,7 +1270,7 @@ impl LiveAgent {
 
     // ---------------------------------------------------------------- tools
 
-    fn spawn_tool(&self, call_id: String, name: String, args: Value) {
+    fn spawn_tool(&self, call_id: String, name: String, args: Value, started_t: f64) {
         let cancel = Arc::new(Cancel::default());
         let id = {
             let mut st = self.st.lock().unwrap();
@@ -1097,6 +1284,7 @@ impl LiveAgent {
             );
             if !call_id.is_empty() {
                 st.calls.insert(call_id.clone(), id);
+                st.tool_start.insert(call_id.clone(), started_t);
             }
             id
         };
@@ -1126,26 +1314,31 @@ impl LiveAgent {
                     st.last_tool_t = done;
                     st.metrics.tool_calls += 1;
                 }
+                let ms = (done - t0) * 1000.0;
                 self.trace(
-                    json!({"t": round_to(t0, 3), "ms": ((done - t0) * 1000.0).round(),
+                    json!({"t": round_to(t0, 3), "ms": ms.round(),
                     "tool": name, "args": args, "result": result}),
                 );
+                eprintln!("pilot-brain: {}", format_tool_log(&name, &result, ms));
                 self.reply(&call_id, &name, &result).await;
             }
             // Cancelled by the provider: it asked for no answer.
             Err(Why::Provider) => {}
             Err(why) => {
-                let error = if why == Why::BargedIn {
-                    BARGED_IN
-                } else {
-                    STOPPED
+                let result = match why {
+                    Why::Echo => failed(HEARD_ECHO),
+                    Why::BargedIn => failed(BARGED_IN),
+                    // A user stop (Esc twice, the stop key) asks for no new reply.
+                    Why::Stopped => json!({"ok": false, "cancelled": true, "error": STOPPED}),
+                    Why::Provider => unreachable!(),
                 };
-                self.reply(&call_id, &name, &failed(error)).await;
+                self.reply(&call_id, &name, &result).await;
             }
         }
         let mut st = self.st.lock().unwrap();
         st.runs.remove(&id);
         if !call_id.is_empty() {
+            st.tool_start.remove(&call_id);
             // Cancelled before it answered: still never run again.
             if !st.answered.iter().any(|(k, _)| *k == call_id) {
                 st.answered
@@ -1174,6 +1367,9 @@ impl LiveAgent {
     }
 
     async fn dispatch(&self, run: u64, name: &str, args: &Value) -> Value {
+        if self.is_closed() {
+            return failed("stopped: Live is off");
+        }
         let empty = Map::new();
         let args = match args {
             Value::Object(m) => m,
@@ -1394,6 +1590,9 @@ impl LiveAgent {
         if self.denials() != denials {
             return json!({"ok": false, "done": [], "error": QUEUED_AFTER_DENY});
         }
+        if self.is_closed() {
+            return json!({"ok": false, "done": [], "error": "stopped: Live is off"});
+        }
         let me = self.arc();
         let batch: BoxFuture<'static, Value> = Box::pin(async move { me.act_batch(lines).await });
         match host.run_turn(batch).await {
@@ -1409,6 +1608,9 @@ impl LiveAgent {
             return failed("the session is gone");
         };
         for line in lines {
+            if self.is_closed() {
+                return json!({"ok": false, "done": done, "error": "stopped: Live is off"});
+            }
             let resolved = match self.resolve_line(line.trim()).await {
                 Ok(r) => r,
                 Err(e) => return json!({"ok": false, "done": done, "error": e}),
@@ -1434,12 +1636,22 @@ impl LiveAgent {
         if lines.is_empty() {
             return failed("no lines");
         }
+        // Refuse an oversized batch before any target is looked up or the turn
+        // is taken: drawing only the first lines and reporting success would
+        // tell the model it drew everything.
+        if lines.len() > DRAW_LINE_LIMIT {
+            return json!({
+                "ok": false,
+                "done": [],
+                "error": format!("draw accepts at most {DRAW_LINE_LIMIT} lines. No lines ran.")
+            });
+        }
         let Some(host) = self.host() else {
             return failed("the session is gone");
         };
         let frame = host.newest_frame();
         let mut ready = vec![];
-        for line in lines.iter().take(12) {
+        for line in &lines {
             let mut line = line.trim().to_string();
             while let Some(caps) = REF.captures(&line).ok().flatten() {
                 let whole = caps.get(0).expect("a match");
@@ -1484,6 +1696,9 @@ impl LiveAgent {
             let _lock = self.act_lock.lock().await;
             if self.denials() != denials {
                 return json!({"ok": false, "done": [], "error": QUEUED_AFTER_DENY});
+            }
+            if self.is_closed() {
+                return json!({"ok": false, "done": [], "error": "stopped: Live is off"});
             }
             let h = host.clone();
             let batch: BoxFuture<'static, Value> =
@@ -1562,8 +1777,11 @@ impl LiveAgent {
     }
 
     pub fn tool_say(&self, text: &str) -> Value {
+        let shown = first_chars(text, 300);
+        let now = self.now();
+        self.st.lock().unwrap().echo.note(&shown, now);
         if let Some(h) = self.host() {
-            h.emit("say", json!({"text": first_chars(text, 300)}));
+            h.emit("say", json!({"text": shown}));
         }
         json!({"ok": true})
     }
@@ -1645,6 +1863,21 @@ impl LiveAgent {
         let m = &st.metrics;
         let mins = ((now - m.started_t) / 60.0).max(1e-6);
         let model = self.backend.model();
+        let mut errors: Vec<String> = m.errors.iter().rev().take(5).rev().cloned().collect();
+        if m.dropped_audio_chunks > 0 {
+            let unit = if m.dropped_audio_chunks == 1 {
+                "chunk"
+            } else {
+                "chunks"
+            };
+            errors.push(format!(
+                "Live audio queue full. Dropped {} {unit}.",
+                m.dropped_audio_chunks
+            ));
+            if errors.len() > 5 {
+                errors.drain(..errors.len() - 5);
+            }
+        }
         json!({
             "provider": self.backend.name(),
             "frames_sent": m.frames_sent,
@@ -1659,7 +1892,7 @@ impl LiveAgent {
             "resolver": self.resolver.stats_json(),
             "decisions": m.decisions,
             "interrupts": m.interrupts,
-            "errors": m.errors.iter().rev().take(5).rev().cloned().collect::<Vec<_>>(),
+            "errors": errors,
         })
     }
 }
@@ -1802,7 +2035,7 @@ mod tests {
                 a.cancel_tools();
             }
         }
-        fn ended(&self, _agent: &Arc<LiveAgent>) {}
+        fn ended(&self, _agent: &Arc<LiveAgent>, _reason: Option<String>) {}
     }
 
     fn agent(
@@ -2274,7 +2507,10 @@ mod tests {
         settle().await;
         let results = backend.results();
         assert!(
-            results.contains(&("act".into(), json!({"ok": false, "error": STOPPED}))),
+            results.contains(&(
+                "act".into(),
+                json!({"ok": false, "cancelled": true, "error": STOPPED})
+            )),
             "{results:?}"
         );
         assert!(
@@ -2381,6 +2617,7 @@ mod tests {
         a.on_event(LiveEvent::TranscriptIn {
             text: "Stop.".into(),
             is_final: true,
+            last: None,
         })
         .await;
         assert_eq!(*host.stops.lock().unwrap(), 1);
@@ -2409,6 +2646,7 @@ mod tests {
         a.on_event(LiveEvent::TranscriptIn {
             text: "Stop the timer".into(),
             is_final: true,
+            last: None,
         })
         .await;
         assert_eq!(*host.stops.lock().unwrap(), 0);
@@ -2502,5 +2740,238 @@ mod tests {
         changed.put_pixel(32, 20, image::Rgb([250, 250, 250]));
         let (frac, bbox) = diff_box(Some(&img), &changed);
         assert!(frac > 0.0 && frac < 0.05 && bbox.is_some());
+    }
+
+    #[test]
+    fn prompt_variants_and_draw_limit_match_upstream() {
+        assert_eq!(ACT_LINE_LIMIT, MAX_ACT_LINES);
+        assert_eq!(DRAW_LINE_LIMIT, 12);
+        let mac = prompt(false);
+        assert!(mac.contains(DEFAULT_TURN));
+        assert!(mac.contains(r#"open "App Name""#));
+        assert!(mac.contains("Never press cmd+space or cmd+tab"));
+        let spoken = prompt_for(false, true);
+        assert!(spoken.contains(SPOKEN_TURN) && !spoken.contains(DEFAULT_TURN));
+        let win = prompt(true);
+        assert!(!win.contains("Never press cmd+space"));
+        let ts = tools();
+        assert!(
+            ts[0].description.contains(r#"open "App Name""#),
+            "{}",
+            ts[0].description
+        );
+        assert!(
+            ts[4].parameters["properties"]["lines"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("at most 12")
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_draw_is_refused_before_anything_runs() {
+        let host = TestHost::ok();
+        let (a, backend) = agent(&host, FakeBackend::new("fixture", 300), false);
+        let mut lines = vec![r#"circle @"Search button" 30"#.to_string()];
+        lines.extend(std::iter::repeat_n("box 1 1 20 20".to_string(), 12));
+        let out = a.tool_draw(lines.clone()).await;
+        assert_eq!(
+            out,
+            json!({"ok": false, "done": [], "error": "draw accepts at most 12 lines. No lines ran."})
+        );
+        assert_eq!(*host.turns.lock().unwrap(), 0);
+        assert!(host.acted.lock().unwrap().is_empty());
+
+        let ev = call("d_big", "draw", json!({"lines": lines}));
+        a.on_event(ev.clone()).await;
+        settle().await;
+        a.on_event(ev).await;
+        settle().await;
+        let results = backend.results();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0], results[1]);
+        assert!(host.acted.lock().unwrap().is_empty());
+
+        let ok = a
+            .tool_draw(vec!["box 1 1 20 20".into(); DRAW_LINE_LIMIT])
+            .await;
+        assert_eq!(ok["ok"], true);
+        assert_eq!(ok["done"].as_array().unwrap().len(), DRAW_LINE_LIMIT);
+    }
+
+    #[test]
+    fn format_tool_log_omits_arguments_and_quoted_text() {
+        assert!(format_tool_log("act", &json!({"ok": true}), 12.4).starts_with("live tool act: ok (12 ms)"));
+        let err = format_tool_log(
+            "act",
+            &json!({"ok": false, "error": r#"type "secret words" (denied: background mode)"#}),
+            5.0,
+        );
+        assert_eq!(
+            err,
+            r#"live tool act: error: type "..." (denied: background mode) (5 ms)"#
+        );
+        assert!(!err.contains("secret words"));
+    }
+
+    #[tokio::test]
+    async fn transcript_echo_drops_own_words_and_refuses_turn_tools() {
+        let host = TestHost::ok();
+        let (a, backend) = agent(&host, FakeBackend::new("fixture", 300).duplex(), true);
+        a.on_event(LiveEvent::TranscriptOut(
+            "I opened the Downloads folder for you now.".into(),
+        ))
+        .await;
+        a.on_event(LiveEvent::TurnComplete).await;
+        let emitted_before = host.events("live.transcript").len();
+        a.on_event(LiveEvent::Activity(true)).await;
+        let hold = host.gate.clone().lock_owned().await;
+        a.on_event(call("e1", "act", json!({"lines": ["press tab"]})))
+            .await;
+        settle().await;
+        a.on_event(LiveEvent::TranscriptIn {
+            text: "I opened the Downloads folder for you now.".into(),
+            is_final: true,
+            last: None,
+        })
+        .await;
+        settle().await;
+        drop(hold);
+        settle().await;
+        assert_eq!(a.echoes_dropped(), 1);
+        assert!(a.echo_turn());
+        assert_eq!(host.events("live.transcript").len(), emitted_before);
+        assert!(
+            backend
+                .results()
+                .contains(&("act".into(), failed(HEARD_ECHO))),
+            "{:?}",
+            backend.results()
+        );
+        a.on_event(call("e2", "act", json!({"lines": ["press enter"]})))
+            .await;
+        settle().await;
+        assert_eq!(backend.results().last().unwrap().1, failed(HEARD_ECHO));
+        // A real user turn clears echo_turn.
+        a.on_event(LiveEvent::Activity(true)).await;
+        assert!(!a.echo_turn());
+
+        // Interrupted text and tool_say are also remembered as echoes.
+        a.on_event(LiveEvent::TranscriptOut(
+            "Checking your calendar events for tomorrow morning.".into(),
+        ))
+        .await;
+        a.on_event(LiveEvent::Interrupted).await;
+        a.on_event(LiveEvent::TranscriptIn {
+            text: "Checking your calendar events for tomorrow morning.".into(),
+            is_final: true,
+            last: None,
+        })
+        .await;
+        assert_eq!(a.echoes_dropped(), 2);
+
+        a.tool_say("Please enter the verification code on screen.");
+        a.on_event(LiveEvent::Activity(true)).await;
+        a.on_event(LiveEvent::TranscriptIn {
+            text: "Please enter the verification code on screen.".into(),
+            is_final: true,
+            last: None,
+        })
+        .await;
+        assert_eq!(a.echoes_dropped(), 3);
+    }
+
+    #[tokio::test]
+    async fn final_transcript_clears_previous_utterance_and_checks_last_piece_for_stop() {
+        let host = TestHost::ok();
+        let (a, _) = agent(&host, FakeBackend::new("fixture", 300).duplex(), false);
+        for ev in [
+            LiveEvent::TranscriptIn {
+                text: "上句。".into(),
+                is_final: true,
+                last: None,
+            },
+            LiveEvent::TranscriptIn {
+                text: "下".into(),
+                is_final: false,
+                last: None,
+            },
+            LiveEvent::TranscriptIn {
+                text: "下句。".into(),
+                is_final: true,
+                last: Some("句。".into()),
+            },
+        ] {
+            a.on_event(ev).await;
+        }
+        let captions: Vec<(String, bool)> = host
+            .events("live.transcript")
+            .into_iter()
+            .filter(|e| e["role"] == "user")
+            .map(|e| (e["text"].as_str().unwrap().into(), e["final"].as_bool().unwrap()))
+            .collect();
+        assert_eq!(
+            captions,
+            vec![
+                ("上句。".into(), true),
+                ("下".into(), false),
+                ("下句。".into(), true),
+            ]
+        );
+        a.on_event(LiveEvent::TranscriptIn {
+            text: "wait stop".into(),
+            is_final: true,
+            last: Some("stop".into()),
+        })
+        .await;
+        assert_eq!(*host.stops.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn closed_agent_ignores_late_tool_calls_and_refuses_direct_tools() {
+        let host = TestHost::ok();
+        let (a, _) = agent(&host, FakeBackend::new("fixture", 300), false);
+        a.close().await;
+        assert!(a.is_closed());
+        a.on_event(call("late", "act", json!({"lines": ["press tab"]})))
+            .await;
+        settle().await;
+        assert!(host.acted.lock().unwrap().is_empty());
+        assert!(
+            a.trace_entries()
+                .iter()
+                .any(|e| e.get("after_close") == Some(&json!("act")))
+        );
+        assert_eq!(
+            a.tool_act(vec!["press tab".into()]).await,
+            json!({"ok": false, "done": [], "error": "stopped: Live is off"})
+        );
+        assert_eq!(
+            a.tool_draw(vec!["box 1 1 20 20".into()]).await,
+            json!({"ok": false, "done": [], "error": "stopped: Live is off"})
+        );
+    }
+
+    #[tokio::test]
+    async fn audio_overrun_counts_dropped_chunks_and_ignores_empty() {
+        let host = TestHost::ok();
+        let (a, _) = agent(&host, FakeBackend::new("fixture", 300), false);
+        for _ in 0..500 {
+            a.feed_audio(vec![1, 0]);
+        }
+        a.feed_audio(vec![]);
+        assert!(!a.audio_overrun());
+        assert_eq!(a.summary()["errors"], json!([]));
+        a.feed_audio(vec![2, 0]);
+        assert!(a.audio_overrun());
+        assert_eq!(
+            a.summary()["errors"],
+            json!(["Live audio queue full. Dropped 1 chunk."])
+        );
+        a.feed_audio(vec![3, 0]);
+        assert_eq!(
+            a.summary()["errors"],
+            json!(["Live audio queue full. Dropped 2 chunks."])
+        );
     }
 }

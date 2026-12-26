@@ -243,20 +243,69 @@ fn text_of(v: Option<&Value>) -> Option<&str> {
     v.and_then(Value::as_str).filter(|t| !t.is_empty())
 }
 
-/// `GeminiLiveBackend.events`, for one server message.
-pub fn events_from(msg: &Map<String, Value>) -> Vec<LiveEvent> {
+/// Max length of an error message from a Gemini stream or Live session (`ERROR_TEXT_LIMIT`).
+const ERROR_TEXT_LIMIT: usize = 400;
+
+fn truthy_str(v: Option<&Value>) -> Option<String> {
+    match v {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => None,
+        Some(Value::String(s)) if s.is_empty() => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Number(n)) if n.as_f64() == Some(0.0) => None,
+        Some(other) => Some(other.to_string()),
+    }
+}
+
+/// `stream_error_text`: `STATUS: message` for an error object Gemini sends
+/// inside a stream (or a Live session), scrubbed of keys and cut to 400 chars.
+pub fn stream_error_text(err: &Value, secrets: &[String]) -> String {
+    let text = match err {
+        Value::Object(m) => {
+            let status = truthy_str(m.get("status"))
+                .or_else(|| truthy_str(m.get("code")))
+                .unwrap_or_else(|| "unknown".into());
+            let message = match m.get("message") {
+                Some(Value::String(s)) => s.trim().to_string(),
+                None | Some(Value::Null) => String::new(),
+                Some(other) => other.to_string().trim().to_string(),
+            };
+            if !message.is_empty() && !message.contains(&status) {
+                format!("{status}: {message}")
+            } else if !message.is_empty() {
+                message
+            } else {
+                status
+            }
+        }
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    crate::providers::redact::redact_provider_text(&text, secrets)
+        .chars()
+        .take(ERROR_TEXT_LIMIT)
+        .collect()
+}
+
+/// Accumulates Gemini `inputTranscription` pieces into the full final
+/// utterance (#1807), remembering the last non-empty piece for spoken stop
+/// detection. Only `finished` and `ACTIVITY_START` end an utterance, never
+/// `turnComplete`.
+#[derive(Debug, Default)]
+pub struct InputCaption {
+    heard: String,
+    last: String,
+}
+
+/// `GeminiLiveBackend.events`, for one server message, accumulating input
+/// transcription pieces in `caption` and scrubbing `secrets` from errors.
+pub fn parse_events(
+    msg: &Map<String, Value>,
+    caption: &mut InputCaption,
+    secrets: &[String],
+) -> Vec<LiveEvent> {
     let mut out = vec![];
     if let Some(err) = msg.get("error") {
-        let status = err
-            .get("status")
-            .filter(|s| !s.is_null())
-            .or_else(|| err.get("code"))
-            .map(|v| match v {
-                Value::String(s) => s.clone(),
-                other => other.to_string(),
-            })
-            .unwrap_or_else(|| "error".into());
-        out.push(LiveEvent::Error(status));
+        out.push(LiveEvent::Error(stream_error_text(err, secrets)));
         return out;
     }
     if let Some(Value::Object(call)) = msg.get("toolCall") {
@@ -299,18 +348,38 @@ pub fn events_from(msg: &Map<String, Value>) -> Vec<LiveEvent> {
         }
     }
     if let Some(Value::Object(va)) = msg.get("voiceActivity") {
-        out.push(LiveEvent::Activity(
-            va.get("type").and_then(Value::as_str) == Some("ACTIVITY_START"),
-        ));
+        let active = va.get("type").and_then(Value::as_str) == Some("ACTIVITY_START");
+        if active {
+            caption.heard.clear();
+            caption.last.clear();
+        }
+        out.push(LiveEvent::Activity(active));
     }
     if let Some(Value::Object(sc)) = msg.get("serverContent") {
-        if let Some(Value::Object(tx)) = sc.get("inputTranscription")
-            && let Some(t) = text_of(tx.get("text"))
-        {
-            out.push(LiveEvent::TranscriptIn {
-                text: t.into(),
-                is_final: tx.get("finished").and_then(Value::as_bool).unwrap_or(false),
-            });
+        if let Some(Value::Object(tx)) = sc.get("inputTranscription") {
+            let piece = tx.get("text").and_then(Value::as_str).unwrap_or("");
+            caption.heard.push_str(piece);
+            if !piece.trim().is_empty() {
+                caption.last = piece.to_string();
+            }
+            if tx.get("finished").and_then(Value::as_bool).unwrap_or(false) {
+                if !caption.heard.is_empty() {
+                    out.push(LiveEvent::TranscriptIn {
+                        text: std::mem::take(&mut caption.heard),
+                        is_final: true,
+                        last: Some(std::mem::take(&mut caption.last)),
+                    });
+                } else {
+                    caption.heard.clear();
+                    caption.last.clear();
+                }
+            } else if !piece.is_empty() {
+                out.push(LiveEvent::TranscriptIn {
+                    text: piece.to_string(),
+                    is_final: false,
+                    last: None,
+                });
+            }
         }
         // Text on the interrupted message is the tail of the reply just cut
         // off: shown, it would open the next reply. Its audio is kept.
@@ -371,6 +440,11 @@ pub fn events_from(msg: &Map<String, Value>) -> Vec<LiveEvent> {
     out
 }
 
+/// `GeminiLiveBackend.events`, for one stateless server message.
+pub fn events_from(msg: &Map<String, Value>) -> Vec<LiveEvent> {
+    parse_events(msg, &mut InputCaption::default(), &[])
+}
+
 /// `LiveSessionState`: resumption, goAway, counters.
 #[derive(Debug, Default)]
 struct State {
@@ -383,6 +457,8 @@ struct State {
     /// The setup it connected with, for a rotation.
     system: String,
     tools: Vec<ToolSpec>,
+    /// Accumulated input transcription pieces for the current utterance.
+    caption: InputCaption,
     /// Events read but not handed out yet.
     queued: std::collections::VecDeque<LiveEvent>,
     ended: bool,
@@ -738,8 +814,13 @@ impl Backend for GeminiBackend {
                 }
                 match self.recv_message().await {
                     Ok(msg) => {
-                        let evs = events_from(&msg);
-                        self.state.lock().unwrap().queued.extend(evs);
+                        let mut s = self.state.lock().unwrap();
+                        let evs = parse_events(
+                            &msg,
+                            &mut s.caption,
+                            std::slice::from_ref(&self.key),
+                        );
+                        s.queued.extend(evs);
                     }
                     Err(e) => {
                         let mut s = self.state.lock().unwrap();
@@ -863,7 +944,8 @@ mod tests {
                 LiveEvent::Activity(true),
                 LiveEvent::TranscriptIn {
                     text: "search for Jev".into(),
-                    is_final: false
+                    is_final: false,
+                    last: None,
                 },
                 LiveEvent::ToolCall {
                     call_id: "c1".into(),
@@ -959,5 +1041,112 @@ mod tests {
         s.control(&obj(json!({"goAway": {"timeLeft": "10s"}})));
         assert_eq!(s.valid_handle().as_deref(), Some("h2"));
         assert!(s.go_away);
+    }
+
+    fn parse_seq(msgs: Vec<Value>, secrets: &[String]) -> Vec<LiveEvent> {
+        let mut caption = InputCaption::default();
+        msgs.into_iter()
+            .flat_map(|m| parse_events(&obj(m), &mut caption, secrets))
+            .collect()
+    }
+
+    fn heard(msgs: Vec<Value>) -> Vec<(String, bool, Option<String>)> {
+        parse_seq(msgs, &[])
+            .into_iter()
+            .filter_map(|e| match e {
+                LiveEvent::TranscriptIn {
+                    text,
+                    is_final,
+                    last,
+                } => Some((text, is_final, last)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn final_caption_accumulates_pieces_and_preserves_last_piece() {
+        let said = vec![
+            json!({"serverContent": {"inputTranscription": {"text": "hello", "finished": false}}}),
+            json!({"serverContent": {"inputTranscription": {"text": " world", "finished": true}}}),
+        ];
+        assert_eq!(
+            heard(said),
+            vec![
+                ("hello".into(), false, None),
+                ("hello world".into(), true, Some(" world".into())),
+            ]
+        );
+
+        let empty_end = vec![
+            json!({"serverContent": {"inputTranscription": {"text": "open"}}}),
+            json!({"serverContent": {"inputTranscription": {"text": " mail"}}}),
+            json!({"serverContent": {"inputTranscription": {"finished": true}}}),
+            json!({"serverContent": {"inputTranscription": {"finished": true}}}),
+        ];
+        assert_eq!(
+            heard(empty_end),
+            vec![
+                ("open".into(), false, None),
+                (" mail".into(), false, None),
+                ("open mail".into(), true, Some(" mail".into())),
+            ]
+        );
+
+        let reset = vec![
+            json!({"serverContent": {"inputTranscription": {"text": "one", "finished": true}}}),
+            json!({"serverContent": {"inputTranscription": {"text": "two"}}}),
+            json!({"voiceActivity": {"type": "ACTIVITY_START"}}),
+            json!({"serverContent": {"inputTranscription": {"text": "three", "finished": true}}}),
+        ];
+        let finals: Vec<String> = heard(reset)
+            .into_iter()
+            .filter_map(|(t, f, _)| f.then_some(t))
+            .collect();
+        assert_eq!(finals, vec!["one", "three"]);
+
+        let across_turn = vec![
+            json!({"serverContent": {"interrupted": true}}),
+            json!({"serverContent": {"inputTranscription": {"text": "wait,"}}}),
+            json!({"serverContent": {"turnComplete": true}}),
+            json!({"serverContent": {"inputTranscription": {"text": " stop", "finished": true}}}),
+        ];
+        assert_eq!(
+            heard(across_turn)
+                .into_iter()
+                .filter_map(|(t, f, last)| f.then_some((t, last)))
+                .collect::<Vec<_>>(),
+            vec![("wait, stop".into(), Some(" stop".into()))]
+        );
+    }
+
+    #[test]
+    fn stream_error_text_formats_and_redacts_secrets() {
+        let key = "AIzaFAKEfakeFAKEfakeFAKEfakeFAKEfake1234";
+        let got = stream_error_text(
+            &json!({
+                "code": 400,
+                "status": "INVALID_ARGUMENT",
+                "message": format!("bad frame from {key}")
+            }),
+            &[key.to_string()],
+        );
+        assert_eq!(got, "INVALID_ARGUMENT: bad frame from [redacted]");
+        assert_eq!(stream_error_text(&json!({"code": 503}), &[]), "503");
+        assert_eq!(
+            stream_error_text(
+                &json!({"status": "UNAVAILABLE", "message": "UNAVAILABLE: try later"}),
+                &[]
+            ),
+            "UNAVAILABLE: try later"
+        );
+        assert_eq!(stream_error_text(&json!({}), &[]), "unknown");
+        assert_eq!(stream_error_text(&json!("plain text"), &[]), "plain text");
+        assert_eq!(
+            stream_error_text(&json!({"status": "X", "message": "m".repeat(2000)}), &[])
+                .chars()
+                .count(),
+            400
+        );
     }
 }
