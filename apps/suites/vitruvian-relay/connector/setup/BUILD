@@ -36,8 +36,9 @@ load("//tools/apple:defs.bzl", "APPLE_TOOLCHAIN_ONLY")
 load("//tools/swift-test-preferences:defs.bzl", "swift_test")
 
 # The names the window asks with. vrelay's own tests check that it takes them.
+# Not named .txt: CI takes a change to only .txt files for docs, and runs no tests.
 exports_files(
-    ["ask-keys.txt"],
+    ["ask-keys.list"],
     visibility = ["//apps/suites/vitruvian-relay/connector:__pkg__"],
 )
 
@@ -71,7 +72,7 @@ swift_test(
     srcs = glob(["Tests/**/*.swift"]),
     data = [
         "Info.plist",
-        "ask-keys.txt",
+        "ask-keys.list",
     ],
     features = ["swift.enable_v6"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,

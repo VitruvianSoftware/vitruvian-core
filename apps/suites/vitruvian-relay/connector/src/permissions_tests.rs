@@ -3747,7 +3747,8 @@ fn a_command_paused_with_the_lock_does_not_stop_the_agent() {
 #[test]
 fn every_key_the_setup_window_asks_with_is_one_ask_takes() {
     let (_root, cfg) = setup("window-keys", &["~"]);
-    let keys = std::fs::read_to_string(crate::agents_tests::runfile("setup/ask-keys.txt")).unwrap();
+    let keys =
+        std::fs::read_to_string(crate::agents_tests::runfile("setup/ask-keys.list")).unwrap();
     assert_eq!(keys.lines().count(), 4, "{keys}");
     let mut agent = FakeAgent::new(|_| None);
     agent.running = false;

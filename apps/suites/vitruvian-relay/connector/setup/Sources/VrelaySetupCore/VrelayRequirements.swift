@@ -34,7 +34,7 @@ public enum VrelayRequirements {
     /// The name `vrelay permissions --ask` knows `permission` by, for the
     /// permissions the agent can raise a dialog for: the name its report uses
     /// for it too. Nil for the rest: those open their System Settings pane
-    /// instead. `ask-keys.txt` lists them, and vrelay's own tests check that it
+    /// instead. `ask-keys.list` lists them, and vrelay's own tests check that it
     /// takes each one.
     public static func askKey(for permission: MacPermission) -> String? {
         switch permission {

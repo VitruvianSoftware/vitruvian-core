@@ -98,7 +98,7 @@ final class VrelayRequirementsTests: XCTestCase {
     /// Both sides once tested only their own names, and every ask button here did nothing.
     func testTheRowsAskWithTheKeysInTheSharedFile() throws {
         let file = try XCTUnwrap(
-            candidates(for: "apps/suites/vitruvian-relay/connector/setup/ask-keys.txt").lazy
+            candidates(for: "apps/suites/vitruvian-relay/connector/setup/ask-keys.list").lazy
                 .compactMap { try? String(contentsOf: $0, encoding: .utf8) }.first)
         let rows = VrelayRequirements.all(appURL: app).filter(\.helperCanAsk)
         XCTAssertEqual(
