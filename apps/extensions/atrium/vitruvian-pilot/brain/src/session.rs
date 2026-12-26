@@ -54,6 +54,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use freefall_gate::{Platform as GatePlatform, Rules};
@@ -3807,18 +3808,22 @@ impl Session {
         // the decider whether the plan is stale (`_replan_watch`).
         let replan_hit = Arc::new(AtomicBool::new(false));
         // Guide acts on nothing, so no plan of it goes stale.
-        let _replan = (st.mode != "dry-run" && st.mode != "guide")
-            .then(|| self.me.upgrade())
-            .flatten()
-            .map(|me| {
+        let _replan = match self.me.upgrade() {
+            Some(me) if st.mode != "dry-run" && st.mode != "guide" => {
                 let hit = replan_hit.clone();
                 let view = st.replan.clone();
                 let (title, planned_table) = (title.to_string(), read.clone());
-                AbortOnDrop(tokio::spawn(async move {
+                let mut watch = Box::pin(async move {
                     me.replan_watch(request_t, &title, view, planned_table, hit)
                         .await
-                }))
-            });
+                });
+                // Its first step runs here, not whenever a busy computer gets
+                // to it: it compares with the screen this turn is planned on.
+                let first = std::future::poll_fn(|cx| Poll::Ready(watch.as_mut().poll(cx))).await;
+                first.is_pending().then(|| AbortOnDrop(tokio::spawn(watch)))
+            }
+            _ => None,
+        };
         // A model call can take seconds: it runs off the event loop, so the
         // session keeps reading the client (and Esc can end the task), and
         // its reply comes here chunk by chunk as the model writes it. Once
@@ -7705,6 +7710,58 @@ mod tests {
         };
         assert!(!s.keys_elsewhere(&cmd, &mut st).await);
         assert!(!st.keys_refused);
+    }
+
+    /// The model is called with the watch on the screen already started, so
+    /// that a busy computer never compares with a newer screen.
+    #[tokio::test]
+    async fn the_screen_watch_starts_before_the_model_is_called() {
+        /// Notes whether the client was asked about its windows by then.
+        struct Looks(Mutex<mpsc::UnboundedReceiver<String>>, mpsc::Sender<bool>);
+        impl Planner for Looks {
+            fn provider(&self) -> &str {
+                "fake:script"
+            }
+            fn stream(
+                &self,
+                _: &ModelCall,
+                _: &mut dyn FnMut(Chunk) -> bool,
+            ) -> Result<(), String> {
+                let mut sent = self.0.lock().unwrap();
+                let mut asked = false;
+                while let Ok(ev) = sent.try_recv() {
+                    asked |= ev.contains("ax.query");
+                }
+                let _ = self.1.try_send(asked);
+                Err("enough".into())
+            }
+        }
+        let _acting = ACTING.lock().await;
+        for _ in 0..20 {
+            let (tx, rx) = mpsc::unbounded_channel();
+            let (seen, mut looked) = mpsc::channel(1);
+            let s = Session::new(Arc::new(Looks(Mutex::new(rx), seen)), tx);
+            s.receive_text(&event(
+                "session.create",
+                json!({
+                    "mode": "background", "modes": ["dry-run", "background"],
+                    "target_app": "com.apple.notes", "capture": "app",
+                    "capabilities": ["ax.query"]
+                }),
+            ))
+            .unwrap();
+            s.receive_binary(&make_media_frame(1, 1000, 500)).unwrap();
+            s.receive_text(&event(
+                "input.text.append",
+                json!({ "text": "tidy up this note" }),
+            ))
+            .unwrap();
+            let asked = tokio::time::timeout(Duration::from_secs(5), looked.recv()).await;
+            assert_eq!(asked.expect("a model call"), Some(true));
+            // The next session may act once this one's task has ended.
+            let job = s.inner.lock().unwrap().job.take();
+            job.expect("a task").await.unwrap();
+        }
     }
 
     /// The lines that let go of the mouse count as sent: a report from
