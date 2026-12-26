@@ -150,7 +150,8 @@ jump with the Mac's clock; after that it says the item isn't on yet and moves on
 
 It never asks anything with no terminal to answer in, and it stops with an
 error if vrelay is not running. If some dialogs are still unanswered after
-about two minutes, it says so; run it again any time.
+about two minutes, it says so; run it again any time. If vrelay restarts while
+it is asking, or can't ask, it says that within seconds.
 
 **See where things stand.** `vrelay status` and the MCP `status` tool end with
 a Permissions block: each item is allowed, not allowed, not asked yet or

@@ -39,6 +39,7 @@ use crate::state::test_dir;
 const NOT_RUNNING: &str =
     "vrelay is not running on this Mac. Run the install again, then try once more.";
 const TIMEOUT: &str = "Some questions weren't answered. Run vrelay permissions again any time.";
+const LOST: &str = "vrelay took the request but isn't asking (it may have restarted)";
 const FDA_Q: &str = "Give remote calls Full Disk Access? This reaches everything, including \
                      Mail, Messages and other apps' data. Most people should say no.";
 const FDA_DONE: &str =
@@ -77,6 +78,8 @@ fn setup(name: &str, allowed: &[&str]) -> (PathBuf, Config) {
 fn report_with(checked_at: u64, f: impl Fn(Service) -> State) -> Report {
     Report {
         checked_at,
+        // (These tests' two clocks agree unless one says otherwise.)
+        began: Some(Duration::from_secs(checked_at)),
         responsible: Some(
             "/Users/me/.local/share/vrelay/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay"
                 .into(),
@@ -585,6 +588,7 @@ fn read_at(
             asker,
             &PlainProbe,
             &|| now,
+            &|| Duration::from_secs(now),
             Arc::new(|_| {}),
             &read_again,
         );
@@ -626,6 +630,7 @@ fn a_dialog_nobody_answers_holds_up_no_read() {
     let asking = Arc::new(Asking::default());
     let (done_tx, done) = std::sync::mpsc::channel();
     let waiting = Some(privacy::AskingNow {
+        id: Some(id.clone()),
         items: vec![Service::AppleScript],
         since: 1000,
     });
@@ -699,18 +704,7 @@ fn no_agent_is_an_error() {
     let (_root, cfg) = setup("no-agent", &["~"]);
     let mut out = Vec::new();
     let opener = FakeOpener::default();
-    let err = run(
-        &cfg,
-        true,
-        &mut NoInput,
-        &mut out,
-        &opener,
-        &|| 1000,
-        &|| Duration::ZERO,
-        &|_| panic!("slept"),
-        &Stop::never(),
-    )
-    .unwrap_err();
+    let err = run(&cfg, true, &mut NoInput, &mut out, &opener, &Stop::never()).unwrap_err();
     assert_eq!(err, NOT_RUNNING);
     // And with the injected one.
     let mut agent = FakeAgent::new(|_| None);
@@ -1663,7 +1657,12 @@ fn the_agents_check_asks_a_child_for_every_read() {
     let states = |r: &Report| r.items.iter().map(|(_, st)| *st).collect::<Vec<_>>();
     let runs = || child.runs.load(std::sync::atomic::Ordering::SeqCst);
 
+    let before = crate::state::uptime();
     let first = check(&again);
+    // On the clock the commands compare it with (see `LostWatch`).
+    let began = first.began.expect("a start time");
+    assert!(Duration::ZERO < before && before <= began);
+    assert!(began <= crate::state::uptime());
     assert_eq!(runs(), 1);
     assert!(states(&first).iter().all(|s| *s == State::NotAsked));
     // The person answered Allow: the next read says so, though nothing in
@@ -2010,48 +2009,140 @@ fn ask_refuses_unknown_and_unaskable_keys_with_exit_64() {
     assert_eq!(clock.mono(), Duration::from_secs(5000));
 }
 
+/// A process of its own for `status.json` to name as the agent, which does
+/// nothing but take signals as `traps` says.
+struct StandIn {
+    dir: PathBuf,
+    process: std::process::Child,
+}
+
+impl StandIn {
+    fn start(dir: &Path, traps: &str) -> StandIn {
+        let ready = dir.join("ready");
+        let script = format!(
+            "{traps}; echo ready > {}; while :; do sleep 0.05; done",
+            ready.display()
+        );
+        let agent = StandIn {
+            dir: dir.to_path_buf(),
+            process: std::process::Command::new("/bin/sh")
+                .args(["-c", &script])
+                .spawn()
+                .unwrap(),
+        };
+        let end = std::time::Instant::now() + Duration::from_secs(60);
+        while !ready.exists() {
+            assert!(
+                std::time::Instant::now() < end,
+                "the stand-in never set its traps"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        agent
+    }
+    /// Writes `status.json` with this report, as `vrelay run` does.
+    fn writes(&self, r: &Report) {
+        let pid = self.process.id();
+        let body = serde_json::json!({
+            "state": "connected", "updated_unix": crate::state::now_unix(), "pid": pid,
+            "pid_start": crate::proc::process_start(pid as i32).unwrap(),
+            "sigusr1_reads_permissions": true,
+            "permissions": r.to_json(),
+        });
+        crate::state::write_private(
+            &crate::state::status_path(&self.dir),
+            body.to_string().as_bytes(),
+        )
+        .unwrap();
+    }
+}
+
+impl Drop for StandIn {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+/// Runs `command` against a [`StandIn`] whose report from just before it took
+/// the request is the only one for some seconds; then it has handled it. On
+/// any clock but the agent's own, that report looks like a new one that
+/// doesn't name the request, and the command gives up.
+fn with_a_slow_agent(name: &str, command: impl FnOnce(&Config)) {
+    use crate::state::{now_unix, uptime};
+    let (_root, cfg) = setup(name, &["~"]);
+    let agent = StandIn::start(&cfg.dir, "trap : USR1 HUP");
+    let report = || {
+        let mut r = report_with(now_unix(), |_| State::NotAsked);
+        r.began = Some(uptime());
+        r
+    };
+    agent.writes(&report());
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let end = std::time::Instant::now() + Duration::from_secs(60);
+            let request = loop {
+                if let Ok(bytes) = std::fs::read(cfg.dir.join(REQUEST_FILE)) {
+                    break serde_json::from_slice::<Value>(&bytes).unwrap();
+                }
+                assert!(std::time::Instant::now() < end, "no request came");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            agent.writes(&report());
+            std::fs::remove_file(cfg.dir.join(REQUEST_FILE)).unwrap();
+            std::thread::sleep(Duration::from_millis(2500));
+            let mut r = report();
+            r.handled = Some(request["id"].as_str().unwrap().to_string());
+            agent.writes(&r);
+        });
+        command(&cfg);
+    });
+}
+
+#[test]
+fn ask_tells_a_late_report_by_the_agents_own_clock() {
+    let _flag = STOP_FLAG.lock().unwrap_or_else(|e| e.into_inner());
+    with_a_slow_agent("ask-clock", |cfg| {
+        ask_agent(&cfg.dir, "desktop_folder").unwrap();
+    });
+}
+
+#[test]
+fn the_terminal_flow_tells_a_late_report_by_the_agents_own_clock() {
+    with_a_slow_agent("flow-clock", |cfg| {
+        let mut out = Vec::new();
+        run(
+            cfg,
+            true,
+            &mut Cursor::new(FOLDERS_ONLY),
+            &mut out,
+            &FakeOpener::default(),
+            &Stop::never(),
+        )
+        .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(!out.contains("couldn't ask"), "{out}");
+        assert!(out.contains("Desktop"), "{out}");
+    });
+}
+
 /// Through the real signal path: `--report` sends the permissions-only
 /// read-again signal (`SIGUSR1`) to an agent that handles it, and never
 /// `SIGHUP` (which also reloads the rules) to one that does.
 #[test]
 fn report_sends_sigusr1_not_sighup() {
-    use crate::state::{now_unix, write_private};
+    use crate::state::now_unix;
     let root = test_dir("perm-report-signal");
     let dir = root.join("state");
     std::fs::create_dir_all(&dir).unwrap();
     let sig = dir.join("sig");
-    let script = format!(
-        "trap 'echo usr1 > {p}' USR1; trap 'echo hup > {p}' HUP; \
-         echo ready > {r}; while :; do sleep 0.05; done",
-        p = sig.display(),
-        r = dir.join("ready").display()
+    let traps = format!(
+        "trap 'echo usr1 > {p}' USR1; trap 'echo hup > {p}' HUP",
+        p = sig.display()
     );
-    let mut child = std::process::Command::new("/bin/sh")
-        .args(["-c", &script])
-        .spawn()
-        .unwrap();
-    let end = std::time::Instant::now() + Duration::from_secs(60);
-    while !dir.join("ready").exists() {
-        assert!(
-            std::time::Instant::now() < end,
-            "the stand-in never set its traps"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let pid = child.id();
+    let agent = StandIn::start(&dir, &traps);
     let now = now_unix();
-    let r = report_with(now, |_| State::Allowed);
-    let body = serde_json::json!({
-        "state": "connected", "updated_unix": now, "pid": pid,
-        "pid_start": crate::proc::process_start(pid as i32).unwrap(),
-        "sigusr1_reads_permissions": true,
-        "permissions": r.to_json(),
-    });
-    write_private(
-        &crate::state::status_path(&dir),
-        body.to_string().as_bytes(),
-    )
-    .unwrap();
+    agent.writes(&report_with(now, |_| State::Allowed));
 
     // Read at the instant the report is dated: by the real clock, a busy Mac
     // could take the report past its 10 s freshness before reading it.
@@ -2064,8 +2155,6 @@ fn report_sends_sigusr1_not_sighup() {
         seen = std::fs::read_to_string(&sig).unwrap_or_default();
         std::thread::sleep(Duration::from_millis(10));
     }
-    let _ = child.kill();
-    let _ = child.wait();
     assert_eq!(seen.trim(), "usr1");
 }
 
@@ -2074,7 +2163,11 @@ fn report_sends_sigusr1_not_sighup() {
 /// `handled_at` (never, if `None`), and then names the request in
 /// `handled_recent` (and not in `handled`, which says another one). It stops
 /// running at `die_at`. A `stranger` takes the request off the disk but
-/// reports another dialog (Documents, or `since` as set).
+/// reports another dialog (Documents, or `since` as set), as an agent too old
+/// to name the request does. Until `visible_from` its report is one read
+/// before it took the request (`checked_at` is no later than that), and so is
+/// every report of a `stuck` one, whose reads stopped landing. It loses what
+/// it took at `loses_at`: from then its reports name nothing.
 struct ScriptedAgent {
     dir: PathBuf,
     take_at: u64,
@@ -2083,6 +2176,8 @@ struct ScriptedAgent {
     die_at: Option<u64>,
     stranger: bool,
     since: Option<u64>,
+    stuck: bool,
+    loses_at: Option<u64>,
     taken: RefCell<Option<(String, Vec<Service>)>>,
     nudges: Cell<u32>,
 }
@@ -2097,6 +2192,8 @@ impl ScriptedAgent {
             die_at: None,
             stranger: false,
             since: None,
+            stuck: false,
+            loses_at: None,
             taken: RefCell::new(None),
             nudges: Cell::new(0),
         }
@@ -2127,11 +2224,19 @@ impl AgentStatus for ScriptedAgent {
             }
         }
         if let Some((id, items)) = &*self.taken.borrow() {
+            if self.stuck || now < self.visible_from {
+                r.checked_at = self.take_at;
+                r.began = Some(Duration::from_secs(self.take_at) - Duration::from_nanos(1));
+            }
+            if self.loses_at.is_some_and(|l| now >= l) {
+                return Some(r);
+            }
             if self.handled_at.is_some_and(|h| now >= h) {
                 r.handled = Some("ffffffffffffffff".into());
                 r.handled_recent = vec![id.clone(), "ffffffffffffffff".into()];
             } else if now >= self.visible_from {
                 r.asking = Some(privacy::AskingNow {
+                    id: (!self.stranger && self.since.is_none()).then(|| id.clone()),
                     items: if self.stranger {
                         vec![Service::Documents]
                     } else {
@@ -2360,27 +2465,33 @@ fn ask_taken_at_the_last_moment_is_waited_for_not_given_up_on() {
 #[test]
 fn another_dialog_does_not_hold_ask_for_600_seconds() {
     // Our request is gone from the file (dropped), and the dialog on screen is
-    // for another service, or for the same one begun before this request.
+    // for another service, or for the same one begun before this request. A
+    // report read since then settles it; if the reads stopped landing, the 120
+    // seconds do.
     for (name, stranger, since) in [
         ("ask-stranger", true, None),
         ("ask-older", false, Some(4000)),
     ] {
-        let (_root, cfg) = setup(name, &["~"]);
-        let mut agent = ScriptedAgent::new(&cfg.dir, 5010, None);
-        agent.stranger = stranger;
-        agent.since = since;
-        let clock = Clock::at(5000);
-        let f = ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap_err();
-        assert_eq!(f.code, 2, "{name}");
-        assert_eq!(
-            f.message, "vrelay didn't take the request in time",
-            "{name}"
-        );
-        assert_eq!(
-            clock.mono(),
-            Duration::from_secs(5000 + TAKE_SECS),
-            "{name}"
-        );
+        for (stuck, code, message, until) in [
+            (false, 3, LOST, 5010),
+            (
+                true,
+                2,
+                "vrelay didn't take the request in time",
+                5000 + TAKE_SECS,
+            ),
+        ] {
+            let name = format!("{name}-{stuck}");
+            let (_root, cfg) = setup(&name, &["~"]);
+            let mut agent = ScriptedAgent::new(&cfg.dir, 5010, None);
+            agent.stranger = stranger;
+            agent.since = since;
+            agent.stuck = stuck;
+            let clock = Clock::at(5000);
+            let f = ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap_err();
+            assert_eq!((f.code, f.message.as_str()), (code, message), "{name}");
+            assert_eq!(clock.mono(), Duration::from_secs(until), "{name}");
+        }
     }
     // Our own dialog, whichever report first shows it, is recognised.
     let (_root, cfg) = setup("ask-own", &["~"]);
@@ -2520,10 +2631,15 @@ fn ask_taken_back_when_stopped() {
     assert_eq!(v["id"], other.borrow().as_ref().unwrap().as_str());
 }
 
+/// Held by a test that sets the real stop flag ([`stop_exit_code`]), which the
+/// whole test process shares, or that runs a command which reads it.
+static STOP_FLAG: Mutex<()> = Mutex::new(());
+
 /// The real signal path: `SIGTERM` after `catch_stop_signals` sets the flag
 /// the command reads (143), and does not end the process.
 #[test]
 fn a_stop_signal_sets_the_exit_code_instead_of_ending_the_process() {
+    let _flag = STOP_FLAG.lock().unwrap_or_else(|e| e.into_inner());
     assert_eq!(stop_exit_code(), None);
     catch_stop_signals();
     // SAFETY: a signal to this process, which now has a handler for it.
@@ -3203,4 +3319,441 @@ fn creating_a_request_clears_temporary_files_a_killed_command_left() {
     assert!(recent.exists(), "one being written now is left alone");
     assert!(unrelated.exists(), "only the request's own temporary files");
     assert_eq!(STALE_TEMPORARY_SECS, 60);
+}
+
+/// An agent whose reports are read only when it is nudged, or once a minute
+/// (as `vrelay run` reads them). A read takes a waiting request off the disk,
+/// as the real one does ([`take_request`]), and `then` is what becomes of it.
+struct ReadsWhenNudged {
+    dir: PathBuf,
+    then: Then,
+    has: RefCell<Option<Request>>,
+    report: RefCell<Report>,
+    nudged_at: RefCell<Vec<u64>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Then {
+    /// Its asking thread does not start (or it knows none of the items).
+    Drops,
+    /// It asks, and restarts at this time: the new one knows nothing of it.
+    RestartsAt(u64),
+}
+
+impl ReadsWhenNudged {
+    fn new(dir: &Path, then: Then) -> ReadsWhenNudged {
+        ReadsWhenNudged {
+            dir: dir.to_path_buf(),
+            then,
+            has: RefCell::new(None),
+            report: RefCell::new(report_with(4990, |_| State::NotAsked)),
+            nudged_at: RefCell::new(Vec::new()),
+        }
+    }
+    fn read(&self, now: u64) {
+        if let Some(req) = take_request(&self.dir, now) {
+            if self.then != Then::Drops {
+                *self.has.borrow_mut() = Some(req);
+            }
+        }
+        let mut r = report_with(now, |_| State::NotAsked);
+        r.asking = self.has.borrow().as_ref().map(|q| privacy::AskingNow {
+            id: Some(q.id.clone()),
+            items: q.items.clone(),
+            since: now,
+        });
+        *self.report.borrow_mut() = r;
+    }
+}
+
+impl AgentStatus for ReadsWhenNudged {
+    fn running(&self, _now: u64) -> bool {
+        true
+    }
+    fn nudge(&self, now: u64) -> bool {
+        self.nudged_at.borrow_mut().push(now);
+        self.read(now);
+        true
+    }
+    fn permissions(&self, now: u64) -> Option<Report> {
+        let restarted = matches!(self.then, Then::RestartsAt(t) if now >= t);
+        if restarted && self.has.borrow_mut().take().is_some() {
+            // A new agent reads at once.
+            self.read(now);
+        }
+        let last = self.report.borrow().checked_at;
+        if now >= last + 60 {
+            self.read(now);
+        }
+        Some(self.report.borrow().clone())
+    }
+}
+
+/// Issue #6408: this used to wait 600 seconds, with every ask button in the
+/// setup window off until then.
+#[test]
+fn ask_stops_within_seconds_when_the_agent_loses_the_request() {
+    // Taken at once and dropped. The report at hand may be from before that, so
+    // one more is asked for, and it settles it.
+    let (_root, cfg) = setup("ask-dropped", &["~"]);
+    let agent = ReadsWhenNudged::new(&cfg.dir, Then::Drops);
+    let clock = Clock::at(5000);
+    let f = ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap_err();
+    assert_eq!((f.code, f.message.as_str()), (3, LOST));
+    assert_eq!(clock.mono(), Duration::from_secs(5002));
+    assert_eq!(*agent.nudged_at.borrow(), vec![5000, 5001]);
+
+    // The agent restarts with the dialog up, long after the 120 seconds.
+    let (_root, cfg) = setup("ask-restart", &["~"]);
+    let agent = ReadsWhenNudged::new(&cfg.dir, Then::RestartsAt(5200));
+    let clock = Clock::at(5000);
+    let f = ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap_err();
+    assert_eq!((f.code, f.message.as_str()), (3, LOST));
+    assert_eq!(clock.mono(), Duration::from_secs(5200));
+    // A dialog that was up needed no more nudges than the first.
+    assert_eq!(*agent.nudged_at.borrow(), vec![5000]);
+
+    // The same, for an agent whose every report is new.
+    let (_root, cfg) = setup("ask-loses", &["~"]);
+    let mut agent = ScriptedAgent::new(&cfg.dir, 5010, None);
+    agent.loses_at = Some(5150);
+    let clock = Clock::at(5000);
+    let f = ask_with(&cfg, &agent, "automation", &clock).unwrap_err();
+    assert_eq!(f.code, EXIT_LOST);
+    assert_eq!(clock.mono(), Duration::from_secs(5150));
+}
+
+#[test]
+fn the_terminal_flow_stops_waiting_for_a_lost_request() {
+    let (_root, cfg) = setup("flow-lost", &["~"]);
+    let agent = ReadsWhenNudged::new(&cfg.dir, Then::Drops);
+    let clock = Clock::at(5000);
+    let mut input = Cursor::new(FOLDERS_ONLY);
+    let (r, out) = run_flow(
+        &cfg,
+        true,
+        &mut input,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+    );
+    r.unwrap();
+    assert!(
+        out.ends_with(
+            "vrelay restarted or couldn't ask, so macOS won't show these questions. \
+             Run vrelay permissions again.\n"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains(TIMEOUT), "{out}");
+    assert_eq!(clock.mono(), Duration::from_secs(5002));
+}
+
+/// Counts its nudges, for [`LostWatch`] alone.
+#[derive(Default)]
+struct Nudged(Cell<u32>);
+
+impl AgentStatus for Nudged {
+    fn running(&self, _now: u64) -> bool {
+        true
+    }
+    fn nudge(&self, _now: u64) -> bool {
+        self.0.set(self.0.get() + 1);
+        true
+    }
+    fn permissions(&self, _now: u64) -> Option<Report> {
+        unreachable!("it is handed the report")
+    }
+}
+
+impl Nudged {
+    /// One look of `w` at `at` seconds, with the file gone and a report begun
+    /// at `began` seconds.
+    fn look(&self, w: &mut LostWatch, at: u64, began: Option<u64>, known: bool) -> bool {
+        // Its time of day says nothing: the Mac's clock was set back.
+        let mut r = report_with(7, |_| State::NotAsked);
+        r.began = began.map(Duration::from_secs);
+        w.lost(self, Some(&r), false, known, 5000, Duration::from_secs(at))
+    }
+}
+
+#[test]
+fn a_request_is_lost_only_by_a_report_begun_after_it_went() {
+    let agent = Nudged::default();
+    // However many reports from before that land late, they say nothing.
+    let mut w = LostWatch::default();
+    for (at, began) in [(1000, 990), (1001, 997), (1002, 998), (1003, 999)] {
+        assert!(!agent.look(&mut w, at, Some(began), false), "{began}");
+    }
+    assert!(!w.lost(&agent, None, false, false, 5000, Duration::from_secs(1004)));
+    // The first one from after settles it.
+    assert!(agent.look(&mut w, 1005, Some(1000), false));
+
+    // Named, for as long as the dialog is up; then the agent restarts.
+    let mut w = LostWatch::default();
+    for (at, began) in [(1000, 1000), (1060, 1059), (1120, 1119)] {
+        assert!(!agent.look(&mut w, at, Some(began), true));
+    }
+    assert!(agent.look(&mut w, 1121, Some(1121), false));
+
+    // The file is there after all (one read of it failed): it starts over.
+    let mut w = LostWatch::default();
+    assert!(!agent.look(&mut w, 1000, Some(999), false));
+    let r = report_with(1005, |_| State::NotAsked);
+    assert!(!w.lost(
+        &agent,
+        Some(&r),
+        true,
+        false,
+        5000,
+        Duration::from_secs(1005)
+    ));
+    assert!(!agent.look(&mut w, 1010, Some(1005), false));
+    assert!(agent.look(&mut w, 1011, Some(1010), false));
+
+    // An older agent doesn't say.
+    let mut w = LostWatch::default();
+    for at in 1000..1100 {
+        assert!(!agent.look(&mut w, at, None, false));
+    }
+}
+
+/// What [`LostWatch`] relies on: a request taken by the time a report says it
+/// began is in that report. Here one is taken while that time is read.
+#[test]
+fn a_report_names_every_request_taken_before_it_began() {
+    let (_root, cfg) = setup("began", &["~"]);
+    let asking = Arc::new(Asking::default());
+    let (asker, _release) = BlockingAsker::new();
+    let id = RefCell::new(String::new());
+    let r = ask_and_read(
+        &asking,
+        &cfg.dir,
+        &cfg.home,
+        asker.clone(),
+        &PlainProbe,
+        &|| 5000,
+        &|| {
+            *id.borrow_mut() = write_request(&cfg.dir, &[Service::Desktop], 5000).unwrap();
+            let log: crate::bridge::Log = Arc::new(|_| {});
+            let done: crate::link::ReadAgain = Arc::new(|| {});
+            assert!(asking.start(&cfg.dir, &cfg.home, asker.clone(), 5000, log, done));
+            Duration::from_secs(77)
+        },
+        Arc::new(|_| {}),
+        &(Arc::new(|| {}) as crate::link::ReadAgain),
+    );
+    assert_eq!(r.began, Some(Duration::from_secs(77)));
+    let named = r.asking.and_then(|a| a.id).or(r.handled);
+    assert_eq!(named, Some(id.into_inner()));
+}
+
+#[test]
+fn the_agent_is_asked_for_a_report_until_one_settles_it() {
+    // At once, then every ten seconds if none comes: a nudge can be missed.
+    let agent = Nudged::default();
+    let mut w = LostWatch::default();
+    let mut nudged = Vec::new();
+    for look in 0..21 {
+        let before = agent.0.get();
+        assert!(!agent.look(&mut w, 1000 + look, Some(999), false));
+        if agent.0.get() > before {
+            nudged.push(look);
+        }
+    }
+    assert_eq!(nudged, vec![0, 10, 20]);
+    // Never while the dialog is up.
+    let agent = Nudged::default();
+    let mut w = LostWatch::default();
+    for t in 1000..1100 {
+        assert!(!agent.look(&mut w, t, Some(t), true));
+    }
+    assert_eq!(agent.0.get(), 0);
+}
+
+#[test]
+fn the_dialog_on_screen_is_matched_by_request_id() {
+    let items = [Service::Desktop, Service::Documents];
+    let asking = |id: Option<&str>, service, since| privacy::AskingNow {
+        id: id.map(str::to_string),
+        items: vec![service],
+        since,
+    };
+    // Named: only the id counts (the agent notes the time before it takes the
+    // file, so `since` can be a second early).
+    assert!(is_asking(
+        &asking(Some("aa"), Service::Desktop, 900),
+        "aa",
+        &items,
+        1000
+    ));
+    assert!(!is_asking(
+        &asking(Some("bb"), Service::Desktop, 1000),
+        "aa",
+        &items,
+        1000
+    ));
+    // Not named (an older agent): one of our items, not begun well before us.
+    for (service, since, ours) in [
+        (Service::Documents, 1000, true),
+        (Service::Documents, 995, true),
+        (Service::Documents, 994, false),
+        (Service::AppleScript, 1000, false),
+        (Service::Desktop, u64::MAX, true),
+    ] {
+        assert_eq!(
+            is_asking(&asking(None, service, since), "aa", &items, 1000),
+            ours,
+            "{service:?} {since}"
+        );
+    }
+}
+
+/// Runs `remove` while another command, which has looked at the request file
+/// and is about to replace it, holds the lock; that command then puts `new` in
+/// its place and lets go. `remove` must act on `new`, not on what was there
+/// when it started: `old`, written first, whose id it is given. Returns its
+/// result and the id of `new`.
+fn swap_under_the_lock<T: Send + 'static>(
+    dir: &Path,
+    now: u64,
+    old: impl Fn() -> String,
+    remove: impl Fn(&Path, &str) -> T + Send + Sync + 'static,
+) -> (T, String) {
+    let remove = Arc::new(remove);
+    for _ in 0..20 {
+        let _ = std::fs::remove_file(dir.join(REQUEST_FILE));
+        let old = old();
+        let started = std::time::Instant::now();
+        let lock = lock_removal(dir).expect("the lock");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let thread = {
+            let (dir, remove) = (dir.to_path_buf(), remove.clone());
+            std::thread::spawn(move || {
+                tx.send(()).unwrap();
+                remove(&dir, &old)
+            })
+        };
+        rx.recv().unwrap();
+        // Long enough for it to get as far as the lock. If it is slower, it
+        // meets `new` (put there in one step), which passes too.
+        std::thread::sleep(Duration::from_millis(100));
+        let new = write_request(dir, &[Service::Documents], now).unwrap();
+        let held = started.elapsed();
+        drop(lock);
+        let result = thread.join().unwrap();
+        // Held for so long (a stalled machine) that `remove` may have gone
+        // ahead without the lock, as it should: that says nothing.
+        if held < REMOVAL_LOCK_WAIT {
+            return (result, new);
+        }
+    }
+    panic!("the lock was held for too long every time");
+}
+
+fn id_on_disk(dir: &Path) -> Option<String> {
+    let v: Value = serde_json::from_slice(&std::fs::read(dir.join(REQUEST_FILE)).ok()?).ok()?;
+    v["id"].as_str().map(str::to_string)
+}
+
+/// Issue #6408: two commands met one stale request; the slower one removed the
+/// request the faster one had just written.
+#[test]
+fn clearing_a_stale_request_never_removes_a_new_one() {
+    let (_root, cfg) = setup("swap-create", &["~"]);
+    let dir = cfg.dir.clone();
+    let stale = move || write_request(&dir, &[Service::Desktop], 1000).unwrap();
+    let (made, new) = swap_under_the_lock(&cfg.dir, 5000, &stale, |dir, _| {
+        create_request(dir, &[Service::Downloads], 5000)
+    });
+    assert_eq!(made, Err(CreateError::Busy));
+    assert_eq!(id_on_disk(&cfg.dir), Some(new));
+
+    // Many at once on one stale file: one wins and its request stays.
+    for round in 0..20 {
+        stale();
+        let barrier = Arc::new(std::sync::Barrier::new(4));
+        let made: Vec<_> = (0..4)
+            .map(|_| {
+                let (dir, barrier) = (cfg.dir.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    create_request(&dir, &[Service::Downloads], 5000)
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect();
+        let won: Vec<_> = made.iter().flatten().cloned().collect();
+        assert_eq!(won.len(), 1, "round {round}: {made:?}");
+        assert_eq!(id_on_disk(&cfg.dir).as_ref(), won.first(), "round {round}");
+    }
+}
+
+/// The same when another command has cleared the stale file already: a request
+/// written between this one's look and its removal has to stay.
+#[test]
+fn clearing_nothing_never_removes_a_request_written_meanwhile() {
+    let (_root, cfg) = setup("swap-nothing", &["~"]);
+    let new = write_request(&cfg.dir, &[Service::Documents], 5000).unwrap();
+    assert_eq!(clear_found(&cfg.dir, Found::Nothing), Ok(()));
+    assert_eq!(id_on_disk(&cfg.dir).as_ref(), Some(&new));
+    assert_eq!(
+        clear_found(&cfg.dir, Found::Waiting),
+        Err(CreateError::Busy)
+    );
+    assert_eq!(id_on_disk(&cfg.dir), Some(new));
+    assert_eq!(clear_found(&cfg.dir, Found::Dead), Ok(()));
+    assert_eq!(id_on_disk(&cfg.dir), None);
+}
+
+#[test]
+fn withdrawing_never_removes_another_commands_request() {
+    let (_root, cfg) = setup("swap-withdraw", &["~"]);
+    let mine = || write_request(&cfg.dir, &[Service::Desktop], 5000).unwrap();
+    let (withdrawn, new) = swap_under_the_lock(&cfg.dir, 5001, mine, withdraw_request);
+    assert!(!withdrawn);
+    assert_eq!(id_on_disk(&cfg.dir), Some(new));
+}
+
+#[test]
+fn the_agent_never_drops_a_new_request_with_a_stale_one() {
+    let (_root, cfg) = setup("swap-take", &["~"]);
+    let stale = || write_request(&cfg.dir, &[Service::Desktop], 1000).unwrap();
+    let (taken, new) = swap_under_the_lock(&cfg.dir, 5000, stale, |dir, _| take_request(dir, 5000));
+    assert_eq!(taken.map(|r| r.id), Some(new));
+    assert_eq!(id_on_disk(&cfg.dir), None);
+}
+
+#[test]
+fn a_command_paused_with_the_lock_does_not_stop_the_agent() {
+    let (_root, cfg) = setup("paused-lock", &["~"]);
+    let id = write_request(&cfg.dir, &[Service::Desktop], 5000).unwrap();
+    let _paused = lock_removal(&cfg.dir).expect("the lock");
+    let started = std::time::Instant::now();
+    assert_eq!(take_request(&cfg.dir, 5000).map(|r| r.id), Some(id));
+    assert!(started.elapsed() >= REMOVAL_LOCK_WAIT);
+    // With no request there is nothing to wait for.
+    let started = std::time::Instant::now();
+    assert_eq!(take_request(&cfg.dir, 5000), None);
+    assert!(started.elapsed() < REMOVAL_LOCK_WAIT);
+}
+
+/// The setup window's half is `VrelayRequirementsTests.swift`: its rows ask
+/// with the keys in this file. Each side once tested only its own names, the
+/// window sent `desktop` where this takes `desktop_folder`, and every ask
+/// button in it did nothing.
+#[test]
+fn every_key_the_setup_window_asks_with_is_one_ask_takes() {
+    let (_root, cfg) = setup("window-keys", &["~"]);
+    let keys =
+        std::fs::read_to_string(crate::agents_tests::runfile("setup/ask-keys.list")).unwrap();
+    assert_eq!(keys.lines().count(), 4, "{keys}");
+    let mut agent = FakeAgent::new(|_| None);
+    agent.running = false;
+    for key in keys.lines() {
+        let f = ask_with(&cfg, &agent, key, &Clock::at(5000)).unwrap_err();
+        assert_eq!(f.code, EXIT_NOT_RUNNING, "{key}: {}", f.message);
+    }
 }

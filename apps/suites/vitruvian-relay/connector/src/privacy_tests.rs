@@ -61,6 +61,7 @@ const APP: &str = "/Users/me/.local/share/vrelay/Vitruvian Desktop Relay.app/Con
 fn fixed() -> Report {
     Report {
         checked_at: 1_765_400_000,
+        began: Some(std::time::Duration::from_nanos(12_345_678_901_234_567)),
         responsible: Some(APP.into()),
         items: vec![
             (Service::FullDiskAccess, State::NotAllowed),
@@ -190,7 +191,13 @@ fn report_uses_probe() {
         responsible: Some(APP.into()),
         ..FakeProbe::default()
     };
-    assert_eq!(report(&probe, 1_765_400_000), fixed());
+    assert_eq!(
+        report(&probe, 1_765_400_000),
+        Report {
+            began: None,
+            ..fixed()
+        }
+    );
     // AppleScript is not a TCC preflight: it is never asked for one.
     assert_eq!(probe.asked.borrow().len(), 6);
     let probe = FakeProbe {
@@ -221,6 +228,7 @@ fn json_round_trip() {
         v,
         json!({
             "checked_at": 1_765_400_000u64,
+            "began_ns": 12_345_678_901_234_567u64,
             "responsible": APP,
             "items": {
                 "full_disk_access": "not_allowed",
@@ -307,6 +315,7 @@ fn render_not_set_up_hint() {
 fn json_carries_what_is_being_asked_and_the_last_request_handled() {
     let mut r = fixed();
     r.asking = Some(AskingNow {
+        id: Some("77".into()),
         items: vec![Service::Desktop, Service::AppleScript],
         since: 1_765_399_990,
     });
@@ -314,7 +323,7 @@ fn json_carries_what_is_being_asked_and_the_last_request_handled() {
     let v = r.to_json();
     assert_eq!(
         v["asking"],
-        json!({"items": ["desktop", "applescript"], "since": 1_765_399_990u64})
+        json!({"id": "77", "items": ["desktop", "applescript"], "since": 1_765_399_990u64})
     );
     assert_eq!(v["handled"], "0a1b2c3d4e5f6071");
     assert_eq!(Report::from_json(&v), Some(r.clone()));
@@ -330,6 +339,14 @@ fn json_carries_what_is_being_asked_and_the_last_request_handled() {
         Report::from_json(&old).unwrap().handled_recent,
         Vec::<String>::new()
     );
+    // An agent too old to name the request it is asking about still reads,
+    // and nothing is made up for it on the way back out.
+    let mut old = v.clone();
+    old["asking"].as_object_mut().unwrap().remove("id");
+    let back = Report::from_json(&old).unwrap();
+    assert_eq!(back.asking.as_ref().unwrap().id, None);
+    assert_eq!(back.asking.as_ref().unwrap().since, 1_765_399_990);
+    assert_eq!(back.to_json()["asking"], old["asking"]);
     // Never more than eight, the newest ones.
     r.handled_recent = (0..12).map(|i| format!("{i:02}")).collect();
     let back = Report::from_json(&r.to_json()).unwrap();
@@ -359,6 +376,7 @@ fn render_says_what_waits_for_an_answer() {
         }
     }
     r.asking = Some(AskingNow {
+        id: None,
         items: vec![Service::Desktop, Service::AppleScript],
         since: 1,
     });

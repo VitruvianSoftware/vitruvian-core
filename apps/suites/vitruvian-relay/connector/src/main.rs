@@ -99,16 +99,12 @@ fn cmd_permissions(cfg: &Config, terminal: bool) -> Result<()> {
     }
     let stdin = std::io::stdin();
     let interactive = stdin.is_terminal();
-    let started = std::time::Instant::now();
     let result = permissions::run(
         cfg,
         interactive,
         &mut stdin.lock(),
         &mut std::io::stdout(),
         &permissions::SystemOpener,
-        &now_unix,
-        &|| started.elapsed(),
-        &std::thread::sleep,
         &permissions::Stop::system(),
     );
     // Stopped (Ctrl-C, `kill`) after the questions: the request was taken back
@@ -136,19 +132,10 @@ fn cmd_permissions_probe() -> Result<()> {
 /// `vrelay permissions --ask <key>` (not in the usage text): see
 /// [`permissions::ask_one`].
 fn cmd_permissions_ask(cfg: &Config, key: &str) -> std::result::Result<(), permissions::Failure> {
-    let started = std::time::Instant::now();
     // The setup window may stop this on its own timeout: take the request
     // back first (see `permissions::ask_one`).
     permissions::catch_stop_signals();
-    permissions::ask_one(
-        &cfg.dir,
-        &permissions::SystemStatus { dir: &cfg.dir },
-        key,
-        &now_unix,
-        &|| started.elapsed(),
-        &std::thread::sleep,
-        &permissions::stop_exit_code,
-    )
+    permissions::ask_agent(&cfg.dir, key)
 }
 
 /// Ends the hidden `--report` / `--ask` modes: a failure prints one short
@@ -603,6 +590,7 @@ fn permission_check(
 /// | 0 | done: the report was printed, or the request was handled |
 /// | 1 | vrelay is not running (or stopped while waiting) |
 /// | 2 | `--ask` timed out: not taken in 120 s (the request is withdrawn), or taken but not answered in 600 s |
+/// | 3 | `--ask`: the agent took the request and then lost it (it restarted, or could not ask); asking again is safe |
 /// | 64 | usage: an unknown key, or one that cannot be asked about (Full Disk Access, Screen Recording), or a missing or extra argument (after `--terminal` and `--probe` too) |
 /// | 74 | the request could not be written |
 /// | 75 | "another permission request is waiting": one that has not expired is already in the file |

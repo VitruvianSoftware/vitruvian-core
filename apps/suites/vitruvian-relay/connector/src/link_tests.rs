@@ -3518,6 +3518,7 @@ fn counting_check(n: Arc<AtomicU64>) -> PermissionCheck {
         let i = n.fetch_add(1, Ordering::SeqCst) + 1;
         crate::privacy::Report {
             checked_at: now_unix(),
+            began: None,
             responsible: Some(format!("/check/{i}")),
             items: vec![(
                 crate::privacy::Service::Desktop,
@@ -3753,6 +3754,7 @@ async fn a_dialog_nobody_answers_never_stops_the_permission_reads() {
                 asker.clone(),
                 &Probed,
                 &now_unix,
+                &crate::state::uptime,
                 Arc::new(|_| {}),
                 done,
             );
@@ -3823,6 +3825,7 @@ async fn a_hung_or_panicking_check_never_holds_up_the_link() {
             }
             crate::privacy::Report {
                 checked_at: now_unix(),
+                began: None,
                 responsible: None,
                 items: vec![],
                 asking: None,
@@ -5132,6 +5135,7 @@ const BLOCKED_HINT: &str = "\n\nmacOS blocked this on the Mac. To allow it: Syst
 fn desktop_check(state: crate::privacy::State) -> PermissionCheck {
     Arc::new(move |_| crate::privacy::Report {
         checked_at: now_unix(),
+        began: None,
         responsible: None,
         items: vec![(crate::privacy::Service::Desktop, state)],
         asking: None,
