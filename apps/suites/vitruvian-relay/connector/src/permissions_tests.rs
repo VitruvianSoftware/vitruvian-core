@@ -2101,6 +2101,7 @@ fn with_a_slow_agent(name: &str, command: impl FnOnce(&Config)) {
 
 #[test]
 fn ask_tells_a_late_report_by_the_agents_own_clock() {
+    let _flag = STOP_FLAG.lock().unwrap_or_else(|e| e.into_inner());
     with_a_slow_agent("ask-clock", |cfg| {
         ask_agent(&cfg.dir, "desktop_folder").unwrap();
     });
@@ -2630,10 +2631,15 @@ fn ask_taken_back_when_stopped() {
     assert_eq!(v["id"], other.borrow().as_ref().unwrap().as_str());
 }
 
+/// Held by a test that sets the real stop flag ([`stop_exit_code`]), which the
+/// whole test process shares, or that runs a command which reads it.
+static STOP_FLAG: Mutex<()> = Mutex::new(());
+
 /// The real signal path: `SIGTERM` after `catch_stop_signals` sets the flag
 /// the command reads (143), and does not end the process.
 #[test]
 fn a_stop_signal_sets_the_exit_code_instead_of_ending_the_process() {
+    let _flag = STOP_FLAG.lock().unwrap_or_else(|e| e.into_inner());
     assert_eq!(stop_exit_code(), None);
     catch_stop_signals();
     // SAFETY: a signal to this process, which now has a handler for it.
