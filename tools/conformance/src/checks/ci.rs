@@ -2603,6 +2603,60 @@ pub(crate) fn llvm_restore_branch_problems(content: &str) -> Vec<(String, String
     problems
 }
 
+/// The `path:` lines of `actions/cache` steps that name the runner's temp
+/// folder. A cache is only found again under the same path, and that folder is
+/// another one on the merge queue's runner: what `main` saves there, the queue
+/// never restores. A path that reaches the step through an output or a variable
+/// is not seen.
+fn runner_temp_cache_lines(content: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut in_cache_step = false;
+    let mut path_indent: Option<usize> = None;
+    let raw: Vec<&str> = content.lines().collect();
+    let lines: Vec<&str> = raw.iter().map(|l| strip(l)).collect();
+    for (i, s) in lines.iter().enumerate() {
+        if s.starts_with("- ") {
+            // The step's `uses:` can come after its `name:`, `id:` and `if:`.
+            in_cache_step = lines[i..]
+                .iter()
+                .enumerate()
+                .take_while(|(j, l)| *j == 0 || !l.starts_with("- "))
+                .any(|(_, l)| {
+                    l.trim_start_matches("- ")
+                        .starts_with("uses: actions/cache")
+                });
+        }
+        if s.is_empty() {
+            continue;
+        }
+        // The value is on the line of `path:` or on the deeper ones under it.
+        if s.starts_with("path:") {
+            path_indent = Some(indent(raw[i]));
+        } else if path_indent.is_some_and(|p| indent(raw[i]) <= p) {
+            path_indent = None;
+        }
+        let value = match s
+            .strip_prefix("with: {")
+            .and_then(|w| w.split_once("path:"))
+        {
+            // Up to the comma that ends the value, not one inside `${{ }}`.
+            Some((_, rest)) => rest
+                .match_indices(',')
+                .map(|(at, _)| &rest[..at])
+                .find(|v| v.matches("${{").count() == v.matches("}}").count())
+                .unwrap_or(rest),
+            None if path_indent.is_some() => s,
+            None => "",
+        };
+        let temp = value.contains("runner.temp") || value.contains("RUNNER_TEMP");
+        // Only the fallback for a map that is kept under a git ref.
+        if in_cache_step && temp && !s.starts_with('#') && !s.contains("pipeline-rdeps-map.json") {
+            found.push(i + 1);
+        }
+    }
+    found
+}
+
 pub fn check_cache_save(ctx: &Context) {
     let actions_dir = format!("{}/.github/actions", ctx.root);
     let mut ok = true;
@@ -2827,6 +2881,17 @@ pub fn check_cache_save(ctx: &Context) {
                 );
                 ok = false;
             }
+        }
+        for line in runner_temp_cache_lines(&content) {
+            ctx.emit_fail(
+                "cachesave",
+                &format!("{rel}:{line}"),
+                "a cache path under runner.temp",
+                "a path in the checkout, or under $HOME",
+                "that folder differs between GitHub's runners and the merge queue's, so the queue never finds the cache",
+                "cache a folder in the checkout, such as .gitops-charts",
+            );
+            ok = false;
         }
         if rel == setup_rel || rel == warm_rel || rel == warm_comp_rel {
             continue;
@@ -4568,6 +4633,51 @@ jobs:
           EOF
 ";
         assert_eq!(raw_setup_go_problems(ignored_comment_and_run), Vec::new());
+    }
+
+    #[test]
+    fn a_cache_under_runner_temp_is_flagged() {
+        let step = |uses: &str, path: &str| {
+            format!(
+                "steps:\n  - name: a\n    id: b\n    uses: {uses}\n    with:\n      path: {path}\n  - run: x\n"
+            )
+        };
+        let temp = "${{ runner.temp }}/charts";
+        for uses in [
+            "actions/cache@abc",
+            "actions/cache/restore@abc",
+            "actions/cache/save@abc",
+        ] {
+            assert_eq!(runner_temp_cache_lines(&step(uses, temp)), [6], "{uses}");
+        }
+        let listed = "steps:\n  - uses: actions/cache@abc\n    with:\n      path: |\n        a\n        ${{ runner.temp }}/b\n";
+        assert_eq!(runner_temp_cache_lines(listed), [6]);
+        let one_line = |path: &str, key: &str| {
+            format!("steps:\n  - uses: actions/cache@abc\n    with: {{ path: \"{path}\", key: {key} }}\n")
+        };
+        for path in [temp, "${{ format('{0}/x', runner.temp) }}"] {
+            assert_eq!(runner_temp_cache_lines(&one_line(path, "k")), [3], "{path}");
+        }
+        for good in [
+            "steps:\n  - uses: actions/cache@abc\n    with:\n      path: |\n        a\n\n        b\n      key: ${{ runner.temp }}\n    env:\n      T: ${{ runner.temp }}\n".to_string(),
+            step("actions/cache@abc", ".charts"),
+            step("actions/upload-artifact@abc", temp),
+            one_line(".charts", temp),
+            step(
+                "actions/cache@abc",
+                "${{ runner.temp }}/pipeline-rdeps-map.json",
+            ),
+            format!(
+                "{}  - run: ls $RUNNER_TEMP\n",
+                step("actions/cache@abc", ".charts")
+            ),
+        ] {
+            assert_eq!(
+                runner_temp_cache_lines(&good),
+                Vec::<usize>::new(),
+                "{good}"
+            );
+        }
     }
 
     #[test]

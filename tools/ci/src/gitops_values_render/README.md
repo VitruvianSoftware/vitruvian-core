@@ -26,7 +26,9 @@ It can't see a kind a chart renders only when the cluster offers some API
 
 ## Side Effects
 - Pulls the remote charts, each once, into `CHART_CACHE_DIR` if that is set (and
-  uses what is there already), or else into a temporary folder, which it removes.
+  uses what is there already, and removes the ones no Application uses any more),
+  or else into a temporary folder, which it removes. Give two runs at once a
+  folder each.
 
 ## Verification
 - Run: `bazel test //tools/ci:gitops_values_render_lib_test`

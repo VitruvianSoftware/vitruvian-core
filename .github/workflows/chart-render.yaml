@@ -215,14 +215,48 @@ jobs:
         with:
           tool: gitops_values_render
 
+      # The remote charts (about 5 MB), so a registry that is down doesn't fail
+      # this job. The key names the set of charts, known only after the run, so
+      # restore takes the newest by prefix and the run pulls what is missing.
+      # The folder is in the checkout, not runner.temp: a cache is only found
+      # again under the same path, and the queue's runner has another temp folder.
+      - name: Restore pulled charts
+        id: charts
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .gitops-charts
+          key: gitops-charts-v1-newest
+          restore-keys: gitops-charts-v1-
+
       - name: Render each Application's values against its chart
         env:
+          CHART_CACHE_DIR: .gitops-charts
           GITOPS_VALUES_RENDER: ${{ steps.values-render-bin.outputs.path }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_ACTOR: ${{ github.actor }}
         run: |
           set -euo pipefail
           "$GITOPS_VALUES_RENDER"
+
+      # Only main saves, and only a set of charts that isn't saved yet: a cache
+      # saved by a pull request is no use to any other.
+      - name: Name the set of charts
+        id: chart-set
+        if: github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          sum=$(find .gitops-charts -name '*.tgz' -exec basename {} \; | LC_ALL=C sort | sha256sum | cut -c1-16)
+          echo "prefix=gitops-charts-v1-$sum-" >> "$GITHUB_OUTPUT"
+
+      # The run id makes every save the newest one, also of a set that was saved
+      # before (an upgrade that is taken back).
+      - name: Save pulled charts
+        if: github.ref == 'refs/heads/main' && !startsWith(steps.charts.outputs.cache-matched-key, steps.chart-set.outputs.prefix)
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .gitops-charts
+          key: ${{ steps.chart-set.outputs.prefix }}${{ github.run_id }}-${{ github.run_attempt }}
+
   # Unit-tests the Prometheus ALERT RULES, not just their syntax. Offline and
   # fast; no cluster, no network.
   #
