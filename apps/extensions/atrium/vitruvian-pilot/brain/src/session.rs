@@ -85,6 +85,8 @@ use crate::safety::{
 };
 use crate::stream_guard::StreamGuard;
 use crate::tasks::{Status, TaskStore};
+use plan::{arg_i64, hit, keys, moves_focus};
+use wire::{Going, SECURE_FOCUS_REASON};
 use freefall_lines::draw::{self as draw_lines, DrawBudget};
 use freefall_lines::elements::{ElementStore, ElementTable, MAX_ELEMENTS};
 
@@ -93,7 +95,9 @@ use freefall_lines::elements::{ElementStore, ElementTable, MAX_ELEMENTS};
 mod call;
 // Live mode: one realtime model that hears the user and sees the screen.
 mod live_session;
+mod plan;
 mod rules;
+mod wire;
 
 pub const BRAIN: &str = "vitruvian-pilot/rust";
 /// Python's `MUTATING` (`freefall/commands.py` 88): lines that change something.
@@ -158,6 +162,9 @@ fn guide_refuses(verb: &str) -> bool {
 
 /// Frames the session keeps (`ring_size`).
 const RING: usize = 8;
+/// Frames whose metadata is kept: over a minute of them, the longest a
+/// confirmation waits.
+const FRAME_INFO_KEPT: u64 = 1024;
 /// How long a command may wait for its result (dispatch.py 312).
 const ACK_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a run or batch that ends on a cancel, a timeout or a closed
@@ -272,6 +279,8 @@ struct Inner {
     published: HashMap<i64, (Status, bool, bool)>,
     last_note_id: i64,
     serial: u64,
+    /// The last command that went out to the client (`sent_cmd_id`).
+    sent_serial: u64,
     pending: HashMap<String, oneshot::Sender<CommandResult>>,
     /// Where the held mouse button went down (loop.py `_held_at`): set when
     /// a `hold mouse` ran, cleared when a release of it ran or a let-go took
@@ -348,6 +357,9 @@ struct Inner {
     changes: u64,
     /// While the client holds frames: why, and since when (session clock).
     frames_held: Option<(String, f64)>,
+    /// How many times the client started to hold frames
+    /// (`_frame_generation`).
+    holds: u64,
     /// Confirmations the user has not answered yet, by confirm id.
     confirms: HashMap<String, oneshot::Sender<bool>>,
     /// Tasks whose last run ended on a question for the user (`asked`):
@@ -362,9 +374,6 @@ struct Inner {
     mcp_task_base: i64,
     /// `ax.query` requests the client has not answered, by query id.
     ax_pending: HashMap<String, oneshot::Sender<freefall_protocol::brain::AxResult>>,
-    /// When the client last stopped holding frames (session clock): a frame
-    /// from before then never reaches a live model.
-    hold_ended: Option<f64>,
     /// The Live batch that holds the acting turn now, and how many have.
     live_turn: Option<u64>,
     live_turns: u64,
@@ -402,6 +411,11 @@ struct FrameInfo {
     windows: Option<u32>,
     /// Cropped frame placement `[x, y, width_pt, height_pt]` from `media.frame.meta`.
     region: Option<[f64; 4]>,
+    /// The client's points per pixel, as the metadata says.
+    scale: Option<f64>,
+    /// It came while the client held no frames, after this many holds
+    /// (`hold_generation`); None: during a hold.
+    after_hold: Option<u64>,
 }
 
 /// `same_app`: is `front` (the frontmost app's name) what `open "opened"`
@@ -862,12 +876,23 @@ struct RunState {
     /// A line planned this turn may have moved focus: the client's report,
     /// read before the turn, no longer says where it is (`_client_stale`).
     client_stale: bool,
-    /// The client's focus report as the turn began (`client_focus()`, read
-    /// when Python parses the reply, before its lines run).
-    client_focus: Option<Element>,
     /// The bundle id of the app keys go to, until a planned line may have
     /// sent them elsewhere (`_plan_app`; None: unknown).
     plan_app: Option<String>,
+    /// A line planned this turn may send keys elsewhere (`_plan_app_lost`).
+    plan_app_lost: bool,
+    /// The text input a run of editing keys is still in (`_edit_focus`).
+    edit_focus: Option<Vec<Element>>,
+    /// The frame this turn's element table was read for (`_table_for`).
+    table_for: Option<u64>,
+    /// The client found a password field where keys go (`_secure_focus`).
+    secure_focus: bool,
+    /// Drive: the app this task's key lines go to (`_key_app`).
+    key_app: Option<String>,
+    key_anchored: bool,
+    /// The line now was kept back because another app is in front: focus did
+    /// not move (`_keys_refused`).
+    keys_refused: bool,
     /// This turn's mouse-drawing limits (`_stroke_limit`).
     strokes: StrokeLimit,
     /// The task's steps as they run, to save as a routine (`recording`).
@@ -1041,8 +1066,14 @@ impl RunState {
             focus: None,
             pointer_at: None,
             client_stale: false,
-            client_focus: None,
             plan_app: None,
+            plan_app_lost: false,
+            edit_focus: None,
+            table_for: None,
+            secure_focus: false,
+            key_app: None,
+            key_anchored: false,
+            keys_refused: false,
             strokes: StrokeLimit::default(),
             recording: None,
             mode: "dry-run".into(),
@@ -1389,6 +1420,7 @@ impl Session {
                 published: HashMap::new(),
                 last_note_id: 0,
                 serial: 0,
+                sent_serial: 0,
                 pending: HashMap::new(),
                 held_at: None,
                 moving_back: None,
@@ -1420,12 +1452,12 @@ impl Session {
                 frame_info: HashMap::new(),
                 changes: 0,
                 frames_held: None,
+                holds: 0,
                 confirms: HashMap::new(),
                 asked: BTreeSet::new(),
                 fresh_after: None,
                 mcp_task_base: call::task_base(),
                 ax_pending: HashMap::new(),
-                hold_ended: None,
                 live_turn: None,
                 live_turns: 0,
                 displays: vec![],
@@ -1653,6 +1685,7 @@ impl Session {
                     if meta.region.is_some() {
                         info.region = meta.region;
                     }
+                    info.scale = meta.scale.or(info.scale);
                     // Only a real capture time at or before the frame's own
                     // ts counts: _settle trusts it to place the frame after
                     // an input.
@@ -1687,8 +1720,8 @@ impl Session {
                 let now = self.now();
                 let revoked = {
                     let mut s = self.inner.lock().unwrap();
-                    if s.frames_held.is_some() && state.frames_held.is_none() {
-                        s.hold_ended = Some(now);
+                    if s.frames_held.is_none() && state.frames_held.is_some() {
+                        s.holds += 1;
                     }
                     s.frames_held = state
                         .frames_held
@@ -1903,18 +1936,24 @@ impl Session {
             if changed {
                 s.changes += 1;
             }
+            let after_hold = s.frames_held.is_none().then_some(s.holds);
             s.frame_info.insert(
                 seq,
                 FrameInfo {
                     changed,
                     client_ts: header.ts,
+                    after_hold,
                     ..FrameInfo::default()
                 },
             );
             if s.frames.len() > RING {
-                let gone = s.frames.remove(0).seq;
-                s.frame_info.remove(&gone);
+                s.frames.remove(0);
             }
+            // Kept past the ring: a line is still judged by the frame it was
+            // planned on after the user took their time to allow it.
+            let oldest = s.frames.first().map_or(seq, |f| f.seq);
+            s.frame_info
+                .retain(|at, _| *at >= oldest || seq.saturating_sub(*at) < FRAME_INFO_KEPT);
         }
         self.frame_arrived.notify_waiters();
         Ok(())
@@ -2344,71 +2383,6 @@ impl Session {
         }
         self.publish_tasks();
         self.label("Listening");
-    }
-
-    /// `client_focus`: the focused element of the target app (the frontmost
-    /// app without one) from the client's last client.state `ax_focus`, as
-    /// an element: role, title, and the dialog around it. Untrusted app text,
-    /// read only by the safety gate. None when the report may predate the
-    /// last line that moved focus: it arrived less than FOCUS_REPORT_LAG
-    /// after that line ran, or its `after_cmd` names an older command (or one
-    /// this session never sent).
-    fn client_focus(&self) -> Option<Element> {
-        let s = self.inner.lock().unwrap();
-        if let Some(moved) = s.focus_moved
-            && s.state_t.is_none_or(|t| t < moved + FOCUS_REPORT_LAG)
-        {
-            return None;
-        }
-        let f = s.state.get("ax_focus")?;
-        if !matches!(f, Ordered::Object(_)) {
-            return None;
-        }
-        let after = cmd_serial(f.get("after_cmd").and_then(Ordered::as_str));
-        if after < s.focus_moved_serial || after > s.serial {
-            return None;
-        }
-        let text = |k: &str| {
-            let v = f
-                .get(k)
-                .and_then(Ordered::as_str)
-                .map(|t| Value::String(t.into()));
-            freefall_lines::elements::clean_text(v.as_ref())
-        };
-        let role = text("role")?;
-        let mut el = Element::new();
-        el.insert(
-            "role".into(),
-            json!(role.chars().take(64).collect::<String>()),
-        );
-        if let Some(title) = text("title") {
-            el.insert("title".into(), json!(title));
-        }
-        if let Some(context) = text("context") {
-            el.insert("dialog".into(), json!(context));
-        }
-        Some(el)
-    }
-
-    /// `front_bundle`: the bundle id the client reports for the app input
-    /// goes to (client.state `frontmost_bundle`), trusted only from a report
-    /// whose focus was read after the last command this session sent; else
-    /// None, and Return into a text area asks.
-    fn front_bundle(&self) -> Option<String> {
-        let bundle = {
-            let s = self.inner.lock().unwrap();
-            s.state.get("frontmost_bundle")?.as_str()?.to_string()
-        };
-        if bundle.chars().count() > 255 || self.client_focus().is_none() {
-            return None;
-        }
-        let s = self.inner.lock().unwrap();
-        let after = s
-            .state
-            .get("ax_focus")?
-            .get("after_cmd")
-            .and_then(Ordered::as_str);
-        (cmd_serial(after) == s.serial).then_some(bundle)
     }
 
     /// `ElementStore.wait_for`: the newest table for this frame size,
@@ -3086,32 +3060,33 @@ impl Session {
     /// Once frames flow again, wait for one newer than the hold. The reason
     /// when the run gives up.
     async fn wait_frames(&self) -> Option<String> {
-        let (mut reason, mut since) = self.inner.lock().unwrap().frames_held.clone()?;
+        let ready = |s: &Inner| {
+            s.frames
+                .last()
+                .is_none_or(|f| s.fresh_after.is_none_or(|t| f.t > t) && !s.frame_hold(None))
+        };
+        let mut reason = {
+            let s = self.inner.lock().unwrap();
+            match &s.frames_held {
+                Some((why, _)) => why.clone(),
+                None if ready(&s) => return None,
+                None => "waiting for a fresh frame after capture resumed".into(),
+            }
+        };
         let deadline = self.now() + FRAMES_HELD_MAX;
         loop {
-            match self.inner.lock().unwrap().frames_held.clone() {
-                Some((r, s)) => {
-                    reason = r;
-                    since = s;
-                }
-                None => break,
-            }
+            let held = self.inner.lock().unwrap().frames_held.clone();
+            let Some((why, _)) = held else { break };
+            reason = why;
             if self.now() >= deadline {
                 return Some(reason);
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        let wait = (deadline - self.now()).max(2.0);
-        let end = Instant::now() + Duration::from_secs_f64(wait);
+        // A clear just before the deadline still gets a fair wait.
+        let end = Instant::now() + Duration::from_secs_f64((deadline - self.now()).max(2.0));
         loop {
-            if self
-                .inner
-                .lock()
-                .unwrap()
-                .frames
-                .iter()
-                .any(|f| f.t > since)
-            {
+            if ready(&self.inner.lock().unwrap()) {
                 return None;
             }
             if Instant::now() >= end {
@@ -3537,12 +3512,14 @@ impl Session {
                 let f = s.frames.last().expect("a frame before the first turn");
                 (f.seq, f.width, f.height)
             };
+            st.table_for = Some(seq);
             self.table_for(seq, w, h).await.filter(|t| !t.is_empty())
         };
         // A new turn: what the client reported before it counts again.
         st.client_stale = false;
-        st.client_focus = self.client_focus();
         st.plan_app = self.front_bundle();
+        st.plan_app_lost = false;
+        self.anchor_keys(st);
         let element_lines = table
             .as_ref()
             .map(|t| t.lines(space, MAX_ELEMENTS))
@@ -4111,9 +4088,7 @@ impl Session {
             if let Some(why) = st.strokes.check(cmd, mouse_held) {
                 let first = !st.strokes.capped;
                 st.strokes.capped = true;
-                if moves_focus(cmd) {
-                    st.focus = None;
-                }
+                st.not_run(cmd);
                 let written = cmd.as_written();
                 st.confirmed.push(format!("{written} (skipped: {why})"));
                 if first {
@@ -4130,9 +4105,7 @@ impl Session {
             // `refuses_long_type`: too long for Windows Drive, refused before
             // it gets a command id; the model is told to split it.
             if let Some(why) = crate::modes::type_too_long(cmd, &st.mode, st.platform) {
-                if moves_focus(cmd) {
-                    st.focus = None;
-                }
+                st.not_run(cmd);
                 st.confirmed.push(format!(
                     "type ({} characters) (refused: too long for Windows Drive)",
                     text_arg(cmd).chars().count()
@@ -4150,26 +4123,50 @@ impl Session {
                 }
                 return;
             }
+            // `refuses_link_after_not_found`: the turn after a name not found
+            // is for the app's right name only.
+            if self.link_after_not_found(cmd, st) {
+                st.not_run(cmd);
+                st.refused_turn = true;
+                st.interrupted = true;
+                st.rejected = true;
+                let name = st.not_found.take().map(|(_, name)| name);
+                let mut r = RunResult::new("stopped");
+                r.summary = crate::modes::not_installed(&name.unwrap_or_default());
+                out.end = Some(r);
+                return;
+            }
             out.lines.push(cmd.as_written().to_string());
             let wait_ms = cmd.args.get("ms").and_then(Value::as_f64).unwrap_or(0.0);
             if cmd.verb == "wait" {
                 out.wait_ms += wait_ms;
             }
-            let cmd_id = {
-                let mut s = self.inner.lock().unwrap();
-                s.serial += 1;
-                format!("c_{:012}", s.serial)
-            };
+            // From here on the line is what the client runs: a bare domain
+            // as its link (`as_sent`).
+            let link = crate::open_links::as_sent(cmd, self.link_front(&st.mode).as_deref());
+            let cmd = link.as_ref().unwrap_or(cmd);
+            // A `wait` may end before its time only when every line after it
+            // is known and aims at no screen point or key; then the brain
+            // waits itself, after the client's own checks.
+            let after: Option<Vec<Command>> = st.lines_after.as_ref().map(|rest| {
+                let mut all = lines[at + 1..].to_vec();
+                all.extend(rest.iter().cloned());
+                all
+            });
             let target = target(cmd, frame);
-            let preview =
-                MUTATING.contains(&cmd.verb.as_str()) && cmd.verb != "copy" && target.is_some();
-            let mut started = Map::new();
-            started.insert("cmd_id".into(), json!(cmd_id));
-            if preview {
-                started.insert("target".into(), target.clone().unwrap_or(Value::Null));
-                started.insert("frame_seq".into(), json!(frame.seq));
-            }
-            self.emit("computer.safety.started", Value::Object(started));
+            let mut going = Going {
+                cmd,
+                frame,
+                cmd_id: String::new(),
+                preview: MUTATING.contains(&cmd.verb.as_str())
+                    && cmd.verb != "copy"
+                    && target.is_some(),
+                target,
+                sent: false,
+                ring0: None,
+                ends_early: cmd.verb == "wait" && crate::settle::may_end_early(after.as_deref()),
+            };
+            self.start_cmd(&mut going);
             let written = cmd.as_written().to_string();
             // A note belongs to the task active when it is sent, even if the
             // active task changes before the client answers.
@@ -4195,40 +4192,10 @@ impl Session {
 
             let key = cmd.args.get("key").and_then(Value::as_str);
             let mouse = (cmd.verb == "hold" || cmd.verb == "release") && key == Some("mouse");
+            let typed = cmd.verb == "type" || cmd.verb == "el_type";
             // Where a `hold mouse` presses (`_hold_points`): where the lines
             // planned before it left the pointer, None when no line moved it.
             let hold_at = st.pointer_at;
-            // Where the line lands (loop.py `_plan`), planned in command order.
-            // The let-go lines are not planned: they come with their verdict.
-            let planned_held = {
-                let held = self.inner.lock().unwrap().held.clone();
-                st.rules.held_keys(&held)
-            };
-            let mut plan = if st.let_go {
-                Plan::default()
-            } else {
-                plan_line(cmd, table, &planned_held, st)
-            };
-            {
-                let s = self.inner.lock().unwrap();
-                plan.target_app = s.target_app.clone();
-                match s.tasks.active() {
-                    Some(t) => plan.request = Some(t.title.clone()),
-                    None => {
-                        plan.request = Some(String::new());
-                        plan.untasked = true;
-                    }
-                }
-                if let Some(t) = table {
-                    plan.screen = t.elements.iter().map(|(_, el)| el.clone()).collect();
-                    plan.offscreen = s
-                        .offscreen
-                        .as_ref()
-                        .filter(|(id, _)| id == &t.table)
-                        .map(|(_, v)| v.clone())
-                        .unwrap_or_default();
-                }
-            }
             // The guards that skip a line: a third attempt at the same
             // actions, a page that just opened, the same line over and over.
             let skip = if unknown_task.is_some() {
@@ -4238,6 +4205,20 @@ impl Session {
                 st.skip(cmd, changes, self.now(), out)
             };
             let blocked = skip.is_some();
+            // What had focus before the line, and what it would send
+            // (`_send_key`), then where it lands, planned in command order.
+            // The let-go lines are not planned: they come with their verdict.
+            let mut focused = vec![];
+            let mut sends = None;
+            let mut plan = Plan::default();
+            if !st.let_go {
+                self.await_focus(cmd, st).await;
+                focused = st.focused(self.client_focus().as_ref());
+                plan = self.plan_for(cmd, table, st);
+                if !blocked {
+                    sends = self.sends(cmd, &focused, &plan, st);
+                }
+            }
             if !blocked && unknown_task.is_none() {
                 // Guide: this turn showed something (loop.py `_showed`).
                 st.showed = true;
@@ -4247,129 +4228,46 @@ impl Session {
                 st.spoke = true;
                 st.answered |= cmd.verb != "say";
             }
-            let held: Vec<String> = self.inner.lock().unwrap().held.clone();
-            // The keys and button the gate counts as down before this line:
-            // a confirmation names them, and a line the user declines leaves
-            // them so (gate.py `finalize` counts a hold only once it may run).
-            let held_before = st.rules.held.clone();
-            // The text typed so far on the line, for the same reason: a Return
-            // that did not run must not make the gate forget what it would send.
-            let typed_before = self.inner.lock().unwrap().typed.clone();
-            let typed_in_task_before = st.gate.typed_in_task;
+            // What the gate remembers before this line, for a line that does
+            // not run: the keys it counts as down, and the text typed so far
+            // (a Return that did not run must not make it forget that).
+            let before = self.before(st);
             // With no known point, a refused release could not move back to
             // where the button went down: the hold is refused instead,
             // without asking the gate.
             let refused_hold =
                 !blocked && !st.let_go && mouse && cmd.verb == "hold" && hold_at.is_none();
-            let verdict = if blocked || unknown_task.is_some() {
-                Assessment {
-                    outcome: "block",
-                    risk: None,
-                    reason: match unknown_task {
-                        Some(id) => format!("unknown task #{id}"),
-                        None => "repeated action".into(),
-                    },
-                    fast: false,
-                    force: false,
-                    confirmed: false,
-                }
+            let mut verdict = if blocked || unknown_task.is_some() {
+                Assessment::block(match unknown_task {
+                    Some(id) => format!("unknown task #{id}"),
+                    None => "repeated action".into(),
+                })
             } else if st.let_go {
                 // They undo a press the gate allowed: allowed, and counted
                 // as run (`finalize`), without a check.
                 st.rules.note_ran(&crate::safety::gate_command(cmd));
-                Assessment {
-                    outcome: "allow",
-                    risk: None,
-                    reason: st.let_go_reason.into(),
-                    fast: false,
-                    force: false,
-                    confirmed: false,
-                }
+                Assessment::allow(st.let_go_reason)
             } else if refused_hold {
                 st.feedback.push(format!(
                     "{written} refused: move the pointer to the start point first (move X Y), then hold mouse."
                 ));
-                Assessment {
-                    outcome: "block",
-                    risk: None,
-                    reason: HOLD_NEEDS_A_POINT.into(),
-                    fast: false,
-                    force: false,
-                    confirmed: false,
-                }
+                Assessment::block(HOLD_NEEDS_A_POINT)
             } else {
-                let (mut typed, confirmations, ask_every) = {
-                    let mut s = self.inner.lock().unwrap();
-                    (
-                        std::mem::take(&mut s.typed),
-                        s.confirmations,
-                        s.ask_every_action,
-                    )
-                };
-                let risk = RiskCheck {
-                    decider: Some(self.decider.clone()),
-                    context,
-                    frame: Some(frame),
-                    timeout: RISK_TIMEOUT,
-                    threshold: RISK_THRESHOLD,
-                };
-                // A decider over the network can take seconds: off the event
-                // loop when the runtime has threads to spare.
-                let v = match tokio::runtime::Handle::current().runtime_flavor() {
-                    tokio::runtime::RuntimeFlavor::MultiThread => {
-                        tokio::task::block_in_place(|| {
-                            check_with(
-                                &mut st.rules,
-                                &mut typed,
-                                &mut st.gate,
-                                cmd,
-                                &held,
-                                &risk,
-                                &plan,
-                                confirmations,
-                            )
-                        })
-                    }
-                    _ => check_with(
-                        &mut st.rules,
-                        &mut typed,
-                        &mut st.gate,
-                        cmd,
-                        &held,
-                        &risk,
-                        &plan,
-                        confirmations,
-                    ),
-                };
-                self.inner.lock().unwrap().typed = typed;
-                crate::safety::ask_every_action(v, cmd, ask_every)
+                let v = self.assess(&going, context, &plan, sends.as_ref(), st);
+                self.finalize(&going, v, &before, st).await
             };
-            if !refused_hold {
+            if blocked || unknown_task.is_some() || st.let_go {
                 // The refused hold never reached the gate: no verdict event.
-                self.emit(
-                    "computer.safety.finished",
-                    json!({ "cmd_id": cmd_id, "outcome": verdict.outcome, "risk": verdict.risk, "reason": verdict.reason }),
+                self.finished(&going.cmd_id, &verdict);
+            }
+            if typed {
+                // Kept out of what is logged, under the kind the gate named.
+                crate::typed_text::remember(
+                    &text_arg(cmd),
+                    crate::typed_text::typed_kind(Some(&verdict.reason)),
                 );
             }
-            // Live, a line the gate would ask about is asked about: the user
-            // answers in the app (`WireGate.ask`, `SafetyGate.finalize`).
-            let mut verdict = verdict;
-            let mut allowed_by_user = false;
-            if verdict.outcome == "confirm" && st.mode != "dry-run" {
-                if self.ask_user(cmd, &verdict, &cmd_id, &held_before).await {
-                    allowed_by_user = true;
-                    verdict.outcome = "allow";
-                    verdict.reason += " (confirmed by user)";
-                    verdict.confirmed = true;
-                } else {
-                    verdict.outcome = "block";
-                    verdict.reason += " (not confirmed)";
-                    st.rules.held = held_before.clone();
-                    self.inner.lock().unwrap().typed = typed_before.clone();
-                    st.gate.typed_in_task = typed_in_task_before;
-                }
-            }
-            let clock = |posted_t: f64| {
+            let clock = |cmd_id: &str, posted_t: f64| {
                 json!({
                     "cmd_id": cmd_id,
                     "obs": ms(request_t - frame.t),
@@ -4393,23 +4291,15 @@ impl Session {
                 out.failure.get_or_insert_with(String::new);
             }
             if verdict.denies() {
-                // loop.py `_not_run`: a line that did not run drops the focus it planned.
-                if moves_focus(cmd) {
-                    st.focus = None;
-                }
+                st.not_run(cmd);
                 if let Some(skip) = skip {
                     let refused_before = st.refused_turn;
                     self.note_skip(cmd, &written, skip, st, out);
                     if st.refused_turn && !refused_before {
                         self.release_held_keys(st, frame).await;
                     }
-                    if preview {
-                        self.emit(
-                            "computer.safety.finished",
-                            json!({ "cmd_id": cmd_id, "withdrawn": true }),
-                        );
-                    }
-                    self.emit("clock.report", clock(self.now()));
+                    self.withdraw(&going);
+                    self.emit("clock.report", clock(&going.cmd_id, self.now()));
                     if st.refused_line.as_ref() == Some(&written) {
                         // The app refused this same line last time: taking a
                         // done after it would end the task as if it had run.
@@ -4422,6 +4312,14 @@ impl Session {
                 }
                 // A denied line stops the task; the lines after it never run.
                 st.refused_turn = true;
+                let resend = crate::sends::resends(&verdict.reason);
+                if resend {
+                    st.feedback.push(format!(
+                        "{written} was not run: it would send again, and the user did not confirm. A \
+                         message was already sent in this task. Do not send it again: write done if \
+                         it went through, or say what went wrong."
+                    ));
+                }
                 if unknown_task.is_some() {
                     st.confirmed
                         .push(format!("{written} (error: {})", verdict.reason));
@@ -4437,19 +4335,17 @@ impl Session {
                 if lets_go {
                     Box::pin(self.let_go(st, Some(frame))).await;
                 }
-                if preview {
-                    self.emit(
-                        "computer.safety.finished",
-                        json!({ "cmd_id": cmd_id, "withdrawn": true }),
-                    );
-                }
+                self.withdraw(&going);
                 // As Python's, the refused line's clock goes out after the
                 // let-go, under the command id sent last (`s.cmd_id`).
-                let mut report = clock(self.now());
-                report["cmd_id"] = json!(format!("c_{:012}", self.inner.lock().unwrap().serial));
-                self.emit("clock.report", report);
+                let last = format!("c_{:012}", self.inner.lock().unwrap().serial);
+                self.emit("clock.report", clock(&last, self.now()));
                 let mut r = RunResult::new("stopped");
-                r.summary = "command failed or denied".into();
+                r.summary = if resend {
+                    "not sent again: the user did not confirm a second send".into()
+                } else {
+                    "command failed or denied".into()
+                };
                 out.end = Some(r);
                 return;
             }
@@ -4464,110 +4360,46 @@ impl Session {
             if cmd.verb == "task" {
                 self.publish_tasks();
             }
-            let int = |k: &str| cmd.args.get(k).and_then(Value::as_i64).unwrap_or(0);
-            if cmd.verb == "inspect" {
-                // The region flashes on screen while the model looks at it.
-                self.emit(
-                    "ink.draw",
-                    json!({
-                        "shape": "rect",
-                        "params": { "x": int("x"), "y": int("y"), "w": int("w"), "h": int("h") },
-                        "color": "#4285ff",
-                        "ttl_ms": 1200,
-                    }),
-                );
+            let mut outcome = self.send(&mut going, &verdict, st).await;
+            if going.ends_early && outcome.is_ok() {
+                self.wait_line(wait_ms, st).await;
             }
-            // `copy` carries its picture, cut from the frame the model saw.
-            let mut image = None;
-            let mut refused = None;
-            if cmd.verb == "copy" {
-                match crop_png(frame, int("x"), int("y"), int("w"), int("h")) {
-                    Some(p) => {
-                        image =
-                            Some(json!({ "png": p.base64, "width": p.width, "height": p.height }))
-                    }
-                    None => {
-                        refused = Some("bad_command: nothing to copy in that region".to_string())
-                    }
-                }
-            }
-            // A `wait` may end before its time only when every line after it
-            // is known and aims at no screen point or key; then the brain
-            // waits itself, after the client's own checks.
-            let after: Option<Vec<Command>> = st.lines_after.as_ref().map(|rest| {
-                let mut all = lines[at + 1..].to_vec();
-                all.extend(rest.iter().cloned());
-                all
-            });
-            let ends_early =
-                cmd.verb == "wait" && crate::settle::may_end_early(after.as_deref());
-            let mut ring0 = (0, 0);
-            let outcome = match refused {
-                Some(error) => Err(error),
-                None => {
-                    self.label("Working");
-                    let mut item = json!({
-                        "cmd_id": cmd_id,
-                        "line": if ends_early { "wait 0" } else { cmd.raw.as_str() },
-                        "seq": frame.seq,
-                        "frame_seq": frame.seq,
-                        "mode": st.mode,
-                    });
-                    if verdict.confirmed {
-                        // The user said yes to this very line.
-                        item["confirmed"] = json!(true);
-                    }
-                    if let Some(t) = target {
-                        item["target"] = t;
-                    }
-                    if ref_element(cmd).is_some() {
-                        // The client resolves #N in this table and re-reads
-                        // the element before acting.
-                        item["element"] =
-                            json!({ "table": cmd.args["table"], "n": cmd.args["el"] });
-                        if verdict.fast {
-                            // No click or keys at its centre if AX focus fails.
-                            item["ax_only"] = json!(true);
-                        }
-                    }
-                    if let Some(i) = image {
-                        item["image"] = i;
-                    }
-                    let (tx, rx) = oneshot::channel();
-                    {
-                        let mut s = self.inner.lock().unwrap();
-                        s.pending.insert(cmd_id.clone(), tx);
-                        // The ring before the line (`changes0`, `seq0`):
-                        // counted, not timed, for the no-change check.
-                        ring0 = (s.changes, s.frames.last().map_or(0, |f| f.seq));
-                        if st.let_go && cmd.verb == "move" {
-                            // Stays set if this wait is cut short (`_moving_back`).
-                            s.moving_back = Some(cmd_id.clone());
-                        }
-                    }
-                    self.emit("computer.commands", json!({ "cmds": [item] }));
-                    let answer = tokio::time::timeout(ACK_TIMEOUT, rx).await;
-                    if st.let_go {
-                        self.inner.lock().unwrap().moving_back = None;
-                    }
-                    match answer {
-                        Ok(Ok(r)) if r.ok => {
-                            if ends_early {
-                                self.wait_line(wait_ms, st).await;
-                            }
-                            Ok(r)
-                        }
-                        Ok(Ok(r)) => Err(r
-                            .error
-                            .filter(|e| !e.is_empty())
-                            .unwrap_or_else(|| "refused by the app".into())),
-                        _ => {
-                            self.inner.lock().unwrap().pending.remove(&cmd_id);
-                            Err(rules::NO_ACKNOWLEDGEMENT.into())
-                        }
-                    }
-                }
+            let refused = |o: &Result<CommandResult, String>, code: &str| {
+                o.as_ref().err().is_some_and(|e| e.starts_with(code))
             };
+            if verdict.fast && refused(&outcome, crate::element_gate::AX_FOCUS_FAILED) {
+                // The fast path assumed AX focus. The field refused it, and
+                // the client did not fall back to a click or keys at its
+                // centre (`ax_only`): check the line the normal way, then
+                // send it without the flag.
+                self.restore(&before, st);
+                self.start_cmd(&mut going);
+                plan.no_fast = true;
+                let v = self.assess(&going, context, &plan, sends.as_ref(), st);
+                verdict = self.finalize(&going, v, &before, st).await;
+                outcome = if verdict.denies() {
+                    Err(format!("denied: {}", verdict.reason))
+                } else {
+                    self.send(&mut going, &verdict, st).await
+                };
+            }
+            if refused(&outcome, crate::element_gate::SECURE_FIELD) && !verdict.confirmed {
+                // The client found a password field the brain could not name
+                // (it refuses to type there without a yes, and posted
+                // nothing): ask, whatever the confirmations setting, then
+                // send the line again with the yes.
+                crate::typed_text::remember(&text_arg(cmd), "password");
+                st.secure_focus = true; // Space and Return there ask too
+                self.restore(&before, st);
+                self.start_cmd(&mut going);
+                let v = Assessment::ask(SECURE_FOCUS_REASON);
+                verdict = self.finalize(&going, v, &before, st).await;
+                outcome = if verdict.denies() {
+                    Err(format!("denied: {}", verdict.reason))
+                } else {
+                    self.send(&mut going, &verdict, st).await
+                };
+            }
             if outcome.is_ok() {
                 // Where the held button went down, once the line ran.
                 let mut s = self.inner.lock().unwrap();
@@ -4587,12 +4419,14 @@ impl Session {
             // Python's feedback, before what the line itself adds.
             self.take_draw_feedback(st);
             let posted_t = self.now();
-            let report = clock(posted_t);
+            self.withdraw(&going);
+            let report = clock(&going.cmd_id, posted_t);
             self.emit("clock.report", report.clone());
             let nothing_posted = outcome
                 .as_ref()
                 .err()
                 .is_some_and(|e| self.posted_nothing(e, &st.mode));
+            let ring0 = going.ring0.unwrap_or_default();
             if MUTATING.contains(&cmd.verb.as_str()) && !nothing_posted {
                 // The settle wait is for the last line sent, failed or not,
                 // unless the app surely did nothing with it; the no-change
@@ -4615,10 +4449,18 @@ impl Session {
                 self.watch_app_response(st, report, posted_t);
             }
             if moves_focus(cmd) {
-                // loop.py `_note_focus_moved`: older focus reports no longer count.
-                let mut s = self.inner.lock().unwrap();
-                s.focus_moved = Some(Instant::now());
-                s.focus_moved_serial = s.serial;
+                if !std::mem::take(&mut st.keys_refused) {
+                    // loop.py `_note_focus_moved`: older focus reports no longer count.
+                    let mut s = self.inner.lock().unwrap();
+                    s.focus_moved = Some(Instant::now());
+                    s.focus_moved_serial = s.serial;
+                }
+                if outcome.is_ok()
+                    && !(typed && !crate::element_gate::leaves_field(&text_arg(cmd)))
+                {
+                    // Focus may have left the password field (or Return sent it).
+                    st.secure_focus = false;
+                }
             }
             if MUTATING.contains(&cmd.verb.as_str()) || drawing {
                 st.proof.note(
@@ -4629,6 +4471,9 @@ impl Session {
                     table.cloned(),
                     &st.task,
                 );
+            }
+            if !st.let_go {
+                self.note_sends(cmd, &focused, sends, outcome.as_ref().err(), st);
             }
             if outcome.is_ok() {
                 if MUTATING.contains(&cmd.verb.as_str()) {
@@ -4643,6 +4488,7 @@ impl Session {
             match outcome {
                 Ok(result) => {
                     if cmd.verb == "open" {
+                        self.key_app_opened(cmd, &result, st);
                         let address = text_arg(cmd);
                         if is_url_scheme(freefall_pycompat::text::strip(&address)) {
                             st.last_open_url = Some((rules::open_address(&address), self.now()));
@@ -4654,17 +4500,9 @@ impl Session {
                         st.opened = if is_url_scheme(freefall_pycompat::text::strip(&text)) {
                             None
                         } else {
-                            let shown = result
-                                .observed
-                                .as_ref()
+let shown = Some(&result)
                                 .filter(|_| st.mode == "drive")
-                                .and_then(|o| o.get("opened_app"))
-                                .and_then(Value::as_str)
-                                .filter(|a| {
-                                    freefall_pycompat::text::is_printable(a)
-                                        && a.chars().count() <= 256
-                                })
-                                .map(String::from);
+                                .and_then(wire::opened_app);
                             Some(shown.unwrap_or(text))
                         };
                         let opened_app = result
@@ -4735,9 +4573,7 @@ impl Session {
                     }
                 }
                 Err(error) => {
-                    if moves_focus(cmd) {
-                        st.focus = None;
-                    }
+                    st.not_run(cmd);
                     let unanswered = error == rules::NO_ACKNOWLEDGEMENT;
                     // The line did not run: the model hears why.
                     out.failure.get_or_insert_with(|| error.clone());
@@ -4752,7 +4588,7 @@ impl Session {
                         st.feedback.push(format!("{written} failed: {error}"));
                         if cmd.verb == "hold"
                             && let Some(k) = key
-                            && !held_before.contains(k)
+                            && !before.held.contains(k)
                         {
                             // It never went down: later lines are not checked
                             // against a key that is up.
@@ -4775,14 +4611,10 @@ impl Session {
                     // verify the refused step (no early done next turn).
                     st.refused_turn = true;
                     st.refused_line = Some(written.clone());
-                    {
-                        // Nor did a refused Return run the text typed before it.
-                        let mut s = self.inner.lock().unwrap();
-                        if !unanswered && s.typed == Default::default() {
-                            s.typed = typed_before.clone();
-                        }
+                    if !unanswered {
+                        self.restore_typed(&before);
                     }
-                    let changed_since = allowed_by_user && error == "stale_target";
+                    let changed_since = verdict.confirmed && error == "stale_target";
                     if out.actions.last() == Some(&written)
                         && (changed_since || (!verdict.confirmed && nothing_posted))
                     {
@@ -4799,8 +4631,7 @@ impl Session {
                     };
                     let failed = || stop("command failed or denied".into());
                     if changed_since {
-                        st.rules.held = held_before;
-                        self.inner.lock().unwrap().typed = typed_before;
+                        self.restore(&before, st);
                         if st.count_refusal() >= MAX_RECOVERIES {
                             out.end = Some(failed());
                             return;
@@ -4810,7 +4641,7 @@ impl Session {
                             "{} did not run (stale_target): {CHANGED_SINCE_ASKED}",
                             cmd.raw
                         ));
-                    } else if self.held_back(&error) {
+                    } else if self.held_back(&error, Some(frame)) {
                         // The next turn waits for the pictures (`wait_frames`).
                     } else if error == "stale_target" {
                         if !self.newer_frame(frame.seq).await {
@@ -5062,6 +4893,13 @@ impl Session {
                 ),
                 None => cmd.raw.clone(),
             }
+        };
+        // Credentials, a signature, a payment or a second send: say which, it
+        // asks even with confirmations off.
+        let what = if v.force && v.reason != target {
+            format!("{what} ({})", v.reason)
+        } else {
+            what
         };
         let summary = if held.is_empty() {
             what
@@ -6233,8 +6071,10 @@ impl Session {
             let cmd = step
                 .resolve(&table, &routine.request, platform == Platform::Windows)
                 .ok_or(completed)?;
-            st.client_focus = self.client_focus();
+            st.table_for = Some(frame.seq);
+            st.client_stale = false;
             st.plan_app = self.front_bundle();
+            st.plan_app_lost = false;
             let context = {
                 let recent = &st.confirmed[st.confirmed.len().saturating_sub(4)..];
                 format!("Task: {}\nRecent: {}", routine.request, recent.join("; "))
@@ -6537,7 +6377,7 @@ impl Session {
             }
         }
         let mut st = self.run_state(platform);
-        st.client_focus = self.client_focus();
+        st.table_for = Some(frame.seq);
         st.plan_app = self.front_bundle();
         let draw = {
             let s = self.inner.lock().unwrap();
@@ -6715,204 +6555,6 @@ fn target(cmd: &Command, frame: &Frame) -> Option<Value> {
         .cloned()
         .unwrap_or(Value::Null);
     Some(json!({ "x": x, "y": y, "display": frame.display }))
-}
-
-/// Roles that keep keyboard focus once clicked or pressed (loop.py `TEXT_ROLES`).
-const TEXT_ROLES: [&str; 6] = [
-    "AXTextField",
-    "AXTextArea",
-    "AXSearchField",
-    "AXComboBox",
-    "field",
-    "combobox",
-];
-const FOCUS_KEYS: [&str; 2] = ["return", "space"];
-const MODIFIER_KEYS: [&str; 5] = ["cmd", "control", "option", "shift", "fn"];
-
-fn arg_i64(cmd: &Command, k: &str) -> Option<i64> {
-    cmd.args.get(k).and_then(Value::as_i64)
-}
-
-fn keys(cmd: &Command) -> Vec<String> {
-    cmd.args
-        .get("keys")
-        .and_then(Value::as_array)
-        .map(|k| {
-            k.iter()
-                .filter_map(Value::as_str)
-                .map(String::from)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// `moves_focus`: after this line keyboard focus may be somewhere else.
-fn moves_focus(cmd: &Command) -> bool {
-    let key = cmd.args.get("key").and_then(Value::as_str);
-    match cmd.verb.as_str() {
-        "el_focus" | "el_type" | "el_press" | "click" | "double" | "drag" | "open" | "type" => true,
-        "hold" | "release" => {
-            key == Some("all") || !key.is_some_and(|k| MODIFIER_KEYS.contains(&k))
-        }
-        "press" => !keys(cmd)
-            .iter()
-            .all(|k| MODIFIER_KEYS.contains(&k.as_str())),
-        _ => false,
-    }
-}
-
-/// `_hit`: the smallest element of this turn's table under a point.
-fn hit(table: Option<&ElementTable>, x: i64, y: i64) -> Option<Element> {
-    let t = table?;
-    let at = |el: &Element, k: &str| el.get(k).and_then(Value::as_i64).unwrap_or(0);
-    t.elements
-        .iter()
-        .filter(|(_, el)| {
-            at(el, "x") <= x
-                && x < at(el, "x") + at(el, "w")
-                && at(el, "y") <= y
-                && y < at(el, "y") + at(el, "h")
-        })
-        .min_by_key(|(n, el)| (at(el, "w") * at(el, "h"), *n))
-        .map(|(_, el)| el.clone())
-}
-
-/// `_plan`: where a line lands, for the gate, and the planned pointer and
-/// focus after it. Called once per line, in command order. The client's own
-/// focus reports and the app keys go to are not read yet: without them,
-/// Space or Return into an unplanned focus asks, as it does in Python
-/// without a report.
-fn plan_line(
-    cmd: &Command,
-    table: Option<&ElementTable>,
-    held: &std::collections::BTreeSet<String>,
-    st: &mut RunState,
-) -> Plan {
-    let v = cmd.verb.as_str();
-    let (app, focus_before) = (st.plan_app.clone(), st.focus.clone());
-    let text = cmd.args.get("text").and_then(Value::as_str).unwrap_or("");
-    let key = cmd.args.get("key").and_then(Value::as_str);
-    let focus_key = (v == "press" && keys(cmd).iter().any(|k| FOCUS_KEYS.contains(&k.as_str())))
-        || (v == "hold" && key.is_some_and(|k| FOCUS_KEYS.contains(&k)));
-    let mouse_planned = st.rules.held.contains("mouse");
-    let mut targets: Vec<Option<Element>> = vec![];
-    if (v == "click" || v == "double") && cmd.args.contains_key("x") {
-        targets.push(hit(
-            table,
-            arg_i64(cmd, "x").unwrap_or(0),
-            arg_i64(cmd, "y").unwrap_or(0),
-        ));
-    } else if v == "drag" {
-        targets.push(hit(
-            table,
-            arg_i64(cmd, "x2").unwrap_or(0),
-            arg_i64(cmd, "y2").unwrap_or(0),
-        ));
-    } else if (v == "hold" || v == "release")
-        && (key == Some("mouse") || (key == Some("all") && mouse_planned))
-        && let Some((x, y)) = st.pointer_at
-    {
-        targets.push(hit(table, x, y));
-    } else if focus_key || (v == "type" && text.chars().any(|c| [' ', '\n', '\r'].contains(&c))) {
-        // `_focused`: the planned focus and, unless a line planned since
-        // may have moved it, the client's report. Both are checked: a fresh
-        // report of button "Delete selected" asks even when an earlier turn
-        // planned focus on a text field.
-        targets.push(st.focus.clone());
-        if !st.client_stale {
-            targets.push(st.client_focus.clone());
-        }
-    }
-    let targets: Vec<Element> = targets.into_iter().flatten().collect();
-    if ["move", "click", "double", "scroll"].contains(&v) && cmd.args.contains_key("x") {
-        st.pointer_at = Some((
-            arg_i64(cmd, "x").unwrap_or(0),
-            arg_i64(cmd, "y").unwrap_or(0),
-        ));
-    } else if v == "drag" {
-        st.pointer_at = Some((
-            arg_i64(cmd, "x2").unwrap_or(0),
-            arg_i64(cmd, "y2").unwrap_or(0),
-        ));
-    }
-    if moves_focus(cmd) {
-        st.client_stale = true;
-        let is_text = |el: &Element| {
-            el.get("role")
-                .and_then(Value::as_str)
-                .is_some_and(|r| TEXT_ROLES.contains(&r))
-        };
-        if (v == "el_type" || v == "type") && crate::element_gate::leaves_field(text) {
-            // A typed Tab or Escape can move focus where the brain cannot name it.
-            st.focus = None;
-        } else if v == "el_focus" || v == "el_type" {
-            st.focus = command_element(cmd).cloned();
-        } else if v == "type" {
-            // Typing stays in the focused element.
-        } else if v == "el_press" || v == "click" || v == "double" || focus_key {
-            // A text field keeps focus once clicked; a button may open a
-            // dialog whose default button takes it.
-            let el = if v == "el_press" {
-                command_element(cmd).cloned()
-            } else {
-                targets.first().cloned()
-            };
-            st.focus = el.filter(is_text);
-        } else {
-            st.focus = None;
-        }
-    }
-    let hit_now = match v {
-        "click" | "double" => targets.first().cloned(),
-        "move" | "scroll" if cmd.args.contains_key("x") => hit(
-            table,
-            arg_i64(cmd, "x").unwrap_or(0),
-            arg_i64(cmd, "y").unwrap_or(0),
-        ),
-        _ => None,
-    };
-    if !keeps_app(cmd, hit_now.as_ref(), focus_before.as_ref(), held) {
-        st.plan_app = None;
-    }
-    Plan {
-        targets,
-        app,
-        ..Plan::default()
-    }
-}
-
-/// `keeps_app`: after this planned line, keys surely still go to the same
-/// app: typing, a move or scroll onto a known element, or a plain key while
-/// the planned focus is a text input. Anything else (open, a click, a
-/// shortcut, a held key, a move over no known element) may send keys
-/// elsewhere. Clicks never keep the app here: in dry-run with no Private
-/// capture or Background mode, a click may bring another window forward.
-fn keeps_app(
-    cmd: &Command,
-    hit: Option<&Element>,
-    focus: Option<&Element>,
-    held: &std::collections::BTreeSet<String>,
-) -> bool {
-    const CHORD_MODIFIERS: [&str; 3] = ["cmd", "control", "option"];
-    if held.iter().any(|k| CHORD_MODIFIERS.contains(&k.as_str())) {
-        return false;
-    }
-    let is_text = |el: Option<&Element>| {
-        el.and_then(|e| e.get("role"))
-            .and_then(Value::as_str)
-            .is_some_and(|r| TEXT_ROLES.contains(&r))
-    };
-    match cmd.verb.as_str() {
-        "move" | "scroll" => !cmd.args.contains_key("x") || hit.is_some(),
-        "wait" | "say" | "note" | "point" | "inspect" | "type" => true,
-        "press" => {
-            !keys(cmd)
-                .iter()
-                .any(|k| CHORD_MODIFIERS.contains(&k.as_str()))
-                && is_text(focus)
-        }
-        _ => false,
-    }
 }
 
 /// `_cmd_serial`: c_000000000012 -> 12; 0 for anything else. An id in

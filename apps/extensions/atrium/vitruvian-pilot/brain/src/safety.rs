@@ -331,6 +331,22 @@ impl Assessment {
         self.outcome == "block"
     }
 
+    pub fn allow(reason: impl Into<String>) -> Assessment {
+        Assessment::simple("allow", reason)
+    }
+
+    pub fn block(reason: impl Into<String>) -> Assessment {
+        Assessment::simple("block", reason)
+    }
+
+    /// Asks the user, whatever the confirmations setting.
+    pub fn ask(reason: impl Into<String>) -> Assessment {
+        Assessment {
+            force: true,
+            ..Assessment::simple("confirm", reason)
+        }
+    }
+
     fn simple(outcome: &'static str, reason: impl Into<String>) -> Assessment {
         Assessment {
             outcome,

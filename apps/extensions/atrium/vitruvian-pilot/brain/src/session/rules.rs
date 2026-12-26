@@ -615,17 +615,21 @@ impl Session {
     }
 
     /// `held_back`: a line that did not run because the client holds its
-    /// pictures.
-    pub(super) fn held_back(&self, error: &str) -> bool {
+    /// pictures: the brain kept it, or the client refused it meanwhile.
+    pub(super) fn held_back(&self, error: &str, frame: Option<&Frame>) -> bool {
         error.starts_with("held:")
             || (["stale_target", "off_target_window"].contains(&error)
-                && self.inner.lock().unwrap().frames_held.is_some())
+                && self
+                    .inner
+                    .lock()
+                    .unwrap()
+                    .frame_hold(frame.map(|f| f.seq)))
     }
 
     /// `posted_nothing`: a refusal after which the app has surely done
     /// nothing with the line.
     pub(super) fn posted_nothing(&self, error: &str, mode: &str) -> bool {
-        self.held_back(error) || crate::modes::recoverable(error, mode).is_some()
+        self.held_back(error, None) || crate::modes::recoverable(error, mode).is_some()
     }
 
     /// Whether a frame newer than `seq` came within five seconds.

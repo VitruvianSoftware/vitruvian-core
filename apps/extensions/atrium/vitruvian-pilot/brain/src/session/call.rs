@@ -90,9 +90,7 @@ impl Inner {
     /// or acted on.
     pub(super) fn held(&self) -> Result<(), String> {
         match &self.frames_held {
-            Some((why, _)) => Err(format!(
-                "held: the app is not sending the screen ({why}); wait until it does"
-            )),
+            Some(_) => Err(self.held_message()),
             None => Ok(()),
         }
     }
@@ -207,10 +205,10 @@ impl Session {
             {
                 let mut s = self.inner.lock().unwrap();
                 s.held()?;
-                let Some(after) = s.fresh_after else {
-                    return Ok(());
-                };
-                if s.frames.last().is_some_and(|f| f.t > after) {
+                let after = s.fresh_after;
+                if !s.frame_hold(None)
+                    && after.is_none_or(|t| s.frames.last().is_some_and(|f| f.t > t))
+                {
                     s.fresh_after = None;
                     return Ok(());
                 }
@@ -381,7 +379,8 @@ impl Session {
             None
         };
         let mut st = self.run_state(platform);
-        st.client_focus = self.client_focus();
+        st.table_for = Some(frame.seq);
+        st.plan_app = self.front_bundle();
         let now = self.now();
         let times = LineTimes {
             request_t: now,

@@ -45,6 +45,7 @@ pub mod mcp;
 pub mod memory;
 pub mod modes;
 pub mod numbers;
+pub mod open_links;
 pub mod owner;
 pub mod permission_prompts;
 pub mod planner;

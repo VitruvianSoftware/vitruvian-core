@@ -79,6 +79,23 @@ pub fn crop_png(frame: &Frame, x: i64, y: i64, w: i64, h: i64) -> Option<Png> {
     })
 }
 
+/// `stale`'s last test: two pictures of the same size show the same pixels in
+/// `[left, top, right, bottom]`. One that cannot be read never does.
+pub fn same_pixels(a: &Frame, b: &Frame, [left, top, right, bottom]: [i64; 4]) -> bool {
+    let (Ok(a), Ok(b)) = (decode(&a.jpeg), decode(&b.jpeg)) else {
+        return false;
+    };
+    let clamp = |v: i64, max: u32| v.clamp(0, i64::from(max)) as u32;
+    let (x, y) = (clamp(left, a.width()), clamp(top, a.height()));
+    let (w, h) = (
+        clamp(right, a.width()).saturating_sub(x),
+        clamp(bottom, a.height()).saturating_sub(y),
+    );
+    a.dimensions() == b.dimensions()
+        && imageops::crop_imm(&a, x, y, w, h).to_image()
+            == imageops::crop_imm(&b, x, y, w, h).to_image()
+}
+
 /// `_inspect`: the zoom the model gets next turn, or why there is none
 /// (the model is told "inspect failed: {why}").
 pub fn inspect(frame: &Frame, x: i64, y: i64, w: i64, h: i64) -> Result<Frame, String> {

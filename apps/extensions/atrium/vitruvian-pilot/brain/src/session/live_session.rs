@@ -504,7 +504,7 @@ impl Inner {
     /// A frame that must never reach a live model: the client holds frames,
     /// or it is from before a hold cleared.
     fn live_holds(&self, f: &Frame) -> bool {
-        self.frames_held.is_some() || self.hold_ended.is_some_and(|end| f.t <= end)
+        self.frame_hold(Some(f.seq))
     }
 }
 
