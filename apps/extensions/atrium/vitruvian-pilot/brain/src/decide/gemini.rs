@@ -191,13 +191,20 @@ impl GeminiDecisions {
         }
     }
 
-    /// Builds the REST request payload for a single question.
-    pub fn body(&self, q: &Question, text: &str, images: &[Frame]) -> (String, Value) {
-        let key = Self::sanitize_question_key(q.name);
-        let mut questions = Map::new();
-        questions.insert(key.clone(), Self::question_json(q));
+    /// Builds the REST request payload for the questions, with each one's
+    /// key in the answers.
+    pub fn body(&self, qs: &[Question], text: &str, images: &[Frame]) -> (Vec<String>, Value) {
+        let keys: Vec<String> = qs
+            .iter()
+            .map(|q| Self::sanitize_question_key(q.name))
+            .collect();
+        let questions: Map<String, Value> = keys
+            .iter()
+            .cloned()
+            .zip(qs.iter().map(Self::question_json))
+            .collect();
         (
-            key,
+            keys,
             json!({
                 "model": self.model,
                 "input": Self::input_blocks(text, images),
@@ -396,16 +403,31 @@ impl Decider for GeminiDecisions {
         text: &str,
         images: &[Frame],
     ) -> Result<Option<Value>, DecideError> {
-        let (key, payload) = self.body(q, text, images);
+        Ok(self
+            .answers(std::slice::from_ref(q), text, images)?
+            .remove(0))
+    }
+
+    fn answers(
+        &self,
+        qs: &[Question],
+        text: &str,
+        images: &[Frame],
+    ) -> Result<Vec<Option<Value>>, DecideError> {
+        let (keys, payload) = self.body(qs, text, images);
         let answers = self.post_answers(&payload)?;
-        let row = answers
-            .get(&key)
-            .ok_or_else(|| DecideError::Failed(format!("ValueError: missing answer for {key}")))?;
-        let value = match q.kind {
-            Kind::Predicate => json!(parse_noul(row)?),
-            Kind::Score(levels) => parse_score(row, levels)?,
-        };
-        Ok(Some(value))
+        qs.iter()
+            .zip(keys)
+            .map(|(q, key)| {
+                let row = answers.get(&key).ok_or_else(|| {
+                    DecideError::Failed(format!("ValueError: missing answer for {key}"))
+                })?;
+                Ok(Some(match q.kind {
+                    Kind::Predicate => json!(parse_noul(row)?),
+                    Kind::Score(levels) => parse_score(row, levels)?,
+                }))
+            })
+            .collect()
     }
 
     fn risk_and_injection(&self, text: &str, images: &[Frame]) -> Result<RiskVerdict, DecideError> {
@@ -601,6 +623,27 @@ mod tests {
         assert_eq!(reqs[0].body["input"][1]["type"], "image");
         assert_eq!(reqs[0].body["input"][1]["mime_type"], "image/jpeg");
         assert_eq!(reqs[0].body["questions"]["step_done"]["type"], "noul");
+    }
+
+    #[test]
+    fn several_questions_go_in_one_request_and_come_back_in_order() {
+        let (base, seen) = spawn_mock(
+            200,
+            json!({"answers": {
+                "sheet_opening": {"type": "noul", "noul": 0.7},
+                "step_done": {"type": "noul", "noul": 0.2},
+            }}),
+        );
+        let d = GeminiDecisions::from_env("", &test_env(&base, &[])).unwrap();
+        let got = d
+            .answers(
+                &[crate::decide::STEP_DONE, crate::decide::SHEET_OPENING],
+                "Task: x",
+                &[sample_frame()],
+            )
+            .unwrap();
+        assert_eq!(got, vec![Some(json!(0.2)), Some(json!(0.7))]);
+        assert_eq!(seen.lock().unwrap().len(), 1, "one request");
     }
 
     #[test]

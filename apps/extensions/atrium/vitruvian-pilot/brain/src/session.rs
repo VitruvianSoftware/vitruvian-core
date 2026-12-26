@@ -71,6 +71,7 @@ use crate::app_notes::AppNotes;
 use crate::crop::{crop_png, inspect};
 use crate::decide::Decider;
 use crate::drawing::{self, StrokeLimit};
+use crate::egress;
 use crate::element_gate::{Element, command_element, parser_elements};
 use crate::frame::{Frame, KIND_FRAME, jpeg_size, parse_header};
 use crate::instant::{self, Intent};
@@ -1796,7 +1797,13 @@ impl Session {
             "decider": self.decider_spec,
             "stt": stt,
             "voice_local": false,
-            "screen_local": false,
+            "screen_local": egress::screen_stays_local(&egress::Choices {
+                provider: self.planner.provider().to_string(),
+                decider: self.decider_spec.clone(),
+                pointer: std::env::var("FREEFALL_POINTER").unwrap_or_default(),
+                env: crate::providers::Env::from_process(),
+                ..egress::Choices::default()
+            }),
         });
         if routines_on {
             created["routines"] = json!(true);
@@ -2794,10 +2801,23 @@ impl Session {
         if app_check.is_some() {
             return Some(0.0);
         }
-        self.ask_step_done(&format!(
-            "Task: {title}\nExpected effect: everything the task asks for is complete."
-        ))
-        .await
+        // The act-or-wait questions ride along (same frame, same request): a
+        // page still loading or a sheet still opening holds this turn's
+        // lines, which were planned on a frame that is not ready.
+        let (answers, _) = self
+            .ask_about_screen(
+                &[
+                    crate::decide::STEP_DONE,
+                    crate::decide::PAGE_LOADING,
+                    crate::decide::SHEET_OPENING,
+                    crate::decide::AGENT_ACTING,
+                ],
+                &format!(
+                    "Task: {title}\nExpected effect: everything the task asks for is complete."
+                ),
+            )
+            .await?;
+        answers[0]
     }
 
     /// `_replan_watch`: during a turn, an unexpected screen change (not right
@@ -3052,6 +3072,18 @@ impl Session {
     /// `step_done` about the newest frame, with `text` and the target app's
     /// element names and values for that frame (`_app_state`).
     async fn ask_step_done(&self, text: &str) -> Option<f64> {
+        self.ask_about_screen(&[crate::decide::STEP_DONE], text)
+            .await?
+            .0[0]
+    }
+
+    /// `_decide` about the newest frame: each question's probability, and the
+    /// frame they were asked about. None when the decider gave no answer.
+    async fn ask_about_screen(
+        &self,
+        questions: &'static [crate::decide::Question<'static>],
+        text: &str,
+    ) -> Option<(Vec<Option<f64>>, Frame)> {
         let (frame, state) = {
             let s = self.inner.lock().unwrap();
             let frame = s.frames.last()?.clone();
@@ -3075,11 +3107,17 @@ impl Session {
         };
         let text = format!("{text}{state}");
         let decider = self.decider.clone();
-        let ask = tokio::task::spawn_blocking(move || {
-            decider.answer(&crate::decide::STEP_DONE, &text, &[frame])
-        });
+        let shown = frame.clone();
+        let ask =
+            tokio::task::spawn_blocking(move || decider.answers(questions, &text, &[frame]));
         match tokio::time::timeout(DECIDE_TIMEOUT, ask).await {
-            Ok(Ok(Ok(Some(v)))) => v.as_f64(),
+            Ok(Ok(Ok(answers))) => Some((
+                answers
+                    .into_iter()
+                    .map(|v| v.and_then(|v| v.as_f64()))
+                    .collect(),
+                shown,
+            )),
             _ => None,
         }
     }

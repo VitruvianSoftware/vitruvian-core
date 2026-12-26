@@ -695,8 +695,14 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
         let rust: Vec<Value> = fake
             .asked()
             .into_iter()
-            .filter(|a| a.question == pilot_brain::decide::STEP_DONE.name)
-            .map(|a| json!({"questions": [a.question], "text": a.text, "images": a.images}))
+            .filter(|a| {
+                a.question
+                    .starts_with(pilot_brain::decide::STEP_DONE.name)
+            })
+            .map(|a| {
+                let questions: Vec<&str> = a.question.split(',').collect();
+                json!({"questions": questions, "text": a.text, "images": a.images})
+            })
             .collect();
         assert_eq!(&rust, python, "{name}: the done checks asked");
     }
@@ -769,13 +775,23 @@ async fn every_recorded_session_matches_the_python_brain() {
     let mut differ = vec![];
     let all = scenarios();
     let total = all.len();
+    // Replayed a few at a time: most of a live session is waiting for late
+    // app responses.
     let local = tokio::task::LocalSet::new();
-    for (name, f) in all {
-        let task = local.spawn_local(async move {
-            let planner = Arc::new(planner_for(&f));
-            replay(&name, &f, planner.clone(), None).await;
-            compare_calls(&name, rust_calls(&planner), python_calls(&f), true);
-        });
+    let turns = Arc::new(tokio::sync::Semaphore::new(8));
+    let tasks: Vec<_> = all
+        .into_iter()
+        .map(|(name, f)| {
+            let turns = turns.clone();
+            local.spawn_local(async move {
+                let _turn = turns.acquire_owned().await;
+                let planner = Arc::new(planner_for(&f));
+                replay(&name, &f, planner.clone(), None).await;
+                compare_calls(&name, rust_calls(&planner), python_calls(&f), true);
+            })
+        })
+        .collect();
+    for task in tasks {
         if let Err(e) = local.run_until(task).await {
             let why = e
                 .try_into_panic()
