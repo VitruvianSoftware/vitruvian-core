@@ -29,9 +29,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Cluster-scoped kinds. Argo CD asks the cluster; nothing here can. A kind
-/// that is missing here is looked up in the namespaced list, so a new
-/// cluster-scoped one fails until it is added, never passes unseen.
+/// Cluster-scoped kinds. Argo CD asks the cluster which those are; nothing here
+/// can, so every kind a chart renders has to be on this list or on
+/// [`NAMESPACED`]. One on neither fails until it is put on the right one
+/// (`kubectl api-resources` says which).
 const CLUSTER_SCOPED: &[(&str, &str)] = &[
     ("", "Namespace"),
     ("", "Node"),
@@ -56,16 +57,23 @@ const CLUSTER_SCOPED: &[(&str, &str)] = &[
     ),
     ("apiextensions.k8s.io", "CustomResourceDefinition"),
     ("apiregistration.k8s.io", "APIService"),
-    ("certificates.k8s.io", "CertificateSigningRequest"),
+    ("argoproj.io", "ClusterAnalysisTemplate"),
     ("cert-manager.io", "ClusterIssuer"),
+    ("certificates.k8s.io", "CertificateSigningRequest"),
+    ("cilium.io", "CiliumCIDRGroup"),
     ("cilium.io", "CiliumClusterwideNetworkPolicy"),
     ("cilium.io", "CiliumL2AnnouncementPolicy"),
     ("cilium.io", "CiliumLoadBalancerIPPool"),
+    ("external-secrets.io", "ClusterExternalSecret"),
+    ("external-secrets.io", "ClusterPushSecret"),
+    ("external-secrets.io", "ClusterSecretStore"),
     ("flowcontrol.apiserver.k8s.io", "FlowSchema"),
     ("flowcontrol.apiserver.k8s.io", "PriorityLevelConfiguration"),
     ("gateway.networking.k8s.io", "GatewayClass"),
+    ("generators.external-secrets.io", "ClusterGenerator"),
     ("networking.k8s.io", "IngressClass"),
     ("node.k8s.io", "RuntimeClass"),
+    ("postgresql.cnpg.io", "ClusterImageCatalog"),
     ("rbac.authorization.k8s.io", "ClusterRole"),
     ("rbac.authorization.k8s.io", "ClusterRoleBinding"),
     ("scheduling.k8s.io", "PriorityClass"),
@@ -73,6 +81,49 @@ const CLUSTER_SCOPED: &[(&str, &str)] = &[
     ("storage.k8s.io", "CSINode"),
     ("storage.k8s.io", "StorageClass"),
     ("storage.k8s.io", "VolumeAttachment"),
+];
+
+/// Namespaced kinds: see [`CLUSTER_SCOPED`].
+const NAMESPACED: &[(&str, &str)] = &[
+    ("", "ConfigMap"),
+    ("", "Endpoints"),
+    ("", "LimitRange"),
+    ("", "PersistentVolumeClaim"),
+    ("", "Pod"),
+    ("", "ResourceQuota"),
+    ("", "Secret"),
+    ("", "Service"),
+    ("", "ServiceAccount"),
+    ("actions.github.com", "AutoscalingRunnerSet"),
+    ("apps", "DaemonSet"),
+    ("apps", "Deployment"),
+    ("apps", "ReplicaSet"),
+    ("apps", "StatefulSet"),
+    ("autoscaling", "HorizontalPodAutoscaler"),
+    ("barmancloud.cnpg.io", "ObjectStore"),
+    ("batch", "CronJob"),
+    ("batch", "Job"),
+    ("bitnami.com", "SealedSecret"),
+    ("cert-manager.io", "Certificate"),
+    ("cert-manager.io", "Issuer"),
+    ("cilium.io", "CiliumNetworkPolicy"),
+    ("external-secrets.io", "ExternalSecret"),
+    ("external-secrets.io", "SecretStore"),
+    ("externaldns.k8s.io", "DNSEndpoint"),
+    ("gateway.envoyproxy.io", "BackendTrafficPolicy"),
+    ("gateway.networking.k8s.io", "Gateway"),
+    ("gateway.networking.k8s.io", "HTTPRoute"),
+    ("monitoring.coreos.com", "PodMonitor"),
+    ("monitoring.coreos.com", "PrometheusRule"),
+    ("monitoring.coreos.com", "ServiceMonitor"),
+    ("networking.k8s.io", "Ingress"),
+    ("networking.k8s.io", "NetworkPolicy"),
+    ("policy", "PodDisruptionBudget"),
+    ("postgresql.cnpg.io", "Cluster"),
+    ("postgresql.cnpg.io", "Pooler"),
+    ("postgresql.cnpg.io", "ScheduledBackup"),
+    ("rbac.authorization.k8s.io", "Role"),
+    ("rbac.authorization.k8s.io", "RoleBinding"),
 ];
 
 /// A `(group, kind)` pair; the core group is empty.
@@ -109,11 +160,7 @@ impl Project {
             return Some("remove it from namespaceResourceBlacklist");
         }
         match &self.namespaced {
-            Some(list) if !on(list) => Some(
-                "add it to namespaceResourceWhitelist (or, if it is cluster-scoped, \
-to clusterResourceWhitelist and to CLUSTER_SCOPED in \
-tools/ci/src/gitops_values_render/kinds.rs)",
-            ),
+            Some(list) if !on(list) => Some("add it to namespaceResourceWhitelist"),
             _ => None,
         }
     }
@@ -174,34 +221,50 @@ pub struct Rendered {
 
 /// The value of a top-level `key:` line, without its quotes or comment.
 fn top_level<'a>(line: &'a str, key: &str) -> Option<&'a str> {
-    let v = line.strip_prefix(key)?.strip_prefix(':')?;
-    let v = v.split(" #").next().unwrap_or("").trim();
-    Some(v.trim_matches(|c| c == '"' || c == '\''))
+    let v = line.strip_prefix(key)?.strip_prefix(':')?.trim_start();
+    match v.chars().next() {
+        Some(quote @ ('"' | '\'')) => v[1..].split(quote).next(),
+        _ => v.split(char::is_whitespace).next(),
+    }
 }
 
-/// Every kind in `helm template`'s output, each once. An object this can't
-/// place (no kind or apiVersion, or a `List`, whose items it would miss) is an
-/// error, not a pass.
+/// What follows the marker on a line that ends a document (`---`, `...`), with
+/// no comment.
+fn document_end(line: &str) -> Option<&str> {
+    let rest = line
+        .strip_prefix("---")
+        .or_else(|| line.strip_prefix("..."))?;
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let rest = rest.trim();
+    Some(if rest.starts_with('#') { "" } else { rest })
+}
+
+/// Every kind in `helm template`'s output, each once. Anything this can't
+/// place is an error, not a pass: an object with no kind or apiVersion of its
+/// own at the start of a line, or a list (Argo CD takes anything with `items`
+/// apart), whose items it would miss.
 pub fn rendered_kinds(manifests: &str) -> Result<Vec<Rendered>, String> {
     let mut found: BTreeMap<GroupKind, String> = BTreeMap::new();
     let mut template = String::new();
     let (mut api, mut kind, mut content) = (None, None, false);
     for line in manifests.lines().chain(["---"]) {
-        if let Some(source) = line.strip_prefix("# Source: ") {
-            template = source.trim().to_string();
-        }
-        if line != "---" && !line.starts_with("--- ") {
+        let Some(rest) = document_end(line) else {
+            if let Some(source) = line.strip_prefix("# Source: ") {
+                template = source.trim().to_string();
+            }
+            if top_level(line, "items").is_some() {
+                return Err(format!(
+                    "{template} renders a list; render its items as separate objects"
+                ));
+            }
             content |= !line.trim().is_empty() && !line.trim_start().starts_with('#');
             api = api.or_else(|| top_level(line, "apiVersion"));
             kind = kind.or_else(|| top_level(line, "kind"));
             continue;
-        }
+        };
         match (api.take(), kind.take()) {
-            (Some(_), Some("List")) => {
-                return Err(format!(
-                    "{template} renders a List; render its items as separate objects"
-                ));
-            }
             (Some(a), Some(k)) if !a.is_empty() && !k.is_empty() => {
                 let group = a.split_once('/').map_or("", |(g, _)| g);
                 found
@@ -215,7 +278,8 @@ pub fn rendered_kinds(manifests: &str) -> Result<Vec<Rendered>, String> {
             }
             _ => {}
         }
-        content = false;
+        // An object on the marker's own line (`--- {kind: ...}`).
+        content = !rest.is_empty();
     }
     Ok(found
         .into_iter()
@@ -232,8 +296,16 @@ pub fn refused(name: &str, project: &Project, rendered: &[Rendered]) -> BTreeSet
     rendered
         .iter()
         .filter_map(|r| {
-            let fix = project.refusal(&r.group, &r.kind)?;
             let group = if r.group.is_empty() { "core" } else { &r.group };
+            let gk = (r.group.as_str(), r.kind.as_str());
+            if !CLUSTER_SCOPED.contains(&gk) && !NAMESPACED.contains(&gk) {
+                return Some(format!(
+                    "{group}/{} ({}) may be cluster-scoped or namespaced: add it to the right \
+list in tools/ci/src/gitops_values_render/kinds.rs",
+                    r.kind, r.template
+                ));
+            }
+            let fix = project.refusal(&r.group, &r.kind)?;
             Some(format!(
                 "{group}/{} ({}) is not allowed by {name}: {fix} in {}",
                 r.kind, r.template, project.file
@@ -372,6 +444,16 @@ data:
             ]
         );
         assert_eq!(rendered_kinds("").unwrap(), vec![]);
+        // Line endings, comments after a tab, and both ways to end a document.
+        let kinds: Vec<_> = rendered_kinds(
+            "apiVersion: v1\r\nkind: Secret\r\n--- # next\r\napiVersion: v1\nkind: Pod\t# c\n\
+             ...\napiVersion: v1\nkind: Service\n---\t\nkind: 'Node' # c\napiVersion: \"v1\"\n",
+        )
+        .unwrap()
+        .into_iter()
+        .map(|r| r.kind)
+        .collect();
+        assert_eq!(kinds, ["Node", "Pod", "Secret", "Service"]);
     }
 
     #[test]
@@ -380,10 +462,44 @@ data:
         assert!(rendered_kinds(list)
             .unwrap_err()
             .contains("c/templates/l.yaml"));
-        for bad in ["kind: Service\n", "apiVersion: v1\n", "foo: bar\n"] {
+        for bad in [
+            "kind: Service\n",
+            "apiVersion: v1\n",
+            "foo: bar\n",
+            "\"apiVersion\": v1\n\"kind\": Pod\n",
+            "{apiVersion: v1, kind: Pod}\n",
+            "--- {apiVersion: v1, kind: Pod}\n",
+            "apiVersion: scheduling.k8s.io/v1\nkind: PriorityClassList\nitems:\n- kind: PriorityClass\n",
+        ] {
             let after_a_good_one = format!("apiVersion: v1\nkind: Pod\n---\n{bad}");
             assert!(rendered_kinds(&after_a_good_one).is_err(), "{bad:?}");
         }
+    }
+
+    /// A project with no namespaced list allows every namespaced kind, so a
+    /// cluster-scoped one taken for namespaced would pass there.
+    #[test]
+    fn a_kind_of_unknown_scope_is_refused_even_where_all_are_allowed() {
+        let projects = read_projects(PROJECTS).unwrap();
+        for name in ["open", "globs"] {
+            let r = rendered_kinds("apiVersion: example.com/v1\nkind: ClusterThing\n").unwrap();
+            let got = refused(name, &projects[name], &r);
+            assert!(
+                got.iter()
+                    .next()
+                    .unwrap()
+                    .contains("may be cluster-scoped or namespaced"),
+                "{got:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_two_lists_of_kinds_are_sorted_and_apart() {
+        for list in [CLUSTER_SCOPED, NAMESPACED] {
+            assert!(list.windows(2).all(|w| w[0] < w[1]), "{list:?}");
+        }
+        assert!(!CLUSTER_SCOPED.iter().any(|k| NAMESPACED.contains(k)));
     }
 
     #[test]
