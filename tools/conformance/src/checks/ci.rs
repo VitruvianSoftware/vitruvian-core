@@ -2639,7 +2639,12 @@ fn runner_temp_cache_lines(content: &str) -> Vec<usize> {
             .strip_prefix("with: {")
             .and_then(|w| w.split_once("path:"))
         {
-            Some((_, rest)) => rest.split(',').next().unwrap_or(""),
+            // Up to the comma that ends the value, not one inside `${{ }}`.
+            Some((_, rest)) => rest
+                .match_indices(',')
+                .map(|(at, _)| &rest[..at])
+                .find(|v| v.matches("${{").count() == v.matches("}}").count())
+                .unwrap_or(rest),
             None if path_indent.is_some() => s,
             None => "",
         };
@@ -4650,7 +4655,9 @@ jobs:
         let one_line = |path: &str, key: &str| {
             format!("steps:\n  - uses: actions/cache@abc\n    with: {{ path: \"{path}\", key: {key} }}\n")
         };
-        assert_eq!(runner_temp_cache_lines(&one_line(temp, "k")), [3]);
+        for path in [temp, "${{ format('{0}/x', runner.temp) }}"] {
+            assert_eq!(runner_temp_cache_lines(&one_line(path, "k")), [3], "{path}");
+        }
         for good in [
             "steps:\n  - uses: actions/cache@abc\n    with:\n      path: |\n        a\n\n        b\n      key: ${{ runner.temp }}\n    env:\n      T: ${{ runner.temp }}\n".to_string(),
             step("actions/cache@abc", ".charts"),
