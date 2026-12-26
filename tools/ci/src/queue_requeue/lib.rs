@@ -18,26 +18,36 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//! queue-requeue — put a pull request back in the merge queue when the queue
-//! dropped it only because GitHub never started one of its jobs.
+//! queue-requeue — retry CI after a failure of the infrastructure, never after
+//! a failure of the change.
 //!
-//! GitHub sometimes gives up handing a job a hosted machine. The job ends
-//! `cancelled`, with no runner and no steps, and GitHub annotates it "The job
-//! was not acquired by Runner of type hosted even after multiple attempts".
-//! The summary gate then fails, the queue drops the PR, and someone has to
-//! queue it again by hand. On 2026-12-03 and 2026-12-04 the queue dropped
-//! PRs this way four times (#5751, #5827, #5811 twice), a Mac job each time,
-//! with every job that ran green; #5827 then sat out for two and a half hours.
+//! GitHub sometimes gives a job no machine, takes one away while a job runs, or
+//! cannot serve the code; a download can fail on the network; the remote build
+//! service can be down. None of that says anything about the change, yet the
+//! job ends red. In the merge queue the PR is then dropped, and someone has to
+//! queue it again by hand (#5827 sat out for two and a half hours). On a pull
+//! request someone has to re-run the jobs by hand: 34 times from 12 to 26
+//! December 2026, the red runs having waited 14.5 hours in all.
 //!
-//! Run from `.github/workflows/queue-requeue.yaml` after a merge-queue run
-//! fails. It waits for every merge-queue run on the same trial commit to
-//! finish, then re-queues the PR only when:
+//! What counts is decided in `infra.rs`, on positive evidence only: a failed
+//! test, build or check is never retried, and neither is a failure nobody has
+//! recognised yet.
 //!
-//! - at least one job carries GitHub's "not acquired" annotation, and
-//! - no job failed for any other reason. The only failures allowed are the
-//!   summary gates (`GATES`), which fail whenever a job they wait on did not
-//!   pass, so their failure says nothing on its own. Cancelled jobs are
-//!   ignored: the queue cancels the rest of a group when it drops it.
+//! Run from `.github/workflows/queue-requeue.yaml`, in one of two ways:
+//!
+//! - EVENT=pull_request: re-run the failed jobs of one pull-request run, once
+//!   (`pr_run.rs`).
+//! - EVENT=merge_group (`requeue`, the rest of this comment): a retry inside
+//!   the run would be too late, since the queue drops the PR at the first red
+//!   job. So wait for every merge-queue run on the same trial commit to
+//!   finish, then put the PR back in the queue only when:
+//!
+//! - at least one job failed because of the infrastructure, and
+//! - no job failed for any other reason. The summary gates (`GATES`) are not
+//!   counted: they fail whenever a job they wait on did not pass, so their
+//!   failure says nothing on its own. Cancelled jobs are ignored: the queue
+//!   cancels the rest of a group when it drops it, often before the gate has
+//!   failed, so the workflow also judges runs that ended `cancelled`.
 //!
 //! and the PR is still open, unchanged since the queue took it (its head
 //! commit first reached GitHub before the first queue run on the trial commit
@@ -68,6 +78,9 @@
 //! scratch. A wrong re-queue costs one more queue run, which the cap bounds.
 //! The tool never fails its job: anything unexpected is a `::warning`.
 
+pub mod infra;
+pub mod pr_run;
+
 use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -84,9 +97,6 @@ pub const GATES: &[&str] = &["gate/all-required-passed", "build-macos"];
 /// tools/ci/src/release_hold/lib.rs and the label in
 /// tools/ci/src/release_beta_gate/lib.rs.
 pub const HOLD_LABELS: &[&str] = &["do-not-automerge", "dev-deploy-red", "beta-not-built"];
-
-/// GitHub's annotation on a job it could not give a runner.
-pub const NOT_ACQUIRED: &str = "was not acquired by Runner";
 
 /// Hidden marker in this tool's PR comments, followed by the head commit.
 pub const MARKER: &str = "<!-- queue-requeue:";
@@ -105,51 +115,59 @@ pub fn parse_queue_branch(branch: &str) -> Option<(u64, String)> {
     Some((n, sha.to_ascii_lowercase()))
 }
 
-/// One job of a merge-queue run, as `gh api .../jobs` lists it.
+/// One job of a run, as `gh api .../jobs` lists it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Job {
     pub id: String,
     pub name: String,
     pub conclusion: String,
     pub runner: String,
+    /// The first step that failed, or empty when none did.
+    pub step: String,
 }
 
 /// How one job counts toward the verdict.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
-    /// Passed, skipped, neutral, or a gate / cancelled job that is ignored.
+    /// Passed, skipped, neutral, or a gate that only reflects other jobs.
     Fine,
+    /// Cancelled while it ran: by the queue, a person or its own time limit.
+    Stopped,
     /// Cancelled with no runner: look at its annotations to know whether
     /// GitHub failed to start it.
     MaybeUnacquired,
-    /// Failed for a reason a retry should not paper over.
+    /// Failed: look for evidence that the infrastructure was the reason.
     Failed,
+    /// Ended in a way nothing excuses (`timed_out`, `startup_failure`, ...).
+    Broken,
 }
 
 pub fn classify(job: &Job) -> Kind {
     match job.conclusion.as_str() {
         "success" | "skipped" | "neutral" => Kind::Fine,
         "cancelled" if job.runner.is_empty() => Kind::MaybeUnacquired,
-        "cancelled" => Kind::Fine,
+        "cancelled" => Kind::Stopped,
         "failure" if GATES.contains(&job.name.as_str()) => Kind::Fine,
-        _ => Kind::Failed,
+        "failure" => Kind::Failed,
+        _ => Kind::Broken,
     }
 }
 
-/// `id \t conclusion \t runner \t name` rows -> jobs. Malformed rows are
+/// `id \t conclusion \t runner \t first failed step \t name` rows -> jobs. Malformed rows are
 /// returned as errors so the caller can refuse to judge.
 pub fn parse_jobs(text: &str) -> Result<Vec<Job>, String> {
     let mut jobs = Vec::new();
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
-        let f: Vec<&str> = line.splitn(4, '\t').collect();
-        if f.len() != 4 || f[0].is_empty() {
+        let f: Vec<&str> = line.splitn(5, '\t').collect();
+        if f.len() != 5 || f[0].is_empty() {
             return Err(format!("unreadable job row: {line}"));
         }
         jobs.push(Job {
             id: f[0].to_string(),
             conclusion: f[1].to_string(),
             runner: f[2].to_string(),
-            name: f[3].to_string(),
+            step: f[3].to_string(),
+            name: f[4].to_string(),
         });
     }
     Ok(jobs)
@@ -300,6 +318,81 @@ fn warn(msg: &str) -> i32 {
     0
 }
 
+/// What the jobs of one or more finished runs add up to.
+#[derive(Debug, Default)]
+pub struct Judged {
+    /// The first job with a failure that is not the infrastructure's. Judging
+    /// stops there.
+    pub real: Option<String>,
+    /// `run / job (what went wrong)`, one per infrastructure failure.
+    pub infra: Vec<String>,
+    /// `run / job`, one per job cancelled while it ran.
+    pub stopped: Vec<String>,
+}
+
+/// Judge every job of the latest attempt of run `id`, adding to `out`. An
+/// error means something could not be read, so nothing may be decided.
+fn judge_run(repo: &str, id: &str, run: &str, out: &mut Judged) -> Result<(), String> {
+    let text = gh(&[
+        "api",
+        "--paginate",
+        &format!("repos/{repo}/actions/runs/{id}/jobs?filter=latest&per_page=100"),
+        "--jq",
+        r#".jobs[] | "\(.id)\t\(.conclusion // "")\t\(.runner_name // "")\t\([.steps[]? | select(.conclusion == "failure") | .name][0] // "")\t\(.name)""#,
+    ])
+    .map_err(|e| format!("could not list jobs of run {id}: {e}"))?;
+    let annotations = |job: &Job| {
+        gh(&[
+            "api",
+            &format!("repos/{repo}/check-runs/{}/annotations", job.id),
+            "--jq",
+            ".[].message",
+        ])
+        .map_err(|e| format!("could not read annotations of {}: {e}", job.name))
+    };
+    for job in parse_jobs(&text)? {
+        let name = format!("{run} / {}", job.name);
+        let why = match classify(&job) {
+            Kind::Fine => continue,
+            Kind::Stopped => {
+                out.stopped.push(name);
+                continue;
+            }
+            Kind::MaybeUnacquired => match infra::annotated(&annotations(&job)?) {
+                Some(why) => Some(why),
+                None => continue,
+            },
+            Kind::Broken => None,
+            Kind::Failed => match infra::preparation(&job.step) {
+                Some(why) => Some(why),
+                // No failed step: the machine may have gone before it could
+                // report one, and then its log may be gone too.
+                None => match job
+                    .step
+                    .is_empty()
+                    .then(|| annotations(&job))
+                    .transpose()?
+                    .and_then(|a| infra::annotated(&a))
+                {
+                    Some(why) => Some(why),
+                    None => infra::logged(
+                        &gh(&["api", &format!("repos/{repo}/actions/jobs/{}/logs", job.id)])
+                            .map_err(|e| format!("could not read the log of {}: {e}", job.name))?,
+                    ),
+                },
+            },
+        };
+        match why {
+            Some(why) => out.infra.push(format!("{name} ({why})")),
+            None => {
+                out.real = Some(format!("{name} ended {}", job.conclusion));
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
@@ -325,6 +418,18 @@ fn gh(args: &[&str]) -> Result<String, String> {
 }
 
 pub fn run() -> i32 {
+    match env("EVENT").as_deref() {
+        Some("merge_group") => requeue(),
+        Some("pull_request") => pr_run::run(),
+        _ => {
+            eprintln!("EVENT must be set to merge_group or pull_request");
+            1
+        }
+    }
+}
+
+/// Put a dropped PR back in the merge queue.
+fn requeue() -> i32 {
     let (repo, branch, sha) = match (env("REPO"), env("HEAD_BRANCH"), env("HEAD_SHA")) {
         (Some(r), Some(b), Some(s)) => (r, b, s),
         _ => {
@@ -382,70 +487,26 @@ pub fn run() -> i32 {
     };
 
     // 2. Judge every job of every run that did not pass.
-    let mut unacquired: Vec<String> = Vec::new();
+    let mut judged = Judged::default();
     for run in runs
         .iter()
         .filter(|r| !matches!(r[2].as_str(), "success" | "skipped" | "neutral"))
     {
-        let text = match gh(&[
-            "api",
-            "--paginate",
-            &format!(
-                "repos/{repo}/actions/runs/{}/jobs?filter=latest&per_page=100",
-                run[0]
-            ),
-            "--jq",
-            r#".jobs[] | "\(.id)\t\(.conclusion // "")\t\(.runner_name // "")\t\(.name)""#,
-        ]) {
-            Ok(t) => t,
-            Err(e) => {
-                return warn(&format!(
-                    "#{pr}: could not list jobs of run {}: {e}",
-                    run[0]
-                ))
-            }
-        };
-        let jobs = match parse_jobs(&text) {
-            Ok(j) => j,
-            Err(e) => return warn(&format!("#{pr}: {e}")),
-        };
-        for job in &jobs {
-            match classify(job) {
-                Kind::Fine => {}
-                Kind::Failed => {
-                    notice(&format!(
-                        "#{pr}: {} / {} ended {}: a real failure, so the PR stays out of the queue.",
-                        run[4], job.name, job.conclusion
-                    ));
-                    return 0;
-                }
-                Kind::MaybeUnacquired => {
-                    let ann = match gh(&[
-                        "api",
-                        &format!("repos/{repo}/check-runs/{}/annotations", job.id),
-                        "--jq",
-                        ".[].message",
-                    ]) {
-                        Ok(t) => t,
-                        Err(e) => {
-                            return warn(&format!(
-                                "#{pr}: could not read annotations of {}: {e}",
-                                job.name
-                            ))
-                        }
-                    };
-                    if ann.contains(NOT_ACQUIRED) {
-                        unacquired.push(format!("{} / {}", run[4], job.name));
-                    }
-                }
-            }
+        if let Err(e) = judge_run(&repo, &run[0], &run[4], &mut judged) {
+            return warn(&format!("#{pr}: {e}"));
+        }
+        if let Some(real) = &judged.real {
+            notice(&format!(
+                "#{pr}: {real}: a real failure, so the PR stays out of the queue."
+            ));
+            return 0;
         }
     }
     // The queue took the PR when its first run on the trial commit started.
     let queued_at = runs.iter().map(|r| r[3].clone()).min().unwrap_or_default();
-    if unacquired.is_empty() {
+    if judged.infra.is_empty() {
         notice(&format!(
-            "#{pr}: no job was left unstarted by GitHub; not a runner drop, nothing to do."
+            "#{pr}: no job failed because of the infrastructure; nothing to do."
         ));
         return 0;
     }
@@ -524,10 +585,10 @@ pub fn run() -> i32 {
     let body = format!(
         "Trying to put this back in the merge queue automatically (re-queue {attempt} of {max} for {}). \
          If it is not in the queue in a few minutes, the attempt failed: queue it again by hand.\n\n\
-         The queue dropped this PR because GitHub never started {}: the job got no machine \
-         (\"{NOT_ACQUIRED} of type hosted\"). No test failed. The queue tests the PR again from scratch.\n\n{mark}",
+         The queue dropped this PR because of the build infrastructure, not the change: {}. \
+         No test, build or check reported a failure. The queue tests the PR again from scratch.\n\n{mark}",
         short(pr_head),
-        unacquired.join(", ")
+        judged.infra.join(", ")
     );
     if let Err(e) = gh(&["pr", "comment", &pr, "-R", &repo, "--body", &body]) {
         return warn(&format!(
@@ -567,8 +628,8 @@ pub fn run() -> i32 {
         return warn(&format!("#{pr}: could not put it back in the queue: {e}"));
     }
     notice(&format!(
-        "#{pr} put back in the merge queue (re-queue {attempt} of {max}); GitHub never started: {}",
-        unacquired.join(", ")
+        "#{pr} put back in the merge queue (re-queue {attempt} of {max}) after an infrastructure failure: {}",
+        judged.infra.join(", ")
     ));
     0
 }
@@ -583,6 +644,7 @@ mod tests {
             name: name.into(),
             conclusion: conclusion.into(),
             runner: runner.into(),
+            step: String::new(),
         }
     }
 
@@ -607,7 +669,7 @@ mod tests {
         assert_eq!(classify(&job("success", "r", "a")), Kind::Fine);
         assert_eq!(classify(&job("skipped", "", "a")), Kind::Fine);
         assert_eq!(classify(&job("cancelled", "", "a")), Kind::MaybeUnacquired);
-        assert_eq!(classify(&job("cancelled", "r1", "a")), Kind::Fine);
+        assert_eq!(classify(&job("cancelled", "r1", "a")), Kind::Stopped);
         assert_eq!(
             classify(&job("failure", "r", "gate/all-required-passed")),
             Kind::Fine
@@ -617,22 +679,25 @@ mod tests {
             classify(&job("failure", "r", "vitruvian-sdk")),
             Kind::Failed
         );
-        assert_eq!(classify(&job("timed_out", "r", "a")), Kind::Failed);
-        assert_eq!(classify(&job("startup_failure", "", "a")), Kind::Failed);
+        assert_eq!(classify(&job("timed_out", "r", "a")), Kind::Broken);
+        assert_eq!(classify(&job("startup_failure", "", "a")), Kind::Broken);
         // A gate that timed out is not a summary of others: it is a failure.
         assert_eq!(
             classify(&job("timed_out", "r", "build-macos")),
-            Kind::Failed
+            Kind::Broken
         );
     }
 
     #[test]
     fn jobs_rows() {
-        let j = parse_jobs("1\tcancelled\t\tmac / x\n2\tsuccess\tGitHub Actions 9\tb\n").unwrap();
+        let j = parse_jobs("1\tcancelled\t\t\tmac / x\n2\tfailure\tGitHub Actions 9\tTest\tb\n")
+            .unwrap();
         assert_eq!(j.len(), 2);
         assert_eq!(j[0].runner, "");
         assert_eq!(j[0].name, "mac / x");
+        assert_eq!((j[0].step.as_str(), j[1].step.as_str()), ("", "Test"));
         assert!(parse_jobs("1\tcancelled\n").is_err());
+        assert!(parse_jobs("1\tcancelled\t\tmac / x\n").is_err());
     }
 
     fn pr() -> Pr {

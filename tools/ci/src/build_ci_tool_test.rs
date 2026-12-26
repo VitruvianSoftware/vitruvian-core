@@ -195,12 +195,11 @@ fn workspace(tools: &BTreeSet<String>) -> PathBuf {
         }
     }
     for t in tools {
-        copy(&format!("tools/ci/src/{t}/lib.rs"));
-        copy(&format!("tools/ci/src/{t}/main.rs"));
-        // go_test_lanes compiles its allowlist in with include_str!.
-        let allowlist = format!("tools/ci/src/{t}/allowlist.txt");
-        if Path::new(&allowlist).exists() {
-            copy(&allowlist);
+        // The whole folder, as the jobs check it out: lib.rs and main.rs, any
+        // module beside them (queue_requeue), and go_test_lanes' allowlist,
+        // which it compiles in with include_str!. BUILD says which files.
+        for e in fs::read_dir(format!("tools/ci/src/{t}")).unwrap() {
+            copy(&e.unwrap().path().display().to_string());
         }
     }
     ws
