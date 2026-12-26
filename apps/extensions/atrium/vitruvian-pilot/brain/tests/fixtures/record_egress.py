@@ -86,6 +86,26 @@ CONFIGS = [
             "FREEFALL_LMSTUDIO_BASE_URL": "http://localhost.:1234/v1",
         },
     },
+    {
+        "name": "ollama bare allowlist",
+        "cfg": {
+            "provider": "ollama:qwen2.5vl:7b",
+            "decider": "local",
+            "allowed_providers": ["ollama"],
+            "allowed_deciders": ["ollama"],
+        },
+        "env": {},
+    },
+    {
+        "name": "ollama cloud exact allowlist",
+        "cfg": {
+            "provider": "ollama:qwen2.5vl:7b",
+            "decider": "local",
+            "allowed_providers": ["ollama", "ollama:gemma4:cloud"],
+            "allowed_deciders": ["ollama", "structured:ollama:gemma4:cloud"],
+        },
+        "env": {},
+    },
 ]
 SPECS = {
     "provider": [
@@ -111,6 +131,9 @@ SPECS = {
         7,
         None,
         "OLLAMA:x",
+        "ollama:gemma4:cloud",
+        "ollama:qwen3-vl:235b-cloud",
+        "ollama:gpt-oss:120b-cloud",
     ],
     "decider": [
         "local",
@@ -122,12 +145,14 @@ SPECS = {
         "structured:ollama:qwen3-vl:8b",
         "structured:openrouter:google/gemini-3.1-flash-lite",
         "structured:anthropic:claude-opus-5-5",
+        "structured:ollama:gemma4:cloud",
         "structured",
         "structured:",
         "nemotron",
         "nemotron:x",
         "jev",
         "ollama:x",
+        "ollama:gemma4:cloud",
         "LOCAL",
     ],
     "live provider": [
@@ -190,9 +215,74 @@ def main():
             acting_cases["unwritable"] = None
     except acting_mod.AgentActing as exc:
         acting_cases["unwritable"] = [type(exc).__name__, str(exc)]
+    screen_local_cases = [
+        ({}, {}),
+        ({"stt": "whisper-local"}, {}),
+        ({"decider": "structured:ollama:qwen2.5vl:7b"}, {}),
+        ({"allowed_providers": ["lmstudio"], "allowed_deciders": ["heuristic"]}, {}),
+        ({"pointer": "off"}, {}),
+        ({"pointer": "dexter:ws://127.0.0.1:8770/ws"}, {}),
+        ({"provider": "openai:gpt-6-luna"}, {}),
+        ({"provider": "chatgpt:default"}, {}),
+        ({"decider": "openai:gpt-6-luna"}, {}),
+        ({"decider": "structured:openai:gpt-6-luna"}, {}),
+        ({"allowed_providers": ["openrouter"]}, {}),
+        ({"allowed_deciders": ["*"]}, {}),
+        ({}, {"FREEFALL_OLLAMA_BASE_URL": "http://gpu-box.lan:11434/v1"}),
+        ({"provider": "ollama:gemma4:cloud"}, {}),
+        ({"provider": "ollama:qwen3-vl:235b-cloud"}, {}),
+        ({"provider": "ollama:Qwen3-VL:235B-Cloud"}, {}),
+        ({"decider": "structured:ollama:gemma4:cloud"}, {}),
+        ({"allowed_providers": ["ollama:gemma4:cloud"]}, {}),
+        (
+            {"provider": "openai-compatible:gemma4:cloud"},
+            {"FREEFALL_OPENAI_COMPATIBLE_BASE_URL": "http://127.0.0.1:11434/v1"},
+        ),
+        ({"provider": "ollama:cloud-vl:7b"}, {}),
+        ({"pointer": "dexter:wss://pointer.example.com/ws"}, {}),
+        ({"pointer": "dexter"}, {}),
+        ({"pointer": "someone-new"}, {}),
+        ({"pointer": "dexter", "dexter_url": "ws://127.0.0.1:8770/ws"}, {}),
+        ({"pointer": "dexter", "dexter_url": "wss://pointer.example.com/ws"}, {}),
+        ({"pointer": "dexter:ws://pointer.lan:8770/ws", "dexter_allow_cleartext": True}, {}),
+        ({"allowed_providers": ["ollama", "openai:gpt-6-luna"]}, {}),
+        ({"allowed_deciders": ["structured:openrouter"]}, {}),
+        ({}, {"FREEFALL_LMSTUDIO_BASE_URL": "http://192.168.1.9:1234/v1"}),
+    ]
+    screen_local = []
+    for kw, env in screen_local_cases:
+        saved = dict(os.environ)
+        for k in [k for k in os.environ if k.startswith("FREEFALL_")]:
+            del os.environ[k]
+        os.environ.update(env)
+        c = Config(**{"provider": "ollama:qwen2.5vl:7b", "decider": "local", "stt": "openai:gpt-4o-mini-transcribe", **kw})
+        screen_local.append(
+            {
+                "resolved": {
+                    "provider": c.provider,
+                    "decider": c.decider,
+                    "live_provider": c.live_provider,
+                    "allowed_providers": c.allowed_providers,
+                    "allowed_deciders": c.allowed_deciders,
+                    "pointer": c.pointer,
+                    "dexter_url": c.dexter_url,
+                    "dexter_allow_cleartext": c.dexter_allow_cleartext,
+                },
+                "env": env,
+                "local": egress.screen_stays_local(c),
+            }
+        )
+        os.environ.clear()
+        os.environ.update(saved)
+
     OUT.write_text(
         json.dumps(
-            {"configs": CONFIGS, "egress": egress_cases, "acting": acting_cases},
+            {
+                "configs": CONFIGS,
+                "egress": egress_cases,
+                "screen_local": screen_local,
+                "acting": acting_cases,
+            },
             indent=1,
         )
         + "\n"

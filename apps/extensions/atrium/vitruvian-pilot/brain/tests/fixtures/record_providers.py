@@ -43,9 +43,10 @@ from pathlib import Path
 
 from PIL import Image
 
+from freefall import activity
 from freefall.config import Config, check_base_url
 from freefall.providers import get_provider
-from freefall.redact import error_text, redact_provider_text
+from freefall.redact import describe_error, error_text, redact_provider_text, redact_value
 from freefall.types import Frame, Message
 
 OUT = Path(sys.argv[1])
@@ -619,6 +620,162 @@ CASES = [
         "OPENAI_COMPATIBLE_API_KEY",
         [(500, "application/json", json.dumps({"error": "upstream exploded"}))],
     ),
+    (
+        "anthropic_claude_4_budget",
+        "anthropic:claude-sonnet-4-20250514",
+        "anthropic",
+        "ANTHROPIC_API_KEY",
+        [
+            (
+                200,
+                "text/event-stream",
+                sse(
+                    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "wait 1\n"}},
+                    {"type": "message_stop"},
+                ),
+            )
+        ],
+    ),
+    (
+        "anthropic_claude_next_budget",
+        "anthropic:claude-next",
+        "anthropic",
+        "ANTHROPIC_API_KEY",
+        [
+            (
+                200,
+                "text/event-stream",
+                sse(
+                    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "wait 1\n"}},
+                    {"type": "message_stop"},
+                ),
+            )
+        ],
+    ),
+    (
+        "compatible_kimi_temp",
+        "openai-compatible:kimi-k2.5",
+        "openai-compatible",
+        "OPENAI_COMPATIBLE_API_KEY",
+        [(200, "text/event-stream", CHAT_OK)],
+    ),
+    (
+        "openrouter_kimi_temp",
+        "openrouter:moonshotai/kimi-k2.5",
+        "openrouter",
+        "OPENROUTER_API_KEY",
+        [(200, "text/event-stream", CHAT_OK)],
+    ),
+    (
+        "openrouter_reported_cost",
+        "openrouter:google/gemini-3.1-flash-lite",
+        "openrouter",
+        "OPENROUTER_API_KEY",
+        [
+            (
+                200,
+                "text/event-stream",
+                sse(
+                    {"choices": [{"delta": {"content": "wait 1\n"}}]},
+                    {"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.000412}},
+                    done=True,
+                ),
+            )
+        ],
+    ),
+    (
+        "openrouter_zero_cost",
+        "openrouter:google/gemini-3.1-flash-lite",
+        "openrouter",
+        "OPENROUTER_API_KEY",
+        [
+            (
+                200,
+                "text/event-stream",
+                sse(
+                    {"choices": [{"delta": {"content": "wait 1\n"}}]},
+                    {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 1, "cost": 0}},
+                    done=True,
+                ),
+            )
+        ],
+    ),
+    (
+        "openrouter_negative_cost",
+        "openrouter:google/gemini-3.1-flash-lite",
+        "openrouter",
+        "OPENROUTER_API_KEY",
+        [
+            (
+                200,
+                "text/event-stream",
+                sse(
+                    {"choices": [{"delta": {"content": "wait 1\n"}}]},
+                    {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 1, "cost": -1}},
+                    done=True,
+                ),
+            )
+        ],
+    ),
+    (
+        "gemini_non_thinking_400_no_retry",
+        "gemini:gemini-4-flash",
+        "gemini",
+        "GEMINI_API_KEY",
+        [
+            (
+                400,
+                "application/json",
+                json.dumps({"error": {"code": 400, "message": "API key not valid.", "status": "INVALID_ARGUMENT"}}),
+            )
+        ],
+    ),
+    (
+        "gemini_generic_invalid_argument_retries",
+        "gemini:gemini-4-flash",
+        "gemini",
+        "GEMINI_API_KEY",
+        [
+            (
+                400,
+                "application/json",
+                json.dumps({"error": {"code": 400, "message": "Request contains an invalid argument.", "status": "INVALID_ARGUMENT"}}),
+            ),
+            (
+                200,
+                "text/event-stream",
+                sse({"candidates": [{"content": {"parts": [{"text": "wait 1\n"}]}}]}),
+            ),
+        ],
+    ),
+    (
+        "openai_event_no_type",
+        "openai:gpt-6-luna",
+        "openai",
+        "OPENAI_API_KEY",
+        [(200, "text/event-stream", "data: {}\n\n")],
+    ),
+    (
+        "openai_event_array",
+        "openai:gpt-6-luna",
+        "openai",
+        "OPENAI_API_KEY",
+        [(200, "text/event-stream", "data: []\n\n")],
+    ),
+    (
+        "openai_delta_missing",
+        "openai:gpt-6-luna",
+        "openai",
+        "OPENAI_API_KEY",
+        [(200, "text/event-stream", 'data: {"type": "response.output_text.delta"}\n\n')],
+    ),
+    (
+        "openai_completed_bad_response",
+        "openai:gpt-6-luna",
+        "openai",
+        "OPENAI_API_KEY",
+        [(200, "text/event-stream", 'data: {"type": "response.completed", "response": []}\n\n')],
+    ),
 ]
 
 
@@ -660,6 +817,7 @@ async def run_case(name, spec, vendor, key_env, replies, port, image):
         "error": error,
         "input_tokens": timing.input_tokens,
         "output_tokens": timing.output_tokens,
+        "cost_usd": getattr(timing, "cost_usd", None),
     }
 
 
@@ -738,6 +896,9 @@ async def main():
         except ValueError as exc:
             urls.append({"url": url, "error": str(exc)})
     os.environ["OPENAI_API_KEY"] = "test-key-openai"
+    pasted = " AQ." + "Zq7" * 16 + "\r\n"
+    key_plain = pasted.strip()
+    os.environ["GEMINI_API_KEY"] = pasted
     redact = [
         {
             "text": t,
@@ -745,7 +906,75 @@ async def main():
             "error_text": error_text(RuntimeError(t)),
         }
         for t in REDACT
+        + [
+            f"Illegal header value {pasted.encode()!r}",
+            f"lowercase {key_plain.lower()} echoed",
+            f"cut head {key_plain[:16]}...",
+            f"cut tail ...{key_plain[-16:]}",
+        ]
     ]
+    redact_env = {
+        "OPENAI_API_KEY": "test-key-openai",
+        "GEMINI_API_KEY": pasted,
+    }
+    describe_cases = [
+        {
+            "type": "RuntimeError",
+            "msg": "x" * 270 + key_plain,
+            "limit": 300,
+            "with_type": True,
+            "out": describe_error(RuntimeError("x" * 270 + key_plain), 300, with_type=True),
+        },
+        {
+            "type": "ValueError",
+            "msg": "plain",
+            "limit": 300,
+            "with_type": False,
+            "out": describe_error(ValueError("plain"), 300, with_type=False),
+        },
+    ]
+    redact_value_cases = [
+        {
+            "value": {"error": f"echoed {key_plain}", "nested": {"why": [key_plain, 42]}},
+            "out": redact_value({"error": f"echoed {key_plain}", "nested": {"why": [key_plain, 42]}}),
+        }
+    ]
+    from types import SimpleNamespace
+    activity_cases = []
+    for source, name, inp, outp, cost_val, images, tid, turn, cmds in [
+        ("planner", "openrouter:google/gemini-3.1-flash-lite", 10, 2, 0.0021, 1, "7", 1, ["c_1"]),
+        ("planner", "openrouter:google/gemini-3.1-flash-lite", 10, 2, 0, 1, None, None, []),
+        ("planner", "ollama:qwen2.5vl:7b", 10, 2, None, 1, None, 2, []),
+        ("decider", "lmstudio:qwen2.5-vl-7b", 10, 2, None, 0, None, None, []),
+        ("helper", "fake:scripted", 0, 0, None, 0, None, None, []),
+        ("planner", "chatgpt:default", 5, 1, None, 1, "t", 1, []),
+        ("planner", "anthropic:claude-sonnet-5-6", 10, 2, None, 1, None, None, []),
+        ("planner", "openai:gpt-5.5", 10, 2, -1, 1, None, None, []),
+        ("planner", "openrouter:" + "x" * 300, None, None, None, 2, "7", 3, ["c" * 100]),
+    ]:
+        t = SimpleNamespace(input_tokens=inp, output_tokens=outp, cost_usd=cost_val)
+        activity_cases.append(
+            {
+                "source": source,
+                "provider_name": name,
+                "input_tokens": inp,
+                "output_tokens": outp,
+                "cost_usd": cost_val,
+                "images": images,
+                "task_id": tid,
+                "turn": turn,
+                "cmd_ids": cmds,
+                "out": activity.model_call(
+                    source=source,
+                    provider_name=name,
+                    timing=t,
+                    images=images,
+                    task_id=tid,
+                    turn=turn,
+                    cmd_ids=cmds,
+                ),
+            }
+        )
     OUT.write_text(
         json.dumps(
             {
@@ -753,8 +982,11 @@ async def main():
                 "cases": cases,
                 "spec_errors": specs,
                 "base_urls": urls,
-                "redact_env": {"OPENAI_API_KEY": "test-key-openai"},
+                "redact_env": redact_env,
                 "redact": redact,
+                "describe_error": describe_cases,
+                "redact_value": redact_value_cases,
+                "activity": activity_cases,
             },
             indent=1,
             ensure_ascii=False,

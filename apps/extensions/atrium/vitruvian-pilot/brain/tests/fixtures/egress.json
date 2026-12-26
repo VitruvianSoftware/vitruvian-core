@@ -110,6 +110,60 @@
     "allowed_providers": [],
     "allowed_deciders": []
    }
+  },
+  {
+   "name": "ollama bare allowlist",
+   "cfg": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "allowed_providers": [
+     "ollama"
+    ],
+    "allowed_deciders": [
+     "ollama"
+    ]
+   },
+   "env": {},
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [
+     "ollama"
+    ],
+    "allowed_deciders": [
+     "ollama"
+    ]
+   }
+  },
+  {
+   "name": "ollama cloud exact allowlist",
+   "cfg": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "allowed_providers": [
+     "ollama",
+     "ollama:gemma4:cloud"
+    ],
+    "allowed_deciders": [
+     "ollama",
+     "structured:ollama:gemma4:cloud"
+    ]
+   },
+   "env": {},
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [
+     "ollama",
+     "ollama:gemma4:cloud"
+    ],
+    "allowed_deciders": [
+     "ollama",
+     "structured:ollama:gemma4:cloud"
+    ]
+   }
   }
  ],
  "egress": [
@@ -247,6 +301,24 @@
   },
   {
    "config": "defaults",
+   "kind": "provider",
+   "spec": "ollama:gemma4:cloud",
+   "error": "provider 'ollama:gemma4:cloud' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "defaults",
+   "kind": "provider",
+   "spec": "ollama:qwen3-vl:235b-cloud",
+   "error": "provider 'ollama:qwen3-vl:235b-cloud' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "defaults",
+   "kind": "provider",
+   "spec": "ollama:gpt-oss:120b-cloud",
+   "error": "provider 'ollama:gpt-oss:120b-cloud' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "defaults",
    "kind": "decider",
    "spec": "local",
    "ok": "local"
@@ -302,6 +374,12 @@
   {
    "config": "defaults",
    "kind": "decider",
+   "spec": "structured:ollama:gemma4:cloud",
+   "error": "decider 'structured:ollama:gemma4:cloud' is not allowed: a caller can choose only 'openai:gpt-6-luna' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "defaults",
+   "kind": "decider",
    "spec": "structured",
    "error": "decider 'structured' is not allowed: a caller can choose only 'openai:gpt-6-luna' (add others to allowed_deciders in your config) or one that stays on this computer"
   },
@@ -334,6 +412,12 @@
    "kind": "decider",
    "spec": "ollama:x",
    "ok": "ollama:x"
+  },
+  {
+   "config": "defaults",
+   "kind": "decider",
+   "spec": "ollama:gemma4:cloud",
+   "error": "decider 'ollama:gemma4:cloud' is not allowed: a caller can choose only 'openai:gpt-6-luna' (add others to allowed_deciders in your config) or one that stays on this computer"
   },
   {
    "config": "defaults",
@@ -505,6 +589,24 @@
   },
   {
    "config": "user picks",
+   "kind": "provider",
+   "spec": "ollama:gemma4:cloud",
+   "error": "provider 'ollama:gemma4:cloud' is not allowed: a caller can choose only 'anthropic:claude-opus-5-5' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "user picks",
+   "kind": "provider",
+   "spec": "ollama:qwen3-vl:235b-cloud",
+   "error": "provider 'ollama:qwen3-vl:235b-cloud' is not allowed: a caller can choose only 'anthropic:claude-opus-5-5' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "user picks",
+   "kind": "provider",
+   "spec": "ollama:gpt-oss:120b-cloud",
+   "error": "provider 'ollama:gpt-oss:120b-cloud' is not allowed: a caller can choose only 'anthropic:claude-opus-5-5' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "user picks",
    "kind": "decider",
    "spec": "local",
    "ok": "local"
@@ -560,6 +662,12 @@
   {
    "config": "user picks",
    "kind": "decider",
+   "spec": "structured:ollama:gemma4:cloud",
+   "error": "decider 'structured:ollama:gemma4:cloud' is not allowed: a caller can choose only 'local' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "user picks",
+   "kind": "decider",
    "spec": "structured",
    "error": "decider 'structured' is not allowed: a caller can choose only 'local' (add others to allowed_deciders in your config) or one that stays on this computer"
   },
@@ -592,6 +700,12 @@
    "kind": "decider",
    "spec": "ollama:x",
    "ok": "ollama:x"
+  },
+  {
+   "config": "user picks",
+   "kind": "decider",
+   "spec": "ollama:gemma4:cloud",
+   "error": "decider 'ollama:gemma4:cloud' is not allowed: a caller can choose only 'local' (add others to allowed_deciders in your config) or one that stays on this computer"
   },
   {
    "config": "user picks",
@@ -763,6 +877,24 @@
   },
   {
    "config": "allow lists",
+   "kind": "provider",
+   "spec": "ollama:gemma4:cloud",
+   "error": "provider 'ollama:gemma4:cloud' is not allowed: a caller can choose only 'anthropic:claude-opus-5-5', 'openrouter', 'gemini:gemini-4-flash' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "allow lists",
+   "kind": "provider",
+   "spec": "ollama:qwen3-vl:235b-cloud",
+   "error": "provider 'ollama:qwen3-vl:235b-cloud' is not allowed: a caller can choose only 'anthropic:claude-opus-5-5', 'openrouter', 'gemini:gemini-4-flash' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "allow lists",
+   "kind": "provider",
+   "spec": "ollama:gpt-oss:120b-cloud",
+   "error": "provider 'ollama:gpt-oss:120b-cloud' is not allowed: a caller can choose only 'anthropic:claude-opus-5-5', 'openrouter', 'gemini:gemini-4-flash' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "allow lists",
    "kind": "decider",
    "spec": "local",
    "ok": "local"
@@ -818,6 +950,12 @@
   {
    "config": "allow lists",
    "kind": "decider",
+   "spec": "structured:ollama:gemma4:cloud",
+   "error": "decider 'structured:ollama:gemma4:cloud' is not allowed: a caller can choose only 'openai:gpt-6-luna', 'structured:openrouter:google/gemini-3.1-flash-lite' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "allow lists",
+   "kind": "decider",
    "spec": "structured",
    "error": "decider 'structured' is not allowed: a caller can choose only 'openai:gpt-6-luna', 'structured:openrouter:google/gemini-3.1-flash-lite' (add others to allowed_deciders in your config) or one that stays on this computer"
   },
@@ -850,6 +988,12 @@
    "kind": "decider",
    "spec": "ollama:x",
    "ok": "ollama:x"
+  },
+  {
+   "config": "allow lists",
+   "kind": "decider",
+   "spec": "ollama:gemma4:cloud",
+   "error": "decider 'ollama:gemma4:cloud' is not allowed: a caller can choose only 'openai:gpt-6-luna', 'structured:openrouter:google/gemini-3.1-flash-lite' (add others to allowed_deciders in your config) or one that stays on this computer"
   },
   {
    "config": "allow lists",
@@ -1021,6 +1165,24 @@
   },
   {
    "config": "star",
+   "kind": "provider",
+   "spec": "ollama:gemma4:cloud",
+   "ok": "ollama:gemma4:cloud"
+  },
+  {
+   "config": "star",
+   "kind": "provider",
+   "spec": "ollama:qwen3-vl:235b-cloud",
+   "ok": "ollama:qwen3-vl:235b-cloud"
+  },
+  {
+   "config": "star",
+   "kind": "provider",
+   "spec": "ollama:gpt-oss:120b-cloud",
+   "ok": "ollama:gpt-oss:120b-cloud"
+  },
+  {
+   "config": "star",
    "kind": "decider",
    "spec": "local",
    "ok": "local"
@@ -1076,6 +1238,12 @@
   {
    "config": "star",
    "kind": "decider",
+   "spec": "structured:ollama:gemma4:cloud",
+   "ok": "structured:ollama:gemma4:cloud"
+  },
+  {
+   "config": "star",
+   "kind": "decider",
    "spec": "structured",
    "ok": "structured"
   },
@@ -1108,6 +1276,12 @@
    "kind": "decider",
    "spec": "ollama:x",
    "ok": "ollama:x"
+  },
+  {
+   "config": "star",
+   "kind": "decider",
+   "spec": "ollama:gemma4:cloud",
+   "ok": "ollama:gemma4:cloud"
   },
   {
    "config": "star",
@@ -1279,6 +1453,24 @@
   },
   {
    "config": "ollama remote",
+   "kind": "provider",
+   "spec": "ollama:gemma4:cloud",
+   "error": "provider 'ollama:gemma4:cloud' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama remote",
+   "kind": "provider",
+   "spec": "ollama:qwen3-vl:235b-cloud",
+   "error": "provider 'ollama:qwen3-vl:235b-cloud' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama remote",
+   "kind": "provider",
+   "spec": "ollama:gpt-oss:120b-cloud",
+   "error": "provider 'ollama:gpt-oss:120b-cloud' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama remote",
    "kind": "decider",
    "spec": "local",
    "ok": "local"
@@ -1334,6 +1526,12 @@
   {
    "config": "ollama remote",
    "kind": "decider",
+   "spec": "structured:ollama:gemma4:cloud",
+   "error": "decider 'structured:ollama:gemma4:cloud' is not allowed: a caller can choose only 'openai:gpt-6-luna' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama remote",
+   "kind": "decider",
    "spec": "structured",
    "error": "decider 'structured' is not allowed: a caller can choose only 'openai:gpt-6-luna' (add others to allowed_deciders in your config) or one that stays on this computer"
   },
@@ -1366,6 +1564,12 @@
    "kind": "decider",
    "spec": "ollama:x",
    "error": "decider 'ollama:x' is not allowed: a caller can choose only 'openai:gpt-6-luna' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama remote",
+   "kind": "decider",
+   "spec": "ollama:gemma4:cloud",
+   "error": "decider 'ollama:gemma4:cloud' is not allowed: a caller can choose only 'openai:gpt-6-luna' (add others to allowed_deciders in your config) or one that stays on this computer"
   },
   {
    "config": "ollama remote",
@@ -1537,6 +1741,24 @@
   },
   {
    "config": "ollama loopback",
+   "kind": "provider",
+   "spec": "ollama:gemma4:cloud",
+   "error": "provider 'ollama:gemma4:cloud' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama loopback",
+   "kind": "provider",
+   "spec": "ollama:qwen3-vl:235b-cloud",
+   "error": "provider 'ollama:qwen3-vl:235b-cloud' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama loopback",
+   "kind": "provider",
+   "spec": "ollama:gpt-oss:120b-cloud",
+   "error": "provider 'ollama:gpt-oss:120b-cloud' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama loopback",
    "kind": "decider",
    "spec": "local",
    "ok": "local"
@@ -1592,6 +1814,12 @@
   {
    "config": "ollama loopback",
    "kind": "decider",
+   "spec": "structured:ollama:gemma4:cloud",
+   "error": "decider 'structured:ollama:gemma4:cloud' is not allowed: a caller can choose only 'openai:gpt-6-luna' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama loopback",
+   "kind": "decider",
    "spec": "structured",
    "error": "decider 'structured' is not allowed: a caller can choose only 'openai:gpt-6-luna' (add others to allowed_deciders in your config) or one that stays on this computer"
   },
@@ -1628,6 +1856,12 @@
   {
    "config": "ollama loopback",
    "kind": "decider",
+   "spec": "ollama:gemma4:cloud",
+   "error": "decider 'ollama:gemma4:cloud' is not allowed: a caller can choose only 'openai:gpt-6-luna' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama loopback",
+   "kind": "decider",
    "spec": "LOCAL",
    "ok": "LOCAL"
   },
@@ -1660,6 +1894,1011 @@
    "kind": "live provider",
    "spec": "ollama:x",
    "ok": "ollama:x"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "anthropic:claude-opus-5-5",
+   "error": "provider 'anthropic:claude-opus-5-5' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "anthropic",
+   "error": "provider 'anthropic' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "anthropic:claude-sonnet-5-5",
+   "error": "provider 'anthropic:claude-sonnet-5-5' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "openrouter:google/gemini-3.1-flash-lite",
+   "error": "provider 'openrouter:google/gemini-3.1-flash-lite' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "openrouter",
+   "error": "provider 'openrouter' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "gemini:gemini-4-flash",
+   "error": "provider 'gemini:gemini-4-flash' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "gemini:gemini-4-pro",
+   "error": "provider 'gemini:gemini-4-pro' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "fake",
+   "ok": "fake"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "fake:demo",
+   "ok": "fake:demo"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "ollama:qwen3-vl:8b",
+   "ok": "ollama:qwen3-vl:8b"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "lmstudio:x",
+   "ok": "lmstudio:x"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "vllm:x",
+   "ok": "vllm:x"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "openai-compatible:x",
+   "ok": "openai-compatible:x"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "nemotron:x",
+   "ok": "nemotron:x"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "openai:gpt-6-luna",
+   "error": "provider 'openai:gpt-6-luna' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "  ollama:qwen3-vl  ",
+   "ok": "ollama:qwen3-vl"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "",
+   "error": "invalid provider"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "   ",
+   "error": "invalid provider"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "error": "invalid provider"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": 7,
+   "error": "invalid provider"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": null,
+   "error": "invalid provider"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "OLLAMA:x",
+   "ok": "OLLAMA:x"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "ollama:gemma4:cloud",
+   "error": "provider 'ollama:gemma4:cloud' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "ollama:qwen3-vl:235b-cloud",
+   "error": "provider 'ollama:qwen3-vl:235b-cloud' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "provider",
+   "spec": "ollama:gpt-oss:120b-cloud",
+   "error": "provider 'ollama:gpt-oss:120b-cloud' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "local",
+   "ok": "local"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "heuristic",
+   "ok": "heuristic"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "none",
+   "ok": "none"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "fake",
+   "ok": "fake"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "openai:gpt-6-luna",
+   "error": "decider 'openai:gpt-6-luna' is not allowed: a caller can choose only 'local', 'ollama' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "openai",
+   "error": "decider 'openai' is not allowed: a caller can choose only 'local', 'ollama' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "structured:ollama:qwen3-vl:8b",
+   "ok": "structured:ollama:qwen3-vl:8b"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "structured:openrouter:google/gemini-3.1-flash-lite",
+   "error": "decider 'structured:openrouter:google/gemini-3.1-flash-lite' is not allowed: a caller can choose only 'local', 'ollama' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "structured:anthropic:claude-opus-5-5",
+   "error": "decider 'structured:anthropic:claude-opus-5-5' is not allowed: a caller can choose only 'local', 'ollama' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "structured:ollama:gemma4:cloud",
+   "error": "decider 'structured:ollama:gemma4:cloud' is not allowed: a caller can choose only 'local', 'ollama' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "structured",
+   "error": "decider 'structured' is not allowed: a caller can choose only 'local', 'ollama' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "structured:",
+   "error": "decider 'structured:' is not allowed: a caller can choose only 'local', 'ollama' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "nemotron",
+   "ok": "nemotron"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "nemotron:x",
+   "ok": "nemotron:x"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "jev",
+   "error": "decider 'jev' is not allowed: a caller can choose only 'local', 'ollama' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "ollama:x",
+   "ok": "ollama:x"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "ollama:gemma4:cloud",
+   "error": "decider 'ollama:gemma4:cloud' is not allowed: a caller can choose only 'local', 'ollama' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "decider",
+   "spec": "LOCAL",
+   "ok": "LOCAL"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "live provider",
+   "spec": "gemini-live:gemini-4-live",
+   "error": "live provider 'gemini-live:gemini-4-live' is not allowed: a caller can choose only 'gemini-live:gemini-live-1', 'ollama' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "live provider",
+   "spec": "gemini-live:gemini-4-flash-live",
+   "error": "live provider 'gemini-live:gemini-4-flash-live' is not allowed: a caller can choose only 'gemini-live:gemini-live-1', 'ollama' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "live provider",
+   "spec": "openai-realtime:gpt-6-realtime",
+   "error": "live provider 'openai-realtime:gpt-6-realtime' is not allowed: a caller can choose only 'gemini-live:gemini-live-1', 'ollama' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "live provider",
+   "spec": "fake",
+   "ok": "fake"
+  },
+  {
+   "config": "ollama bare allowlist",
+   "kind": "live provider",
+   "spec": "ollama:x",
+   "ok": "ollama:x"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "anthropic:claude-opus-5-5",
+   "error": "provider 'anthropic:claude-opus-5-5' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama', 'ollama:gemma4:cloud' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "anthropic",
+   "error": "provider 'anthropic' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama', 'ollama:gemma4:cloud' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "anthropic:claude-sonnet-5-5",
+   "error": "provider 'anthropic:claude-sonnet-5-5' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama', 'ollama:gemma4:cloud' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "openrouter:google/gemini-3.1-flash-lite",
+   "error": "provider 'openrouter:google/gemini-3.1-flash-lite' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama', 'ollama:gemma4:cloud' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "openrouter",
+   "error": "provider 'openrouter' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama', 'ollama:gemma4:cloud' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "gemini:gemini-4-flash",
+   "error": "provider 'gemini:gemini-4-flash' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama', 'ollama:gemma4:cloud' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "gemini:gemini-4-pro",
+   "error": "provider 'gemini:gemini-4-pro' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama', 'ollama:gemma4:cloud' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "fake",
+   "ok": "fake"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "fake:demo",
+   "ok": "fake:demo"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "ollama:qwen3-vl:8b",
+   "ok": "ollama:qwen3-vl:8b"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "lmstudio:x",
+   "ok": "lmstudio:x"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "vllm:x",
+   "ok": "vllm:x"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "openai-compatible:x",
+   "ok": "openai-compatible:x"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "nemotron:x",
+   "ok": "nemotron:x"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "openai:gpt-6-luna",
+   "error": "provider 'openai:gpt-6-luna' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama', 'ollama:gemma4:cloud' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "  ollama:qwen3-vl  ",
+   "ok": "ollama:qwen3-vl"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "",
+   "error": "invalid provider"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "   ",
+   "error": "invalid provider"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "error": "invalid provider"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": 7,
+   "error": "invalid provider"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": null,
+   "error": "invalid provider"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "OLLAMA:x",
+   "ok": "OLLAMA:x"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "ollama:gemma4:cloud",
+   "ok": "ollama:gemma4:cloud"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "ollama:qwen3-vl:235b-cloud",
+   "error": "provider 'ollama:qwen3-vl:235b-cloud' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama', 'ollama:gemma4:cloud' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "provider",
+   "spec": "ollama:gpt-oss:120b-cloud",
+   "error": "provider 'ollama:gpt-oss:120b-cloud' is not allowed: a caller can choose only 'ollama:qwen2.5vl:7b', 'ollama', 'ollama:gemma4:cloud' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "local",
+   "ok": "local"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "heuristic",
+   "ok": "heuristic"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "none",
+   "ok": "none"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "fake",
+   "ok": "fake"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "openai:gpt-6-luna",
+   "error": "decider 'openai:gpt-6-luna' is not allowed: a caller can choose only 'local', 'ollama', 'structured:ollama:gemma4:cloud' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "openai",
+   "error": "decider 'openai' is not allowed: a caller can choose only 'local', 'ollama', 'structured:ollama:gemma4:cloud' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "structured:ollama:qwen3-vl:8b",
+   "ok": "structured:ollama:qwen3-vl:8b"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "structured:openrouter:google/gemini-3.1-flash-lite",
+   "error": "decider 'structured:openrouter:google/gemini-3.1-flash-lite' is not allowed: a caller can choose only 'local', 'ollama', 'structured:ollama:gemma4:cloud' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "structured:anthropic:claude-opus-5-5",
+   "error": "decider 'structured:anthropic:claude-opus-5-5' is not allowed: a caller can choose only 'local', 'ollama', 'structured:ollama:gemma4:cloud' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "structured:ollama:gemma4:cloud",
+   "ok": "structured:ollama:gemma4:cloud"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "structured",
+   "error": "decider 'structured' is not allowed: a caller can choose only 'local', 'ollama', 'structured:ollama:gemma4:cloud' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "structured:",
+   "error": "decider 'structured:' is not allowed: a caller can choose only 'local', 'ollama', 'structured:ollama:gemma4:cloud' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "nemotron",
+   "ok": "nemotron"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "nemotron:x",
+   "ok": "nemotron:x"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "jev",
+   "error": "decider 'jev' is not allowed: a caller can choose only 'local', 'ollama', 'structured:ollama:gemma4:cloud' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "ollama:x",
+   "ok": "ollama:x"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "ollama:gemma4:cloud",
+   "error": "decider 'ollama:gemma4:cloud' is not allowed: a caller can choose only 'local', 'ollama', 'structured:ollama:gemma4:cloud' (add others to allowed_deciders in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "decider",
+   "spec": "LOCAL",
+   "ok": "LOCAL"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "live provider",
+   "spec": "gemini-live:gemini-4-live",
+   "error": "live provider 'gemini-live:gemini-4-live' is not allowed: a caller can choose only 'gemini-live:gemini-live-1', 'ollama', 'ollama:gemma4:cloud' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "live provider",
+   "spec": "gemini-live:gemini-4-flash-live",
+   "error": "live provider 'gemini-live:gemini-4-flash-live' is not allowed: a caller can choose only 'gemini-live:gemini-live-1', 'ollama', 'ollama:gemma4:cloud' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "live provider",
+   "spec": "openai-realtime:gpt-6-realtime",
+   "error": "live provider 'openai-realtime:gpt-6-realtime' is not allowed: a caller can choose only 'gemini-live:gemini-live-1', 'ollama', 'ollama:gemma4:cloud' (add others to allowed_providers in your config) or one that stays on this computer"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "live provider",
+   "spec": "fake",
+   "ok": "fake"
+  },
+  {
+   "config": "ollama cloud exact allowlist",
+   "kind": "live provider",
+   "spec": "ollama:x",
+   "ok": "ollama:x"
+  }
+ ],
+ "screen_local": [
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": true
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": true
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "structured:ollama:qwen2.5vl:7b",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": true
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [
+     "lmstudio"
+    ],
+    "allowed_deciders": [
+     "heuristic"
+    ],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": true
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "off",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": true
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "dexter:ws://127.0.0.1:8770/ws",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": true
+  },
+  {
+   "resolved": {
+    "provider": "openai:gpt-6-luna",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "chatgpt:default",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "openai:gpt-6-luna",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "structured:openai:gpt-6-luna",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [
+     "openrouter"
+    ],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [
+     "*"
+    ],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {
+    "FREEFALL_OLLAMA_BASE_URL": "http://gpu-box.lan:11434/v1"
+   },
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:gemma4:cloud",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen3-vl:235b-cloud",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:Qwen3-VL:235B-Cloud",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "structured:ollama:gemma4:cloud",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [
+     "ollama:gemma4:cloud"
+    ],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "openai-compatible:gemma4:cloud",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {
+    "FREEFALL_OPENAI_COMPATIBLE_BASE_URL": "http://127.0.0.1:11434/v1"
+   },
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:cloud-vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": true
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "dexter:wss://pointer.example.com/ws",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "dexter",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "someone-new",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "dexter",
+    "dexter_url": "ws://127.0.0.1:8770/ws",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": true
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "dexter",
+    "dexter_url": "wss://pointer.example.com/ws",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "dexter:ws://pointer.lan:8770/ws",
+    "dexter_url": "",
+    "dexter_allow_cleartext": true
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [
+     "ollama",
+     "openai:gpt-6-luna"
+    ],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [
+     "structured:openrouter"
+    ],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {},
+   "local": false
+  },
+  {
+   "resolved": {
+    "provider": "ollama:qwen2.5vl:7b",
+    "decider": "local",
+    "live_provider": "gemini-live:gemini-live-1",
+    "allowed_providers": [],
+    "allowed_deciders": [],
+    "pointer": "",
+    "dexter_url": "",
+    "dexter_allow_cleartext": false
+   },
+   "env": {
+    "FREEFALL_LMSTUDIO_BASE_URL": "http://192.168.1.9:1234/v1"
+   },
+   "local": true
   }
  ],
  "acting": {

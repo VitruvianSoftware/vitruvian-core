@@ -44,7 +44,7 @@ use super::http::{Http, failure_text, sse_json};
 use crate::frame::Frame;
 use crate::planner::{Message, ModelCall};
 
-pub const DEFAULT_MODEL: &str = "gemini-4-neon";
+pub const DEFAULT_MODEL: &str = "gemini-3.5-flash-lite";
 pub const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 pub const DEFAULT_ENVIRONMENT: &str = "ENVIRONMENT_DESKTOP";
 /// The model's grid: points run 0-999 on each axis.
@@ -784,14 +784,10 @@ impl ComputerUse {
                 .and_then(|mut stream| {
                     sse_json(&mut stream, |ev| {
                         if let Some(err) = ev.get("error") {
-                            let empty = Map::new();
-                            let err = err.as_object().unwrap_or(&empty);
-                            let status = [err.get("status"), err.get("code")]
-                                .into_iter()
-                                .flatten()
-                                .find(|v| is_truthy(v))
-                                .map_or_else(|| "unknown".to_string(), py_str);
-                            return Err(format!("Gemini Computer Use error: {status}"));
+                            return Err(format!(
+                                "Gemini Computer Use error: {}",
+                                super::gemini_stream_error_text(err, &secrets)
+                            ));
                         }
                         let candidates = ev.get("candidates").and_then(Value::as_array);
                         for cand in candidates.into_iter().flatten() {
@@ -863,11 +859,12 @@ impl ComputerUse {
                     }
                     return Ok(());
                 }
-                // A bad request with a thinking setting, before anything
-                // went out: once more without it.
+                // Some models reject a thinkingLevel with HTTP 400: drop it once
+                // and retry, reusing the frames encoded for this turn.
                 Err(e)
                     if !yielded
-                        && e.starts_with("HTTP 400 from ")
+                        && !retried
+                        && super::is_thinking_rejection(&e)
                         && payload["generationConfig"]
                             .as_object_mut()
                             .and_then(|g| g.remove("thinkingConfig"))
@@ -1953,7 +1950,7 @@ mod tests {
             ),
             (json!({"status": "", "code": 429}), "429"),
             (json!({}), "unknown"),
-            (json!("boom"), "unknown"),
+            (json!("boom"), "boom"),
         ] {
             let (base, _) = serve(vec![(
                 200,

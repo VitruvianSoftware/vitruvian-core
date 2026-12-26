@@ -268,6 +268,53 @@ fn the_privacy_check_matches_python() {
     }
 }
 
+#[test]
+fn privacy_inputs_match_python() {
+    let f = fixture();
+    let Some(pi) = f.get("privacy_inputs") else {
+        return;
+    };
+    for c in pi["box_around"].as_array().unwrap() {
+        let pts: Vec<(i64, i64, i64, i64)> = c["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (int(&p[0]), int(&p[1]), int(&p[2]), int(&p[3])))
+            .collect();
+        match privacy::box_around(&pts, 60, 80) {
+            Ok((a, b, x, y)) => assert_eq!(json!([a, b, x, y]), c["ok"], "{c}"),
+            Err(e) => assert_eq!(e, c["error"].as_str().unwrap(), "{c}"),
+        }
+    }
+    for c in pi["filter_rects"].as_array().unwrap() {
+        let got = privacy::filter_rects(c["rects"].as_array().unwrap());
+        assert_eq!(json!(got), c["filtered"], "{c}");
+    }
+    let mut in_png = vec![];
+    painted(40, 30, &json!([[10, 10, 30, 30, 255, 255, 255]]))
+        .write_to(&mut std::io::Cursor::new(&mut in_png), image::ImageFormat::Png)
+        .unwrap();
+    let mut all_png = vec![];
+    painted(40, 30, &json!([[0, 0, 40, 30, 255, 255, 255]]))
+        .write_to(&mut std::io::Cursor::new(&mut all_png), image::ImageFormat::Png)
+        .unwrap();
+    let cases = pi["lit_outside_rects"].as_array().unwrap();
+    assert_eq!(
+        privacy::lit_outside_rects(&all_png, cases[0]["rects"].as_array().unwrap(), 6).unwrap(),
+        cases[0]["frac"].as_f64().unwrap()
+    );
+    assert_eq!(
+        privacy::lit_outside_rects(&in_png, cases[1]["rects"].as_array().unwrap(), 6).unwrap(),
+        cases[1]["frac"].as_f64().unwrap()
+    );
+    // FrameGuard: empty learn replaces previous rects and holds frames again.
+    let mut g = privacy::FrameGuard::new(Some(&[json!([10, 10, 20, 20])]), Some((40, 30)), 0.005);
+    assert!(g.check_frame(&in_png).unwrap());
+    g.learn((40, 30), &[]);
+    assert!(!g.check_frame(&in_png).unwrap());
+    assert_eq!(g.unknown, Some((40, 30)));
+}
+
 /// Mean and largest difference of two RGB buffers.
 fn diff(a: &[u8], b: &[u8]) -> (f64, u8) {
     assert_eq!(a.len(), b.len());

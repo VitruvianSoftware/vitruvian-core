@@ -113,10 +113,11 @@ impl TaskStore {
         &self.tasks
     }
 
-    /// `note_for`: a note for this task, or for none.
+    /// `note_for`: a note for this task, or for none. Typed values are scrubbed
+    /// so notes never keep text the brain typed.
     pub fn note_for(&mut self, task: Option<i64>, text: &str) {
         let id = self.notes.len() as i64 + 1;
-        self.notes.push((id, task, text.to_string()));
+        self.notes.push((id, task, crate::typed_text::scrub(text)));
     }
 
     /// The task's last `limit` notes, oldest first.

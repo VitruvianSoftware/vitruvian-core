@@ -1,0 +1,379 @@
+{
+ "consts": {
+  "max_values": 512,
+  "min_value_chars": 3,
+  "word_only_below": 6,
+  "kinds": [
+   "text",
+   "payment",
+   "credential",
+   "password",
+   "card number"
+  ]
+ },
+ "kind_of": [
+  {
+   "value": "4111 1111 1111 1111",
+   "hint": "text",
+   "out": "card number"
+  },
+  {
+   "value": "4111111111111111",
+   "hint": "text",
+   "out": "card number"
+  },
+  {
+   "value": "4111-1111-1111-1111",
+   "hint": "password",
+   "out": "card number"
+  },
+  {
+   "value": "4111 1111 1111 1112",
+   "hint": "text",
+   "out": "text"
+  },
+  {
+   "value": "4111 1111 1111 1112",
+   "hint": "payment",
+   "out": "payment"
+  },
+  {
+   "value": "123456789012",
+   "hint": "text",
+   "out": "text"
+  },
+  {
+   "value": "41111111111111111111",
+   "hint": "text",
+   "out": "text"
+  },
+  {
+   "value": "secret",
+   "hint": "password",
+   "out": "password"
+  },
+  {
+   "value": "secret",
+   "hint": "credential",
+   "out": "credential"
+  },
+  {
+   "value": "secret",
+   "hint": "payment",
+   "out": "payment"
+  },
+  {
+   "value": "secret",
+   "hint": "unknown-kind",
+   "out": "text"
+  },
+  {
+   "value": "secret",
+   "hint": "text",
+   "out": "text"
+  }
+ ],
+ "typed_kind": [
+  {
+   "reason": "always asks: credentials: the focused field is a password field, or could not be read",
+   "out": "password"
+  },
+  {
+   "reason": "always asks: credentials: field \"Username\"",
+   "out": "credential"
+  },
+  {
+   "reason": "always asks: payment: field \"CVV\"",
+   "out": "payment"
+  },
+  {
+   "reason": "",
+   "out": "text"
+  },
+  {
+   "reason": null,
+   "out": "text"
+  },
+  {
+   "reason": "other reason",
+   "out": "text"
+  }
+ ],
+ "placeholder": [
+  {
+   "value": "",
+   "kind": "text",
+   "out": "[typed 0 chars: text]"
+  },
+  {
+   "value": "a",
+   "kind": "text",
+   "out": "[typed 1 char: text]"
+  },
+  {
+   "value": "ab",
+   "kind": "text",
+   "out": "[typed 2 chars: text]"
+  },
+  {
+   "value": "hunter2",
+   "kind": null,
+   "out": "[typed 7 chars: text]"
+  },
+  {
+   "value": "4111 1111 1111 1111",
+   "kind": null,
+   "out": "[typed 19 chars: card number]"
+  },
+  {
+   "value": "secret",
+   "kind": "password",
+   "out": "[typed 6 chars: password]"
+  }
+ ],
+ "stateless_scrub": [
+  {
+   "text": "type \"hunter2\"",
+   "out": "type [typed 7 chars: text]"
+  },
+  {
+   "text": "type #3 \"hunter2\" (ok)",
+   "out": "type #3 [typed 7 chars: text] (ok)"
+  },
+  {
+   "text": "write: “smart quotes”",
+   "out": "write [typed 12 chars: text]"
+  },
+  {
+   "text": "cmd 1.2  type \"unterminated",
+   "out": "cmd 1.2  type [typed 12 chars: text]"
+  },
+  {
+   "text": "type \"4111 1111 1111 1111\"",
+   "out": "type [typed 19 chars: card number]"
+  },
+  {
+   "text": "rejected: 'type \"abc\"' (too long)",
+   "out": "rejected: 'type [typed 3 chars: text]' (too long)"
+  },
+  {
+   "text": "press cmd+t",
+   "out": "press cmd+t"
+  },
+  {
+   "text": "",
+   "out": ""
+  },
+  {
+   "text": "type [typed 7 chars: text]",
+   "out": "type [typed 7 chars: text]"
+  },
+  {
+   "text": "{\"type\": \"object\"}",
+   "out": "{\"type\": \"object\"}"
+  },
+  {
+   "text": "type hunter2x",
+   "out": "type [typed 8 chars: text]"
+  },
+  {
+   "text": "type: hunter2x",
+   "out": "type [typed 8 chars: text]"
+  },
+  {
+   "text": "type #3 hunter2x",
+   "out": "type #3 [typed 8 chars: text]"
+  },
+  {
+   "text": "confirm: type hunter2x",
+   "out": "confirm: type [typed 8 chars: text]"
+  },
+  {
+   "text": "cmd 1.2  type ok",
+   "out": "cmd 1.2  type [typed 2 chars: text]"
+  },
+  {
+   "text": "- write hi",
+   "out": "- write [typed 2 chars: text]"
+  },
+  {
+   "text": "Type the query into the box",
+   "out": "Type the query into the box"
+  },
+  {
+   "text": "the type of field is unknown",
+   "out": "the type of field is unknown"
+  },
+  {
+   "text": "TYPE 'CaseInsensitive'",
+   "out": "TYPE [typed 15 chars: text]"
+  },
+  {
+   "text": "type `backticks`",
+   "out": "type [typed 9 chars: text]"
+  },
+  {
+   "text": "type ‘single smart’",
+   "out": "type [typed 12 chars: text]"
+  }
+ ],
+ "remembered": [
+  {
+   "value": "Tr0ub4dor&3-horse",
+   "kind": "password"
+  },
+  {
+   "value": "Tr0ub4dor&3-horse",
+   "kind": "text"
+  },
+  {
+   "value": "done",
+   "kind": "text"
+  },
+  {
+   "value": "ok",
+   "kind": "text"
+  },
+  {
+   "value": "alpha",
+   "kind": "credential"
+  },
+  {
+   "value": "alpha beta",
+   "kind": "payment"
+  },
+  {
+   "value": "4111 1111 1111 1111",
+   "kind": "text"
+  },
+  {
+   "value": "plain",
+   "kind": "text"
+  },
+  {
+   "value": "plain",
+   "kind": "credential"
+  }
+ ],
+ "stateful_scrub": [
+  {
+   "text": "done: signed in with Tr0ub4dor&3-horse, then Tr0ub4dor&3-horse!",
+   "out": "[typed 4 chars: text]: signed in with [typed 17 chars: password], then [typed 17 chars: password]!"
+  },
+  {
+   "text": "Tr0ub4dor&3-horse",
+   "out": "[typed 17 chars: password]"
+  },
+  {
+   "text": "undone, done.",
+   "out": "undone, [typed 4 chars: text]."
+  },
+  {
+   "text": "ok then",
+   "out": "ok then"
+  },
+  {
+   "text": "type \"ok\"",
+   "out": "type [typed 2 chars: text]"
+  },
+  {
+   "text": "alpha beta and alpha",
+   "out": "[typed 10 chars: payment] and [typed 5 chars: credential]"
+  },
+  {
+   "text": "paid with 4111 1111 1111 1111",
+   "out": "paid with [typed 19 chars: card number]"
+  },
+  {
+   "text": "plain and plaintext",
+   "out": "[typed 5 chars: credential] and plaintext"
+  }
+ ],
+ "scrub_obj": [
+  {
+   "obj": {
+    "a": [
+     "Tr0ub4dor&3-horse",
+     3,
+     true,
+     null,
+     [
+      "x",
+      "Tr0ub4dor&3-horse",
+      "type \"lunch with Priya at noon\""
+     ]
+    ],
+    "title": "email: Tr0ub4dor&3-horse",
+    "nested": {
+     "title": "keep? no Tr0ub4dor&3-horse",
+     "note": "note Tr0ub4dor&3-horse"
+    }
+   },
+   "keep": [],
+   "out": {
+    "a": [
+     "[typed 17 chars: password]",
+     3,
+     true,
+     null,
+     [
+      "x",
+      "[typed 17 chars: password]",
+      "type [typed 24 chars: text]"
+     ]
+    ],
+    "title": "email: [typed 17 chars: password]",
+    "nested": {
+     "title": "keep? no [typed 17 chars: password]",
+     "note": "note [typed 17 chars: password]"
+    }
+   }
+  },
+  {
+   "obj": {
+    "a": [
+     "Tr0ub4dor&3-horse",
+     3,
+     true,
+     null,
+     [
+      "x",
+      "Tr0ub4dor&3-horse",
+      "type \"lunch with Priya at noon\""
+     ]
+    ],
+    "title": "email: Tr0ub4dor&3-horse",
+    "nested": {
+     "title": "keep? no Tr0ub4dor&3-horse",
+     "note": "note Tr0ub4dor&3-horse"
+    }
+   },
+   "keep": [
+    "title"
+   ],
+   "out": {
+    "a": [
+     "[typed 17 chars: password]",
+     3,
+     true,
+     null,
+     [
+      "x",
+      "[typed 17 chars: password]",
+      "type [typed 24 chars: text]"
+     ]
+    ],
+    "title": "email: Tr0ub4dor&3-horse",
+    "nested": {
+     "title": "keep? no [typed 17 chars: password]",
+     "note": "note [typed 17 chars: password]"
+    }
+   }
+  }
+ ],
+ "eviction": {
+  "oldest_dropped": "secret_val_0000",
+  "kept_boundary": "[typed 15 chars: text]",
+  "newest_kept": "[typed 15 chars: text]"
+ }
+}

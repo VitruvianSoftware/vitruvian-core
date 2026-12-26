@@ -36,7 +36,16 @@ from pathlib import Path
 
 from freefall.brain.loop import global_shortcut, private_drive_shortcut
 from freefall.commands import Command, parse_line
-from freefall.server.dispatch import RECOVERY_HINTS, recoverable, type_too_long
+from freefall.server.dispatch import (
+    DRIVE_HINTS,
+    DRIVE_RECOVERABLE,
+    RECOVERY_HINTS,
+    WINDOWS_REFUSALS,
+    error_code,
+    not_installed,
+    recoverable,
+    type_too_long,
+)
 
 MODS = [
     "",
@@ -162,6 +171,85 @@ def main():
                 }
             )
     out = {"shortcuts": shortcuts, "typing": typing, "recovery": recovery}
+    held_cases = [
+        ("macos", "press 3", ["cmd", "shift"]),
+        ("macos", "press 4", ["rightcmd", "rightshift"]),
+        ("macos", "press shift+5", ["cmd"]),
+        ("macos", "hold 3", ["cmd", "shift"]),
+        ("macos", "hold cmd", ["shift", "3"]),
+        ("macos", 'type "3"', ["cmd", "shift"]),
+        ("macos", 'type "a4b"', ["cmd", "shift", "control"]),
+        ("macos", "press space", ["cmd"]),
+        ("macos", "hold space", ["rightcmd"]),
+        ("macos", 'type " "', ["cmd"]),
+        ("macos", "press cmd+fn+space", []),
+        ("macos", "press tab", ["cmd"]),
+        ("macos", 'type "\t"', ["cmd"]),
+        ("macos", "press cmd+option+escape", []),
+        ("macos", "press escape", ["cmd", "option"]),
+        ("macos", "hold cmd", []),
+        ("macos", "hold shift", ["cmd"]),
+        ("macos", "press cmd+shift+space", []),
+        ("macos", "press c", ["cmd"]),
+        ("macos", 'type "3"', ["shift"]),
+        ("macos", 'type "cmd+shift+3"', []),
+        ("macos", "click 10 10", ["cmd"]),
+        ("windows", "hold win", []),
+        ("windows", "hold rightwin", []),
+        ("windows", "press win+shift+s", []),
+        ("windows", "press win+g", []),
+        ("windows", "press win+alt+r", []),
+        ("windows", "press ctrl+shift+esc", []),
+        ("windows", "press alt+esc", []),
+        ("windows", "press tab", ["option"]),
+        ("windows", "hold tab", ["rightoption"]),
+        ("windows", 'type "\t"', ["option"]),
+        ("windows", "press escape", ["control"]),
+        ("windows", "press s", ["cmd", "shift"]),
+        ("windows", 'type "r"', ["cmd"]),
+        ("windows", "press s", ["control", "shift"]),
+        ("windows", 'type "r"', ["shift"]),
+        ("linux", "hold super", []),
+        ("linux", "press super+l", []),
+        ("linux", "press super+d", []),
+        ("linux", "press tab", ["option"]),
+        ("linux", "press f2", ["option"]),
+    ]
+    out["held_shortcuts"] = [
+        {
+            "platform": p,
+            "line": line,
+            "held": held,
+            "global": global_shortcut(cmd(line), p, held=held),
+            "private_drive": private_drive_shortcut(cmd(line), p, held=held),
+        }
+        for p, line, held in held_cases
+        if cmd(line) is not None
+    ]
+    hint_errors = (
+        list(RECOVERY_HINTS)
+        + list(WINDOWS_REFUSALS)
+        + [f"{w}: extra" for w in WINDOWS_REFUSALS]
+        + ["open_not_found: no such app", "stale_target", "denied", ""]
+    )
+    out["recovery_hints"] = [
+        {
+            "error": err,
+            "mode": mode,
+            "hint": recoverable(err, mode),
+        }
+        for err in hint_errors
+        for mode in ("dry-run", "background", "drive", "guide")
+    ]
+    out["error_codes"] = [
+        {"error": err, "code": error_code(err)} for err in hint_errors
+    ]
+    out["drive_recoverable"] = sorted(DRIVE_RECOVERABLE)
+    out["drive_hints"] = dict(DRIVE_HINTS)
+    out["not_installed"] = [
+        {"name": n, "out": not_installed(n)}
+        for n in ("Nonexistent", "  Slack  ", "", "   ", "x" * 100)
+    ]
     Path(sys.argv[1]).write_text(
         json.dumps(out, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
     )

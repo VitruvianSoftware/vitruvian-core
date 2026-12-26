@@ -288,6 +288,127 @@ pub fn model_space(model: &str) -> &'static str {
     }
 }
 
+/// Error text shown to the user for Gemini stream errors is cut here (after scrubbing).
+pub const GEMINI_ERROR_TEXT_LIMIT: usize = 400;
+const GENERIC_INVALID_ARGUMENT: &str = "request contains an invalid argument";
+
+/// `gemini.stream_error_text`: `STATUS: message` for an error object Gemini
+/// sends inside a stream, scrubbed of keys and cut to [`GEMINI_ERROR_TEXT_LIMIT`].
+pub fn gemini_stream_error_text(err: &Value, secrets: &[String]) -> String {
+    let Some(map) = err.as_object() else {
+        let raw = match err {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        return redact_provider_text(&raw, secrets)
+            .chars()
+            .take(GEMINI_ERROR_TEXT_LIMIT)
+            .collect();
+    };
+    let status = [map.get("status"), map.get("code")]
+        .into_iter()
+        .flatten()
+        .find(|v| match v {
+            Value::Null | Value::Bool(false) => false,
+            Value::String(s) => !s.is_empty(),
+            Value::Number(n) => n.as_f64() != Some(0.0),
+            _ => true,
+        })
+        .map_or_else(
+            || "unknown".to_string(),
+            |v| match v {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            },
+        );
+    let message = match map.get("message") {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
+    };
+    let text = if !message.is_empty() && !message.contains(&status) {
+        format!("{status}: {message}")
+    } else if !message.is_empty() {
+        message
+    } else {
+        status
+    };
+    redact_provider_text(&text, secrets)
+        .chars()
+        .take(GEMINI_ERROR_TEXT_LIMIT)
+        .collect()
+}
+
+/// `gemini.is_thinking_rejection`: true when an HTTP 400 error is about the
+/// thinking setting or Google's generic invalid-argument message.
+pub fn is_thinking_rejection(err: &str) -> bool {
+    if !err.contains("HTTP 400") {
+        return false;
+    }
+    let lower = err.to_lowercase();
+    let trimmed = lower.trim_end();
+    let stripped = match trimmed.strip_suffix(')') {
+        Some(before) => match before.rfind('(') {
+            Some(open) if !before[open + 1..].contains(')') => before[..open].trim_end(),
+            _ => trimmed,
+        },
+        None => trimmed,
+    };
+    stripped.contains("think")
+        || stripped
+            .trim_end()
+            .trim_end_matches('.')
+            .ends_with(GENERIC_INVALID_ARGUMENT)
+}
+
+/// Claude 5 models think unless told not to and count thinking against `max_tokens`.
+pub const ANTHROPIC_THINKING_HEADROOM: u32 = 2048;
+pub const ANTHROPIC_MAX_OUTPUT_CAP: u32 = 128_000;
+
+/// `anthropic.output_budget`: `max_tokens` for a reply of `max_tokens` visible tokens.
+pub fn anthropic_output_budget(model: &str, max_tokens: u32) -> u32 {
+    if !model.contains("claude") {
+        return max_tokens;
+    }
+    static CLAUDE_GENERATION: std::sync::OnceLock<fancy_regex::Regex> =
+        std::sync::OnceLock::new();
+    let re = CLAUDE_GENERATION.get_or_init(|| {
+        fancy_regex::Regex::new(r"claude-(?:[a-z]+-)?(\d+)").expect("valid claude regex")
+    });
+    if let Ok(Some(caps)) = re.captures(model)
+        && let Some(m) = caps.get(1)
+        && m.as_str().parse::<u32>().is_ok_and(|g| g < 5)
+    {
+        return max_tokens;
+    }
+    max_tokens.max(max_tokens.saturating_add(ANTHROPIC_THINKING_HEADROOM).min(ANTHROPIC_MAX_OUTPUT_CAP))
+}
+
+fn requires_unit_temperature(model: &str) -> bool {
+    let leaf = model.rsplit('/').next().unwrap_or(model).to_lowercase();
+    leaf.starts_with("kimi-")
+}
+
+/// `providers.spec_problem`: why a provider spec can never make a provider,
+/// or None. Builds nothing and needs no key.
+pub fn spec_problem(spec: &str) -> Option<String> {
+    let (vendor, model) = split_spec(spec);
+    if !VENDORS.contains(&vendor.as_str()) && !PILOT_VENDORS.contains(&vendor.as_str()) {
+        return Some(format!(
+            "unknown provider vendor {}; known: {}",
+            freefall_pycompat::text::repr(&vendor),
+            VENDORS.join(", ")
+        ));
+    }
+    if model.is_empty() && !["fake", "chatgpt", "codex"].contains(&vendor.as_str()) {
+        return Some(format!(
+            "provider spec {} needs a model, e.g. {vendor}:<model>",
+            freefall_pycompat::text::repr(spec)
+        ));
+    }
+    None
+}
+
 /// `gemini.default_thinking`: the lowest-latency thinking setting a model
 /// takes, or none (keep the model's default).
 pub fn gemini_thinking(model: &str) -> Option<Value> {
@@ -364,6 +485,8 @@ pub struct Model {
     http: Http,
     /// Cumulative token usage parsed from SSE responses since last `take_usage()`.
     usage: Mutex<crate::telemetry::TokenUsage>,
+    /// Provider-reported USD cost for the last call (`usage.cost`), if reported.
+    cost_usd: Mutex<Option<f64>>,
 }
 
 /// `split_spec`: "openrouter:google/gemini" -> ("openrouter", "google/gemini").
@@ -410,20 +533,11 @@ impl Model {
                 secrets: vec![],
                 http: Http::new(crate::session::BRAIN),
                 usage: Mutex::default(),
+                cost_usd: Mutex::new(None),
             });
         }
-        if !VENDORS.contains(&vendor.as_str()) && !PILOT_VENDORS.contains(&vendor.as_str()) {
-            return Err(format!(
-                "unknown provider vendor {}; known: {}",
-                freefall_pycompat::text::repr(&vendor),
-                VENDORS.join(", ")
-            ));
-        }
-        if model.is_empty() && !["fake", "chatgpt", "codex"].contains(&vendor.as_str()) {
-            return Err(format!(
-                "provider spec {} needs a model, e.g. {vendor}:<model>",
-                freefall_pycompat::text::repr(spec)
-            ));
+        if let Some(problem) = spec_problem(spec) {
+            return Err(problem);
         }
         let secrets = configured_secrets(env.0.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         let make = |api, name: String, vendor: &str, key, base_url, space| Model {
@@ -437,6 +551,7 @@ impl Model {
             secrets: secrets.clone(),
             http: Http::new(crate::session::BRAIN),
             usage: Mutex::default(),
+            cost_usd: Mutex::new(None),
         };
         Ok(match vendor.as_str() {
             "openai" | "openai-responses" => {
@@ -702,27 +817,42 @@ impl Model {
             };
             let data = data.trim();
             if data == "[DONE]" {
+                stream.drain_tail();
                 return Ok(());
             }
             let event: Value = serde_json::from_str(data)
                 .map_err(|_| format!("{host} sent a reply that is not valid JSON"))?;
             saw_event = true;
-            let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+            let Some(kind) = event
+                .as_object()
+                .and_then(|m| m.get("type"))
+                .and_then(Value::as_str)
+            else {
+                return Err(format!("{host} sent a stream event with no type"));
+            };
             match kind {
                 "response.output_text.delta" => {
-                    let delta = event.get("delta").and_then(Value::as_str).unwrap_or("");
+                    let Some(delta) = event.get("delta").and_then(Value::as_str) else {
+                        return Err(format!("{host} sent a text delta that is not text"));
+                    };
                     if !delta.is_empty() && !emit(delta) {
                         return Ok(());
                     }
                 }
                 "response.completed" => {
-                    if let Some(u) = event.get("response").and_then(|r| r.get("usage")) {
+                    let Some(done) = event.get("response").and_then(Value::as_object) else {
+                        return Err(format!(
+                            "{host} sent a completed event with no response object"
+                        ));
+                    };
+                    if let Some(u) = done.get("usage").and_then(Value::as_object) {
                         let inp = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
                         let out = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
                         if inp > 0 || out > 0 {
                             self.record_usage(inp, out);
                         }
                     }
+                    stream.drain_tail();
                     return Ok(());
                 }
                 "error" | "response.failed" | "response.incomplete" | "response.refusal.done" => {
@@ -803,7 +933,12 @@ impl Model {
             blocks.extend(last["content"].as_array().cloned().unwrap_or_default());
             last["content"] = Value::Array(blocks);
         }
-        let mut body = json!({"model": self.model, "max_tokens": max_tokens, "messages": convo, "stream": true});
+        let mut body = json!({
+            "model": self.model,
+            "max_tokens": anthropic_output_budget(&self.model, max_tokens),
+            "messages": convo,
+            "stream": true,
+        });
         if !system.is_empty() {
             body["system"] = json!(system);
         }
@@ -874,6 +1009,7 @@ impl Model {
             Ok(true)
         })?;
         if stopped {
+            stream.drain_tail();
             Ok(())
         } else {
             Err("Anthropic stream ended before message_stop".into())
@@ -949,27 +1085,10 @@ impl Model {
                 .and_then(|mut stream| {
                     sse_json(&mut stream, |ev| {
                         if let Some(err) = ev.get("error") {
-                            let empty = Map::new();
-                            let err = err.as_object().unwrap_or(&empty);
-                            let status = match err.get("status") {
-                                Some(Value::String(s)) => s.clone(),
-                                Some(other) => other.to_string(),
-                                None => "unknown".into(),
-                            };
-                            let message = match err.get("message") {
-                                Some(Value::String(s)) => s.clone(),
-                                Some(Value::Null) | None => String::new(),
-                                Some(other) => other.to_string(),
-                            };
-                            let detail: String = redact_provider_text(&message, &self.secrets)
-                                .chars()
-                                .take(200)
-                                .collect();
-                            return Err(if detail.is_empty() {
-                                format!("Gemini error: {status}")
-                            } else {
-                                format!("Gemini error: {status}: {detail}")
-                            });
+                            return Err(format!(
+                                "Gemini error: {}",
+                                gemini_stream_error_text(err, &self.secrets)
+                            ));
                         }
                         if let Some(u) = ev.get("usageMetadata") {
                             let inp = u
@@ -1022,11 +1141,12 @@ impl Model {
                     }
                     return Ok(());
                 }
-                // A bad request with a thinking setting, before any text
-                // went on: once more without it.
+                // Some models reject a thinking setting with HTTP 400: drop it
+                // once and retry, reusing the frames encoded for this turn.
                 Err(e)
                     if !yielded
-                        && e.starts_with("HTTP 400 from ")
+                        && !retried
+                        && is_thinking_rejection(&e)
                         && body["generationConfig"]
                             .as_object_mut()
                             .and_then(|g| g.remove("thinkingConfig"))
@@ -1100,7 +1220,7 @@ impl Model {
             "messages": out,
             "stream": true,
             "max_tokens": max_tokens,
-            "temperature": 0.2,
+            "temperature": if requires_unit_temperature(&self.model) { json!(1) } else { json!(0.2) },
             "stream_options": {"include_usage": true},
         });
         for (k, v) in extra {
@@ -1136,6 +1256,12 @@ impl Model {
                 if inp > 0 || out > 0 {
                     self.record_usage(inp, out);
                 }
+                if let Some(cost) = u.get("cost").and_then(Value::as_f64)
+                    && cost.is_finite()
+                    && cost >= 0.0
+                {
+                    *self.cost_usd.lock().unwrap() = Some(cost);
+                }
             }
             for choice in ev
                 .get("choices")
@@ -1160,6 +1286,11 @@ impl Model {
         let mut u = self.usage.lock().unwrap();
         u.input_tokens = u.input_tokens.saturating_add(input);
         u.output_tokens = u.output_tokens.saturating_add(output);
+    }
+
+    /// Take the provider-reported USD cost for the last call (`usage.cost`).
+    pub fn take_cost_usd(&self) -> Option<f64> {
+        self.cost_usd.lock().unwrap().take()
     }
 
     /// Gemini repeats cumulative `usageMetadata` on multiple SSE chunks; keep

@@ -29,9 +29,11 @@
 use std::path::PathBuf;
 
 use freefall_lines::{Command, Parsed, parse_line};
-use pilot_brain::modes::{global_shortcut, may_recover, private_drive_shortcut, type_too_long};
+use pilot_brain::modes::{
+    DRIVE_HINTS, DRIVE_RECOVERABLE, error_code, global_shortcut, global_shortcut_held,
+    not_installed, private_drive_shortcut, private_drive_shortcut_held, recoverable, type_too_long,
+};
 use pilot_brain::prompt::Platform;
-use pilot_brain::session::recovery_hint;
 use serde_json::Value;
 
 fn fixture() -> Value {
@@ -119,12 +121,88 @@ fn refusals_are_recoverable_in_the_modes_python_allows() {
     for c in f["recovery"].as_array().unwrap() {
         let error = c["error"].as_str().unwrap();
         let mode = c["mode"].as_str().unwrap();
-        let code = error.split(':').next().unwrap_or("").trim();
-        let got = may_recover(mode) && recovery_hint(code).is_some();
+        let got = recoverable(error, mode).is_some();
         assert_eq!(
             got,
             c["recoverable"].as_bool().unwrap(),
             "{error:?} in {mode}"
         );
+    }
+}
+
+#[test]
+fn held_shortcuts_match_python() {
+    let f = fixture();
+    let Some(cases) = f.get("held_shortcuts").and_then(Value::as_array) else {
+        return;
+    };
+    assert!(cases.len() >= 35, "{} held_shortcuts cases", cases.len());
+    let mut failures = vec![];
+    for c in cases {
+        let text = c["line"].as_str().unwrap();
+        let p = platform(c["platform"].as_str().unwrap());
+        let held: Vec<&str> = c["held"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h.as_str().unwrap())
+            .collect();
+        let cmd = line(text);
+        let got = (
+            global_shortcut_held(&cmd, p, &held),
+            private_drive_shortcut_held(&cmd, p, &held),
+        );
+        let want = (
+            c["global"].as_bool().unwrap(),
+            c["private_drive"].as_bool().unwrap(),
+        );
+        if got != want {
+            failures.push(format!("{text} held={held:?} on {p:?}: rust {got:?}, python {want:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn recovery_hints_error_codes_and_not_installed_match_python() {
+    let f = fixture();
+    if let Some(cases) = f.get("recovery_hints").and_then(Value::as_array) {
+        for c in cases {
+            let error = c["error"].as_str().unwrap();
+            let mode = c["mode"].as_str().unwrap();
+            assert_eq!(
+                recoverable(error, mode),
+                c["hint"].as_str(),
+                "recoverable({error:?}, {mode:?})"
+            );
+        }
+    }
+    if let Some(cases) = f.get("error_codes").and_then(Value::as_array) {
+        for c in cases {
+            let error = c["error"].as_str().unwrap();
+            assert_eq!(error_code(error), c["code"].as_str().unwrap(), "{error:?}");
+        }
+    }
+    if let Some(dr) = f.get("drive_recoverable") {
+        assert_eq!(serde_json::json!(DRIVE_RECOVERABLE), *dr);
+    }
+    if let Some(dh) = f.get("drive_hints").and_then(Value::as_object) {
+        for (k, v) in dh {
+            assert_eq!(
+                DRIVE_HINTS.iter().find(|(ck, _)| *ck == k).map(|(_, hv)| *hv),
+                v.as_str(),
+                "DRIVE_HINTS[{k:?}]"
+            );
+        }
+    }
+    if let Some(cases) = f.get("not_installed").and_then(Value::as_array) {
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let want = c["out"]
+                .as_str()
+                .unwrap()
+                .replace("Freefall", "Vitruvian Pilot");
+            assert_eq!(not_installed(name), want, "not_installed({name:?})");
+        }
     }
 }

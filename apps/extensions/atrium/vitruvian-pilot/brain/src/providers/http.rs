@@ -62,6 +62,21 @@ impl Stream {
             Err(e) => Some(Err(format!("the reply stopped: {e}"))),
         }
     }
+
+    /// Finish reading what is left of a stream in the background so the
+    /// underlying connection can return to the pool without delaying the caller.
+    pub fn drain_tail(mut self) {
+        let _ = std::thread::Builder::new()
+            .name("pilot-http-drain".into())
+            .spawn(move || {
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = self.reader.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                }
+            });
+    }
 }
 
 pub struct Http {
@@ -241,6 +256,7 @@ pub fn safe_error_text(body: &[u8], limit: usize, secrets: &[String]) -> String 
 struct SseData<'a> {
     stream: &'a mut Stream,
     ended: bool,
+    saw_data: bool,
 }
 
 impl SseData<'_> {
@@ -262,13 +278,15 @@ impl SseData<'_> {
             }
             if let Some(data) = line.strip_prefix("data:") {
                 let data = data.trim();
+                if data.is_empty() {
+                    continue;
+                }
+                self.saw_data = true;
                 if data == "[DONE]" {
                     self.ended = true;
                     return Ok(Some(None));
                 }
-                if !data.is_empty() {
-                    return Ok(Some(Some(data.to_string())));
-                }
+                return Ok(Some(Some(data.to_string())));
             }
         }
     }
@@ -285,6 +303,7 @@ pub fn sse_json(
     let mut items = SseData {
         stream,
         ended: false,
+        saw_data: false,
     };
     let mut pending: Vec<String> = vec![];
     while let Some(data) = items.next()? {
@@ -316,6 +335,21 @@ pub fn sse_json(
             }
             Err(_) => {}
         }
+    }
+    if !items.saw_data {
+        let kind = items
+            .stream
+            .content_type
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim();
+        let kind = if kind.is_empty() {
+            "no content type"
+        } else {
+            kind
+        };
+        return Err(format!("sent no stream events (reply type {kind})"));
     }
     Ok(())
 }

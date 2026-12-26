@@ -65,6 +65,12 @@ pub struct Choices {
     pub live_provider: String,
     pub allowed_providers: Vec<String>,
     pub allowed_deciders: Vec<String>,
+    /// Pointer lane setting (`""`, `"off"`, `"none"`, `"dexter"`, `"dexter:ws://..."`).
+    pub pointer: String,
+    /// `FREEFALL_DEXTER_URL` override when `pointer` is `"dexter"`.
+    pub dexter_url: String,
+    /// `FREEFALL_DEXTER_ALLOW_CLEARTEXT`.
+    pub dexter_allow_cleartext: bool,
     /// Where base URLs come from (FREEFALL_<VENDOR>_BASE_URL).
     pub env: Env,
 }
@@ -105,8 +111,19 @@ fn loopback_server(choices: &Choices, vendor: &str) -> bool {
     is_loopback(&crate::providers::http::host(&url))
 }
 
-/// `is_local`: the spec keeps everything on this computer.
+/// An Ollama cloud model (`gemma4:cloud`, `qwen3-vl:235b-cloud`): the local
+/// server forwards its requests to Ollama's servers.
+fn ollama_cloud(spec: &str) -> bool {
+    let s = spec.trim().to_ascii_lowercase();
+    s.ends_with(":cloud") || s.ends_with("-cloud")
+}
+
+/// `is_local`: the spec keeps everything on this computer. An Ollama cloud tag
+/// never does, whatever server answers it.
 pub fn is_local(kind: Kind, spec: &str, choices: &Choices) -> bool {
+    if ollama_cloud(spec) {
+        return false;
+    }
     let (vendor, rest) = split_spec(spec);
     if kind == Kind::Decider {
         if OFFLINE_DECIDERS.contains(&vendor.as_str()) {
@@ -123,11 +140,52 @@ pub fn is_local(kind: Kind, spec: &str, choices: &Choices) -> bool {
     SELF_HOSTED.contains(&vendor.as_str()) && loopback_server(choices, &vendor)
 }
 
+fn pointer_is_local(choices: &Choices) -> bool {
+    if crate::point::pointer_off(&choices.pointer) {
+        return true;
+    }
+    let dexter_url = if !choices.dexter_url.is_empty() {
+        choices.dexter_url.as_str()
+    } else {
+        choices.env.get("FREEFALL_DEXTER_URL").unwrap_or("")
+    };
+    let allow_cleartext = choices.dexter_allow_cleartext
+        || choices
+            .env
+            .get("FREEFALL_DEXTER_ALLOW_CLEARTEXT")
+            .is_some_and(crate::point::env_true);
+    let Ok(url) = crate::point::pointer_url(&choices.pointer, dexter_url, allow_cleartext) else {
+        return false;
+    };
+    let Ok(parts) = crate::point::urlsplit(&url) else {
+        return false;
+    };
+    parts.hostname().is_some_and(|h| is_loopback(&h))
+}
+
+/// `screen_stays_local`: true when, outside Live, no frame or app text leaves
+/// this computer (public #2045). Unsure means `false`.
+pub fn screen_stays_local(choices: &Choices) -> bool {
+    let planners: Vec<&str> = configured(Kind::Provider, choices);
+    let deciders: Vec<&str> = configured(Kind::Decider, choices);
+    !planners.is_empty()
+        && !planners
+            .iter()
+            .chain(deciders.iter())
+            .any(|s| ollama_cloud(s))
+        && planners.iter().all(|s| is_local(Kind::Provider, s, choices))
+        && deciders.iter().all(|s| is_local(Kind::Decider, s, choices))
+        && pointer_is_local(choices)
+}
+
 /// `_same`: `spec` is what `allowed` names (`*`: anything; no model: any
-/// model of that vendor).
+/// model of that vendor, except an Ollama cloud tag which requires an exact entry).
 fn same(spec: &str, allowed: &str) -> bool {
     if allowed.trim() == "*" {
         return true;
+    }
+    if ollama_cloud(spec) {
+        return spec == allowed.trim();
     }
     let (vendor, rest) = split_spec(spec);
     let (a_vendor, a_rest) = split_spec(allowed);

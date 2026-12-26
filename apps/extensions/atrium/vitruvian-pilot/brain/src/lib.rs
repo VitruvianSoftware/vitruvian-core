@@ -27,6 +27,7 @@
 //! Every part is held to what the Python brain does: see the parity tests.
 
 pub mod acting;
+pub mod activity;
 pub mod app_notes;
 pub mod control;
 pub mod crop;
@@ -58,4 +59,5 @@ pub mod stream_guard;
 pub mod tasks;
 pub mod telemetry;
 pub mod textrules;
+pub mod typed_text;
 pub mod workflows;

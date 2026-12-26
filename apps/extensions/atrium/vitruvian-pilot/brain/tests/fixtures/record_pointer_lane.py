@@ -786,6 +786,40 @@ def main():
         )
         out["summaries"].append({"in": s, "out": r.summary()})
     out["runs"] = record_runs()
+    # privacy inputs (test_privacy_inputs.py)
+    buf = BytesIO()
+    painted(40, 30, [[10, 10, 30, 30, 255, 255, 255]]).save(buf, "PNG")
+    frame_in = buf.getvalue()
+    buf2 = BytesIO()
+    painted(40, 30, [[0, 0, 40, 30, 255, 255, 255]]).save(buf2, "PNG")
+    frame_all = buf2.getvalue()
+    box_cases = []
+    for pts in ([], [(10, 20, 30, 40)], [(0, 5, 10, 10), (20, 1, 5, 15)]):
+        try:
+            box_cases.append({"points": [list(p) for p in pts], "ok": list(privacy.box_around(pts))})
+        except ValueError as exc:
+            box_cases.append({"points": [list(p) for p in pts], "error": str(exc)})
+    rects_cases = [
+        {"rects": [["0", "0", "10", "10"], [0, 0, 10, 10]], "filtered": privacy._rects([["0", "0", "10", "10"], [0, 0, 10, 10]])},
+        {"rects": [[0, 0, None, 10]], "filtered": privacy._rects([[0, 0, None, 10]])},
+        {"rects": [[0, 0, 10]], "filtered": privacy._rects([[0, 0, 10]])},
+        {"rects": [[0, 0, True, 10]], "filtered": privacy._rects([[0, 0, True, 10]])},
+        {"rects": [[10, 10, 20, 20]], "filtered": privacy._rects([[10, 10, 20, 20]])},
+    ]
+    out["privacy_inputs"] = {
+        "box_around": box_cases,
+        "filter_rects": rects_cases,
+        "lit_outside_rects": [
+            {
+                "rects": [[0, 0, 10]],
+                "frac": privacy.lit_outside_rects(frame_all, [[0, 0, 10]]),
+            },
+            {
+                "rects": [[10, 10, 20, 20]],
+                "frac": privacy.lit_outside_rects(frame_in, [[10, 10, 20, 20]]),
+            },
+        ],
+    }
     Path(sys.argv[1]).write_text(
         json.dumps(out, indent=None, sort_keys=True, separators=(",", ":")) + "\n"
     )

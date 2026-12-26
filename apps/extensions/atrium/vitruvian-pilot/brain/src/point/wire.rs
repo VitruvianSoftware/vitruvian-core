@@ -36,8 +36,11 @@ pub const PROTOCOL_VERSION: i128 = 106;
 /// x, y (0..1 of the capture), left, right, scroll.
 pub const STATE_WIDTH: usize = 5;
 pub const ROW_WIDTH: usize = 5;
+pub const ROW_FIELDS: [&str; ROW_WIDTH] = ["x", "y", "left", "right", "scroll"];
 pub const STEP_STATUSES: &[&str] = &["none", "complete", "impossible"];
 pub const MAX_ROWS: usize = 64;
+/// Past this scroll gain one step stops being a gesture; the client posts Int32 wheel lines.
+pub const MAX_SCROLL_GAIN: f64 = 100.0;
 
 /// The server sent something this client does not accept.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -317,6 +320,42 @@ fn num(raw: &Value, name: &str) -> Result<f64, WireError> {
     Ok(x)
 }
 
+/// `_level`: a 0..1 level (or -1..1 for signed `scroll`).
+fn level(value: &Value, name: &str) -> Result<f64, WireError> {
+    let x = match value {
+        Value::Int(i) => *i as f64,
+        Value::Float(f) if f.is_finite() => *f,
+        _ => return bad(format!("field '{name}' must be a finite number")),
+    };
+    let (low, low_str) = if name == "scroll" {
+        (-1.0, "-1")
+    } else {
+        (0.0, "0")
+    };
+    if !(low..=1.0).contains(&x) {
+        return bad(format!("field '{name}' must be {low_str}..1, not {}", repr(value)));
+    }
+    Ok(x)
+}
+
+/// `_unit`: a 0..1 numeric field inside a map.
+fn unit(raw: &Value, name: &str) -> Result<f64, WireError> {
+    let value = num(raw, name)?;
+    level(&Value::Float(value), name)
+}
+
+/// `_gain`: a scroll gain in 0..=MAX_SCROLL_GAIN.
+fn gain(raw: &Value, name: &str) -> Result<f64, WireError> {
+    let value = num(raw, name)?;
+    if !(0.0..=MAX_SCROLL_GAIN).contains(&value) {
+        return bad(format!(
+            "field '{name}' must be 0..100, not {}",
+            py_float(value)
+        ));
+    }
+    Ok(value)
+}
+
 fn str_field(raw: &Value, name: &str) -> Result<String, WireError> {
     match field(raw, name, Kind::Str)? {
         Value::Str(s) => Ok(s.clone()),
@@ -383,10 +422,10 @@ pub fn decode(data: &[u8], binary: bool) -> Result<Message, WireError> {
                     field(sched, "image_on_every_capture", Kind::Bool)?,
                     Value::Bool(true)
                 ),
-                button_threshold: num(play, "button_threshold")?,
-                cursor_deadzone: num(play, "cursor_deadzone")?,
-                scroll_threshold: num(play, "scroll_threshold")?,
-                scroll_gain: num(play, "scroll_gain")?,
+                button_threshold: unit(play, "button_threshold")?,
+                cursor_deadzone: unit(play, "cursor_deadzone")?,
+                scroll_threshold: unit(play, "scroll_threshold")?,
+                scroll_gain: gain(play, "scroll_gain")?,
                 combine: str_field(combine, "name")?,
                 model,
             })
@@ -416,8 +455,8 @@ pub fn decode(data: &[u8], binary: bool) -> Result<Message, WireError> {
                     return bad("an action row needs 5 values");
                 }
                 let mut out = [0.0; ROW_WIDTH];
-                for (slot, v) in out.iter_mut().zip(vals) {
-                    *slot = num(&Value::map(vec![("v", v.clone())]), "v")?;
+                for ((slot, v), field_name) in out.iter_mut().zip(vals).zip(ROW_FIELDS) {
+                    *slot = level(v, field_name)?;
                 }
                 parsed.push(out);
             }

@@ -66,25 +66,47 @@ fn first_chars(text: &str, n: usize) -> &str {
     }
 }
 
+/// Percent-encode a string matching Python's `urllib.parse.quote(s, safe="")`.
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 /// The values of every key env var that is set, longest first: the names
 /// Freefall knows (`config.DEFAULT_KEY_ENVS`) and any name ending in
-/// _API_KEY, _KEY, _TOKEN or _SECRET.
+/// _API_KEY, _KEY, _TOKEN or _SECRET. Includes trimmed and percent-encoded
+/// forms so pasted whitespace or URL-encoded keys are scrubbed too.
 pub fn configured_secrets<'a>(env: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<String> {
     let known: Vec<&str> = super::KEY_ENVS
         .iter()
         .flat_map(|(_, names)| names.iter().copied())
         .collect();
-    let mut values: Vec<String> = env
-        .into_iter()
-        .filter(|(name, value)| {
-            value.chars().count() >= MIN_SECRET_LEN
-                && (known.contains(name)
-                    || SECRET_SUFFIXES
-                        .iter()
-                        .any(|s| name.to_uppercase().ends_with(s)))
-        })
-        .map(|(_, v)| v.to_string())
-        .collect();
+    let mut values: Vec<String> = Vec::new();
+    for (name, value) in env {
+        if !known.contains(&name)
+            && !SECRET_SUFFIXES
+                .iter()
+                .any(|s| name.to_uppercase().ends_with(s))
+        {
+            continue;
+        }
+        for v in [value, value.trim()] {
+            if v.chars().count() >= MIN_SECRET_LEN {
+                values.push(v.to_string());
+            }
+            let enc = percent_encode(v);
+            if enc.chars().count() >= MIN_SECRET_LEN {
+                values.push(enc);
+            }
+        }
+    }
     values.sort();
     values.dedup();
     values.sort_by_key(|v| std::cmp::Reverse(v.chars().count()));
@@ -159,19 +181,90 @@ static PATTERNS: LazyLock<Vec<(Regex, Repl)>> = LazyLock::new(|| {
     ]
 });
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| re(r"\S+"));
+/// A key cut short: at least this many of its first (or last) characters.
+const CUT_LEN: usize = 12;
+static KEY_SHAPED: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^(?=.*[0-9])(?=.*[A-Za-z])[A-Za-z0-9._~+/=\-]{16,}$"));
 
-/// `text` with the `secrets` (`configured_secrets`), URL credentials and
-/// token shapes scrubbed.
-pub fn redact(text: &str, secrets: &[String]) -> String {
+/// Scrub a key cut short by a caller that truncated before scrubbing.
+/// Only called for key-shaped ASCII values (`KEY_SHAPED`).
+fn scrub_cut(mut text: String, value: &str) -> String {
+    let vb = value.as_bytes();
+    let head = &value[..CUT_LEN];
+    let tail = &value[value.len() - CUT_LEN..];
+    let mut from = 0;
+    while let Some(rel) = text[from..].find(head) {
+        let i = from + rel;
+        let tb = text.as_bytes();
+        let mut j = i + CUT_LEN;
+        while j < tb.len() && j - i < vb.len() && tb[j] == vb[j - i] {
+            j += 1;
+        }
+        text.replace_range(i..j, MARK);
+        from = i + MARK.len();
+    }
+    let mut from = 0;
+    while let Some(rel) = text[from..].find(tail) {
+        let i = from + rel;
+        let tb = text.as_bytes();
+        let mut j = i;
+        let mut k = vb.len() - CUT_LEN;
+        while j > 0 && k > 0 && tb[j - 1] == vb[k - 1] {
+            j -= 1;
+            k -= 1;
+        }
+        text.replace_range(j..i + CUT_LEN, MARK);
+        from = j + MARK.len();
+    }
+    text
+}
+
+fn replace_case_insensitive(text: &str, value: &str) -> String {
+    match Regex::new(&format!("(?i){}", fancy_regex::escape(value))) {
+        Ok(rx) => sub(&rx, text, |_| MARK.to_string()),
+        Err(_) => MARK.to_string(),
+    }
+}
+
+fn scrub(text: &str, secrets: &[String], keep_tail: bool) -> String {
     if text.is_empty() {
         return String::new();
     }
-    let mut text = first_chars(text, MAX_SCAN).to_string();
+    let (head_slice, rest_slice) = match text.char_indices().nth(MAX_SCAN) {
+        Some((at, _)) => (&text[..at], if keep_tail { &text[at..] } else { "" }),
+        None => (text, ""),
+    };
+    let mut text = head_slice.to_string();
+    let mut rest = rest_slice.to_string();
+    let mut folded = text.to_lowercase();
+    let mut rest_folded = if rest.is_empty() {
+        String::new()
+    } else {
+        rest.to_lowercase()
+    };
     // Longest first: a short value that prefixes a longer one would leave
     // the longer one's tail visible.
     for value in secrets {
-        if text.contains(value.as_str()) {
-            text = text.replace(value.as_str(), MARK);
+        if value.chars().count() < MIN_SECRET_LEN {
+            continue;
+        }
+        let low = value.to_lowercase();
+        if folded.contains(&low) {
+            text = replace_case_insensitive(&text, value);
+            folded = text.to_lowercase();
+        }
+        if !rest.is_empty() && rest_folded.contains(&low) {
+            rest = replace_case_insensitive(&rest, value);
+            rest_folded = rest.to_lowercase();
+        }
+    }
+    for value in secrets {
+        if value.is_ascii()
+            && value.len() >= CUT_LEN
+            && (text.contains(&value[..CUT_LEN]) || text.contains(&value[value.len() - CUT_LEN..]))
+            && KEY_SHAPED.is_match(value).unwrap_or(false)
+        {
+            text = scrub_cut(text, value);
         }
     }
     if text.contains("://") {
@@ -183,7 +276,53 @@ pub fn redact(text: &str, secrets: &[String]) -> String {
             Mark => MARK.to_string(),
         });
     }
-    text
+    if rest.is_empty() {
+        text
+    } else {
+        text.push_str(&rest);
+        text
+    }
+}
+
+/// `text` with the `secrets` (`configured_secrets`, in any case or cut short),
+/// URL credentials and token shapes scrubbed.
+pub fn redact(text: &str, secrets: &[String]) -> String {
+    scrub(text, secrets, false)
+}
+
+/// `redact_value`: recursively scrub every string (and object key) in a JSON
+/// value without truncating past `MAX_SCAN`.
+pub fn redact_value(value: &serde_json::Value, secrets: &[String]) -> serde_json::Value {
+    match value {
+        serde_json::Value::String(s) => serde_json::Value::String(scrub(s, secrets, true)),
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(|v| redact_value(v, secrets)).collect())
+        }
+        serde_json::Value::Object(map) => {
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (k, v) in map {
+                out.insert(scrub(k, secrets, true), redact_value(v, secrets));
+            }
+            serde_json::Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
+/// `describe_error`: `Type: message` (or `message`), scrubbed before cutting to `limit`.
+pub fn describe_error(
+    err_type: &str,
+    msg: &str,
+    secrets: &[String],
+    limit: usize,
+    with_type: bool,
+) -> String {
+    let text = if with_type {
+        format!("{err_type}: {msg}")
+    } else {
+        msg.to_string()
+    };
+    first_chars(&redact(&text, secrets), limit).to_string()
 }
 
 static KEYISH_RUN: LazyLock<Regex> =

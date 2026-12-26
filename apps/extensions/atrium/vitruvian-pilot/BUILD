@@ -556,6 +556,19 @@ rust_test(
 )
 
 rust_test(
+    name = "pilot_brain_typed_text_parity_test",
+    size = "small",
+    srcs = ["brain/tests/typed_text_parity.rs"],
+    data = ["brain/tests/fixtures/typed_text.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"TYPED_TEXT": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/typed_text.json"},
+    deps = [
+        ":pilot_brain",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_test(
     name = "pilot_brain_instant_parity_test",
     size = "small",
     srcs = ["brain/tests/instant_parity.rs"],
