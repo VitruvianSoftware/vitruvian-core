@@ -105,9 +105,6 @@ fn cmd_permissions(cfg: &Config, terminal: bool) -> Result<()> {
         &mut stdin.lock(),
         &mut std::io::stdout(),
         &permissions::SystemOpener,
-        &now_unix,
-        &vitruvian_relay_connector::state::uptime,
-        &std::thread::sleep,
         &permissions::Stop::system(),
     );
     // Stopped (Ctrl-C, `kill`) after the questions: the request was taken back
@@ -138,15 +135,7 @@ fn cmd_permissions_ask(cfg: &Config, key: &str) -> std::result::Result<(), permi
     // The setup window may stop this on its own timeout: take the request
     // back first (see `permissions::ask_one`).
     permissions::catch_stop_signals();
-    permissions::ask_one(
-        &cfg.dir,
-        &permissions::SystemStatus { dir: &cfg.dir },
-        key,
-        &now_unix,
-        &vitruvian_relay_connector::state::uptime,
-        &std::thread::sleep,
-        &permissions::stop_exit_code,
-    )
+    permissions::ask_agent(&cfg.dir, key)
 }
 
 /// Ends the hidden `--report` / `--ask` modes: a failure prints one short

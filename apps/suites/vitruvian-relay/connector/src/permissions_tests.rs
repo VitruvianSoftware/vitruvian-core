@@ -704,18 +704,7 @@ fn no_agent_is_an_error() {
     let (_root, cfg) = setup("no-agent", &["~"]);
     let mut out = Vec::new();
     let opener = FakeOpener::default();
-    let err = run(
-        &cfg,
-        true,
-        &mut NoInput,
-        &mut out,
-        &opener,
-        &|| 1000,
-        &|| Duration::ZERO,
-        &|_| panic!("slept"),
-        &Stop::never(),
-    )
-    .unwrap_err();
+    let err = run(&cfg, true, &mut NoInput, &mut out, &opener, &Stop::never()).unwrap_err();
     assert_eq!(err, NOT_RUNNING);
     // And with the injected one.
     let mut agent = FakeAgent::new(|_| None);
@@ -1668,7 +1657,12 @@ fn the_agents_check_asks_a_child_for_every_read() {
     let states = |r: &Report| r.items.iter().map(|(_, st)| *st).collect::<Vec<_>>();
     let runs = || child.runs.load(std::sync::atomic::Ordering::SeqCst);
 
+    let before = crate::state::uptime();
     let first = check(&again);
+    // On the clock the commands compare it with (see `LostWatch`).
+    let began = first.began.expect("a start time");
+    assert!(Duration::ZERO < before && before <= began);
+    assert!(began <= crate::state::uptime());
     assert_eq!(runs(), 1);
     assert!(states(&first).iter().all(|s| *s == State::NotAsked));
     // The person answered Allow: the next read says so, though nothing in
@@ -2015,48 +2009,139 @@ fn ask_refuses_unknown_and_unaskable_keys_with_exit_64() {
     assert_eq!(clock.mono(), Duration::from_secs(5000));
 }
 
+/// A process of its own for `status.json` to name as the agent, which does
+/// nothing but take signals as `traps` says.
+struct StandIn {
+    dir: PathBuf,
+    process: std::process::Child,
+}
+
+impl StandIn {
+    fn start(dir: &Path, traps: &str) -> StandIn {
+        let ready = dir.join("ready");
+        let script = format!(
+            "{traps}; echo ready > {}; while :; do sleep 0.05; done",
+            ready.display()
+        );
+        let agent = StandIn {
+            dir: dir.to_path_buf(),
+            process: std::process::Command::new("/bin/sh")
+                .args(["-c", &script])
+                .spawn()
+                .unwrap(),
+        };
+        let end = std::time::Instant::now() + Duration::from_secs(60);
+        while !ready.exists() {
+            assert!(
+                std::time::Instant::now() < end,
+                "the stand-in never set its traps"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        agent
+    }
+    /// Writes `status.json` with this report, as `vrelay run` does.
+    fn writes(&self, r: &Report) {
+        let pid = self.process.id();
+        let body = serde_json::json!({
+            "state": "connected", "updated_unix": crate::state::now_unix(), "pid": pid,
+            "pid_start": crate::proc::process_start(pid as i32).unwrap(),
+            "sigusr1_reads_permissions": true,
+            "permissions": r.to_json(),
+        });
+        crate::state::write_private(
+            &crate::state::status_path(&self.dir),
+            body.to_string().as_bytes(),
+        )
+        .unwrap();
+    }
+}
+
+impl Drop for StandIn {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+/// Runs `command` against a [`StandIn`] whose report from just before it took
+/// the request is the only one for some seconds; then it has handled it. On
+/// any clock but the agent's own, that report looks like a new one that
+/// doesn't name the request, and the command gives up.
+fn with_a_slow_agent(name: &str, command: impl FnOnce(&Config)) {
+    use crate::state::{now_unix, uptime};
+    let (_root, cfg) = setup(name, &["~"]);
+    let agent = StandIn::start(&cfg.dir, "trap : USR1 HUP");
+    let report = || {
+        let mut r = report_with(now_unix(), |_| State::NotAsked);
+        r.began = Some(uptime());
+        r
+    };
+    agent.writes(&report());
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let end = std::time::Instant::now() + Duration::from_secs(60);
+            let request = loop {
+                if let Ok(bytes) = std::fs::read(cfg.dir.join(REQUEST_FILE)) {
+                    break serde_json::from_slice::<Value>(&bytes).unwrap();
+                }
+                assert!(std::time::Instant::now() < end, "no request came");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            agent.writes(&report());
+            std::fs::remove_file(cfg.dir.join(REQUEST_FILE)).unwrap();
+            std::thread::sleep(Duration::from_millis(2500));
+            let mut r = report();
+            r.handled = Some(request["id"].as_str().unwrap().to_string());
+            agent.writes(&r);
+        });
+        command(&cfg);
+    });
+}
+
+#[test]
+fn ask_tells_a_late_report_by_the_agents_own_clock() {
+    with_a_slow_agent("ask-clock", |cfg| {
+        ask_agent(&cfg.dir, "desktop_folder").unwrap();
+    });
+}
+
+#[test]
+fn the_terminal_flow_tells_a_late_report_by_the_agents_own_clock() {
+    with_a_slow_agent("flow-clock", |cfg| {
+        let mut out = Vec::new();
+        run(
+            cfg,
+            true,
+            &mut Cursor::new(FOLDERS_ONLY),
+            &mut out,
+            &FakeOpener::default(),
+            &Stop::never(),
+        )
+        .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(!out.contains("couldn't ask"), "{out}");
+        assert!(out.contains("Desktop"), "{out}");
+    });
+}
+
 /// Through the real signal path: `--report` sends the permissions-only
 /// read-again signal (`SIGUSR1`) to an agent that handles it, and never
 /// `SIGHUP` (which also reloads the rules) to one that does.
 #[test]
 fn report_sends_sigusr1_not_sighup() {
-    use crate::state::{now_unix, write_private};
+    use crate::state::now_unix;
     let root = test_dir("perm-report-signal");
     let dir = root.join("state");
     std::fs::create_dir_all(&dir).unwrap();
     let sig = dir.join("sig");
-    let script = format!(
-        "trap 'echo usr1 > {p}' USR1; trap 'echo hup > {p}' HUP; \
-         echo ready > {r}; while :; do sleep 0.05; done",
-        p = sig.display(),
-        r = dir.join("ready").display()
+    let traps = format!(
+        "trap 'echo usr1 > {p}' USR1; trap 'echo hup > {p}' HUP",
+        p = sig.display()
     );
-    let mut child = std::process::Command::new("/bin/sh")
-        .args(["-c", &script])
-        .spawn()
-        .unwrap();
-    let end = std::time::Instant::now() + Duration::from_secs(60);
-    while !dir.join("ready").exists() {
-        assert!(
-            std::time::Instant::now() < end,
-            "the stand-in never set its traps"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let pid = child.id();
+    let agent = StandIn::start(&dir, &traps);
     let now = now_unix();
-    let r = report_with(now, |_| State::Allowed);
-    let body = serde_json::json!({
-        "state": "connected", "updated_unix": now, "pid": pid,
-        "pid_start": crate::proc::process_start(pid as i32).unwrap(),
-        "sigusr1_reads_permissions": true,
-        "permissions": r.to_json(),
-    });
-    write_private(
-        &crate::state::status_path(&dir),
-        body.to_string().as_bytes(),
-    )
-    .unwrap();
+    agent.writes(&report_with(now, |_| State::Allowed));
 
     // Read at the instant the report is dated: by the real clock, a busy Mac
     // could take the report past its 10 s freshness before reading it.
@@ -2069,8 +2154,6 @@ fn report_sends_sigusr1_not_sighup() {
         seen = std::fs::read_to_string(&sig).unwrap_or_default();
         std::thread::sleep(Duration::from_millis(10));
     }
-    let _ = child.kill();
-    let _ = child.wait();
     assert_eq!(seen.trim(), "usr1");
 }
 

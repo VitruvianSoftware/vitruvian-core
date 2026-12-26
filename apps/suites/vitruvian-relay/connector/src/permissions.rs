@@ -1418,21 +1418,27 @@ pub fn ask_one(
     }
 }
 
+/// [`ask_one`] of the agent whose `status.json` is in `dir`, on the clocks
+/// that [`run_with`] says.
+pub fn ask_agent(dir: &Path, key: &str) -> std::result::Result<(), Failure> {
+    ask_one(
+        dir,
+        &SystemStatus { dir },
+        key,
+        &crate::state::now_unix,
+        &crate::state::uptime,
+        &std::thread::sleep,
+        &stop_exit_code,
+    )
+}
+
 /// `vrelay permissions`, reading the agent's `status.json` in `cfg.dir`.
-/// `now` is the wall clock (it stamps the request and the nudges, which
-/// reports are compared with); `mono` is [`crate::state::uptime`], which the
-/// waits are timed on, so a clock change or a Mac's sleep cannot cut one short
-/// or stretch it, and which says whether a report is new ([`LostWatch`]).
-#[allow(clippy::too_many_arguments)]
 pub fn run(
     cfg: &Config,
     interactive: bool,
     input: &mut dyn BufRead,
     out: &mut dyn Write,
     opener: &dyn Opener,
-    now: &dyn Fn() -> u64,
-    mono: &dyn Fn() -> Duration,
-    sleep: &dyn Fn(Duration),
     stop: &Stop,
 ) -> Result<()> {
     let agent = SystemStatus { dir: &cfg.dir };
@@ -1443,14 +1449,18 @@ pub fn run(
         out,
         opener,
         &agent,
-        now,
-        mono,
-        sleep,
+        &crate::state::now_unix,
+        &crate::state::uptime,
+        &std::thread::sleep,
         stop,
     )
 }
 
-/// [`run`] with the agent given.
+/// [`run`] with the agent and the clocks given. `now` is the wall clock (it
+/// stamps the request and the nudges, which reports are compared with); `mono`
+/// is [`crate::state::uptime`], which the waits are timed on, so a clock change
+/// or a Mac's sleep cannot cut one short or stretch it, and which says whether
+/// a report is new ([`LostWatch`]).
 #[allow(clippy::too_many_arguments)]
 pub fn run_with(
     cfg: &Config,
