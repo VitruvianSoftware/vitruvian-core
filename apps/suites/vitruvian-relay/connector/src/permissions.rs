@@ -210,7 +210,7 @@ fn clear_dead_request(dir: &Path, now: u64) -> std::result::Result<(), CreateErr
 const REMOVAL_LOCK_FILE: &str = ".permission-request.lock";
 /// How long [`lock_removal`] waits. The holder only reads and removes one
 /// small file, so this long means it was paused (Ctrl-Z) while holding it.
-pub(crate) const REMOVAL_LOCK_WAIT: Duration = Duration::from_secs(1);
+pub(crate) const REMOVAL_LOCK_WAIT: Duration = Duration::from_secs(2);
 
 /// Held while the request file is looked at and then removed, so the file
 /// removed is the one looked at. Every removal takes it ([`take_request`],

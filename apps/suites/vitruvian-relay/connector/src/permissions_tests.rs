@@ -3441,7 +3441,7 @@ fn swap_under_the_lock<T: Send + 'static>(
     rx.recv().unwrap();
     // Long enough for it to get as far as the lock (if it is slower, it just
     // meets `new`, which passes too), and well under REMOVAL_LOCK_WAIT.
-    std::thread::sleep(Duration::from_millis(150));
+    std::thread::sleep(Duration::from_millis(100));
     let _ = std::fs::remove_file(dir.join(REQUEST_FILE));
     let new = write_request(dir, &[Service::Documents], now).unwrap();
     drop(lock);
