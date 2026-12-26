@@ -101,13 +101,10 @@ def expanded(where, go_template, text):
     return quoted.sub(lambda m: m[1] if m[1] is not None else m[2], text)
 
 
-def templates_in(generators):
-    """Whether a generator (or one nested in it) overrides the template."""
-    if isinstance(generators, list):
-        return any(templates_in(g) for g in generators)
-    if not isinstance(generators, dict):
-        return False
-    return bool(generators.get("template")) or any(map(templates_in, generators.values()))
+def overrides_template(generators):
+    """Whether one of these (or one nested in it) has a template of its own."""
+    settings = [v for g in generators or [] for v in g.values() if isinstance(v, dict)]
+    return any(v.get("template") or overrides_template(v.get("generators")) for v in settings)
 
 
 def helm_args(where, helm, name, namespace, chart_dir, appset):
@@ -159,7 +156,7 @@ def charts_of(path, doc):
         app = appset["template"]
         if appset.get("templatePatch"):
             stop(path, "templatePatch is not something this can render yet")
-        if templates_in(appset.get("generators")):
+        if overrides_template(appset.get("generators")):
             stop(path, "a generator's own template is not something this can render yet")
     name = known(path, "the Application's name", app["metadata"].get("name"))
     where, spec = "%s: %s" % (path, name), app["spec"]
@@ -183,7 +180,7 @@ def charts_of(path, doc):
             if not os.path.isdir(chart_dir):
                 stop(where, "there is no folder %s" % chart_dir)
             if not os.path.isfile(os.path.join(chart_dir, "Chart.yaml")):
-                if src.get("helm"):
+                if src.get("helm") is not None:
                     stop(where, "%s has no Chart.yaml, but helm settings" % chart_dir)
                 continue  # plain manifests
             at = ["-", chart_dir, "-"]
@@ -208,8 +205,8 @@ for path in sorted(p for p in paths if p.endswith((".yaml", ".yml", ".json"))):
     if not re.search(r"\bkind[\"']?\s*:\s*[\"']?App(lication(Set)?|Project)\b", text):
         continue
     try:
-        docs = list(yaml.safe_load_all(text))
-    except yaml.YAMLError as e:
+        docs = [json.loads(text)] if path.endswith(".json") else list(yaml.safe_load_all(text))
+    except (yaml.YAMLError, ValueError) as e:
         stop(path, "does not parse: %s" % e)
     for doc in (o for d in docs for o in objects(d)):
         if doc.get("kind") == "AppProject":
@@ -335,6 +332,20 @@ fn chart_file(repo: &str, chart: &str, rev: &str) -> String {
     format!("{}@{}@{}.tgz", safe(repo), safe(chart), safe(rev))
 }
 
+/// Removes the charts in `dir` that no Application uses any more, so a folder
+/// kept from run to run doesn't grow with every upgrade. Only files named as
+/// [`chart_file`] names them are touched.
+fn drop_unused(dir: &Path, used: &[PathBuf]) {
+    for file in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let (path, name) = (file.path(), file.file_name());
+        let name = name.to_string_lossy();
+        let ours = name.ends_with(".tgz") && name.matches('@').count() == 2;
+        if ours && !used.contains(&path) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// Whether `file` is a whole archive. A registry can answer with a web page,
 /// or stop halfway.
 fn is_whole(file: &Path) -> bool {
@@ -374,10 +385,15 @@ fn pull_chart(dir: &Path, work: &Path, repo: &str, chart: &str, rev: &str) -> Op
             std::fs::rename(part, &kept).ok()?;
             return Some(kept);
         }
+        let why = if pulled.ok() {
+            b"what came is not a whole archive".to_vec()
+        } else {
+            subst(pulled.stderr)
+        };
         err(&cat(&[
             format!("gitops-values-render: pull of {chart}@{rev} failed (attempt {attempt}/3): ")
                 .as_bytes(),
-            &subst(pulled.stderr),
+            &why,
             b"\n",
         ]));
         if attempt < 3 {
@@ -608,6 +624,7 @@ fn check(work: &[u8]) -> i32 {
         Ok(f) => f,
         Err(e) => return fail(e.as_bytes()),
     };
+    drop_unused(&dir, &files);
 
     let outcomes = in_parallel(&apps, |_, app| {
         let chart = match app.remote() {
@@ -738,6 +755,23 @@ mod tests {
             assert!(!is_whole(&file), "{} bytes", bad.len());
         }
         assert!(!is_whole(&dir.join("missing")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_charts_no_longer_used_are_dropped() {
+        let dir = shell_compat::path(&mktemp_dir().unwrap());
+        let (old, new) = (chart_file("r", "c", "1.0.0"), chart_file("r", "c", "1.0.1"));
+        for f in [&old, &new, "notes.txt", "mine.tgz"] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        drop_unused(&dir, &[dir.join(&new)]);
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort_unstable();
+        assert_eq!(left, ["mine.tgz", "notes.txt", &new]);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -889,6 +923,16 @@ spec:
     }
 
     #[test]
+    fn a_generators_values_can_have_any_name() {
+        // Not a template of its own: only a value to fill one in with.
+        let set = "kind: ApplicationSet\nmetadata: {name: s}\nspec:\n  goTemplate: true\n  \
+                   generators: [{list: {elements: [{template: web}]}}]\n  template: {metadata: \
+                   {name: a}, spec: {source: {repoURL: https://c.example.com, chart: c, \
+                   targetRevision: 1.0.0}}}\n";
+        assert_eq!(discover(&[("gitops/a.yaml", set)]).unwrap().0.len(), 1);
+    }
+
+    #[test]
     fn an_application_is_found_however_it_is_written() {
         let spec = r#""spec": {"source": {"repoURL": "https://c.example.com", "chart": "c", "targetRevision": "1.0.0"}}"#;
         let one = |name: &str| {
@@ -898,7 +942,7 @@ spec:
         let quoted = format!("'kind': Application\nmetadata: {{name: q}}\n{spec}\n");
         let (apps, _, _) = discover(&[
             ("gitops/flow.yaml", &one("flow")),
-            ("gitops/x.json", &one("json")),
+            ("gitops/x.json", &one("json").replacen('{', "{\n\t", 1)),
             ("gitops/.hidden/.a.yaml", &one("hidden")),
             ("gitops/list.yaml", &list),
             ("gitops/quoted.yml", &quoted),
@@ -978,6 +1022,12 @@ spec:
             (
                 application(&format!(
                     "{{source: {{{OURS}, path: gitops/plain, helm: {{values: 'a: 1'}}}}}}"
+                )),
+                "no Chart.yaml",
+            ),
+            (
+                application(&format!(
+                    "{{source: {{{OURS}, path: gitops/plain, helm: {{}}}}}}"
                 )),
                 "no Chart.yaml",
             ),
