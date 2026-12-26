@@ -85,13 +85,25 @@ final class VrelayRequirementsTests: XCTestCase {
     }
 
     func testAskKeysAreOnlyForWhatTheAgentCanAsk() {
-        XCTAssertEqual(VrelayRequirements.askKey(for: .desktopFolder), "desktop")
-        XCTAssertEqual(VrelayRequirements.askKey(for: .documentsFolder), "documents")
-        XCTAssertEqual(VrelayRequirements.askKey(for: .downloadsFolder), "downloads")
-        XCTAssertEqual(VrelayRequirements.askKey(for: .automation), "applescript")
+        XCTAssertEqual(VrelayRequirements.askKey(for: .desktopFolder), "desktop_folder")
+        XCTAssertEqual(VrelayRequirements.askKey(for: .documentsFolder), "documents_folder")
+        XCTAssertEqual(VrelayRequirements.askKey(for: .downloadsFolder), "downloads_folder")
+        XCTAssertEqual(VrelayRequirements.askKey(for: .automation), "automation")
         XCTAssertNil(VrelayRequirements.askKey(for: .accessibility))
         XCTAssertNil(VrelayRequirements.askKey(for: .screenRecording))
         XCTAssertNil(VrelayRequirements.askKey(for: .fullDiskAccess))
+    }
+
+    /// The other half is in the connector's `permissions_tests.rs`: `vrelay` takes every key in the file.
+    /// Both sides once tested only their own names, and every ask button here did nothing.
+    func testTheRowsAskWithTheKeysInTheSharedFile() throws {
+        let file = try XCTUnwrap(
+            candidates(for: "apps/suites/vitruvian-relay/connector/setup/ask-keys.txt").lazy
+                .compactMap { try? String(contentsOf: $0, encoding: .utf8) }.first)
+        let rows = VrelayRequirements.all(appURL: app).filter(\.helperCanAsk)
+        XCTAssertEqual(
+            rows.map { VrelayRequirements.askKey(for: $0.permission) },
+            file.split(whereSeparator: \.isNewline).map(String.init))
     }
 
     // MARK: Info.plist
@@ -106,8 +118,8 @@ final class VrelayRequirementsTests: XCTestCase {
         XCTAssertEqual(plist.keys.filter { $0.hasSuffix("UsageDescription") }, [])
     }
 
-    /// A plist from the runfiles under Bazel, or from the tree.
-    private func plist(named path: String) throws -> [String: Any] {
+    /// Where a file of the repository may be: the runfiles under Bazel, or the tree.
+    private func candidates(for path: String) -> [URL] {
         var candidates: [URL] = []
         let env = ProcessInfo.processInfo.environment
         if let root = env["TEST_SRCDIR"], let ws = env["TEST_WORKSPACE"] {
@@ -118,7 +130,11 @@ final class VrelayRequirementsTests: XCTestCase {
             candidates.append(dir.appendingPathComponent(path))
             dir.deleteLastPathComponent()
         }
-        let dictionary = candidates.lazy.compactMap { NSDictionary(contentsOf: $0) as? [String: Any] }.first
+        return candidates
+    }
+
+    private func plist(named path: String) throws -> [String: Any] {
+        let dictionary = candidates(for: path).lazy.compactMap { NSDictionary(contentsOf: $0) as? [String: Any] }.first
         return try XCTUnwrap(dictionary, "\(path) not found")
     }
 }

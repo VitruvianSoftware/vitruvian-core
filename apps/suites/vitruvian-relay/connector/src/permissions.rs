@@ -185,17 +185,47 @@ pub fn create_request(
     Err(CreateError::Busy)
 }
 
-/// Removes a file the agent would drop unread: stale, damaged, or not a file
-/// at all. [`CreateError::Busy`] if what is there is a waiting request.
-fn clear_dead_request(dir: &Path, now: u64) -> std::result::Result<(), CreateError> {
-    let path = dir.join(REQUEST_FILE);
-    let _lock = lock_removal(dir);
-    if request_pending(dir, now) {
-        return Err(CreateError::Busy);
+/// What is at the request file's name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Found {
+    Nothing,
+    /// A request the agent will still take.
+    Waiting,
+    /// One it would drop unread: stale, damaged, or not a file at all.
+    Dead,
+}
+
+fn find_request(dir: &Path, now: u64) -> Found {
+    if std::fs::symlink_metadata(dir.join(REQUEST_FILE)).is_err() {
+        Found::Nothing
+    } else if request_pending(dir, now) {
+        Found::Waiting
+    } else {
+        Found::Dead
     }
-    let gone = match std::fs::symlink_metadata(&path) {
-        Ok(m) if m.is_dir() => std::fs::remove_dir(&path),
-        _ => std::fs::remove_file(&path),
+}
+
+/// Removes a request that [`find_request`] found dead. [`CreateError::Busy`]
+/// if one is waiting.
+fn clear_dead_request(dir: &Path, now: u64) -> std::result::Result<(), CreateError> {
+    let _lock = lock_removal(dir);
+    clear_found(dir, find_request(dir, now))
+}
+
+/// The second half of [`clear_dead_request`]. If nothing was found (another
+/// command cleared it first), nothing may be removed: a new request can have
+/// appeared since.
+pub(crate) fn clear_found(dir: &Path, found: Found) -> std::result::Result<(), CreateError> {
+    let path = dir.join(REQUEST_FILE);
+    match found {
+        Found::Nothing => return Ok(()),
+        Found::Waiting => return Err(CreateError::Busy),
+        Found::Dead => {}
+    }
+    let gone = if path.is_dir() && !path.is_symlink() {
+        std::fs::remove_dir(&path)
+    } else {
+        std::fs::remove_file(&path)
     };
     match gone {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -204,6 +234,10 @@ fn clear_dead_request(dir: &Path, now: u64) -> std::result::Result<(), CreateErr
         _ => Ok(()),
     }
 }
+
+/// How much earlier than the request an older agent's "asking since" may be
+/// ([`is_asking`]).
+const SINCE_SLACK_SECS: u64 = 5;
 
 /// The lock file for [`lock_removal`], in the state folder. Never removed: a
 /// lock on a deleted file would keep nobody out.
@@ -215,12 +249,15 @@ pub(crate) const REMOVAL_LOCK_WAIT: Duration = Duration::from_secs(2);
 /// Held while the request file is looked at and then removed, so the file
 /// removed is the one looked at. Every removal takes it ([`take_request`],
 /// [`withdraw_request`], [`clear_dead_request`]). Writing one doesn't need
-/// to: [`create_new_private`] can't replace a file, so a new request can't
-/// appear between the look and the removal.
+/// to: [`create_new_private`] can't replace a file, so as long as there was
+/// one to look at, a new request can't appear before the removal. (If there
+/// was none, one can: then nothing may be removed.)
 ///
 /// An advisory `flock`, released when dropped or when the process ends.
 /// `None` if it can't be had within [`REMOVAL_LOCK_WAIT`]: the caller goes
-/// ahead anyway, so a paused command can't stop the agent's reads.
+/// ahead anyway, so a paused command can't stop the agent's reads. (That
+/// command, once it goes on, may then remove a request written since. Whoever
+/// wrote that one is told it was lost: [`LostWatch`].)
 pub(crate) fn lock_removal(dir: &Path) -> Option<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     let f = std::fs::OpenOptions::new()
@@ -1181,12 +1218,18 @@ impl Drop for Withdraw<'_> {
 
 /// Whether what the agent is asking about (`a`) is request `id`, for `items`,
 /// written at `created`. An older agent doesn't name the request; then it is
-/// ours if it is about one of our items and began no earlier than our request
-/// (or in the second before: the agent notes the time, then takes the file).
+/// ours if it is about one of our items and began no earlier than our request,
+/// give or take [`SINCE_SLACK_SECS`].
+///
+/// [`SINCE_SLACK_SECS`]: the agent notes the time, then takes the file, so its
+/// time can be from just before the request was written.
 pub(crate) fn is_asking(a: &AskingNow, id: &str, items: &[Service], created: u64) -> bool {
     match &a.id {
         Some(asking) => asking == id,
-        None => items.iter().any(|s| a.items.contains(s)) && a.since.saturating_add(1) >= created,
+        None => {
+            items.iter().any(|s| a.items.contains(s))
+                && a.since.saturating_add(SINCE_SLACK_SECS) >= created
+        }
     }
 }
 
@@ -1195,24 +1238,37 @@ pub(crate) fn is_asking(a: &AskingNow, id: &str, items: &[Service], created: u64
 /// Nothing would ever answer such a request.
 ///
 /// The agent removes the file and notes what it is asking under one lock,
-/// which every report takes too ([`Asking`]). So once the file is gone, a
-/// report read later names the request, as being asked about or as handled,
-/// for as long as the agent has it. A later report that names it as neither
-/// means it is lost.
+/// which every report takes too ([`Asking`]). So a report read after the file
+/// went names the request, as being asked about or as handled, for as long as
+/// the agent has it. Which reports those are is told by counting new ones, not
+/// by their times: the Mac's clock can be set back. The first new one may
+/// still be from before (the agent writes a report out while it starts the
+/// next read); the second is not. If neither names the request, it is lost.
+/// Once a report has named it, the next one that doesn't is enough.
 #[derive(Default)]
 pub(crate) struct LostWatch {
-    /// When the file was first seen gone, and when the report at hand then
-    /// was read (that one is never the later report, even if the clock was
-    /// set back in between).
-    gone: Option<(u64, Option<u64>)>,
-    nudged: bool,
+    /// None while the file still holds the request.
+    gone: Option<Gone>,
 }
+
+struct Gone {
+    /// When the newest report so far was read: another time is a new report.
+    read_at: Option<u64>,
+    /// How many new reports that don't name the request mean it is lost.
+    left: u8,
+    /// Looks since the last new report (or since the file went).
+    looks: u32,
+}
+
+/// How often [`LostWatch`] asks again for a report that hasn't come, in looks
+/// (seconds).
+const NUDGE_EVERY_LOOKS: u32 = 10;
 
 impl LostWatch {
     /// Looks once; the waits call it every second. `on_disk`: the file still
-    /// holds the request. `known`: `report` names it. Asks the agent for one
-    /// more read if none has come since the file went, so a loss shows within
-    /// seconds and not at the agent's next read (once a minute).
+    /// holds the request. `known`: `report` names it. While it doesn't, this
+    /// asks the agent for the next report, so a loss shows within seconds and
+    /// not at the agent's own reads (once a minute).
     pub(crate) fn lost(
         &mut self,
         agent: &dyn AgentStatus,
@@ -1226,16 +1282,26 @@ impl LostWatch {
             return false;
         }
         let read_at = report.map(|r| r.checked_at);
-        let Some((gone_at, read_then)) = self.gone else {
-            self.gone = Some((now, read_at));
-            return false;
-        };
-        if read_at != read_then && read_at.is_some_and(|t| t > gone_at) {
-            return !known;
+        let gone = self.gone.get_or_insert_with(|| Gone {
+            // Not `report`: that was read before the file was seen gone, and
+            // newer ones may have come in between.
+            read_at: agent.permissions(now).map(|r| r.checked_at),
+            left: 2,
+            looks: 0,
+        });
+        if gone.looks > 0 && read_at.is_some() && read_at != gone.read_at {
+            gone.read_at = read_at;
+            gone.left -= 1;
+            gone.looks = 0;
         }
-        if !known && !self.nudged {
-            self.nudged = agent.nudge(now);
+        if known {
+            gone.left = 1;
+        } else if gone.left == 0 {
+            return true;
+        } else if gone.looks.is_multiple_of(NUDGE_EVERY_LOOKS) {
+            agent.nudge(now);
         }
+        gone.looks += 1;
         false
     }
 }

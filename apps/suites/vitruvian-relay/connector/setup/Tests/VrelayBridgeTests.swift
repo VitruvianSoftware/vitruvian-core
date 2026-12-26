@@ -142,9 +142,9 @@ final class VrelayBridgeTests: XCTestCase {
 
     func testAskRunsPermissionsAskWithTheLongLimit() async {
         let runner = FakeRunner(status: 0)
-        let status = await VrelayBridge(setupAppURL: fakeSetupApp, runner: runner).ask(key: "documents")
+        let status = await VrelayBridge(setupAppURL: fakeSetupApp, runner: runner).ask(key: "documents_folder")
         XCTAssertEqual(status, 0)
-        XCTAssertEqual(runner.calls.map(\.arguments), [["permissions", "--ask", "documents"]])
+        XCTAssertEqual(runner.calls.map(\.arguments), [["permissions", "--ask", "documents_folder"]])
         // --ask waits up to 600 s itself; this limit is the hard stop above that.
         XCTAssertEqual(runner.calls.first?.timeLimit, 630)
     }

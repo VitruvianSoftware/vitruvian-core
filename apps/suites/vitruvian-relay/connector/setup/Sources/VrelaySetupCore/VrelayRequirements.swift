@@ -32,14 +32,13 @@ public enum VrelayRequirements {
     public static let systemEvents = AutomationTarget(bundleID: "com.apple.systemevents", name: "System Events")
 
     /// The name `vrelay permissions --ask` knows `permission` by, for the
-    /// permissions the agent can raise a dialog for. Nil for the rest: those
-    /// open their System Settings pane instead.
+    /// permissions the agent can raise a dialog for: the name its report uses
+    /// for it too. Nil for the rest: those open their System Settings pane
+    /// instead. `ask-keys.txt` lists them, and vrelay's own tests check that it
+    /// takes each one.
     public static func askKey(for permission: MacPermission) -> String? {
         switch permission {
-        case .desktopFolder: "desktop"
-        case .documentsFolder: "documents"
-        case .downloadsFolder: "downloads"
-        case .automation: "applescript"
+        case .desktopFolder, .documentsFolder, .downloadsFolder, .automation: permission.rawValue
         default: nil
         }
     }

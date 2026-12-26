@@ -603,6 +603,7 @@ fn permission_check(
 /// | 0 | done: the report was printed, or the request was handled |
 /// | 1 | vrelay is not running (or stopped while waiting) |
 /// | 2 | `--ask` timed out: not taken in 120 s (the request is withdrawn), or taken but not answered in 600 s |
+/// | 3 | `--ask`: the agent took the request and then lost it (it restarted, or could not ask); asking again is safe |
 /// | 64 | usage: an unknown key, or one that cannot be asked about (Full Disk Access, Screen Recording), or a missing or extra argument (after `--terminal` and `--probe` too) |
 /// | 74 | the request could not be written |
 /// | 75 | "another permission request is waiting": one that has not expired is already in the file |
