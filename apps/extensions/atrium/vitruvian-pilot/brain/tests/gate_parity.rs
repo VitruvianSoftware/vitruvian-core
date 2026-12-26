@@ -118,7 +118,15 @@ fn line_sequences_get_pythons_verdicts() {
                 let (Some(cmd), Some(av)) = (cmd, av) else {
                     continue;
                 };
-                let got = finalize(&mut rules, &mut line, &mut state, cmd, av, confirmations);
+                let got = finalize(
+                    &mut rules,
+                    &mut line,
+                    &mut state,
+                    cmd,
+                    &[],
+                    av,
+                    confirmations,
+                );
                 let mut want = json!([
                     outcome(v["action"].as_str().unwrap()),
                     v["reason"],

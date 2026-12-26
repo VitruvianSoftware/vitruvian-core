@@ -260,21 +260,26 @@ pub fn parser_elements(t: &freefall_lines::elements::ElementTable) -> freefall_l
 
 /// Parse `raw.offscreen` from an `ax.elements` wire event, matching Python's
 /// `elements.py::_element` (keeping elements whose centre lies in `frame`,
-/// tagging `"offscreen": true`, capped at `MAX_ELEMENTS`).
-pub fn parse_offscreen(raw: &freefall_protocol::brain::AxElements) -> Vec<Element> {
+/// tagging `"offscreen": true`, capped at `MAX_ELEMENTS`). None when the list
+/// is malformed, which refuses the whole event.
+pub fn parse_offscreen(raw: &freefall_protocol::brain::AxElements) -> Option<Vec<Element>> {
     let Some(hidden) = &raw.offscreen else {
-        return Vec::new();
+        return Some(Vec::new());
     };
+    if hidden.len() > freefall_lines::elements::MAX_WIRE_ELEMENTS {
+        return None;
+    }
     let (w, h) = (i64::from(raw.frame[0]), i64::from(raw.frame[1]));
     if w <= 0 || h <= 0 {
-        return Vec::new();
+        return None;
     }
     let mut out = Vec::new();
     for e in hidden {
-        let Some(role) = clean_text(Some(&Value::String(e.role.clone()))) else {
-            continue;
-        };
+        let role = clean_text(Some(&Value::String(e.role.clone())))?;
         let (x, y, ew, eh) = (e.x, e.y, e.w, e.h);
+        if [x, y, ew, eh].iter().any(|v| i32::try_from(*v).is_err()) {
+            return None;
+        }
         let (cx, cy) = (x + ew.div_euclid(2), y + eh.div_euclid(2));
         if ew <= 0 || eh <= 0 || !((0..w).contains(&cx) && (0..h).contains(&cy)) {
             continue;
@@ -320,7 +325,7 @@ pub fn parse_offscreen(raw: &freefall_protocol::brain::AxElements) -> Vec<Elemen
             break;
         }
     }
-    out
+    Some(out)
 }
 
 // ── Return into a field & line breaks ─────────────────────────────────────
@@ -866,8 +871,8 @@ pub fn charge_around(el: &Element, screen: &[&Element]) -> String {
         }
     }
     let dialog = element_dialog(el);
-    for e in screen {
-        if std::ptr::eq(*e, el) || element_kind(e) != "text" {
+    for e in others(el, screen) {
+        if element_kind(e) != "text" {
             continue;
         }
         if !dialog.is_empty() && element_dialog(e) != dialog {
@@ -930,6 +935,17 @@ pub fn strong_categories(screen: &[&Element]) -> HashSet<&'static str> {
     out
 }
 
+/// `screen` without `el` itself. Freefall compares the objects; here the line
+/// and the screen each hold a copy, so the first equal one is the same.
+fn others<'a>(el: &Element, screen: &[&'a Element]) -> Vec<&'a Element> {
+    let own = screen
+        .iter()
+        .position(|e| std::ptr::eq(*e, el))
+        .or_else(|| screen.iter().position(|e| *e == el));
+    let kept = screen.iter().enumerate().filter(|(i, _)| Some(*i) != own);
+    kept.map(|(_, e)| *e).collect()
+}
+
 fn says_category(text: &str, category: &str) -> bool {
     !text.is_empty() && always_ask_category(text, &[&*WEAK_RE]) == Some(category)
 }
@@ -985,14 +1001,7 @@ pub fn always_ask_target(el: &Element, screen: &[&Element], context: &str, weak:
         {
             return true;
         }
-        let cats = strong.get_or_insert_with(|| {
-            let others: Vec<&Element> = screen
-                .iter()
-                .copied()
-                .filter(|e| !std::ptr::eq(*e, el))
-                .collect();
-            strong_categories(&others)
-        });
+        let cats = strong.get_or_insert_with(|| strong_categories(&others(el, screen)));
         cats.contains(cat) || says_category(&dialog, cat) || says_category(context, cat)
     };
     for n in &names {
@@ -1256,6 +1265,30 @@ pub fn fast_allow(rules: &Rules, cmd: &Command, held: &[String]) -> Option<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A malformed list of controls out of view refuses the whole event.
+    #[test]
+    fn a_malformed_out_of_view_list_is_refused() {
+        let parse = |offscreen: Value| {
+            parse_offscreen(
+                &serde_json::from_value(serde_json::json!({
+                    "table": "t1", "frame_seq": 1, "frame": [800, 600],
+                    "elements": [], "offscreen": offscreen
+                }))
+                .unwrap(),
+            )
+        };
+        let el = |role: &str, x: i64| serde_json::json!({ "role": role, "x": x, "y": 10, "w": 20, "h": 20 });
+        assert_eq!(
+            parse(serde_json::json!([el("AXButton", 10)]))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(parse(serde_json::json!([el("AXButton", i64::MAX)])).is_none());
+        assert!(parse(serde_json::json!([el("", 10)])).is_none());
+        assert!(parse(Value::Array(vec![el("AXButton", 10); 301])).is_none());
+    }
 
     #[test]
     fn fast_names() {

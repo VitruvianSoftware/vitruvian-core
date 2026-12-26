@@ -108,7 +108,11 @@ fn loopback_server(choices: &Choices, vendor: &str) -> bool {
     if url.is_empty() && vendor == "nemotron" {
         url = "http://127.0.0.1:8000/v1".into(); // decide/nemotron.py's default
     }
-    is_loopback(&crate::providers::http::host(&url))
+    host_of(&url).is_some_and(|h| is_loopback(&h))
+}
+
+fn host_of(url: &str) -> Option<String> {
+    crate::point::urlsplit(url).ok()?.hostname()
 }
 
 /// An Ollama cloud model (`gemma4:cloud`, `qwen3-vl:235b-cloud`): the local

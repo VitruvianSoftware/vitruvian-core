@@ -1231,12 +1231,14 @@ pub fn track_line(rules: &Rules, line: &mut TypedLine, cmd: &GateCommand, held: 
     line.text = text;
 }
 
-/// `SafetyGate.ordered_verdict`.
+/// `SafetyGate.ordered_verdict`. `held`: the keys the client says are down,
+/// which count like the ones the gate let go down itself.
 pub fn ordered_verdict(
     rules: &Rules,
     line: &TypedLine,
     state: &GateState,
     cmd: &Command,
+    held: &[String],
     mut v: Assessment,
     confirmations: bool,
 ) -> Assessment {
@@ -1251,17 +1253,17 @@ pub fn ordered_verdict(
         };
         if again.is_none() {
             again = rules
-                .rule_check(&g, &[])
+                .rule_check(&g, held)
                 .map(|rv| Assessment::simple(outcome(rv.action), rv.reason));
         }
         if let Some(ref a) = again
             && a.reason == element_gate::MULTILINE_REASON
             && state.editor_lines.get(&id) == Some(&cmd.raw)
             && !rules
-                .held_keys(&[])
+                .held_keys(held)
                 .iter()
                 .any(|k| CHORD_MODIFIERS.contains(&k.as_str()))
-            && !rules.mouse_held(&[])
+            && !rules.mouse_held(held)
         {
             again = None;
         }
@@ -1269,11 +1271,11 @@ pub fn ordered_verdict(
             && a.reason == format!("{CLOSE_REASON}: cmd+w")
             && state.close_tab_lines.get(&id) == Some(&cmd.raw)
         {
-            let down = rules.keys_down(&g, &[]);
+            let down = rules.keys_down(&g, held);
             if down.len() == 2
                 && down.contains("cmd")
                 && down.contains("w")
-                && !rules.mouse_held(&[])
+                && !rules.mouse_held(held)
                 && !state.typed_in_task
             {
                 again = None;
@@ -1291,13 +1293,15 @@ pub fn ordered_verdict(
             };
         }
     }
-    if let Some(l) = line_check(rules, line, &g, &[])
+    if let Some(l) = line_check(rules, line, &g, held)
         && !v.denies()
         && (l.denies() || v.outcome == "allow")
     {
         v = Assessment { risk: v.risk, ..l };
     }
-    if v.outcome == "allow" && v.fast && (!rules.held_keys(&[]).is_empty() || rules.mouse_held(&[]))
+    if v.outcome == "allow"
+        && v.fast
+        && (!rules.held_keys(held).is_empty() || rules.mouse_held(held))
     {
         v = Assessment {
             outcome: "confirm",
@@ -1309,7 +1313,7 @@ pub fn ordered_verdict(
         };
     }
     if v.outcome == "confirm" && !confirmations && !v.force {
-        v = match rules.closes(&g, &[]) {
+        v = match rules.closes(&g, held) {
             Some(reason) => Assessment {
                 outcome: "confirm",
                 reason,
@@ -1334,16 +1338,17 @@ pub fn in_order_verdict(
     line: &TypedLine,
     state: &GateState,
     cmd: &Command,
+    held: &[String],
     v: Assessment,
     confirmations: bool,
 ) -> Assessment {
-    let mut v = ordered_verdict(rules, line, state, cmd, v, confirmations);
+    let mut v = ordered_verdict(rules, line, state, cmd, held, v, confirmations);
     if !v.denies()
         && !(v.outcome == "confirm" && v.force)
         && let Some(sys) = system_check(
             rules,
             cmd,
-            &[],
+            held,
             &Plan::default(),
             &state.request,
             state.target_app.as_deref(),
@@ -1366,10 +1371,11 @@ pub fn finalize(
     line: &mut TypedLine,
     state: &mut GateState,
     cmd: &Command,
+    held: &[String],
     v: Assessment,
     confirmations: bool,
 ) -> Assessment {
-    let v = in_order_verdict(rules, line, state, cmd, v, confirmations);
+    let v = in_order_verdict(rules, line, state, cmd, held, v, confirmations);
     let id = cmd as *const Command as usize;
     state.editor_lines.remove(&id);
     state.close_tab_lines.remove(&id);
@@ -1379,7 +1385,7 @@ pub fn finalize(
         }
         let g = gate_command(cmd);
         rules.note_ran(&g);
-        track_line(rules, line, &g, &[]);
+        track_line(rules, line, &g, held);
     }
     v
 }
@@ -1397,7 +1403,7 @@ pub fn check_with(
     confirmations: bool,
 ) -> Assessment {
     let v = assess_with(rules, state, cmd, held, risk, plan);
-    finalize(rules, line, state, cmd, v, confirmations)
+    finalize(rules, line, state, cmd, held, v, confirmations)
 }
 
 /// One line through the gate in command order (`SafetyGate.check`).
@@ -1671,6 +1677,36 @@ mod tests {
         assert!(state.early.is_none());
     }
 
+    /// A key only the client says is down counts to the end of the check.
+    #[test]
+    fn a_key_the_client_reports_held_counts_in_the_ordered_checks() {
+        let check = |typed: &str, text: &str, held: &str, confirmations: bool| {
+            let mut rules = Rules::new(Platform::Macos);
+            let mut typed = TypedLine {
+                text: typed.into(),
+                overflow: false,
+            };
+            let held = [held.to_string()];
+            let plan = Plan::default();
+            let risk = RiskCheck::fake();
+            super::check(
+                &mut rules,
+                &mut typed,
+                &line(text),
+                &held,
+                &risk,
+                &plan,
+                confirmations,
+            )
+        };
+        // Control+M is a Return in a terminal: it runs the typed line.
+        let ran = check("rm -rf /", "press m", "control", true);
+        assert_eq!(ran.outcome, "block", "{}", ran.reason);
+        // Quitting asks even with confirmations off.
+        let quit = check("", "press q", "cmd", false);
+        assert_eq!(quit.outcome, "confirm", "{}", quit.reason);
+    }
+
     #[test]
     fn in_order_verdict_catches_system_chord_formed_by_earlier_holds() {
         let mut rules = Rules::new(Platform::Macos);
@@ -1687,9 +1723,25 @@ mod tests {
         let a3 = assess_with(&rules, &mut state, &press_q, &[], &risk, &Plan::default());
         assert_eq!(a3.outcome, "allow");
 
-        let v1 = finalize(&mut rules, &mut typed, &mut state, &hold_ctrl, a1, false);
-        let v2 = finalize(&mut rules, &mut typed, &mut state, &hold_cmd, a2, false);
-        let v3 = in_order_verdict(&rules, &typed, &state, &press_q, a3, false);
+        let v1 = finalize(
+            &mut rules,
+            &mut typed,
+            &mut state,
+            &hold_ctrl,
+            &[],
+            a1,
+            false,
+        );
+        let v2 = finalize(
+            &mut rules,
+            &mut typed,
+            &mut state,
+            &hold_cmd,
+            &[],
+            a2,
+            false,
+        );
+        let v3 = in_order_verdict(&rules, &typed, &state, &press_q, &[], a3, false);
         assert_eq!(v1.outcome, "allow");
         assert_eq!(v2.outcome, "allow");
         assert_eq!(v3.outcome, "block");

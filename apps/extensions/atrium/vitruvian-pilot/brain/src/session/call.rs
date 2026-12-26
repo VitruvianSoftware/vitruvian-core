@@ -358,11 +358,11 @@ impl Session {
             ));
         }
         // The table read for this frame, as a planner turn waits for it.
-        let table = self
-            .table_for(frame.seq, frame.width, frame.height)
-            .await
-            .filter(|t| !t.is_empty());
-        let elements = table.as_ref().map(parser_elements);
+        let table = self.table_for(frame.seq, frame.width, frame.height).await;
+        let elements = table
+            .as_ref()
+            .filter(|t| !t.is_empty())
+            .map(parser_elements);
         let mut commands = vec![];
         for line in &lines {
             let parsed = parse_line(

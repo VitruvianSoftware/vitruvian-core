@@ -230,6 +230,9 @@ pub fn check_base_url(vendor: &str, url: &str, cleartext_ok: bool) -> Result<(),
     let netloc = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
     let hostport = netloc.rsplit_once('@').map_or(netloc, |(_, h)| h);
     // urlsplit's ValueError first: a bad IPv6 literal or port.
+    if crate::point::urlsplit(url).is_err() {
+        return Err(format!("base URL for {v} is not a valid URL"));
+    }
     let (host, port) = match hostport.strip_prefix('[') {
         Some(inner) => match inner.split_once(']') {
             Some((h, tail)) => (h, tail.strip_prefix(':')),
@@ -1422,6 +1425,15 @@ fn gemini_output_budget(max_tokens: u64, thinking: Option<&Value>) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    /// `[::1].evil.com` is no address of this Mac, and no address at all.
+    #[test]
+    fn a_name_after_a_bracketed_address_is_not_a_url() {
+        for url in ["http://[::1].evil.com", "https://[::1].evil.com/v1"] {
+            assert!(check_base_url("ollama", url, false).is_err(), "{url}");
+        }
+        assert!(check_base_url("ollama", "http://[::1]:11434", false).is_ok());
+    }
+
     #[test]
     fn azure_takes_its_resource_address_only() {
         use super::azure_base;

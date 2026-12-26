@@ -23,7 +23,7 @@
 
 use super::*;
 use crate::open_links::{host, planner_link};
-use crate::sends::{SendContext, SendKey, presses_focused};
+use crate::sends::{SendContext, SendKey};
 
 /// `wait_for_frame_meta`: how long a frame's metadata is waited for.
 const META_WAIT: Duration = Duration::from_millis(50);
@@ -244,7 +244,11 @@ impl Session {
             ..Assessment::ask(reason)
         };
         // `_secure_focus_asks`.
-        if st.secure_focus && !v.force && presses_focused(cmd) && command_element(cmd).is_none() {
+        if st.secure_focus
+            && !v.force
+            && crate::safety::presses_focus(&crate::safety::gate_command(cmd))
+            && command_element(cmd).is_none()
+        {
             v = asks(&v, SECURE_FOCUS_REASON.into());
         }
         // `_resend_verdict`: what already always asks keeps its reason first,
@@ -265,12 +269,13 @@ impl Session {
     /// takes it back (`finalize`).
     pub(super) fn recheck(&self, cmd: &Command, v: Assessment, st: &mut RunState) -> Assessment {
         let mut s = self.inner.lock().unwrap();
-        let confirmations = s.confirmations;
+        let (confirmations, held) = (s.confirmations, s.held_now());
         crate::safety::finalize(
             &mut st.rules,
             &mut s.typed,
             &mut st.gate,
             cmd,
+            &held,
             v,
             confirmations,
         )
@@ -290,17 +295,21 @@ impl Session {
         if v.outcome != "confirm" || st.mode == "dry-run" {
             return v;
         }
+        // Until the yes the line has not run: a task stopped while the
+        // question is open must not leave the gate thinking it did.
+        let ran = self.before(st);
+        self.restore(before, st);
         if self
             .ask_user(going.cmd, &v, &going.cmd_id, &before.held)
             .await
         {
+            self.restore(&ran, st);
             v.outcome = "allow";
             v.reason += " (confirmed by user)";
             v.confirmed = true;
         } else {
             v.outcome = "block";
             v.reason += " (not confirmed)";
-            self.restore(before, st);
         }
         v
     }
@@ -423,7 +432,8 @@ impl Session {
     /// `keys_elsewhere`: Drive, a press, type or key hold goes to the app in
     /// front. True (refuse the line) unless a fresh client report names the
     /// app this task types into. Only for clients that report the front app.
-    async fn keys_elsewhere(&self, cmd: &Command, st: &mut RunState) -> bool {
+    pub(super) async fn keys_elsewhere(&self, cmd: &Command, st: &mut RunState) -> bool {
+        st.keys_refused = false; // only this line's refusal counts
         let keys = ["type", "press"].contains(&cmd.verb.as_str())
             || (cmd.verb == "hold" && cmd.args.get("key").and_then(Value::as_str) != Some("mouse"));
         let (reports, target_app) = {

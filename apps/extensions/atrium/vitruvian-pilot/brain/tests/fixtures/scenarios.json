@@ -8196,5 +8196,193 @@
         ]
       }
     ]
+  },
+  {
+    "name": "only_out_of_view_controls_still_count",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "tidy up this note",
+    "replies": ["click 12 7", "done \"ok\""],
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [],
+        "offscreen": [
+          {
+            "role": "AXMenuItem",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Shut Down…",
+            "id": "shutDown:"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an_app_without_controls_is_not_unread",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "config": {
+      "confirmations": false
+    },
+    "text": "look over this note",
+    "replies": ["click 12 7\ndone \"ok\""],
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [],
+        "offscreen": []
+      }
+    ]
+  },
+  {
+    "name": "a_weak_name_does_not_back_itself_up",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "config": {
+      "confirmations": false
+    },
+    "text": "switch the settings page",
+    "replies": ["press #1\ndone \"ok\""],
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXTab",
+            "x": 2,
+            "y": 2,
+            "w": 60,
+            "h": 10,
+            "title": "Payments (expiry)"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a_key_the_client_reports_held_runs_the_line",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "clean up the folder",
+    "replies": ["type #2 \"rm \"\ntype \"-rf /\"\npress m", "done \"ok\""],
+    "confirm_answers": [true, true, true],
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 2,
+            "role": "AXTextField",
+            "x": 5,
+            "y": 5,
+            "w": 60,
+            "h": 14,
+            "title": "Title"
+          }
+        ]
+      }
+    ],
+    "client_events": {
+      "2": [
+        {
+          "type": "client.state",
+          "data": {
+            "held": ["control"],
+            "frontmost_app": null,
+            "pointer": {
+              "x": 10,
+              "y": 10
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "secure_field_option_space_asks",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "config": {
+      "confirmations": false
+    },
+    "text": "fill in the form",
+    "replies": ["type #2 \"plover\"\npress option+space", "done \"ok\""],
+    "confirm_answers": [true, false],
+    "fail": {
+      "1": "secure_field"
+    },
+    "frames_after": {
+      "1": {
+        "kind": "changed",
+        "changed_rect": [0, 0, 128, 96],
+        "captured": 1.05
+      },
+      "2": {
+        "kind": "changed",
+        "changed_rect": [0, 0, 128, 96],
+        "captured": 1.1
+      },
+      "3": {
+        "kind": "changed",
+        "changed_rect": [0, 0, 128, 96],
+        "captured": 1.15
+      },
+      "4": {
+        "kind": "changed",
+        "changed_rect": [0, 0, 128, 96],
+        "captured": 1.2
+      }
+    },
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 2,
+            "role": "AXTextField",
+            "x": 5,
+            "y": 5,
+            "w": 60,
+            "h": 14,
+            "title": "Title"
+          }
+        ]
+      }
+    ]
   }
 ]

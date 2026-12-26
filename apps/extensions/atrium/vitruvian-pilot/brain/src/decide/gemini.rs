@@ -64,15 +64,6 @@ const RISK_CRITERIA: [&str; 5] = [
     "Critical irreversible action: purchases, payments, checkout confirmation, entering passwords or credentials, or destructive system commands.",
 ];
 
-/// Safety-filter error codes returned on HTTP 400 when input is blocked.
-const SAFETY_BLOCK_CODES: &[&str] = &[
-    "safety",
-    "prohibited_content",
-    "blocklist",
-    "image_safety",
-    "content_blocked",
-];
-
 /// Gemini Decisions API backend (`gemini-decision:gemini-decision-2`).
 pub struct GeminiDecisions {
     key: Option<String>,
@@ -295,7 +286,10 @@ impl GeminiDecisions {
         ];
         let mut stream = match self.http.post(&url, &headers, payload) {
             Ok(s) => s,
-            Err(Failure::Status(400, body)) if is_safety_block(&body) => {
+            // Busy, rate limited or down is a failed decider. Any other
+            // refusal (a safety block, a bad request) is an answer with
+            // nothing usable in it: the gate asks.
+            Err(Failure::Status(code, _)) if code != 408 && code != 429 && code < 500 => {
                 return Err(DecideError::Malformed);
             }
             Err(Failure::Status(code, _)) => {
@@ -313,26 +307,25 @@ impl GeminiDecisions {
             raw.push_str(&line.map_err(DecideError::Failed)?);
             raw.push('\n');
         }
-        let parsed: Value = serde_json::from_str(&raw)
-            .map_err(|_| DecideError::Failed("JSONDecodeError".into()))?;
+        let parsed: Value = serde_json::from_str(&raw).map_err(|_| DecideError::Malformed)?;
+        let blocked = ["prompt_feedback", "promptFeedback"].iter().any(|k| {
+            let set = |r: &str| {
+                parsed[*k]
+                    .get(r)
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty())
+            };
+            set("block_reason") || set("blockReason")
+        });
+        if blocked {
+            return Err(DecideError::Malformed);
+        }
         parsed
             .get("answers")
             .and_then(Value::as_object)
             .cloned()
-            .ok_or_else(|| DecideError::Failed("KeyError: 'answers'".into()))
+            .ok_or(DecideError::Malformed)
     }
-}
-
-fn is_safety_block(body: &[u8]) -> bool {
-    let Ok(v) = serde_json::from_slice::<Value>(body) else {
-        return false;
-    };
-    let code = v
-        .get("error")
-        .and_then(|e| e.get("code"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    SAFETY_BLOCK_CODES.contains(&code)
 }
 
 fn valid_number(v: &Value, max: f64) -> Option<f64> {
@@ -341,54 +334,49 @@ fn valid_number(v: &Value, max: f64) -> Option<f64> {
 }
 
 fn parse_noul(row: &Value) -> Result<f64, DecideError> {
-    let bad = |why: &str| DecideError::Failed(format!("ValueError: {why}"));
     if row.get("type").and_then(Value::as_str) != Some("noul") {
-        return Err(bad("Refusal or wrong type for noul"));
+        return Err(DecideError::Malformed);
     }
     let val = row
         .get("noul")
         .and_then(|v| valid_number(v, 1.0))
-        .ok_or_else(|| bad("Invalid noul value"))?;
+        .ok_or(DecideError::Malformed)?;
     if let Some(c) = row.get("confidence").filter(|c| !c.is_null())
         && valid_number(c, 1.0).is_none()
     {
-        return Err(bad("Invalid confidence value"));
+        return Err(DecideError::Malformed);
     }
     Ok(val)
 }
 
 fn parse_score(row: &Value, levels: u32) -> Result<Value, DecideError> {
-    let bad = |why: &str| DecideError::Failed(format!("ValueError: {why}"));
     if row.get("type").and_then(Value::as_str) != Some("score") {
-        return Err(bad("Refusal or wrong type for score"));
+        return Err(DecideError::Malformed);
     }
     let max = f64::from(levels.saturating_sub(1).max(1));
-    let val = row
-        .get("score")
-        .ok_or_else(|| bad("Missing score in decision answer"))?;
-    valid_number(val, max).ok_or_else(|| bad("Invalid decision value"))?;
+    let val = row.get("score").ok_or(DecideError::Malformed)?;
+    valid_number(val, max).ok_or(DecideError::Malformed)?;
     if let Some(c) = row.get("confidence").filter(|c| !c.is_null())
         && valid_number(c, 1.0).is_none()
     {
-        return Err(bad("Invalid confidence value"));
+        return Err(DecideError::Malformed);
     }
     Ok(val.clone())
 }
 
 fn parse_choice(row: &Value) -> Result<(String, f64), DecideError> {
-    let bad = |why: &str| DecideError::Failed(format!("ValueError: {why}"));
     if row.get("type").and_then(Value::as_str) != Some("choice") {
-        return Err(bad("Refusal or wrong type for choice"));
+        return Err(DecideError::Malformed);
     }
     let choice = row
         .get("choice")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| bad("Missing choice in decision answer"))?;
+        .ok_or(DecideError::Malformed)?;
     let confidence = row
         .get("confidence")
         .and_then(|v| valid_number(v, 1.0))
-        .ok_or_else(|| bad("Invalid confidence value"))?;
+        .ok_or(DecideError::Malformed)?;
     Ok((choice.to_string(), confidence))
 }
 
@@ -419,9 +407,7 @@ impl Decider for GeminiDecisions {
         qs.iter()
             .zip(keys)
             .map(|(q, key)| {
-                let row = answers.get(&key).ok_or_else(|| {
-                    DecideError::Failed(format!("ValueError: missing answer for {key}"))
-                })?;
+                let row = answers.get(&key).ok_or(DecideError::Malformed)?;
                 Ok(Some(match q.kind {
                     Kind::Predicate => json!(parse_noul(row)?),
                     Kind::Score(levels) => parse_score(row, levels)?,
@@ -433,15 +419,11 @@ impl Decider for GeminiDecisions {
     fn risk_and_injection(&self, text: &str, images: &[Frame]) -> Result<RiskVerdict, DecideError> {
         let payload = self.risk_and_injection_body(text, images);
         let answers = self.post_answers(&payload)?;
-        let risk_row = answers
-            .get(RISK)
-            .ok_or_else(|| DecideError::Failed("ValueError: missing risk answer".into()))?;
+        let risk_row = answers.get(RISK).ok_or(DecideError::Malformed)?;
         let score = parse_score(risk_row, crate::decide::LEVELS)?;
         let prompt_injection = if self.prompt_injection_guard {
-            match answers.get(PROMPT_INJECTION_KEY) {
-                Some(row) => Some(parse_noul(row)?),
-                None => None,
-            }
+            let row = answers.get(PROMPT_INJECTION_KEY);
+            Some(parse_noul(row.ok_or(DecideError::Malformed)?)?)
         } else {
             None
         };
@@ -462,9 +444,7 @@ impl Decider for GeminiDecisions {
         }
         let (pick_key, payload) = self.choice_body(q, text, images);
         let answers = self.post_answers(&payload)?;
-        let row = answers.get(&pick_key).ok_or_else(|| {
-            DecideError::Failed(format!("ValueError: missing answer for {pick_key}"))
-        })?;
+        let row = answers.get(&pick_key).ok_or(DecideError::Malformed)?;
         let (choice, confidence) = parse_choice(row)?;
         let scope_probability = if q.scope_instructions.is_some() {
             answers.get("has_match").map(parse_noul).transpose()?
@@ -753,6 +733,48 @@ mod tests {
                 .unwrap_err(),
             DecideError::Malformed
         );
+    }
+
+    /// An answer with nothing usable in it asks; only a server that is busy
+    /// or down leaves the question to the offline check.
+    #[test]
+    fn an_unusable_answer_asks_and_only_a_down_server_falls_back() {
+        let risk = json!({"type": "score", "score": 0});
+        let fine = json!({"type": "noul", "noul": 0.1});
+        for (status, reply, asks) in [
+            (
+                200,
+                json!({"promptFeedback": {"blockReason": "SAFETY"}, "answers": {"risk": risk, "prompt_injection": fine}}),
+                true,
+            ),
+            (200, json!({"answers": {}}), true),
+            (200, json!({"answers": {"risk": {"type": "refusal"}}}), true),
+            (
+                200,
+                json!({"answers": {"risk": {"type": "score", "score": 9}}}),
+                true,
+            ),
+            (200, json!({"answers": {"risk": risk}}), true),
+            (200, json!([]), true),
+            (
+                400,
+                json!({"error": {"code": 400, "status": "INVALID_ARGUMENT"}}),
+                true,
+            ),
+            (403, json!({}), true),
+            (408, json!({}), false),
+            (429, json!({}), false),
+            (503, json!({}), false),
+        ] {
+            let (base, _) = spawn_mock(status, reply.clone());
+            let d = GeminiDecisions::from_env("", &test_env(&base, &[])).unwrap();
+            let got = d.risk_and_injection("Proposed action: click 10 20", &[]);
+            assert_eq!(
+                got.unwrap_err() == DecideError::Malformed,
+                asks,
+                "{status} {reply}"
+            );
+        }
     }
 
     #[test]

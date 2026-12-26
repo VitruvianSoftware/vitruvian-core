@@ -1924,15 +1924,18 @@ impl Session {
                     let mut s = self.inner.lock().unwrap();
                     s.target_app.is_some()
                         && match serde_json::to_value(&table) {
+                            Ok(Value::Object(m)) if table.unchanged == Some(true) => {
+                                s.elements.receive(&m).is_ok()
+                            }
+                            // Both lists are read before either is kept.
                             Ok(Value::Object(m)) => {
-                                let ok = s.elements.receive(&m).is_ok();
-                                if ok && table.unchanged != Some(true) {
-                                    s.offscreen = Some((
-                                        table.table.clone(),
-                                        crate::element_gate::parse_offscreen(&table),
-                                    ));
+                                match crate::element_gate::parse_offscreen(&table) {
+                                    Some(els) if s.elements.receive(&m).is_ok() => {
+                                        s.offscreen = Some((table.table.clone(), els));
+                                        true
+                                    }
+                                    _ => false,
                                 }
-                                ok
                             }
                             _ => false,
                         }
@@ -3647,16 +3650,18 @@ impl Session {
         st.strokes.new_turn();
         // The element table read for this frame (the client sends it just
         // after the frame); none without a target app, or when the newest
-        // table is for another frame size. An empty table counts as none.
-        let table = {
+        // table is for another frame size. An empty one is no use to the
+        // planner, but the gate still reads what it says is out of view.
+        let read = {
             let (seq, w, h) = {
                 let s = self.inner.lock().unwrap();
                 let f = s.frames.last().expect("a frame before the first turn");
                 (f.seq, f.width, f.height)
             };
             st.table_for = Some(seq);
-            self.table_for(seq, w, h).await.filter(|t| !t.is_empty())
+            self.table_for(seq, w, h).await
         };
+        let table = read.clone().filter(|t| !t.is_empty());
         // A new turn: what the client reported before it counts again.
         st.client_stale = false;
         st.plan_app = self.front_bundle();
@@ -3808,7 +3813,7 @@ impl Session {
             .map(|me| {
                 let hit = replan_hit.clone();
                 let view = st.replan.clone();
-                let (title, planned_table) = (title.to_string(), table.clone());
+                let (title, planned_table) = (title.to_string(), read.clone());
                 AbortOnDrop(tokio::spawn(async move {
                     me.replan_watch(request_t, &title, view, planned_table, hit)
                         .await
@@ -4035,7 +4040,7 @@ impl Session {
             self.run_lines(
                 std::slice::from_ref(&cmd),
                 &frame,
-                table.as_ref(),
+                read.as_ref(),
                 draw,
                 &context,
                 times,
@@ -4249,10 +4254,7 @@ impl Session {
                 // An earlier line of the batch may have opened a dialog.
                 let newest = self.inner.lock().unwrap().frames.last().map(|f| f.seq);
                 let newest = newest.unwrap_or(frame.seq);
-                refreshed = self
-                    .table_for(newest, frame.width, frame.height)
-                    .await
-                    .filter(|t| !t.is_empty());
+                refreshed = self.table_for(newest, frame.width, frame.height).await;
                 st.table_for = Some(newest);
                 refreshed.as_ref()
             } else {
@@ -5120,7 +5122,6 @@ impl Session {
         held: &std::collections::BTreeSet<String>,
     ) -> bool {
         self.label("Waiting for you");
-        let key = random_hex();
         // A floor on the target names what the line lands on.
         let target = match v.reason.strip_prefix("target is ") {
             Some(t) => t.to_string(),
@@ -5154,8 +5155,25 @@ impl Session {
                 held.iter().cloned().collect::<Vec<_>>().join(", ")
             )
         };
+        self.ask(cmd_id, &summary).await
+    }
+
+    /// Shows the question and waits for the answer. A task stopped meanwhile
+    /// takes its question with it.
+    async fn ask(&self, cmd_id: &str, summary: &str) -> bool {
+        struct Open<'a>(&'a Mutex<Inner>, String);
+        impl Drop for Open<'_> {
+            fn drop(&mut self) {
+                if let Ok(mut s) = self.0.lock() {
+                    s.confirms.remove(&self.1);
+                }
+            }
+        }
+
+        let key = random_hex();
         let (tx, rx) = oneshot::channel();
         self.inner.lock().unwrap().confirms.insert(key.clone(), tx);
+        let open = Open(&self.inner, key.clone());
         self.emit(
             "confirm.request",
             json!({ "confirm_id": key, "cmd_id": cmd_id, "summary": summary, "countdown_s": 60 }),
@@ -5164,50 +5182,20 @@ impl Session {
             tokio::time::timeout(Duration::from_secs(60), rx).await,
             Ok(Ok(true))
         );
-        self.inner.lock().unwrap().confirms.remove(&key);
+        drop(open);
         self.label("Working");
         approved
     }
 
     /// Reuses Pilot's native `confirm.request` pill to gate mutating fast-lane actions.
-    /// Removes the pending `confirms` entry even if the task is aborted mid-await.
     async fn ask_confirm_summary(&self, summary: &str) -> bool {
-        struct ConfirmCleanup<'a> {
-            inner: &'a Mutex<Inner>,
-            key: String,
-        }
-        impl Drop for ConfirmCleanup<'_> {
-            fn drop(&mut self) {
-                if let Ok(mut s) = self.inner.lock() {
-                    s.confirms.remove(&self.key);
-                }
-            }
-        }
-
         self.label("Waiting for you");
-        let key = random_hex();
         let cmd_id = {
             let mut s = self.inner.lock().unwrap();
             s.serial += 1;
             format!("c_{:012}", s.serial)
         };
-        let (tx, rx) = oneshot::channel();
-        self.inner.lock().unwrap().confirms.insert(key.clone(), tx);
-        let _cleanup = ConfirmCleanup {
-            inner: &self.inner,
-            key: key.clone(),
-        };
-        self.emit(
-            "confirm.request",
-            json!({ "confirm_id": key, "cmd_id": cmd_id, "summary": summary, "countdown_s": 60 }),
-        );
-        let approved = matches!(
-            tokio::time::timeout(Duration::from_secs(60), rx).await,
-            Ok(Ok(true))
-        );
-        drop(_cleanup);
-        self.label("Working");
-        approved
+        self.ask(&cmd_id, summary).await
     }
 
     /// Executes one fast-lane action (headless web research, allow-listed Shortcut,
@@ -7682,6 +7670,41 @@ mod tests {
             s.receive_binary(&make_media_frame(2, 1000, 500)).unwrap();
             assert_eq!(wait.await.unwrap().is_err(), held);
         }
+    }
+
+    /// A task stopped while its question is open: the line never ran, so the
+    /// text typed before it is still there for the next one, and the question
+    /// goes with the task.
+    #[tokio::test]
+    async fn stopping_at_a_question_keeps_the_typed_line() {
+        let _acting = ACTING.lock().await;
+        let (s, mut rx) = on_one_frame();
+        s.inner.lock().unwrap().typed.text = "make ".into();
+        let run = {
+            let s = s.clone();
+            tokio::spawn(async move { s.direct(vec!["press return".into()]).await })
+        };
+        next_of(&mut rx, &["confirm.request"]).await;
+        run.abort();
+        let _ = run.await;
+        let inner = s.inner.lock().unwrap();
+        assert_eq!(inner.typed.text, "make ");
+        assert!(inner.confirms.is_empty());
+    }
+
+    /// A key line refused earlier says nothing about the line sent now.
+    #[tokio::test]
+    async fn an_earlier_refused_key_line_is_forgotten() {
+        let (s, _rx) = on_one_frame();
+        let mut st = s.run_state(Platform::Macos);
+        st.keys_refused = true;
+        let Some(Parsed::Command(cmd)) =
+            freefall_lines::parse_line("click 300 300", Some(1000), Some(500), 0, None, false)
+        else {
+            panic!("a click")
+        };
+        assert!(!s.keys_elsewhere(&cmd, &mut st).await);
+        assert!(!st.keys_refused);
     }
 
     /// The lines that let go of the mouse count as sent: a report from
