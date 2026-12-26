@@ -122,6 +122,18 @@ final class ApprovalTests: XCTestCase {
         XCTAssertEqual(replies, [true, false])
     }
 
+    func testThePanelsAllowNeedsNoPointerOnThePillButThePillsOwnDoes() {
+        let model = BuddyModel()
+        var replies: [Bool] = []
+        model.onConfirm = { _, ok in replies.append(ok) }
+        model.requestConfirm(id: "cf_1", summary: "press return", countdown: 10)
+        Thread.sleep(forTimeInterval: BuddyModel.approveSettle + 0.1)
+        model.answerConfirm(true, source: .click)
+        XCTAssertEqual(replies, [], "a click that crossed the pill")
+        XCTAssertTrue(ConfirmBridge(model: model) { _ in }.answer("cf_1", approved: true))
+        XCTAssertEqual(replies, [true])
+    }
+
     func testThePanelSaysWhyAllowDidNothing() throws {
         var s = AgentState()
         s.confirm = AgentConfirm(id: "cf_1", summary: "press return")

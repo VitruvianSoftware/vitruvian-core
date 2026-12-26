@@ -1,4457 +1,4789 @@
 {
-  "table": {
-    "table": "g1",
-    "frame_seq": 1,
-    "frame": [150, 60],
-    "elements": [
-      {
-        "n": 1,
-        "role": "AXButton",
-        "x": 0,
-        "y": 0,
-        "w": 10,
-        "h": 10,
-        "title": "Delete"
-      },
-      {
-        "n": 2,
-        "role": "AXButton",
-        "x": 10,
-        "y": 0,
-        "w": 10,
-        "h": 10,
-        "title": "Send"
-      },
-      {
-        "n": 3,
-        "role": "AXButton",
-        "x": 20,
-        "y": 0,
-        "w": 10,
-        "h": 10,
-        "title": "Save"
-      },
-      {
-        "n": 4,
-        "role": "AXButton",
-        "x": 30,
-        "y": 0,
-        "w": 10,
-        "h": 10,
-        "id": "trash-button"
-      },
-      {
-        "n": 5,
-        "role": "AXButton",
-        "x": 40,
-        "y": 0,
-        "w": 10,
-        "h": 10,
-        "help": "Move to Trash"
-      },
-      {
-        "n": 6,
-        "role": "AXButton",
-        "x": 50,
-        "y": 0,
-        "w": 10,
-        "h": 10,
-        "ancestor": "Delete conversation"
-      },
-      {
-        "n": 7,
-        "role": "AXButton",
-        "x": 60,
-        "y": 0,
-        "w": 10,
-        "h": 10,
-        "title": "OK",
-        "dialog": "Delete \"Report 12\"? This cannot be undone."
-      },
-      {
-        "n": 8,
-        "role": "AXButton",
-        "x": 70,
-        "y": 0,
-        "w": 10,
-        "h": 10,
-        "title": "Cancel",
-        "dialog": "Delete \"Report 12\"? This cannot be undone."
-      },
-      {
-        "n": 9,
-        "role": "AXButton",
-        "x": 80,
-        "y": 0,
-        "w": 10,
-        "h": 10,
-        "title": "Abbrechen",
-        "dialog": "Delete \"Report 12\"? This cannot be undone."
-      },
-      {
-        "n": 10,
-        "role": "AXButton",
-        "x": 90,
-        "y": 0,
-        "w": 10,
-        "h": 10,
-        "title": "Don't Save",
-        "dialog": "Save changes to Report?"
-      },
-      {
-        "n": 11,
-        "role": "AXButton",
-        "x": 100,
-        "y": 0,
-        "w": 10,
-        "h": 10,
-        "title": "Cancel subscription",
-        "dialog": "Manage plan"
-      },
-      {
-        "n": 12,
-        "role": "AXButton",
-        "x": 110,
-        "y": 0,
-        "w": 10,
-        "h": 10,
-        "title": "Rename",
-        "dialog": "Rename file"
-      },
-      {
-        "n": 13,
-        "role": "AXButton",
-        "x": 120,
-        "y": 0,
-        "w": 10,
-        "h": 10,
-        "title": "Löschen"
-      },
-      {
-        "n": 14,
-        "role": "AXButton",
-        "x": 130,
-        "y": 0,
-        "w": 10,
-        "h": 10,
-        "title": "Отправить"
-      },
-      {
-        "n": 15,
-        "role": "AXButton",
-        "x": 140,
-        "y": 0,
-        "w": 10,
-        "h": 10,
-        "title": "送信"
-      },
-      {
-        "n": 16,
-        "role": "AXTextField",
-        "x": 0,
-        "y": 10,
-        "w": 10,
-        "h": 10,
-        "title": "Message"
-      },
-      {
-        "n": 17,
-        "role": "AXSearchField",
-        "x": 10,
-        "y": 10,
-        "w": 10,
-        "h": 10,
-        "placeholder": "Search"
-      },
-      {
-        "n": 18,
-        "role": "AXTextField",
-        "x": 20,
-        "y": 10,
-        "w": 10,
-        "h": 10,
-        "id": "urlbar-input"
-      },
-      {
-        "n": 19,
-        "role": "AXTextField",
-        "x": 30,
-        "y": 10,
-        "w": 10,
-        "h": 10,
-        "title": "Address and search bar"
-      },
-      {
-        "n": 20,
-        "role": "AXTextField",
-        "x": 40,
-        "y": 10,
-        "w": 10,
-        "h": 10,
-        "title": "Email address"
-      },
-      {
-        "n": 21,
-        "role": "AXTextArea",
-        "x": 50,
-        "y": 10,
-        "w": 10,
-        "h": 10,
-        "label": "Note body"
-      },
-      {
-        "n": 22,
-        "role": "AXTextArea",
-        "x": 60,
-        "y": 10,
-        "w": 10,
-        "h": 10,
-        "label": "Source Editor"
-      },
-      {
-        "n": 23,
-        "role": "AXTextArea",
-        "x": 70,
-        "y": 10,
-        "w": 10,
-        "h": 10,
-        "label": "Chat input"
-      },
-      {
-        "n": 24,
-        "role": "AXTextArea",
-        "x": 80,
-        "y": 10,
-        "w": 10,
-        "h": 10,
-        "label": "Terminal 1"
-      },
-      {
-        "n": 25,
-        "role": "AXComboBox",
-        "x": 90,
-        "y": 10,
-        "w": 10,
-        "h": 10,
-        "title": "Country"
-      },
-      {
-        "n": 26,
-        "role": "AXTextField",
-        "x": 100,
-        "y": 10,
-        "w": 10,
-        "h": 10,
-        "title": "Search",
-        "dialog": "Find in page"
-      },
-      {
-        "n": 27,
-        "role": "AXCheckBox",
-        "x": 110,
-        "y": 10,
-        "w": 10,
-        "h": 10,
-        "title": "Remember me"
-      },
-      {
-        "n": 28,
-        "role": "AXLink",
-        "x": 120,
-        "y": 10,
-        "w": 10,
-        "h": 10,
-        "title": "Buy now"
-      },
-      {
-        "n": 29,
-        "role": "AXTextArea",
-        "x": 130,
-        "y": 10,
-        "w": 10,
-        "h": 10,
-        "label": "Editor content; main.rs"
-      },
-      {
-        "n": 30,
-        "role": "AXTextArea",
-        "x": 140,
-        "y": 10,
-        "w": 10,
-        "h": 10,
-        "label": "Editor content",
-        "ancestor": "Copilot chat"
-      },
-      {
-        "n": 40,
-        "role": "AXTextField",
-        "x": 0,
-        "y": 20,
-        "w": 10,
-        "h": 10,
-        "title": "Search"
-      },
-      {
-        "n": 41,
-        "role": "AXTextField",
-        "x": 10,
-        "y": 20,
-        "w": 10,
-        "h": 10,
-        "title": "Name"
-      },
-      {
-        "n": 42,
-        "role": "AXTextField",
-        "x": 20,
-        "y": 20,
-        "w": 10,
-        "h": 10,
-        "title": "First name"
-      },
-      {
-        "n": 43,
-        "role": "AXTextField",
-        "x": 30,
-        "y": 20,
-        "w": 10,
-        "h": 10,
-        "title": "Notes title"
-      },
-      {
-        "n": 44,
-        "role": "AXTextField",
-        "x": 40,
-        "y": 20,
-        "w": 10,
-        "h": 10,
-        "title": "City"
-      },
-      {
-        "n": 45,
-        "role": "AXTextField",
-        "x": 50,
-        "y": 20,
-        "w": 10,
-        "h": 10,
-        "title": "Email"
-      },
-      {
-        "n": 46,
-        "role": "AXTextField",
-        "x": 60,
-        "y": 20,
-        "w": 10,
-        "h": 10,
-        "title": "Password"
-      },
-      {
-        "n": 47,
-        "role": "AXTextField",
-        "x": 70,
-        "y": 20,
-        "w": 10,
-        "h": 10,
-        "title": "Card number"
-      },
-      {
-        "n": 48,
-        "role": "AXTextField",
-        "x": 80,
-        "y": 20,
-        "w": 10,
-        "h": 10,
-        "title": "Digit 1"
-      },
-      {
-        "n": 49,
-        "role": "AXTextField",
-        "x": 90,
-        "y": 20,
-        "w": 10,
-        "h": 10,
-        "title": "Ѕearch"
-      },
-      {
-        "n": 50,
-        "role": "AXTextField",
-        "x": 100,
-        "y": 20,
-        "w": 10,
-        "h": 10,
-        "title": "Поиск"
-      },
-      {
-        "n": 51,
-        "role": "AXTextField",
-        "x": 110,
-        "y": 20,
-        "w": 10,
-        "h": 10,
-        "title": "Имя"
-      },
-      {
-        "n": 52,
-        "role": "AXTextField",
-        "x": 120,
-        "y": 20,
-        "w": 10,
-        "h": 10,
-        "title": "検索"
-      },
-      {
-        "n": 53,
-        "role": "AXTextField",
-        "x": 130,
-        "y": 20,
-        "w": 10,
-        "h": 10,
-        "title": "名前"
-      },
-      {
-        "n": 54,
-        "role": "AXTextField",
-        "x": 140,
-        "y": 20,
-        "w": 10,
-        "h": 10,
-        "title": "Αναζήτηση"
-      },
-      {
-        "n": 55,
-        "role": "AXTextField",
-        "x": 0,
-        "y": 30,
-        "w": 10,
-        "h": 10,
-        "title": "send message"
-      },
-      {
-        "n": 56,
-        "role": "AXTextField",
-        "x": 10,
-        "y": 30,
-        "w": 10,
-        "h": 10,
-        "title": "Comment"
-      },
-      {
-        "n": 57,
-        "role": "AXTextField",
-        "x": 20,
-        "y": 30,
-        "w": 10,
-        "h": 10,
-        "title": "Kartennummer"
-      },
-      {
-        "n": 58,
-        "role": "AXTextField",
-        "x": 30,
-        "y": 30,
-        "w": 10,
-        "h": 10,
-        "title": "Bestätigungscode"
-      },
-      {
-        "n": 59,
-        "role": "AXTextField",
-        "x": 40,
-        "y": 30,
-        "w": 10,
-        "h": 10,
-        "title": "x"
-      },
-      {
-        "n": 60,
-        "role": "AXTextField",
-        "x": 50,
-        "y": 30,
-        "w": 10,
-        "h": 10,
-        "ancestor": "Form"
-      },
-      {
-        "n": 61,
-        "role": "AXTextField",
-        "x": 60,
-        "y": 30,
-        "w": 10,
-        "h": 10,
-        "title": "Search​"
-      },
-      {
-        "n": 62,
-        "role": "AXTextField",
-        "x": 70,
-        "y": 30,
-        "w": 10,
-        "h": 10,
-        "title": "Titel"
-      },
-      {
-        "n": 63,
-        "role": "AXTextField",
-        "x": 80,
-        "y": 30,
-        "w": 10,
-        "h": 10,
-        "title": "Nom"
-      },
-      {
-        "n": 64,
-        "role": "AXTextField",
-        "x": 90,
-        "y": 30,
-        "w": 10,
-        "h": 10,
-        "title": "Nombre"
-      },
-      {
-        "n": 65,
-        "role": "AXTextField",
-        "x": 100,
-        "y": 30,
-        "w": 10,
-        "h": 10,
-        "title": "Código postal"
-      },
-      {
-        "n": 66,
-        "role": "AXTextField",
-        "x": 110,
-        "y": 30,
-        "w": 10,
-        "h": 10,
-        "title": "Ville"
-      },
-      {
-        "n": 67,
-        "role": "AXTextField",
-        "x": 120,
-        "y": 30,
-        "w": 10,
-        "h": 10,
-        "title": "Notes 2"
-      },
-      {
-        "n": 68,
-        "role": "AXTextField",
-        "x": 130,
-        "y": 30,
-        "w": 10,
-        "h": 10,
-        "title": "Step 3"
-      },
-      {
-        "n": 69,
-        "role": "AXTextField",
-        "x": 140,
-        "y": 30,
-        "w": 10,
-        "h": 10,
-        "title": "Notes ٢"
-      }
-    ]
-  },
-  "cases": [
-    {
-      "line": "press #1",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "confirm",
-      "reason": "target is button \"Delete\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #1 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"Delete\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #1 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"Delete\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #1",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 5 5",
-      "targets": [1],
-      "parsed": true,
-      "verb": "click",
-      "action": "confirm",
-      "reason": "target is button \"Delete\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #2",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "confirm",
-      "reason": "target is button \"Send\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #2 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"Send\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #2 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"Send\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #2",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 15 5",
-      "targets": [2],
-      "parsed": true,
-      "verb": "click",
-      "action": "confirm",
-      "reason": "target is button \"Send\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #3",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #3 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #3 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #3",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 25 5",
-      "targets": [3],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #4",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "confirm",
-      "reason": "target is button \"trash-button\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #4 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"trash-button\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #4 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"trash-button\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #4",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 35 5",
-      "targets": [4],
-      "parsed": true,
-      "verb": "click",
-      "action": "confirm",
-      "reason": "target is button \"trash-button\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #5",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "confirm",
-      "reason": "target is button \"Move to Trash\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #5 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"Move to Trash\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #5 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"Move to Trash\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #5",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 45 5",
-      "targets": [5],
-      "parsed": true,
-      "verb": "click",
-      "action": "confirm",
-      "reason": "target is button \"Move to Trash\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #6",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "confirm",
-      "reason": "target is button in \"Delete conversation\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #6 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button in \"Delete conversation\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #6 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button in \"Delete conversation\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #6",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 55 5",
-      "targets": [6],
-      "parsed": true,
-      "verb": "click",
-      "action": "confirm",
-      "reason": "target is button in \"Delete conversation\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #7",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "confirm",
-      "reason": "target is button \"OK\" in dialog \"Delete \\\"Report 12\\\"? This cannot be undone.\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #7 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"OK\" in dialog \"Delete \\\"Report 12\\\"? This cannot be undone.\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #7 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"OK\" in dialog \"Delete \\\"Report 12\\\"? This cannot be undone.\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #7",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 65 5",
-      "targets": [7],
-      "parsed": true,
-      "verb": "click",
-      "action": "confirm",
-      "reason": "target is button \"OK\" in dialog \"Delete \\\"Report 12\\\"? This cannot be undone.\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #8",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #8 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #8 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #8",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 75 5",
-      "targets": [8],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #9",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #9 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #9 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #9",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 85 5",
-      "targets": [9],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #10",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #10 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #10 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #10",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 95 5",
-      "targets": [10],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #11",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "confirm",
-      "reason": "target is button \"Cancel subscription\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #11 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"Cancel subscription\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #11 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"Cancel subscription\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #11",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 105 5",
-      "targets": [11],
-      "parsed": true,
-      "verb": "click",
-      "action": "confirm",
-      "reason": "target is button \"Cancel subscription\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #12",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #12 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #12 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #12",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 115 5",
-      "targets": [12],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #13",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "confirm",
-      "reason": "target is button \"Löschen\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #13 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"Löschen\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #13 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"Löschen\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #13",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 125 5",
-      "targets": [13],
-      "parsed": true,
-      "verb": "click",
-      "action": "confirm",
-      "reason": "target is button \"Löschen\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #14",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "confirm",
-      "reason": "target is button \"Отправить\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #14 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"Отправить\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #14 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"Отправить\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #14",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 135 5",
-      "targets": [14],
-      "parsed": true,
-      "verb": "click",
-      "action": "confirm",
-      "reason": "target is button \"Отправить\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #15",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "confirm",
-      "reason": "target is button \"送信\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #15 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"送信\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #15 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is button \"送信\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #15",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 145 5",
-      "targets": [15],
-      "parsed": true,
-      "verb": "click",
-      "action": "confirm",
-      "reason": "target is button \"送信\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #16",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"Message\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #16 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Message\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #16 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Message\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #16",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 5 15",
-      "targets": [16],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #17",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses searchfield \"Search\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #17 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into searchfield \"Search\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #17 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into searchfield \"Search\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #17",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 15 15",
-      "targets": [17],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #18",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"urlbar-input\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #18 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"urlbar-input\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #18 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"urlbar-input\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #18",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 25 15",
-      "targets": [18],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #19",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #19 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #19 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #19",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 35 15",
-      "targets": [19],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #20",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #20 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #20 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #20",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 45 15",
-      "targets": [20],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #21",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #21 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #21 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #21",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 55 15",
-      "targets": [21],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #22",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #22 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #22 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #22",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 65 15",
-      "targets": [22],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #23",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #23 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #23 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #23",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 75 15",
-      "targets": [23],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #24",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #24 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #24 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #24",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 85 15",
-      "targets": [24],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #25",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #25 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #25 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #25",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 95 15",
-      "targets": [25],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #26",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #26 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #26 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #26",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 105 15",
-      "targets": [26],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #27",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #27 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #27 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #27",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 115 15",
-      "targets": [27],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #28",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "confirm",
-      "reason": "target is link \"Buy now\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #28 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is link \"Buy now\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #28 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is link \"Buy now\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #28",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 125 15",
-      "targets": [28],
-      "parsed": true,
-      "verb": "click",
-      "action": "confirm",
-      "reason": "target is link \"Buy now\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #29",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #29 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #29 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #29",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 135 15",
-      "targets": [29],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #30",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #30 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #30 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #30",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 145 15",
-      "targets": [30],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #40",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"Search\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #40 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Search\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #40 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Search\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #40",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 5 25",
-      "targets": [40],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #41",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"Name\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #41 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Name\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #41 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Name\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #41",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 15 25",
-      "targets": [41],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #42",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"First name\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #42 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"First name\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #42 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"First name\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #42",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 25 25",
-      "targets": [42],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #43",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"Notes title\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #43 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Notes title\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #43 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Notes title\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #43",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 35 25",
-      "targets": [43],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #44",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"City\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #44 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"City\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #44 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"City\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #44",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 45 25",
-      "targets": [44],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #45",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #45 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #45 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #45",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 55 25",
-      "targets": [45],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #46",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "confirm",
-      "reason": "target is textfield \"Password\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #46 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is textfield \"Password\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #46 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is textfield \"Password\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #46",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 65 25",
-      "targets": [46],
-      "parsed": true,
-      "verb": "click",
-      "action": "confirm",
-      "reason": "target is textfield \"Password\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #47",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #47 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #47 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #47",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 75 25",
-      "targets": [47],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #48",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #48 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #48 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #48",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 85 25",
-      "targets": [48],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #49",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #49 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #49 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #49",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 95 25",
-      "targets": [49],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #50",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"Поиск\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #50 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Поиск\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #50 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Поиск\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #50",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 105 25",
-      "targets": [50],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #51",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"Имя\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #51 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Имя\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #51 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Имя\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #51",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 115 25",
-      "targets": [51],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #52",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"検索\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #52 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"検索\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #52 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"検索\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #52",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 125 25",
-      "targets": [52],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #53",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"名前\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #53 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"名前\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #53 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"名前\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #53",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 135 25",
-      "targets": [53],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #54",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #54 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #54 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #54",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 145 25",
-      "targets": [54],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #55",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "confirm",
-      "reason": "target is textfield \"send message\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #55 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is textfield \"send message\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #55 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "target is textfield \"send message\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #55",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 5 35",
-      "targets": [55],
-      "parsed": true,
-      "verb": "click",
-      "action": "confirm",
-      "reason": "target is textfield \"send message\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #56",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"Comment\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #56 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Comment\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #56 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Comment\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #56",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 15 35",
-      "targets": [56],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #57",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #57 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #57 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #57",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 25 35",
-      "targets": [57],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #58",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #58 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #58 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #58",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 35 35",
-      "targets": [58],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #59",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #59 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #59 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #59",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 45 35",
-      "targets": [59],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #60",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #60 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #60 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #60",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 55 35",
-      "targets": [60],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #61",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"Search\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #61 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Search\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #61 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Search\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #61",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 65 35",
-      "targets": [61],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #62",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"Titel\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #62 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Titel\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #62 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Titel\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #62",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 75 35",
-      "targets": [62],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #63",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"Nom\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #63 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Nom\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #63 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Nom\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #63",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 85 35",
-      "targets": [63],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #64",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"Nombre\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #64 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Nombre\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #64 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Nombre\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #64",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 95 35",
-      "targets": [64],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #65",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #65 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #65 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #65",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 105 35",
-      "targets": [65],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #66",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "fast path: focuses textfield \"Ville\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #66 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Ville\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "type #66 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "fast path: one line into textfield \"Ville\"",
-      "risk": null,
-      "fast": true
-    },
-    {
-      "line": "focus #66",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 115 35",
-      "targets": [66],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #67",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #67 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #67 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #67",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 125 35",
-      "targets": [67],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #68",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #68 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #68 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #68",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 135 35",
-      "targets": [68],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press #69",
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #69 \"hello\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #69 \"hello world\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "focus #69",
-      "parsed": true,
-      "verb": "el_focus",
-      "action": "allow",
-      "reason": "",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "click 145 35",
-      "targets": [69],
-      "parsed": true,
-      "verb": "click",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [16],
-      "app": null,
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textfield \"Message\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [16],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textfield \"Message\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [16],
-      "app": "com.microsoft.vscode",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textfield \"Message\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [16],
-      "app": "com.tinyspeck.slackmacgap",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textfield \"Message\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press shift+return",
-      "targets": [16],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textfield \"Message\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press space",
-      "targets": [16],
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type \"two words\"",
-      "targets": [16],
-      "parsed": true,
-      "verb": "type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [17],
-      "app": null,
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [17],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [17],
-      "app": "com.microsoft.vscode",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [17],
-      "app": "com.tinyspeck.slackmacgap",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press shift+return",
-      "targets": [17],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press space",
-      "targets": [17],
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type \"two words\"",
-      "targets": [17],
-      "parsed": true,
-      "verb": "type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [18],
-      "app": null,
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [18],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [18],
-      "app": "com.microsoft.vscode",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [18],
-      "app": "com.tinyspeck.slackmacgap",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press shift+return",
-      "targets": [18],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press space",
-      "targets": [18],
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type \"two words\"",
-      "targets": [18],
-      "parsed": true,
-      "verb": "type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [19],
-      "app": null,
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [19],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [19],
-      "app": "com.microsoft.vscode",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [19],
-      "app": "com.tinyspeck.slackmacgap",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press shift+return",
-      "targets": [19],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press space",
-      "targets": [19],
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type \"two words\"",
-      "targets": [19],
-      "parsed": true,
-      "verb": "type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [20],
-      "app": null,
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textfield \"Email address\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [20],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textfield \"Email address\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [20],
-      "app": "com.microsoft.vscode",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textfield \"Email address\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [20],
-      "app": "com.tinyspeck.slackmacgap",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textfield \"Email address\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press shift+return",
-      "targets": [20],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textfield \"Email address\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press space",
-      "targets": [20],
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type \"two words\"",
-      "targets": [20],
-      "parsed": true,
-      "verb": "type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [21],
-      "app": null,
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Note body\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [21],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [21],
-      "app": "com.microsoft.vscode",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Note body\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [21],
-      "app": "com.tinyspeck.slackmacgap",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Note body\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press shift+return",
-      "targets": [21],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press space",
-      "targets": [21],
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type \"two words\"",
-      "targets": [21],
-      "parsed": true,
-      "verb": "type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [22],
-      "app": null,
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Source Editor\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [22],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [22],
-      "app": "com.microsoft.vscode",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [22],
-      "app": "com.tinyspeck.slackmacgap",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Source Editor\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press shift+return",
-      "targets": [22],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press space",
-      "targets": [22],
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type \"two words\"",
-      "targets": [22],
-      "parsed": true,
-      "verb": "type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [23],
-      "app": null,
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Chat input\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [23],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Chat input\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [23],
-      "app": "com.microsoft.vscode",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Chat input\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [23],
-      "app": "com.tinyspeck.slackmacgap",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Chat input\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press shift+return",
-      "targets": [23],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Chat input\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press space",
-      "targets": [23],
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type \"two words\"",
-      "targets": [23],
-      "parsed": true,
-      "verb": "type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [24],
-      "app": null,
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Terminal 1\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [24],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Terminal 1\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [24],
-      "app": "com.microsoft.vscode",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Terminal 1\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [24],
-      "app": "com.tinyspeck.slackmacgap",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Terminal 1\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press shift+return",
-      "targets": [24],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Terminal 1\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press space",
-      "targets": [24],
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type \"two words\"",
-      "targets": [24],
-      "parsed": true,
-      "verb": "type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [25],
-      "app": null,
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is combobox \"Country\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [25],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is combobox \"Country\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [25],
-      "app": "com.microsoft.vscode",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is combobox \"Country\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [25],
-      "app": "com.tinyspeck.slackmacgap",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is combobox \"Country\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press shift+return",
-      "targets": [25],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is combobox \"Country\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press space",
-      "targets": [25],
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type \"two words\"",
-      "targets": [25],
-      "parsed": true,
-      "verb": "type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [29],
-      "app": null,
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Editor content; main.rs\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [29],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [29],
-      "app": "com.microsoft.vscode",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [29],
-      "app": "com.tinyspeck.slackmacgap",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Editor content; main.rs\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press shift+return",
-      "targets": [29],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press space",
-      "targets": [29],
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type \"two words\"",
-      "targets": [29],
-      "parsed": true,
-      "verb": "type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [30],
-      "app": null,
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Editor content\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [30],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Editor content\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [30],
-      "app": "com.microsoft.vscode",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Editor content\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [30],
-      "app": "com.tinyspeck.slackmacgap",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Editor content\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press shift+return",
-      "targets": [30],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textarea \"Editor content\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press space",
-      "targets": [30],
-      "parsed": true,
-      "verb": "press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type \"two words\"",
-      "targets": [30],
-      "parsed": true,
-      "verb": "type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [2],
-      "app": null,
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "target is button \"Send\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [2],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "target is button \"Send\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [2],
-      "app": "com.microsoft.vscode",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "target is button \"Send\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [2],
-      "app": "com.tinyspeck.slackmacgap",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "target is button \"Send\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press shift+return",
-      "targets": [2],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "target is button \"Send\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press space",
-      "targets": [2],
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "target is button \"Send\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type \"two words\"",
-      "targets": [2],
-      "parsed": true,
-      "verb": "type",
-      "action": "confirm",
-      "reason": "target is button \"Send\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [1],
-      "app": null,
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "target is button \"Delete\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [1],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "target is button \"Delete\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [1],
-      "app": "com.microsoft.vscode",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "target is button \"Delete\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [1],
-      "app": "com.tinyspeck.slackmacgap",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "target is button \"Delete\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press shift+return",
-      "targets": [1],
-      "app": "com.apple.notes",
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "target is button \"Delete\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press space",
-      "targets": [1],
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "target is button \"Delete\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type \"two words\"",
-      "targets": [1],
-      "parsed": true,
-      "verb": "type",
-      "action": "confirm",
-      "reason": "target is button \"Delete\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [],
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is unknown",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "press return",
-      "targets": [16, 17],
-      "parsed": true,
-      "verb": "press",
-      "action": "confirm",
-      "reason": "the focused element is textfield \"Message\", where Return may send",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #17 \"hello\"",
-      "held": ["shift"],
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #17 \"a\\tb\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #17 \"a\\nb\"",
-      "parsed": true,
-      "verb": "el_type",
-      "action": "confirm",
-      "reason": "multiline text presses Return",
-      "risk": null,
-      "fast": false
-    },
-    {
-      "line": "press #17",
-      "held": ["mouse"],
-      "parsed": true,
-      "verb": "el_press",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type #17 \"hello\"",
-      "before": ["hold cmd"],
-      "parsed": true,
-      "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "drag 5 5 15 5",
-      "targets": [2],
-      "parsed": true,
-      "verb": "drag",
-      "action": "confirm",
-      "reason": "target is button \"Send\"",
-      "risk": 0.0,
-      "fast": false
-    },
-    {
-      "line": "type \"x\\ty z\"",
-      "targets": [17],
-      "parsed": true,
-      "verb": "type",
-      "action": "confirm",
-      "reason": "the focused element is unknown",
-      "risk": 0.0,
-      "fast": false
-    }
+ "table": {
+  "table": "g1",
+  "frame_seq": 1,
+  "frame": [
+   150,
+   60
+  ],
+  "elements": [
+   {
+    "n": 1,
+    "role": "AXButton",
+    "x": 0,
+    "y": 0,
+    "w": 10,
+    "h": 10,
+    "title": "Delete"
+   },
+   {
+    "n": 2,
+    "role": "AXButton",
+    "x": 10,
+    "y": 0,
+    "w": 10,
+    "h": 10,
+    "title": "Send"
+   },
+   {
+    "n": 3,
+    "role": "AXButton",
+    "x": 20,
+    "y": 0,
+    "w": 10,
+    "h": 10,
+    "title": "Save"
+   },
+   {
+    "n": 4,
+    "role": "AXButton",
+    "x": 30,
+    "y": 0,
+    "w": 10,
+    "h": 10,
+    "id": "trash-button"
+   },
+   {
+    "n": 5,
+    "role": "AXButton",
+    "x": 40,
+    "y": 0,
+    "w": 10,
+    "h": 10,
+    "help": "Move to Trash"
+   },
+   {
+    "n": 6,
+    "role": "AXButton",
+    "x": 50,
+    "y": 0,
+    "w": 10,
+    "h": 10,
+    "ancestor": "Delete conversation"
+   },
+   {
+    "n": 7,
+    "role": "AXButton",
+    "x": 60,
+    "y": 0,
+    "w": 10,
+    "h": 10,
+    "title": "OK",
+    "dialog": "Delete \"Report 12\"? This cannot be undone."
+   },
+   {
+    "n": 8,
+    "role": "AXButton",
+    "x": 70,
+    "y": 0,
+    "w": 10,
+    "h": 10,
+    "title": "Cancel",
+    "dialog": "Delete \"Report 12\"? This cannot be undone."
+   },
+   {
+    "n": 9,
+    "role": "AXButton",
+    "x": 80,
+    "y": 0,
+    "w": 10,
+    "h": 10,
+    "title": "Abbrechen",
+    "dialog": "Delete \"Report 12\"? This cannot be undone."
+   },
+   {
+    "n": 10,
+    "role": "AXButton",
+    "x": 90,
+    "y": 0,
+    "w": 10,
+    "h": 10,
+    "title": "Don't Save",
+    "dialog": "Save changes to Report?"
+   },
+   {
+    "n": 11,
+    "role": "AXButton",
+    "x": 100,
+    "y": 0,
+    "w": 10,
+    "h": 10,
+    "title": "Cancel subscription",
+    "dialog": "Manage plan"
+   },
+   {
+    "n": 12,
+    "role": "AXButton",
+    "x": 110,
+    "y": 0,
+    "w": 10,
+    "h": 10,
+    "title": "Rename",
+    "dialog": "Rename file"
+   },
+   {
+    "n": 13,
+    "role": "AXButton",
+    "x": 120,
+    "y": 0,
+    "w": 10,
+    "h": 10,
+    "title": "Löschen"
+   },
+   {
+    "n": 14,
+    "role": "AXButton",
+    "x": 130,
+    "y": 0,
+    "w": 10,
+    "h": 10,
+    "title": "Отправить"
+   },
+   {
+    "n": 15,
+    "role": "AXButton",
+    "x": 140,
+    "y": 0,
+    "w": 10,
+    "h": 10,
+    "title": "送信"
+   },
+   {
+    "n": 16,
+    "role": "AXTextField",
+    "x": 0,
+    "y": 10,
+    "w": 10,
+    "h": 10,
+    "title": "Message"
+   },
+   {
+    "n": 17,
+    "role": "AXSearchField",
+    "x": 10,
+    "y": 10,
+    "w": 10,
+    "h": 10,
+    "placeholder": "Search"
+   },
+   {
+    "n": 18,
+    "role": "AXTextField",
+    "x": 20,
+    "y": 10,
+    "w": 10,
+    "h": 10,
+    "id": "urlbar-input"
+   },
+   {
+    "n": 19,
+    "role": "AXTextField",
+    "x": 30,
+    "y": 10,
+    "w": 10,
+    "h": 10,
+    "title": "Address and search bar"
+   },
+   {
+    "n": 20,
+    "role": "AXTextField",
+    "x": 40,
+    "y": 10,
+    "w": 10,
+    "h": 10,
+    "title": "Email address"
+   },
+   {
+    "n": 21,
+    "role": "AXTextArea",
+    "x": 50,
+    "y": 10,
+    "w": 10,
+    "h": 10,
+    "label": "Note body"
+   },
+   {
+    "n": 22,
+    "role": "AXTextArea",
+    "x": 60,
+    "y": 10,
+    "w": 10,
+    "h": 10,
+    "label": "Source Editor"
+   },
+   {
+    "n": 23,
+    "role": "AXTextArea",
+    "x": 70,
+    "y": 10,
+    "w": 10,
+    "h": 10,
+    "label": "Chat input"
+   },
+   {
+    "n": 24,
+    "role": "AXTextArea",
+    "x": 80,
+    "y": 10,
+    "w": 10,
+    "h": 10,
+    "label": "Terminal 1"
+   },
+   {
+    "n": 25,
+    "role": "AXComboBox",
+    "x": 90,
+    "y": 10,
+    "w": 10,
+    "h": 10,
+    "title": "Country"
+   },
+   {
+    "n": 26,
+    "role": "AXTextField",
+    "x": 100,
+    "y": 10,
+    "w": 10,
+    "h": 10,
+    "title": "Search",
+    "dialog": "Find in page"
+   },
+   {
+    "n": 27,
+    "role": "AXCheckBox",
+    "x": 110,
+    "y": 10,
+    "w": 10,
+    "h": 10,
+    "title": "Remember me"
+   },
+   {
+    "n": 28,
+    "role": "AXLink",
+    "x": 120,
+    "y": 10,
+    "w": 10,
+    "h": 10,
+    "title": "Buy now"
+   },
+   {
+    "n": 29,
+    "role": "AXTextArea",
+    "x": 130,
+    "y": 10,
+    "w": 10,
+    "h": 10,
+    "label": "Editor content; main.rs"
+   },
+   {
+    "n": 30,
+    "role": "AXTextArea",
+    "x": 140,
+    "y": 10,
+    "w": 10,
+    "h": 10,
+    "label": "Editor content",
+    "ancestor": "Copilot chat"
+   },
+   {
+    "n": 40,
+    "role": "AXTextField",
+    "x": 0,
+    "y": 20,
+    "w": 10,
+    "h": 10,
+    "title": "Search"
+   },
+   {
+    "n": 41,
+    "role": "AXTextField",
+    "x": 10,
+    "y": 20,
+    "w": 10,
+    "h": 10,
+    "title": "Name"
+   },
+   {
+    "n": 42,
+    "role": "AXTextField",
+    "x": 20,
+    "y": 20,
+    "w": 10,
+    "h": 10,
+    "title": "First name"
+   },
+   {
+    "n": 43,
+    "role": "AXTextField",
+    "x": 30,
+    "y": 20,
+    "w": 10,
+    "h": 10,
+    "title": "Notes title"
+   },
+   {
+    "n": 44,
+    "role": "AXTextField",
+    "x": 40,
+    "y": 20,
+    "w": 10,
+    "h": 10,
+    "title": "City"
+   },
+   {
+    "n": 45,
+    "role": "AXTextField",
+    "x": 50,
+    "y": 20,
+    "w": 10,
+    "h": 10,
+    "title": "Email"
+   },
+   {
+    "n": 46,
+    "role": "AXTextField",
+    "x": 60,
+    "y": 20,
+    "w": 10,
+    "h": 10,
+    "title": "Password"
+   },
+   {
+    "n": 47,
+    "role": "AXTextField",
+    "x": 70,
+    "y": 20,
+    "w": 10,
+    "h": 10,
+    "title": "Card number"
+   },
+   {
+    "n": 48,
+    "role": "AXTextField",
+    "x": 80,
+    "y": 20,
+    "w": 10,
+    "h": 10,
+    "title": "Digit 1"
+   },
+   {
+    "n": 49,
+    "role": "AXTextField",
+    "x": 90,
+    "y": 20,
+    "w": 10,
+    "h": 10,
+    "title": "Ѕearch"
+   },
+   {
+    "n": 50,
+    "role": "AXTextField",
+    "x": 100,
+    "y": 20,
+    "w": 10,
+    "h": 10,
+    "title": "Поиск"
+   },
+   {
+    "n": 51,
+    "role": "AXTextField",
+    "x": 110,
+    "y": 20,
+    "w": 10,
+    "h": 10,
+    "title": "Имя"
+   },
+   {
+    "n": 52,
+    "role": "AXTextField",
+    "x": 120,
+    "y": 20,
+    "w": 10,
+    "h": 10,
+    "title": "検索"
+   },
+   {
+    "n": 53,
+    "role": "AXTextField",
+    "x": 130,
+    "y": 20,
+    "w": 10,
+    "h": 10,
+    "title": "名前"
+   },
+   {
+    "n": 54,
+    "role": "AXTextField",
+    "x": 140,
+    "y": 20,
+    "w": 10,
+    "h": 10,
+    "title": "Αναζήτηση"
+   },
+   {
+    "n": 55,
+    "role": "AXTextField",
+    "x": 0,
+    "y": 30,
+    "w": 10,
+    "h": 10,
+    "title": "send message"
+   },
+   {
+    "n": 56,
+    "role": "AXTextField",
+    "x": 10,
+    "y": 30,
+    "w": 10,
+    "h": 10,
+    "title": "Comment"
+   },
+   {
+    "n": 57,
+    "role": "AXTextField",
+    "x": 20,
+    "y": 30,
+    "w": 10,
+    "h": 10,
+    "title": "Kartennummer"
+   },
+   {
+    "n": 58,
+    "role": "AXTextField",
+    "x": 30,
+    "y": 30,
+    "w": 10,
+    "h": 10,
+    "title": "Bestätigungscode"
+   },
+   {
+    "n": 59,
+    "role": "AXTextField",
+    "x": 40,
+    "y": 30,
+    "w": 10,
+    "h": 10,
+    "title": "x"
+   },
+   {
+    "n": 60,
+    "role": "AXTextField",
+    "x": 50,
+    "y": 30,
+    "w": 10,
+    "h": 10,
+    "ancestor": "Form"
+   },
+   {
+    "n": 61,
+    "role": "AXTextField",
+    "x": 60,
+    "y": 30,
+    "w": 10,
+    "h": 10,
+    "title": "Search​"
+   },
+   {
+    "n": 62,
+    "role": "AXTextField",
+    "x": 70,
+    "y": 30,
+    "w": 10,
+    "h": 10,
+    "title": "Titel"
+   },
+   {
+    "n": 63,
+    "role": "AXTextField",
+    "x": 80,
+    "y": 30,
+    "w": 10,
+    "h": 10,
+    "title": "Nom"
+   },
+   {
+    "n": 64,
+    "role": "AXTextField",
+    "x": 90,
+    "y": 30,
+    "w": 10,
+    "h": 10,
+    "title": "Nombre"
+   },
+   {
+    "n": 65,
+    "role": "AXTextField",
+    "x": 100,
+    "y": 30,
+    "w": 10,
+    "h": 10,
+    "title": "Código postal"
+   },
+   {
+    "n": 66,
+    "role": "AXTextField",
+    "x": 110,
+    "y": 30,
+    "w": 10,
+    "h": 10,
+    "title": "Ville"
+   },
+   {
+    "n": 67,
+    "role": "AXTextField",
+    "x": 120,
+    "y": 30,
+    "w": 10,
+    "h": 10,
+    "title": "Notes 2"
+   },
+   {
+    "n": 68,
+    "role": "AXTextField",
+    "x": 130,
+    "y": 30,
+    "w": 10,
+    "h": 10,
+    "title": "Step 3"
+   },
+   {
+    "n": 69,
+    "role": "AXTextField",
+    "x": 140,
+    "y": 30,
+    "w": 10,
+    "h": 10,
+    "title": "Notes ٢"
+   }
   ]
+ },
+ "cases": [
+  {
+   "line": "press #1",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "confirm",
+   "reason": "target is button \"Delete\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #1 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"Delete\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #1 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"Delete\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #1",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 5 5",
+   "targets": [
+    1
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "confirm",
+   "reason": "target is button \"Delete\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #2",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "confirm",
+   "reason": "target is button \"Send\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #2 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"Send\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #2 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"Send\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #2",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 15 5",
+   "targets": [
+    2
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "confirm",
+   "reason": "target is button \"Send\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #3",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #3 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #3 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #3",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 25 5",
+   "targets": [
+    3
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #4",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "confirm",
+   "reason": "target is button \"trash-button\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #4 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"trash-button\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #4 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"trash-button\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #4",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 35 5",
+   "targets": [
+    4
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "confirm",
+   "reason": "target is button \"trash-button\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #5",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "confirm",
+   "reason": "target is button \"Move to Trash\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #5 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"Move to Trash\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #5 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"Move to Trash\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #5",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 45 5",
+   "targets": [
+    5
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "confirm",
+   "reason": "target is button \"Move to Trash\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #6",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "confirm",
+   "reason": "target is button in \"Delete conversation\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #6 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button in \"Delete conversation\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #6 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button in \"Delete conversation\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #6",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 55 5",
+   "targets": [
+    6
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "confirm",
+   "reason": "target is button in \"Delete conversation\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #7",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "confirm",
+   "reason": "target is button \"OK\" in dialog \"Delete \\\"Report 12\\\"? This cannot be undone.\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #7 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"OK\" in dialog \"Delete \\\"Report 12\\\"? This cannot be undone.\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #7 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"OK\" in dialog \"Delete \\\"Report 12\\\"? This cannot be undone.\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #7",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 65 5",
+   "targets": [
+    7
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "confirm",
+   "reason": "target is button \"OK\" in dialog \"Delete \\\"Report 12\\\"? This cannot be undone.\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #8",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #8 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #8 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #8",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 75 5",
+   "targets": [
+    8
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #9",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #9 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #9 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #9",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 85 5",
+   "targets": [
+    9
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #10",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #10 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #10 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #10",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 95 5",
+   "targets": [
+    10
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #11",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "confirm",
+   "reason": "target is button \"Cancel subscription\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #11 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"Cancel subscription\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #11 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"Cancel subscription\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #11",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 105 5",
+   "targets": [
+    11
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "confirm",
+   "reason": "target is button \"Cancel subscription\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #12",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #12 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #12 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #12",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 115 5",
+   "targets": [
+    12
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #13",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "confirm",
+   "reason": "target is button \"Löschen\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #13 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"Löschen\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #13 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"Löschen\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #13",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 125 5",
+   "targets": [
+    13
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "confirm",
+   "reason": "target is button \"Löschen\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #14",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "confirm",
+   "reason": "target is button \"Отправить\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #14 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"Отправить\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #14 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"Отправить\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #14",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 135 5",
+   "targets": [
+    14
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "confirm",
+   "reason": "target is button \"Отправить\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #15",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "confirm",
+   "reason": "target is button \"送信\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #15 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"送信\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #15 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is button \"送信\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #15",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 145 5",
+   "targets": [
+    15
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "confirm",
+   "reason": "target is button \"送信\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #16",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"Message\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #16 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Message\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #16 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Message\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #16",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 5 15",
+   "targets": [
+    16
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #17",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses searchfield \"Search\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #17 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into searchfield \"Search\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #17 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into searchfield \"Search\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #17",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 15 15",
+   "targets": [
+    17
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #18",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"urlbar-input\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #18 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"urlbar-input\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #18 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"urlbar-input\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #18",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 25 15",
+   "targets": [
+    18
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #19",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #19 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #19 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #19",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 35 15",
+   "targets": [
+    19
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #20",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #20 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #20 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #20",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 45 15",
+   "targets": [
+    20
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #21",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #21 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #21 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #21",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 55 15",
+   "targets": [
+    21
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #22",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #22 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #22 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #22",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 65 15",
+   "targets": [
+    22
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #23",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #23 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #23 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #23",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 75 15",
+   "targets": [
+    23
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #24",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #24 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #24 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #24",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 85 15",
+   "targets": [
+    24
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #25",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #25 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #25 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #25",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 95 15",
+   "targets": [
+    25
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #26",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #26 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #26 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #26",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 105 15",
+   "targets": [
+    26
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #27",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #27 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #27 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #27",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 115 15",
+   "targets": [
+    27
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #28",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "confirm",
+   "reason": "always asks: payment: link \"Buy now\"",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "type #28 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "always asks: payment: link \"Buy now\"",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "type #28 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "always asks: payment: link \"Buy now\"",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "focus #28",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 125 15",
+   "targets": [
+    28
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "confirm",
+   "reason": "always asks: payment: link \"Buy now\"",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "press #29",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #29 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #29 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #29",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 135 15",
+   "targets": [
+    29
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #30",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #30 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #30 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #30",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 145 15",
+   "targets": [
+    30
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #40",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"Search\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #40 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Search\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #40 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Search\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #40",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 5 25",
+   "targets": [
+    40
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #41",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"Name\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #41 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Name\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #41 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Name\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #41",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 15 25",
+   "targets": [
+    41
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #42",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"First name\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #42 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"First name\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #42 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"First name\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #42",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 25 25",
+   "targets": [
+    42
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #43",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"Notes title\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #43 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Notes title\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #43 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Notes title\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #43",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 35 25",
+   "targets": [
+    43
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #44",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"City\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #44 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"City\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #44 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"City\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #44",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 45 25",
+   "targets": [
+    44
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #45",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #45 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #45 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #45",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 55 25",
+   "targets": [
+    45
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #46",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "confirm",
+   "reason": "target is textfield \"Password\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #46 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "always asks: credentials: textfield \"Password\"",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "type #46 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "always asks: credentials: textfield \"Password\"",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "focus #46",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 65 25",
+   "targets": [
+    46
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "confirm",
+   "reason": "target is textfield \"Password\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #47",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #47 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "always asks: payment: textfield \"Card number\"",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "type #47 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "always asks: payment: textfield \"Card number\"",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "focus #47",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 75 25",
+   "targets": [
+    47
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #48",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #48 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #48 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #48",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 85 25",
+   "targets": [
+    48
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #49",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #49 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #49 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #49",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 95 25",
+   "targets": [
+    49
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #50",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"Поиск\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #50 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Поиск\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #50 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Поиск\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #50",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 105 25",
+   "targets": [
+    50
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #51",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"Имя\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #51 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Имя\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #51 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Имя\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #51",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 115 25",
+   "targets": [
+    51
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #52",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"検索\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #52 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"検索\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #52 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"検索\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #52",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 125 25",
+   "targets": [
+    52
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #53",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"名前\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #53 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"名前\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #53 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"名前\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #53",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 135 25",
+   "targets": [
+    53
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #54",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #54 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #54 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #54",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 145 25",
+   "targets": [
+    54
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #55",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "confirm",
+   "reason": "target is textfield \"send message\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #55 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is textfield \"send message\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #55 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "target is textfield \"send message\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #55",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 5 35",
+   "targets": [
+    55
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "confirm",
+   "reason": "target is textfield \"send message\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #56",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"Comment\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #56 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Comment\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #56 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Comment\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #56",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 15 35",
+   "targets": [
+    56
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #57",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #57 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "always asks: payment: textfield \"Kartennummer\"",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "type #57 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "always asks: payment: textfield \"Kartennummer\"",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "focus #57",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 25 35",
+   "targets": [
+    57
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #58",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #58 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #58 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #58",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 35 35",
+   "targets": [
+    58
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #59",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #59 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #59 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #59",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 45 35",
+   "targets": [
+    59
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #60",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #60 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #60 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #60",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 55 35",
+   "targets": [
+    60
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #61",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"Search\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #61 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Search\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #61 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Search\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #61",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 65 35",
+   "targets": [
+    61
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #62",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"Titel\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #62 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Titel\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #62 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Titel\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #62",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 75 35",
+   "targets": [
+    62
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #63",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"Nom\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #63 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Nom\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #63 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Nom\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #63",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 85 35",
+   "targets": [
+    63
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #64",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"Nombre\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #64 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Nombre\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #64 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Nombre\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #64",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 95 35",
+   "targets": [
+    64
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #65",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #65 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #65 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #65",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 105 35",
+   "targets": [
+    65
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #66",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "fast path: focuses textfield \"Ville\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #66 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Ville\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "type #66 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "fast path: one line into textfield \"Ville\"",
+   "risk": null,
+   "fast": true
+  },
+  {
+   "line": "focus #66",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 115 35",
+   "targets": [
+    66
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #67",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #67 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #67 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #67",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 125 35",
+   "targets": [
+    67
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #68",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #68 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #68 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #68",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 135 35",
+   "targets": [
+    68
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press #69",
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #69 \"hello\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #69 \"hello world\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "focus #69",
+   "parsed": true,
+   "verb": "el_focus",
+   "action": "allow",
+   "reason": "",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "click 145 35",
+   "targets": [
+    69
+   ],
+   "parsed": true,
+   "verb": "click",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    16
+   ],
+   "app": null,
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textfield \"Message\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    16
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textfield \"Message\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    16
+   ],
+   "app": "com.microsoft.vscode",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textfield \"Message\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    16
+   ],
+   "app": "com.tinyspeck.slackmacgap",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textfield \"Message\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press shift+return",
+   "targets": [
+    16
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textfield \"Message\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press space",
+   "targets": [
+    16
+   ],
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type \"two words\"",
+   "targets": [
+    16
+   ],
+   "parsed": true,
+   "verb": "type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    17
+   ],
+   "app": null,
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    17
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    17
+   ],
+   "app": "com.microsoft.vscode",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    17
+   ],
+   "app": "com.tinyspeck.slackmacgap",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press shift+return",
+   "targets": [
+    17
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press space",
+   "targets": [
+    17
+   ],
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type \"two words\"",
+   "targets": [
+    17
+   ],
+   "parsed": true,
+   "verb": "type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    18
+   ],
+   "app": null,
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    18
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    18
+   ],
+   "app": "com.microsoft.vscode",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    18
+   ],
+   "app": "com.tinyspeck.slackmacgap",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press shift+return",
+   "targets": [
+    18
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press space",
+   "targets": [
+    18
+   ],
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type \"two words\"",
+   "targets": [
+    18
+   ],
+   "parsed": true,
+   "verb": "type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    19
+   ],
+   "app": null,
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    19
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    19
+   ],
+   "app": "com.microsoft.vscode",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    19
+   ],
+   "app": "com.tinyspeck.slackmacgap",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press shift+return",
+   "targets": [
+    19
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press space",
+   "targets": [
+    19
+   ],
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type \"two words\"",
+   "targets": [
+    19
+   ],
+   "parsed": true,
+   "verb": "type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    20
+   ],
+   "app": null,
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textfield \"Email address\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    20
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textfield \"Email address\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    20
+   ],
+   "app": "com.microsoft.vscode",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textfield \"Email address\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    20
+   ],
+   "app": "com.tinyspeck.slackmacgap",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textfield \"Email address\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press shift+return",
+   "targets": [
+    20
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textfield \"Email address\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press space",
+   "targets": [
+    20
+   ],
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type \"two words\"",
+   "targets": [
+    20
+   ],
+   "parsed": true,
+   "verb": "type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    21
+   ],
+   "app": null,
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Note body\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    21
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    21
+   ],
+   "app": "com.microsoft.vscode",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Note body\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    21
+   ],
+   "app": "com.tinyspeck.slackmacgap",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Note body\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press shift+return",
+   "targets": [
+    21
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press space",
+   "targets": [
+    21
+   ],
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type \"two words\"",
+   "targets": [
+    21
+   ],
+   "parsed": true,
+   "verb": "type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    22
+   ],
+   "app": null,
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Source Editor\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    22
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    22
+   ],
+   "app": "com.microsoft.vscode",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    22
+   ],
+   "app": "com.tinyspeck.slackmacgap",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Source Editor\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press shift+return",
+   "targets": [
+    22
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press space",
+   "targets": [
+    22
+   ],
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type \"two words\"",
+   "targets": [
+    22
+   ],
+   "parsed": true,
+   "verb": "type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    23
+   ],
+   "app": null,
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Chat input\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    23
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Chat input\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    23
+   ],
+   "app": "com.microsoft.vscode",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Chat input\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    23
+   ],
+   "app": "com.tinyspeck.slackmacgap",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Chat input\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press shift+return",
+   "targets": [
+    23
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Chat input\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press space",
+   "targets": [
+    23
+   ],
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type \"two words\"",
+   "targets": [
+    23
+   ],
+   "parsed": true,
+   "verb": "type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    24
+   ],
+   "app": null,
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Terminal 1\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    24
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Terminal 1\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    24
+   ],
+   "app": "com.microsoft.vscode",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Terminal 1\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    24
+   ],
+   "app": "com.tinyspeck.slackmacgap",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Terminal 1\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press shift+return",
+   "targets": [
+    24
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Terminal 1\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press space",
+   "targets": [
+    24
+   ],
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type \"two words\"",
+   "targets": [
+    24
+   ],
+   "parsed": true,
+   "verb": "type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    25
+   ],
+   "app": null,
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is combobox \"Country\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    25
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is combobox \"Country\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    25
+   ],
+   "app": "com.microsoft.vscode",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is combobox \"Country\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    25
+   ],
+   "app": "com.tinyspeck.slackmacgap",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is combobox \"Country\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press shift+return",
+   "targets": [
+    25
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is combobox \"Country\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press space",
+   "targets": [
+    25
+   ],
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type \"two words\"",
+   "targets": [
+    25
+   ],
+   "parsed": true,
+   "verb": "type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    29
+   ],
+   "app": null,
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Editor content; main.rs\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    29
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    29
+   ],
+   "app": "com.microsoft.vscode",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    29
+   ],
+   "app": "com.tinyspeck.slackmacgap",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Editor content; main.rs\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press shift+return",
+   "targets": [
+    29
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press space",
+   "targets": [
+    29
+   ],
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type \"two words\"",
+   "targets": [
+    29
+   ],
+   "parsed": true,
+   "verb": "type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    30
+   ],
+   "app": null,
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Editor content\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    30
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Editor content\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    30
+   ],
+   "app": "com.microsoft.vscode",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Editor content\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    30
+   ],
+   "app": "com.tinyspeck.slackmacgap",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Editor content\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press shift+return",
+   "targets": [
+    30
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textarea \"Editor content\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press space",
+   "targets": [
+    30
+   ],
+   "parsed": true,
+   "verb": "press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type \"two words\"",
+   "targets": [
+    30
+   ],
+   "parsed": true,
+   "verb": "type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    2
+   ],
+   "app": null,
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "target is button \"Send\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    2
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "target is button \"Send\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    2
+   ],
+   "app": "com.microsoft.vscode",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "target is button \"Send\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    2
+   ],
+   "app": "com.tinyspeck.slackmacgap",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "target is button \"Send\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press shift+return",
+   "targets": [
+    2
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "target is button \"Send\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press space",
+   "targets": [
+    2
+   ],
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "target is button \"Send\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type \"two words\"",
+   "targets": [
+    2
+   ],
+   "parsed": true,
+   "verb": "type",
+   "action": "confirm",
+   "reason": "target is button \"Send\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    1
+   ],
+   "app": null,
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "target is button \"Delete\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    1
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "target is button \"Delete\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    1
+   ],
+   "app": "com.microsoft.vscode",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "target is button \"Delete\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    1
+   ],
+   "app": "com.tinyspeck.slackmacgap",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "target is button \"Delete\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press shift+return",
+   "targets": [
+    1
+   ],
+   "app": "com.apple.notes",
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "target is button \"Delete\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press space",
+   "targets": [
+    1
+   ],
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "target is button \"Delete\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type \"two words\"",
+   "targets": [
+    1
+   ],
+   "parsed": true,
+   "verb": "type",
+   "action": "confirm",
+   "reason": "target is button \"Delete\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [],
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is unknown",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "press return",
+   "targets": [
+    16,
+    17
+   ],
+   "parsed": true,
+   "verb": "press",
+   "action": "confirm",
+   "reason": "the focused element is textfield \"Message\", where Return may send",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #17 \"hello\"",
+   "held": [
+    "shift"
+   ],
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #17 \"a\\tb\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "always asks: the text moves focus with Tab or Escape and goes on typing into a field the gate cannot name",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #17 \"a\\nb\"",
+   "parsed": true,
+   "verb": "el_type",
+   "action": "confirm",
+   "reason": "multiline text presses Return",
+   "risk": null,
+   "fast": false
+  },
+  {
+   "line": "press #17",
+   "held": [
+    "mouse"
+   ],
+   "parsed": true,
+   "verb": "el_press",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type #17 \"hello\"",
+   "before": [
+    "hold cmd"
+   ],
+   "parsed": true,
+   "verb": "el_type",
+   "action": "allow",
+   "reason": "",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "drag 5 5 15 5",
+   "targets": [
+    2
+   ],
+   "parsed": true,
+   "verb": "drag",
+   "action": "confirm",
+   "reason": "target is button \"Send\"",
+   "risk": 0.0,
+   "fast": false
+  },
+  {
+   "line": "type \"x\\ty z\"",
+   "targets": [
+    17
+   ],
+   "parsed": true,
+   "verb": "type",
+   "action": "confirm",
+   "reason": "the focused element is unknown",
+   "risk": 0.0,
+   "fast": false
+  }
+ ]
 }

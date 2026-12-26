@@ -40,6 +40,8 @@ setenv("FREEFALL_BRAND_NAME", "Vitruvian Pilot", 1)
 setenv("FREEFALL_SPOKEN_POINTER", "1", 1)
 // What the person allowed is checked against the screen again (patch 010).
 setenv("FREEFALL_RECHECK_AFTER_CONFIRM", "1", 1)
+// Patch 011: Freefall 0.4 writes its answers only; Pilot can still speak them (Settings, Live).
+setenv("FREEFALL_VOICE_OUTPUT", "1", 1)
 // Screenshots keep enough detail on a wide screen (patch 002).
 PilotCapture.apply()
 // Drive clicks land even when another app is in front (patch 003).

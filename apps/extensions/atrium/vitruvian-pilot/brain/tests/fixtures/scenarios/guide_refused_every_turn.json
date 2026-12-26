@@ -1,289 +1,306 @@
 {
-  "scenario": {
-    "name": "guide_refused_every_turn",
-    "provider": "fake:script",
-    "create": {
-      "mode": "guide",
-      "modes": ["dry-run", "guide"]
-    },
-    "text": "make a new note",
-    "replies": [
-      "click 10 5",
-      "click 10 5",
-      "click 10 5",
-      "click 10 5",
-      "click 10 5",
-      "click 10 5",
-      "click 10 5"
-    ]
+ "scenario": {
+  "name": "guide_refused_every_turn",
+  "provider": "fake:script",
+  "create": {
+   "mode": "guide",
+   "modes": [
+    "dry-run",
+    "guide"
+   ]
   },
-  "app_notes_file": null,
-  "client": [
-    {
-      "type": "session.create",
-      "data": {
-        "client": "Freefall.app/0.3",
-        "displays": [
-          {
-            "id": 1,
-            "width_pt": 1512,
-            "height_pt": 982,
-            "scale": 2,
-            "origin": [0, 0]
-          }
-        ],
-        "modes": ["dry-run", "guide"],
-        "mode": "guide",
-        "input_backend": "dry-run",
-        "capabilities": ["ax.query", "ax.elements", "live", "voice.out"]
-      }
-    },
-    {
-      "binary": {
-        "kind": 1,
-        "ts": 0.5,
-        "seq": 17,
-        "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
-      }
-    },
-    {
-      "type": "media.frame.meta",
-      "id": "evt_c2",
-      "session": "s_2f78b04c505741fc9ba8b34447972d0c",
-      "ts": 0.1,
-      "data": {
-        "seq": 17,
-        "width": 128,
-        "height": 96,
-        "display": 1,
-        "scale": 2.0,
-        "changed_rect": []
-      }
-    },
-    {
-      "type": "client.state",
-      "id": "evt_c3",
-      "session": "s_2f78b04c505741fc9ba8b34447972d0c",
-      "ts": 0.1,
-      "data": {
-        "held": [],
-        "frontmost_app": null,
-        "pointer": {
-          "x": 10,
-          "y": 10
-        }
-      }
-    },
-    {
-      "type": "input.text.append",
-      "id": "evt_c4",
-      "session": "s_2f78b04c505741fc9ba8b34447972d0c",
-      "ts": 0.1,
-      "data": {
-        "text": "make a new note"
-      }
+  "text": "make a new note",
+  "replies": [
+   "click 10 5",
+   "click 10 5",
+   "click 10 5",
+   "click 10 5",
+   "click 10 5",
+   "click 10 5",
+   "click 10 5"
+  ]
+ },
+ "app_notes_file": null,
+ "client": [
+  {
+   "type": "session.create",
+   "data": {
+    "client": "Freefall.app/0.3",
+    "displays": [
+     {
+      "id": 1,
+      "width_pt": 1512,
+      "height_pt": 982,
+      "scale": 2,
+      "origin": [
+       0,
+       0
+      ]
+     }
+    ],
+    "modes": [
+     "dry-run",
+     "guide"
+    ],
+    "mode": "guide",
+    "input_backend": "dry-run",
+    "capabilities": [
+     "ax.query",
+     "ax.elements",
+     "live",
+     "voice.out"
+    ]
+   }
+  },
+  {
+   "binary": {
+    "kind": 1,
+    "ts": 0.5,
+    "seq": 17,
+    "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
+   }
+  },
+  {
+   "type": "media.frame.meta",
+   "id": "evt_c2",
+   "session": "s_d136ce9474f6412c868fce3aa9f4a423",
+   "ts": 0.1,
+   "data": {
+    "seq": 17,
+    "width": 128,
+    "height": 96,
+    "display": 1,
+    "scale": 2.0,
+    "changed_rect": []
+   }
+  },
+  {
+   "type": "client.state",
+   "id": "evt_c3",
+   "session": "s_d136ce9474f6412c868fce3aa9f4a423",
+   "ts": 0.1,
+   "data": {
+    "held": [],
+    "frontmost_app": null,
+    "pointer": {
+     "x": 10,
+     "y": 10
     }
-  ],
-  "brain": [
+   }
+  },
+  {
+   "type": "input.text.append",
+   "id": "evt_c4",
+   "session": "s_d136ce9474f6412c868fce3aa9f4a423",
+   "ts": 0.1,
+   "data": {
+    "text": "make a new note"
+   }
+  }
+ ],
+ "brain": [
+  {
+   "type": "session.created",
+   "id": "evt_6d1c6bf3b8cd4e38b8d0eba370d539a3",
+   "session": "s_d136ce9474f6412c868fce3aa9f4a423",
+   "ts": 0.000449958024546504,
+   "data": {
+    "session": "s_d136ce9474f6412c868fce3aa9f4a423",
+    "brain": "freefall/0.2",
+    "provider": "fake:script",
+    "decider": "fake",
+    "stt": "fake:search",
+    "voice_local": false,
+    "screen_local": true
+   }
+  },
+  {
+   "type": "computer.label.updated",
+   "id": "evt_626b428bfa434bf2bed6843903f2c2d0",
+   "session": "s_d136ce9474f6412c868fce3aa9f4a423",
+   "ts": 0.000955958035774529,
+   "data": {
+    "label": "Listening"
+   }
+  },
+  {
+   "type": "task.updated",
+   "id": "evt_9bd6d9f59151423880ea6a0a959263b1",
+   "session": "s_d136ce9474f6412c868fce3aa9f4a423",
+   "ts": 0.0032049170695245266,
+   "data": {
+    "task_id": 1,
+    "title": "make a new note",
+    "state": "active",
+    "notes": [],
+    "origin": "user"
+   }
+  },
+  {
+   "type": "computer.label.updated",
+   "id": "evt_0981846e27f849ee96d2e14493a70c2b",
+   "session": "s_d136ce9474f6412c868fce3aa9f4a423",
+   "ts": 0.0035930000012740493,
+   "data": {
+    "label": "Thinking"
+   }
+  },
+  {
+   "type": "error",
+   "id": "evt_8c5807f7754c47beb6aa3fa7db5cee75",
+   "session": "s_d136ce9474f6412c868fce3aa9f4a423",
+   "ts": 0.006566500058397651,
+   "data": {
+    "code": "max_turns",
+    "message": "Stopped after 6 turns without finishing"
+   }
+  },
+  {
+   "type": "task.updated",
+   "id": "evt_a699808657ce4cecbbac52d4df0cf510",
+   "session": "s_d136ce9474f6412c868fce3aa9f4a423",
+   "ts": 0.0068055420415475965,
+   "data": {
+    "task_id": 1,
+    "title": "make a new note",
+    "state": "stopped",
+    "notes": [
+     "Stopped after 6 turns without finishing"
+    ],
+    "origin": "user"
+   }
+  },
+  {
+   "type": "computer.label.updated",
+   "id": "evt_94e1c6dcd85e4173ad6598ff4770df49",
+   "session": "s_d136ce9474f6412c868fce3aa9f4a423",
+   "ts": 0.006947417045012116,
+   "data": {
+    "label": "Listening"
+   }
+  }
+ ],
+ "model_calls": [
+  {
+   "messages": [
     {
-      "type": "session.created",
-      "id": "evt_afb418e13bb246a6b6e7c52a9f227f7a",
-      "session": "s_2f78b04c505741fc9ba8b34447972d0c",
-      "ts": 0.00033229199470952153,
-      "data": {
-        "session": "s_2f78b04c505741fc9ba8b34447972d0c",
-        "brain": "freefall/0.2",
-        "provider": "fake:script",
-        "decider": "fake",
-        "stt": "fake:search",
-        "voice_local": false
-      }
+     "role": "system",
+     "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
     },
     {
-      "type": "computer.label.updated",
-      "id": "evt_e091b0bfc4594bae9b2b01d6910c318b",
-      "session": "s_2f78b04c505741fc9ba8b34447972d0c",
-      "ts": 0.00037454196717590094,
-      "data": {
-        "label": "Listening"
-      }
-    },
-    {
-      "type": "task.updated",
-      "id": "evt_969eb54f65014a9aa51ec794b61e1fd1",
-      "session": "s_2f78b04c505741fc9ba8b34447972d0c",
-      "ts": 0.0010949999559670687,
-      "data": {
-        "task_id": 1,
-        "title": "make a new note",
-        "state": "active",
-        "notes": [],
-        "origin": "user"
-      }
-    },
-    {
-      "type": "computer.label.updated",
-      "id": "evt_204d5af0cfe04af7867c50b242b95dcb",
-      "session": "s_2f78b04c505741fc9ba8b34447972d0c",
-      "ts": 0.0011280829785391688,
-      "data": {
-        "label": "Thinking"
-      }
-    },
-    {
-      "type": "error",
-      "id": "evt_d959c3ba24344ed99cb0d794e3212927",
-      "session": "s_2f78b04c505741fc9ba8b34447972d0c",
-      "ts": 0.007365375000517815,
-      "data": {
-        "code": "max_turns",
-        "message": "Stopped after 6 turns without finishing"
-      }
-    },
-    {
-      "type": "task.updated",
-      "id": "evt_c4914f1653394e9bb755967b663b8e88",
-      "session": "s_2f78b04c505741fc9ba8b34447972d0c",
-      "ts": 0.007468083000276238,
-      "data": {
-        "task_id": 1,
-        "title": "make a new note",
-        "state": "stopped",
-        "notes": ["Stopped after 6 turns without finishing"],
-        "origin": "user"
-      }
-    },
-    {
-      "type": "computer.label.updated",
-      "id": "evt_043548b0d81b49ad9ae33b550cb52fb8",
-      "session": "s_2f78b04c505741fc9ba8b34447972d0c",
-      "ts": 0.0074877499719150364,
-      "data": {
-        "label": "Listening"
-      }
+     "role": "user",
+     "content": "User asks: make a new note\nTasks:\n#1 [active] make a new note\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 1 of 6. Reply with command lines only."
     }
-  ],
-  "model_calls": [
+   ],
+   "images": [
     {
-      "messages": [
-        {
-          "role": "system",
-          "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
-        },
-        {
-          "role": "user",
-          "content": "User asks: make a new note\nTasks:\n#1 [active] make a new note\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 1 of 6. Reply with command lines only."
-        }
-      ],
-      "images": [
-        {
-          "seq": 17,
-          "width": 128,
-          "height": 96,
-          "label": ""
-        }
-      ]
-    },
-    {
-      "messages": [
-        {
-          "role": "system",
-          "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
-        },
-        {
-          "role": "user",
-          "content": "User asks: make a new note\nTasks:\n#1 [active] make a new note\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 10 5 (refused: guide mode never acts)\nFeedback: click 10 5 refused: Guide mode never acts. Show it with point, circle or arrow and let the user do it.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 2 of 6. Reply with command lines only."
-        }
-      ],
-      "images": [
-        {
-          "seq": 17,
-          "width": 128,
-          "height": 96,
-          "label": ""
-        }
-      ]
-    },
-    {
-      "messages": [
-        {
-          "role": "system",
-          "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
-        },
-        {
-          "role": "user",
-          "content": "User asks: make a new note\nTasks:\n#1 [active] make a new note\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts)\nFeedback: click 10 5 refused: Guide mode never acts. Show it with point, circle or arrow and let the user do it.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 3 of 6. Reply with command lines only."
-        }
-      ],
-      "images": [
-        {
-          "seq": 17,
-          "width": 128,
-          "height": 96,
-          "label": ""
-        }
-      ]
-    },
-    {
-      "messages": [
-        {
-          "role": "system",
-          "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
-        },
-        {
-          "role": "user",
-          "content": "User asks: make a new note\nTasks:\n#1 [active] make a new note\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts)\nFeedback: click 10 5 refused: Guide mode never acts. Show it with point, circle or arrow and let the user do it.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 4 of 6. Reply with command lines only."
-        }
-      ],
-      "images": [
-        {
-          "seq": 17,
-          "width": 128,
-          "height": 96,
-          "label": ""
-        }
-      ]
-    },
-    {
-      "messages": [
-        {
-          "role": "system",
-          "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
-        },
-        {
-          "role": "user",
-          "content": "User asks: make a new note\nTasks:\n#1 [active] make a new note\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts)\nFeedback: click 10 5 refused: Guide mode never acts. Show it with point, circle or arrow and let the user do it.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 5 of 6. Reply with command lines only."
-        }
-      ],
-      "images": [
-        {
-          "seq": 17,
-          "width": 128,
-          "height": 96,
-          "label": ""
-        }
-      ]
-    },
-    {
-      "messages": [
-        {
-          "role": "system",
-          "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
-        },
-        {
-          "role": "user",
-          "content": "User asks: make a new note\nTasks:\n#1 [active] make a new note\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts)\nFeedback: click 10 5 refused: Guide mode never acts. Show it with point, circle or arrow and let the user do it.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 6 of 6. Reply with command lines only."
-        }
-      ],
-      "images": [
-        {
-          "seq": 17,
-          "width": 128,
-          "height": 96,
-          "label": ""
-        }
-      ]
+     "seq": 17,
+     "width": 128,
+     "height": 96,
+     "label": ""
     }
-  ],
-  "decisions": []
+   ]
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
+    },
+    {
+     "role": "user",
+     "content": "User asks: make a new note\nTasks:\n#1 [active] make a new note\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 10 5 (refused: guide mode never acts)\nFeedback: click 10 5 refused: Guide mode never acts. Show it with point, circle or arrow and let the user do it.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 2 of 6. Reply with command lines only."
+    }
+   ],
+   "images": [
+    {
+     "seq": 17,
+     "width": 128,
+     "height": 96,
+     "label": ""
+    }
+   ]
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
+    },
+    {
+     "role": "user",
+     "content": "User asks: make a new note\nTasks:\n#1 [active] make a new note\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts)\nFeedback: click 10 5 refused: Guide mode never acts. Show it with point, circle or arrow and let the user do it.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 3 of 6. Reply with command lines only."
+    }
+   ],
+   "images": [
+    {
+     "seq": 17,
+     "width": 128,
+     "height": 96,
+     "label": ""
+    }
+   ]
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
+    },
+    {
+     "role": "user",
+     "content": "User asks: make a new note\nTasks:\n#1 [active] make a new note\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts)\nFeedback: click 10 5 refused: Guide mode never acts. Show it with point, circle or arrow and let the user do it.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 4 of 6. Reply with command lines only."
+    }
+   ],
+   "images": [
+    {
+     "seq": 17,
+     "width": 128,
+     "height": 96,
+     "label": ""
+    }
+   ]
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
+    },
+    {
+     "role": "user",
+     "content": "User asks: make a new note\nTasks:\n#1 [active] make a new note\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts)\nFeedback: click 10 5 refused: Guide mode never acts. Show it with point, circle or arrow and let the user do it.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 5 of 6. Reply with command lines only."
+    }
+   ],
+   "images": [
+    {
+     "seq": 17,
+     "width": 128,
+     "height": 96,
+     "label": ""
+    }
+   ]
+  },
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
+    },
+    {
+     "role": "user",
+     "content": "User asks: make a new note\nTasks:\n#1 [active] make a new note\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts); click 10 5 (refused: guide mode never acts)\nFeedback: click 10 5 refused: Guide mode never acts. Show it with point, circle or arrow and let the user do it.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 6 of 6. Reply with command lines only."
+    }
+   ],
+   "images": [
+    {
+     "seq": 17,
+     "width": 128,
+     "height": 96,
+     "label": ""
+    }
+   ]
+  }
+ ],
+ "decisions": []
 }

@@ -1,484 +1,508 @@
 {
-  "scenario": {
-    "name": "guide_answer_and_draw",
-    "provider": "fake:script",
-    "create": {
-      "mode": "guide",
-      "modes": ["dry-run", "guide"],
-      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
-    },
-    "text": "how do I make a new note?",
-    "replies": [
-      "answer \"1. Click **File**\\n2. Click **New Note**\"\npoint 10 5 \"File\"\nstep 1 10 5 \"File\"\nbox 0 0 30 10 \"menu bar\""
-    ]
+ "scenario": {
+  "name": "guide_answer_and_draw",
+  "provider": "fake:script",
+  "create": {
+   "mode": "guide",
+   "modes": [
+    "dry-run",
+    "guide"
+   ],
+   "capabilities": [
+    "ax.query",
+    "ax.elements",
+    "live",
+    "voice.out",
+    "draw"
+   ]
   },
-  "app_notes_file": null,
-  "client": [
-    {
-      "type": "session.create",
-      "data": {
-        "client": "Freefall.app/0.3",
-        "displays": [
-          {
-            "id": 1,
-            "width_pt": 1512,
-            "height_pt": 982,
-            "scale": 2,
-            "origin": [0, 0]
-          }
-        ],
-        "modes": ["dry-run", "guide"],
-        "mode": "guide",
-        "input_backend": "dry-run",
-        "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
-      }
-    },
-    {
-      "binary": {
-        "kind": 1,
-        "ts": 0.5,
-        "seq": 17,
-        "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
-      }
-    },
-    {
-      "type": "media.frame.meta",
-      "id": "evt_c2",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.1,
-      "data": {
-        "seq": 17,
-        "width": 128,
-        "height": 96,
-        "display": 1,
-        "scale": 2.0,
-        "changed_rect": []
-      }
-    },
-    {
-      "type": "client.state",
-      "id": "evt_c3",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.1,
-      "data": {
-        "held": [],
-        "frontmost_app": null,
-        "pointer": {
-          "x": 10,
-          "y": 10
-        }
-      }
-    },
-    {
-      "type": "input.text.append",
-      "id": "evt_c4",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.1,
-      "data": {
-        "text": "how do I make a new note?"
-      }
-    },
-    {
-      "type": "computer.command.results",
-      "id": "evt_c5",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.1,
-      "data": {
-        "results": [
-          {
-            "cmd_id": "c_000000000001",
-            "ok": true,
-            "at": 1.0,
-            "observed": {
-              "via": "dry-run",
-              "planned": []
-            }
-          }
-        ]
-      },
-      "after_brain": 8
-    },
-    {
-      "type": "computer.command.results",
-      "id": "evt_c6",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.1,
-      "data": {
-        "results": [
-          {
-            "cmd_id": "c_000000000002",
-            "ok": true,
-            "at": 1.0,
-            "observed": {
-              "via": "dry-run",
-              "planned": []
-            }
-          }
-        ]
-      },
-      "after_brain": 12
-    },
-    {
-      "type": "computer.command.results",
-      "id": "evt_c7",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.1,
-      "data": {
-        "results": [
-          {
-            "cmd_id": "c_000000000003",
-            "ok": true,
-            "at": 1.0,
-            "observed": {
-              "via": "dry-run",
-              "planned": []
-            }
-          }
-        ]
-      },
-      "after_brain": 16
-    },
-    {
-      "type": "computer.command.results",
-      "id": "evt_c8",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.1,
-      "data": {
-        "results": [
-          {
-            "cmd_id": "c_000000000004",
-            "ok": true,
-            "at": 1.0,
-            "observed": {
-              "via": "dry-run",
-              "planned": []
-            }
-          }
-        ]
-      },
-      "after_brain": 20
-    }
-  ],
-  "brain": [
-    {
-      "type": "session.created",
-      "id": "evt_f85710f2d34048f89eeb91f318a02ca7",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.00031458301236853004,
-      "data": {
-        "session": "s_dc9168f2b26e484895dc225d12d53e08",
-        "brain": "freefall/0.2",
-        "provider": "fake:script",
-        "decider": "fake",
-        "stt": "fake:search",
-        "voice_local": false
-      }
-    },
-    {
-      "type": "computer.label.updated",
-      "id": "evt_1fb6b57dcbe94621aa6ea8d5d39671c1",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.0003553749993443489,
-      "data": {
-        "label": "Listening"
-      }
-    },
-    {
-      "type": "task.updated",
-      "id": "evt_d37ee365c3944d81ac9431f11f6d9a28",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.001336374960374087,
-      "data": {
-        "task_id": 1,
-        "title": "how do I make a new note?",
-        "state": "active",
-        "notes": [],
-        "origin": "user"
-      }
-    },
-    {
-      "type": "computer.label.updated",
-      "id": "evt_63d3fc9259224b80b3fbad5ce9dedcd5",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.0013727080076932907,
-      "data": {
-        "label": "Thinking"
-      }
-    },
-    {
-      "type": "computer.safety.started",
-      "id": "evt_4d23f32e08d54a42b865d766db0da4c2",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.0031660409877076745,
-      "data": {
-        "cmd_id": "c_000000000001"
-      }
-    },
-    {
-      "type": "computer.safety.finished",
-      "id": "evt_1a41da90dbd74e8590cc367871770d5b",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.0036832079640589654,
-      "data": {
-        "cmd_id": "c_000000000001",
-        "outcome": "allow",
-        "risk": null,
-        "reason": ""
-      }
-    },
-    {
-      "type": "computer.label.updated",
-      "id": "evt_86d1b5dac24f4605bcd523035864b105",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.003994625003542751,
-      "data": {
-        "label": "Working"
-      }
-    },
-    {
-      "type": "computer.commands",
-      "id": "evt_748ac3b6897f4cc7a8fabd43739c16d5",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.004079707956407219,
-      "data": {
-        "cmds": [
-          {
-            "cmd_id": "c_000000000001",
-            "line": "answer \"1. Click **File**\\n2. Click **New Note**\"",
-            "seq": 17,
-            "frame_seq": 17,
-            "mode": "guide"
-          }
-        ]
-      }
-    },
-    {
-      "type": "clock.report",
-      "id": "evt_8ae7e4f547014d52b73d14a04e0ddb03",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.00729937496362254,
-      "data": {
-        "cmd_id": "c_000000000001",
-        "obs": 0.9,
-        "net": 0.1,
-        "inf": 0.0,
-        "line": 0.0,
-        "disp": 4.8,
-        "app": null,
-        "fb": null
-      }
-    },
-    {
-      "type": "computer.safety.started",
-      "id": "evt_c14b71534e134650a1542f72921ebd35",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.007363415963482112,
-      "data": {
-        "cmd_id": "c_000000000002"
-      }
-    },
-    {
-      "type": "computer.safety.finished",
-      "id": "evt_b641aa8f42c74f0bae708d6eea423add",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.00739041599445045,
-      "data": {
-        "cmd_id": "c_000000000002",
-        "outcome": "allow",
-        "risk": null,
-        "reason": ""
-      }
-    },
-    {
-      "type": "computer.commands",
-      "id": "evt_549a379fcea4478bba763221169ff46b",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.009941415977664292,
-      "data": {
-        "cmds": [
-          {
-            "cmd_id": "c_000000000002",
-            "line": "point 10 5 \"File\"",
-            "seq": 17,
-            "frame_seq": 17,
-            "mode": "guide",
-            "target": {
-              "x": 10,
-              "y": 5,
-              "display": 1
-            }
-          }
-        ]
-      }
-    },
-    {
-      "type": "clock.report",
-      "id": "evt_29c142a18ffb4fce83885024ce43174d",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.011825749999843538,
-      "data": {
-        "cmd_id": "c_000000000002",
-        "obs": 0.9,
-        "net": 0.1,
-        "inf": 0.0,
-        "line": 0.1,
-        "disp": 10.0,
-        "app": null,
-        "fb": null
-      }
-    },
-    {
-      "type": "computer.safety.started",
-      "id": "evt_5fb894d0e37a43afa4ff1e22556818db",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.011916957970242947,
-      "data": {
-        "cmd_id": "c_000000000003"
-      }
-    },
-    {
-      "type": "computer.safety.finished",
-      "id": "evt_5ab6d5b80ee3474bac4f452ce42c5fce",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.011952332977671176,
-      "data": {
-        "cmd_id": "c_000000000003",
-        "outcome": "allow",
-        "risk": null,
-        "reason": ""
-      }
-    },
-    {
-      "type": "computer.commands",
-      "id": "evt_6de8802c8dda4bdaa7934c6fd803f66b",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.011996540997643024,
-      "data": {
-        "cmds": [
-          {
-            "cmd_id": "c_000000000003",
-            "line": "step 1 10 5 \"File\"",
-            "seq": 17,
-            "frame_seq": 17,
-            "mode": "guide"
-          }
-        ]
-      }
-    },
-    {
-      "type": "clock.report",
-      "id": "evt_9e0854c0c5a14a2ab00bf5e313842ba1",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.012258582981303334,
-      "data": {
-        "cmd_id": "c_000000000003",
-        "obs": 0.9,
-        "net": 0.1,
-        "inf": 0.1,
-        "line": 0.0,
-        "disp": 10.4,
-        "app": null,
-        "fb": null
-      }
-    },
-    {
-      "type": "computer.safety.started",
-      "id": "evt_3f094d30d5d94078ab14437f3f91c2ca",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.012300500005949289,
-      "data": {
-        "cmd_id": "c_000000000004"
-      }
-    },
-    {
-      "type": "computer.safety.finished",
-      "id": "evt_1dd6d6bda6e54a1a89d53983beb6e767",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.012322333001066,
-      "data": {
-        "cmd_id": "c_000000000004",
-        "outcome": "allow",
-        "risk": null,
-        "reason": ""
-      }
-    },
-    {
-      "type": "computer.commands",
-      "id": "evt_c6bd3215a75d40798756f76079816c37",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.01237912499345839,
-      "data": {
-        "cmds": [
-          {
-            "cmd_id": "c_000000000004",
-            "line": "box 0 0 30 10 \"menu bar\"",
-            "seq": 17,
-            "frame_seq": 17,
-            "mode": "guide"
-          }
-        ]
-      }
-    },
-    {
-      "type": "clock.report",
-      "id": "evt_ccdfa97e7e08465a8e4d0cedf75d49b7",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.012854165979661047,
-      "data": {
-        "cmd_id": "c_000000000004",
-        "obs": 0.9,
-        "net": 0.1,
-        "inf": 0.2,
-        "line": 0.0,
-        "disp": 11.0,
-        "app": null,
-        "fb": null
-      }
-    },
-    {
-      "type": "task.updated",
-      "id": "evt_e935d5b3f27e47d8b255ac67d89fbd97",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.014142250001896173,
-      "data": {
-        "task_id": 1,
-        "title": "how do I make a new note?",
-        "state": "done",
-        "notes": ["1. Click **File**\n2. Click **New Note**"],
-        "origin": "user"
-      }
-    },
-    {
-      "type": "computer.label.updated",
-      "id": "evt_4755cbc980c3455bb0edb5c8c6c6b892",
-      "session": "s_dc9168f2b26e484895dc225d12d53e08",
-      "ts": 0.014499832992441952,
-      "data": {
-        "label": "Listening"
-      }
-    }
-  ],
-  "model_calls": [
-    {
-      "messages": [
-        {
-          "role": "system",
-          "content": "You are Freefall in Guide mode: a patient teacher with a pen who shows the user how to do things on their Mac. In this mode you never operate the computer. You answer in writing, point and draw on the screen; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nanswer \"text\"             (your written answer, shown as a card on screen; \\n starts a new line)\npoint X Y \"label\"         (the pointer overlay glides to X Y and shows the label; the user's own pointer does not move)\nbox X Y W H \"label\"       (outline a rectangle; highlight X Y W H is the same)\ncircle X Y R              (draw a circle of radius R around X Y; ellipse X Y W H for an oval)\narrow X1 Y1 X2 Y2 \"label\" (a curved arrow from the first point to the second)\nstep K X Y \"label\"        (numbered badge K, for the K-th step)\nlabel X Y \"text\"          (a short tag next to X Y)\ncard X Y \"text\"           (a small glass note)\nline X1 Y1 X2 Y2          stroke X1 Y1 X2 Y2 X3 Y3 ...   (a straight line, a smooth freehand path)\npen X Y DX DY DX DY ...   (draw by hand from X Y, each move relative; marker ... is a wide highlighter)\nerase @id                 clear      (remove one named drawing, or all of them)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\nsay \"short line\"          (a short spoken line; only when the user asked you to talk)\nOptions at the end of a drawing: @id (names it; the same @id draws it again in a new place), color=red or color=#RRGGBB, keep (stays until erased; otherwise it fades after a few seconds), width=N, speed=slow|fast.\n\nHow to answer:\n- Start with answer: the full written answer in plain words, with every detail the user needs: numbered steps (\"1. \", \"2. \"), \"## \" headings for long answers, \"- \" lists, the exact names of buttons, menus and settings, values, shortcuts and `code`. One answer line; use \\n between lines.\n- Then show where on screen: point at the first thing to use, step badges in order for a sequence, and box, circle or arrow for anything else the answer mentions. At most 6 drawings, labels of 1-5 words.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so in the answer and say where to look.\n"
-        },
-        {
-          "role": "user",
-          "content": "User asks: how do I make a new note?\nTasks:\n#1 [active] how do I make a new note?\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 1 of 6. Reply with command lines only."
-        }
-      ],
-      "images": [
-        {
-          "seq": 17,
-          "width": 128,
-          "height": 96,
-          "label": ""
-        }
+  "text": "how do I make a new note?",
+  "replies": [
+   "answer \"1. Click **File**\\n2. Click **New Note**\"\npoint 10 5 \"File\"\nstep 1 10 5 \"File\"\nbox 0 0 30 10 \"menu bar\""
+  ]
+ },
+ "app_notes_file": null,
+ "client": [
+  {
+   "type": "session.create",
+   "data": {
+    "client": "Freefall.app/0.3",
+    "displays": [
+     {
+      "id": 1,
+      "width_pt": 1512,
+      "height_pt": 982,
+      "scale": 2,
+      "origin": [
+       0,
+       0
       ]
+     }
+    ],
+    "modes": [
+     "dry-run",
+     "guide"
+    ],
+    "mode": "guide",
+    "input_backend": "dry-run",
+    "capabilities": [
+     "ax.query",
+     "ax.elements",
+     "live",
+     "voice.out",
+     "draw"
+    ]
+   }
+  },
+  {
+   "binary": {
+    "kind": 1,
+    "ts": 0.5,
+    "seq": 17,
+    "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
+   }
+  },
+  {
+   "type": "media.frame.meta",
+   "id": "evt_c2",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.1,
+   "data": {
+    "seq": 17,
+    "width": 128,
+    "height": 96,
+    "display": 1,
+    "scale": 2.0,
+    "changed_rect": []
+   }
+  },
+  {
+   "type": "client.state",
+   "id": "evt_c3",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.1,
+   "data": {
+    "held": [],
+    "frontmost_app": null,
+    "pointer": {
+     "x": 10,
+     "y": 10
     }
-  ],
-  "decisions": []
+   }
+  },
+  {
+   "type": "input.text.append",
+   "id": "evt_c4",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.1,
+   "data": {
+    "text": "how do I make a new note?"
+   }
+  },
+  {
+   "type": "computer.command.results",
+   "id": "evt_c5",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.1,
+   "data": {
+    "results": [
+     {
+      "cmd_id": "c_000000000001",
+      "ok": true,
+      "at": 1.0,
+      "observed": {
+       "via": "dry-run",
+       "planned": []
+      }
+     }
+    ]
+   },
+   "after_brain": 8
+  },
+  {
+   "type": "computer.command.results",
+   "id": "evt_c6",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.1,
+   "data": {
+    "results": [
+     {
+      "cmd_id": "c_000000000002",
+      "ok": true,
+      "at": 1.0,
+      "observed": {
+       "via": "dry-run",
+       "planned": []
+      }
+     }
+    ]
+   },
+   "after_brain": 12
+  },
+  {
+   "type": "computer.command.results",
+   "id": "evt_c7",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.1,
+   "data": {
+    "results": [
+     {
+      "cmd_id": "c_000000000003",
+      "ok": true,
+      "at": 1.0,
+      "observed": {
+       "via": "dry-run",
+       "planned": []
+      }
+     }
+    ]
+   },
+   "after_brain": 16
+  },
+  {
+   "type": "computer.command.results",
+   "id": "evt_c8",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.1,
+   "data": {
+    "results": [
+     {
+      "cmd_id": "c_000000000004",
+      "ok": true,
+      "at": 1.0,
+      "observed": {
+       "via": "dry-run",
+       "planned": []
+      }
+     }
+    ]
+   },
+   "after_brain": 20
+  }
+ ],
+ "brain": [
+  {
+   "type": "session.created",
+   "id": "evt_20484e67630e4e6289ddca40be98fa08",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.0004349170485511422,
+   "data": {
+    "session": "s_644a743d47544d6fa12da050091686de",
+    "brain": "freefall/0.2",
+    "provider": "fake:script",
+    "decider": "fake",
+    "stt": "fake:search",
+    "voice_local": false,
+    "screen_local": true
+   }
+  },
+  {
+   "type": "computer.label.updated",
+   "id": "evt_fd7995e80d2b4f57b0fdd15b4da14195",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.0010878749890252948,
+   "data": {
+    "label": "Listening"
+   }
+  },
+  {
+   "type": "task.updated",
+   "id": "evt_5b5f9bf5784141e2bc4b7c7eae82ba82",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.00427770905662328,
+   "data": {
+    "task_id": 1,
+    "title": "how do I make a new note?",
+    "state": "active",
+    "notes": [],
+    "origin": "user"
+   }
+  },
+  {
+   "type": "computer.label.updated",
+   "id": "evt_3f881322b1a5462495593e6059c86d47",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.00484083394985646,
+   "data": {
+    "label": "Thinking"
+   }
+  },
+  {
+   "type": "computer.safety.started",
+   "id": "evt_e3eb386a80c7431aaf89a4adae6a8817",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.005642291973344982,
+   "data": {
+    "cmd_id": "c_000000000001"
+   }
+  },
+  {
+   "type": "computer.safety.finished",
+   "id": "evt_dd8a5d43458946d1802893af8f45218d",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.00578854198101908,
+   "data": {
+    "cmd_id": "c_000000000001",
+    "outcome": "allow",
+    "risk": null,
+    "reason": ""
+   }
+  },
+  {
+   "type": "computer.label.updated",
+   "id": "evt_c7583f48b0884a54a46f8ba4f6e00130",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.006487583974376321,
+   "data": {
+    "label": "Working"
+   }
+  },
+  {
+   "type": "computer.commands",
+   "id": "evt_2a9869d751144aeda126b6842fa6bdc2",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.0065311669604852796,
+   "data": {
+    "cmds": [
+     {
+      "cmd_id": "c_000000000001",
+      "line": "answer \"1. Click **File**\\n2. Click **New Note**\"",
+      "seq": 17,
+      "frame_seq": 17,
+      "mode": "guide"
+     }
+    ]
+   }
+  },
+  {
+   "type": "clock.report",
+   "id": "evt_2d81fc480de24027ab56203f88db6312",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.006810749997384846,
+   "data": {
+    "cmd_id": "c_000000000001",
+    "obs": 3.5,
+    "net": 0.1,
+    "inf": 0.0,
+    "line": 0.0,
+    "disp": 1.4,
+    "app": null,
+    "fb": null
+   }
+  },
+  {
+   "type": "computer.safety.started",
+   "id": "evt_03d205f965d9493ebae95ca8578a4f2f",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.0068645840510725975,
+   "data": {
+    "cmd_id": "c_000000000002"
+   }
+  },
+  {
+   "type": "computer.safety.finished",
+   "id": "evt_4467d6c071414a3196370bea3dfef88c",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.006907833972945809,
+   "data": {
+    "cmd_id": "c_000000000002",
+    "outcome": "allow",
+    "risk": null,
+    "reason": ""
+   }
+  },
+  {
+   "type": "computer.commands",
+   "id": "evt_81acd11d07164f299ce5ae98a6fb6e31",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.00695154198911041,
+   "data": {
+    "cmds": [
+     {
+      "cmd_id": "c_000000000002",
+      "line": "point 10 5 \"File\"",
+      "seq": 17,
+      "frame_seq": 17,
+      "mode": "guide",
+      "target": {
+       "x": 10,
+       "y": 5,
+       "display": 1
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "clock.report",
+   "id": "evt_d228cd192e9e4b2ab619369dfa2e2f2b",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.007112625055015087,
+   "data": {
+    "cmd_id": "c_000000000002",
+    "obs": 3.5,
+    "net": 0.1,
+    "inf": 0.0,
+    "line": 0.1,
+    "disp": 1.7,
+    "app": null,
+    "fb": null
+   }
+  },
+  {
+   "type": "computer.safety.started",
+   "id": "evt_b4a95e8447814b0fa1b3939081d5102f",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.007168667041696608,
+   "data": {
+    "cmd_id": "c_000000000003"
+   }
+  },
+  {
+   "type": "computer.safety.finished",
+   "id": "evt_550440ecd6534125b5b7b7934ffa0812",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.0072105840081349015,
+   "data": {
+    "cmd_id": "c_000000000003",
+    "outcome": "allow",
+    "risk": null,
+    "reason": ""
+   }
+  },
+  {
+   "type": "computer.commands",
+   "id": "evt_804648c07199425588cb635c168e25f5",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.0072500420501455665,
+   "data": {
+    "cmds": [
+     {
+      "cmd_id": "c_000000000003",
+      "line": "step 1 10 5 \"File\"",
+      "seq": 17,
+      "frame_seq": 17,
+      "mode": "guide"
+     }
+    ]
+   }
+  },
+  {
+   "type": "clock.report",
+   "id": "evt_3feac3caf91547318e835f04c032d8cc",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.0074139999924227595,
+   "data": {
+    "cmd_id": "c_000000000003",
+    "obs": 3.5,
+    "net": 0.1,
+    "inf": 0.2,
+    "line": 0.1,
+    "disp": 1.9,
+    "app": null,
+    "fb": null
+   }
+  },
+  {
+   "type": "computer.safety.started",
+   "id": "evt_8579310cfee54f3796ea390b07aade75",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.007508959039114416,
+   "data": {
+    "cmd_id": "c_000000000004"
+   }
+  },
+  {
+   "type": "computer.safety.finished",
+   "id": "evt_976ed4881e0540be9ad0a45f3dae77a9",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.007576458971016109,
+   "data": {
+    "cmd_id": "c_000000000004",
+    "outcome": "allow",
+    "risk": null,
+    "reason": ""
+   }
+  },
+  {
+   "type": "computer.commands",
+   "id": "evt_bb04b56f318b4c879fabc9535b3e6357",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.007653999957256019,
+   "data": {
+    "cmds": [
+     {
+      "cmd_id": "c_000000000004",
+      "line": "box 0 0 30 10 \"menu bar\"",
+      "seq": 17,
+      "frame_seq": 17,
+      "mode": "guide"
+     }
+    ]
+   }
+  },
+  {
+   "type": "clock.report",
+   "id": "evt_bd30aa88f2e34bea9e666551e1503e6f",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.0077835420379415154,
+   "data": {
+    "cmd_id": "c_000000000004",
+    "obs": 3.5,
+    "net": 0.1,
+    "inf": 0.2,
+    "line": 0.1,
+    "disp": 2.3,
+    "app": null,
+    "fb": null
+   }
+  },
+  {
+   "type": "task.updated",
+   "id": "evt_e509823d2d5849e28beb2f586f990671",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.008373541990295053,
+   "data": {
+    "task_id": 1,
+    "title": "how do I make a new note?",
+    "state": "done",
+    "notes": [
+     "1. Click **File**\n2. Click **New Note**"
+    ],
+    "origin": "user"
+   }
+  },
+  {
+   "type": "computer.label.updated",
+   "id": "evt_35114135e68944f3ac3abadf21c1103b",
+   "session": "s_644a743d47544d6fa12da050091686de",
+   "ts": 0.008525458979420364,
+   "data": {
+    "label": "Listening"
+   }
+  }
+ ],
+ "model_calls": [
+  {
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are Freefall in Guide mode: a patient teacher with a pen who shows the user how to do things on their Mac. In this mode you never operate the computer. You answer in writing, point and draw on the screen; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nanswer \"text\"             (your written answer, shown as a card on screen; \\n starts a new line)\npoint X Y \"label\"         (the pointer overlay glides to X Y and shows the label; the user's own pointer does not move)\nbox X Y W H \"label\"       (outline a rectangle; highlight X Y W H is the same)\ncircle X Y R              (draw a circle of radius R around X Y; ellipse X Y W H for an oval)\narrow X1 Y1 X2 Y2 \"label\" (a curved arrow from the first point to the second)\nstep K X Y \"label\"        (numbered badge K, for the K-th step)\nlabel X Y \"text\"          (a short tag next to X Y)\ncard X Y \"text\"           (a small glass note)\nline X1 Y1 X2 Y2          stroke X1 Y1 X2 Y2 X3 Y3 ...   (a straight line, a smooth freehand path)\npen X Y DX DY DX DY ...   (draw by hand from X Y, each move relative; marker ... is a wide highlighter)\nerase @id                 clear      (remove one named drawing, or all of them)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\nsay \"short line\"          (a short spoken line; only when the user asked you to talk)\nOptions at the end of a drawing: @id (names it; the same @id draws it again in a new place), color=red or color=#RRGGBB, keep (stays until erased; otherwise it fades after a few seconds), width=N, speed=slow|fast.\n\nHow to answer:\n- Start with answer: the full written answer in plain words, with every detail the user needs: numbered steps (\"1. \", \"2. \"), \"## \" headings for long answers, \"- \" lists, the exact names of buttons, menus and settings, values, shortcuts and `code`. One answer line; use \\n between lines.\n- Then show where on screen: point at the first thing to use, step badges in order for a sequence, and box, circle or arrow for anything else the answer mentions. At most 6 drawings, labels of 1-5 words.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so in the answer and say where to look.\n"
+    },
+    {
+     "role": "user",
+     "content": "User asks: how do I make a new note?\nTasks:\n#1 [active] how do I make a new note?\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 1 of 6. Reply with command lines only."
+    }
+   ],
+   "images": [
+    {
+     "seq": 17,
+     "width": 128,
+     "height": 96,
+     "label": ""
+    }
+   ]
+  }
+ ],
+ "decisions": []
 }
