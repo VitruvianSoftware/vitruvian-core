@@ -554,12 +554,14 @@ RUN_SCRIPTS = {
         steps=[(rows(0.3, 0.3, left=C1), None), (rows(0.6, 0.6, left=C1), None)]
         + [(rows(0.6, 0.6), None)] * 30,
         resize_after_first=True,
+        timed=True,
     ),
     "guard_mid_run": dict(
         steps=[(rows(0.3, 0.3, left=C1), None), (rows(0.6, 0.6, left=C1), None)]
         + [(rows(0.6, 0.6), None)] * 30,
         guard=[100, 80, 300, 220],
         outside_after_first=True,
+        timed=True,
     ),
     "ack_timeout": dict(
         steps=[(rows(0.5, 0.5, left=C1), None), (rows(0.5, 0.5), "complete")], hang=True

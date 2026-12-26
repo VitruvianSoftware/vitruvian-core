@@ -93,6 +93,7 @@ use freefall_lines::elements::{ElementStore, ElementTable, MAX_ELEMENTS};
 mod call;
 // Live mode: one realtime model that hears the user and sees the screen.
 mod live_session;
+mod rules;
 
 pub const BRAIN: &str = "vitruvian-pilot/rust";
 /// Python's `MUTATING` (`freefall/commands.py` 88): lines that change something.
@@ -123,6 +124,26 @@ const INSTANT_ERRORS: &[(&str, &str)] = &[
         "Guide mode never acts; switch to Background or Drive to run it",
     ),
 ];
+/// `open_not_found_hint`: what to say instead when `open <name>` found no app
+/// or folder. A link that did not open, or a folder path, keeps the plain
+/// message.
+fn open_not_found_hint(intent: &Intent) -> Option<String> {
+    let name = intent.text.as_str();
+    if intent.kind != "open"
+        || name.is_empty()
+        || name.contains("://")
+        || name.contains('/')
+        || name.starts_with('~')
+        || name.to_lowercase().starts_with("mailto:")
+    {
+        return None;
+    }
+    Some(format!(
+        "no app or folder is named \u{201c}{name}\u{201d}. For a website, say its address \
+         (\u{201c}open example.com\u{201d}); for anything else, say it in more words so the model \
+         plans it"
+    ))
+}
 /// Earlier question/answer pairs a Guide follow-up sees (`GUIDE_HISTORY`).
 const GUIDE_HISTORY: usize = 6;
 /// `GUIDE_VERBS` (commands.py): the lines Guide runs; the drawing verbs too.
@@ -598,6 +619,9 @@ pub struct RunResult {
     pub status: &'static str,
     pub summary: String,
     pub error: String,
+    /// Why a stuck run stopped, for the user (`stuck_reason`); empty: the
+    /// same actions kept repeating.
+    pub stuck_reason: String,
     pub turns: u32,
     /// The provider whose call failed, for "Model call failed (...)".
     pub failed_model: String,
@@ -611,6 +635,7 @@ impl RunResult {
             status,
             summary: String::new(),
             error: String::new(),
+            stuck_reason: String::new(),
             turns: 0,
             failed_model: String::new(),
             routine: None,
@@ -625,15 +650,22 @@ pub fn failure_note(r: &RunResult, message: String) -> String {
     if r.status != "unverified" || r.summary.is_empty() {
         return message;
     }
+    format!("Not verified: {}", redacted_claim(&r.summary))
+        .chars()
+        .take(300)
+        .collect()
+}
+
+/// A model's claim on one line, without the configured secrets.
+fn redacted_claim(claim: &str) -> String {
     let secrets = crate::providers::redact::configured_secrets(
         std::env::vars()
             .collect::<Vec<_>>()
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str())),
     );
-    let claim = crate::providers::redact::redact(&r.summary, &secrets);
-    let claim = claim.split_whitespace().collect::<Vec<_>>().join(" ");
-    format!("Not verified: {claim}").chars().take(300).collect()
+    let claim = crate::providers::redact::redact(claim, &secrets);
+    claim.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Turns in a row whose every line was refused before a run stops as stuck
@@ -646,6 +678,8 @@ const REFUSED_STUCK: &str = "every line was refused";
 const BLIP_STATUS: [u16; 5] = [429, 500, 502, 503, 504];
 /// Seconds before planning a turn again after a blip (`BLIP_WAIT_S`).
 const BLIP_WAIT: Duration = Duration::from_secs(1);
+/// How long a `wait` line waits to hear that the reply ended after it.
+const WAIT_REPLY_GRACE: Duration = Duration::from_millis(50);
 
 /// The HTTP status a failed call names ("HTTP 503 from host: ..."), as
 /// providers/base.py `_status` reads it from the message.
@@ -737,6 +771,7 @@ pub fn failure_message(r: &RunResult) -> String {
              (for example a system shortcut, which Background and Private mode never send)"
                 .into()
         }
+        "stuck" if !r.stuck_reason.is_empty() => format!("Stopped: {}", r.stuck_reason),
         "stuck" => "Stopped: the same actions kept repeating without progress".into(),
         "stopped" if !r.summary.is_empty() && r.summary != "stopped" => {
             format!("Task stopped: {}", r.summary)
@@ -767,8 +802,58 @@ struct RunState {
     extra_images: Vec<Frame>,
     /// Client refusals the planner was told about, in a row (at most two).
     recoveries: u32,
-    /// A refused line ended the turn: the next one starts with a warning.
+    /// The turn was cut short (a refused line, a stale plan): the next one
+    /// plans again.
     interrupted: bool,
+    /// It was cut short by a line of its own that was refused: the model is
+    /// told so ("command rejected").
+    rejected: bool,
+    /// The task's text (`task`).
+    task: String,
+    /// The planner turn now, from 1; 0 for instant commands and routine
+    /// steps (`_turn_no`).
+    turn_no: u32,
+    /// Planner turns of the last refused line and of the last line that ran.
+    refused_turn_no: u32,
+    ran_turn_no: Option<u32>,
+    /// The last acting line, when the client refused it (`_refused_line`).
+    refused_line: Option<String>,
+    /// Drive: the turn and name of an `open` that found no app, until a line
+    /// runs (`_not_found`).
+    not_found: Option<(u32, String)>,
+    /// The typed texts and the done of the last turn that acted.
+    prev_typed_texts: Vec<String>,
+    prev_done: bool,
+    /// Every line of the last turn, as written (`_prev_turn_lines`).
+    prev_turn_lines: Option<Vec<String>>,
+    /// Turns in a row that changed nothing on screen (`_still_streak`).
+    still_streak: u32,
+    open_again_streak: u32,
+    /// The last turn typed the same text again (`_retyped`).
+    retyped: bool,
+    repeat_reworded: bool,
+    /// The address the last acting line opened, and when.
+    last_open_url: Option<(String, f64)>,
+    /// Lines skipped last turn as copies on a still screen.
+    same_skipped: Vec<String>,
+    /// What this run did, for a done after drawings only
+    /// (`_draw_only_done`).
+    ran_action: bool,
+    drew: bool,
+    spoke: bool,
+    answered: bool,
+    draw_refused: bool,
+    /// The lines of this reply after the one running now; None while the
+    /// reply may still bring more (`_lines_after`).
+    lines_after: Option<Vec<Command>>,
+    /// This turn may still be planned again when the screen is not ready.
+    may_wait: bool,
+    /// When this turn started (`_step_start_t`).
+    step_start_t: f64,
+    /// Messages this task sent, and the text typed so far (`_sent`).
+    sends: crate::sends::Sends,
+    /// What the run acted on, to prove a task from the table.
+    proof: crate::table_proof::Record,
     /// Where the brain plans keyboard focus to be (loop.py `_focus`): the
     /// element a `#N` line or a click on a text field left it in.
     focus: Option<Element>,
@@ -816,6 +901,8 @@ struct RunState {
     /// down (loop.py `_release_where_pressed`): they skip the gate, which
     /// allowed the press they undo, and the mode's refusals.
     let_go: bool,
+    /// The reason those lines are allowed.
+    let_go_reason: &'static str,
     /// The client's platform, for the mode's shortcut rules.
     platform: Platform,
     /// What the replan watch reads while a turn runs.
@@ -836,23 +923,55 @@ struct ReplanView {
     areas: Vec<[i64; 4]>,
 }
 
+/// What the run did so far, to prove the task from the element table.
+struct Proof {
+    turn: u32,
+    /// Every line so far ran (`all_ran`).
+    clean: bool,
+    record: crate::table_proof::Record,
+}
+
 /// The early done check (`_early_done`), started beside a turn: the turn's
 /// lines wait for its answer.
 struct Early {
-    job: Option<tokio::task::JoinHandle<Option<f64>>>,
-    answer: Option<Option<f64>>,
+    job: tokio::task::JoinHandle<EarlyAnswer>,
+    answer: Option<EarlyAnswer>,
+}
+
+/// What the early check found on the frame the turn was planned on.
+#[derive(Clone, Copy, Default)]
+struct EarlyAnswer {
+    /// step_done's probability; None without an answer.
+    p: Option<f64>,
+    /// The element table proved it (`table_proof`).
+    by_table: bool,
+    /// Why the screen is not ready for the turn's lines (`_early_wait`).
+    wait: Option<&'static str>,
+    /// The frame asked about, and the three act-or-wait answers.
+    asked: Option<(u64, [Option<f64>; 3])>,
+}
+
+impl EarlyAnswer {
+    fn done(&self) -> bool {
+        self.p.is_some_and(|p| p >= EARLY_DONE_THRESHOLD)
+    }
 }
 
 impl Early {
-    async fn get(&mut self) -> Option<f64> {
-        if self.answer.is_none() {
-            let p = match self.job.take() {
-                Some(job) => job.await.ok().flatten(),
-                None => None,
-            };
-            self.answer = Some(p);
+    /// The check's answer, once it is there. Safe to drop and call again.
+    async fn get(&mut self) -> EarlyAnswer {
+        if let Some(a) = self.answer {
+            return a;
         }
-        self.answer.flatten()
+        let a = (&mut self.job).await.unwrap_or_default();
+        self.answer = Some(a);
+        a
+    }
+}
+
+impl Drop for Early {
+    fn drop(&mut self) {
+        self.job.abort();
     }
 }
 
@@ -893,6 +1012,32 @@ impl RunState {
             extra_images: vec![],
             recoveries: 0,
             interrupted: false,
+            rejected: false,
+            task: String::new(),
+            turn_no: 0,
+            refused_turn_no: 0,
+            ran_turn_no: None,
+            refused_line: None,
+            not_found: None,
+            prev_typed_texts: vec![],
+            prev_done: false,
+            prev_turn_lines: None,
+            still_streak: 0,
+            open_again_streak: 0,
+            retyped: false,
+            repeat_reworded: false,
+            last_open_url: None,
+            same_skipped: vec![],
+            ran_action: false,
+            drew: false,
+            spoke: false,
+            answered: false,
+            draw_refused: false,
+            lines_after: Some(vec![]),
+            may_wait: false,
+            step_start_t: 0.0,
+            sends: crate::sends::Sends::default(),
+            proof: crate::table_proof::Record::default(),
             focus: None,
             pointer_at: None,
             client_stale: false,
@@ -912,6 +1057,7 @@ impl RunState {
             last_mutation: None,
             clocks: vec![],
             let_go: false,
+            let_go_reason: RELEASE_WHERE_PRESSED,
             platform,
             replan: Arc::default(),
             fastlane_calls: 0,
@@ -931,7 +1077,7 @@ impl RunState {
     /// check never sees that copy.
     fn note_element(&mut self, cmd: &Command, status: &str) {
         let written = cmd.as_written();
-        if let Some(el) = command_element(cmd) {
+        if let Some(el) = ref_element(cmd) {
             let what = crate::element_gate::element_describe(el);
             self.named.insert(
                 self.confirmed.len(),
@@ -1035,19 +1181,58 @@ impl Planned {
     }
 }
 
+/// Whether the early check's answer keeps this turn's lines from running:
+/// the task is done already, or the screen is not ready for them.
+fn early_ends(a: EarlyAnswer, st: &RunState, out: &mut TurnOutcome) -> bool {
+    if a.done() {
+        out.early_done = Some(a);
+        return true;
+    }
+    if a.wait.is_some() && st.may_wait {
+        out.not_ready = Some(a);
+        return true;
+    }
+    false
+}
+
+/// How often this reply wrote the same line in a row on a still screen.
+struct SameLine {
+    line: String,
+    changes: u64,
+    since: f64,
+    count: u32,
+}
+
 /// What one turn did.
 #[derive(Default)]
 struct TurnOutcome {
     /// The early done check answered at or above its threshold before a
-    /// line of this turn ran: the task is done (its probability).
-    early_done: Option<f64>,
+    /// line of this turn ran: the task is done.
+    early_done: Option<EarlyAnswer>,
     /// Command lines planned (`_turn_commands`), whether or not they ran.
     planned: usize,
     /// The model call failed (`_model_failed`), not a line.
     model_failed: bool,
     actions: Vec<String>,
+    action_verbs: Vec<String>,
     blocked: Vec<String>,
     verbs: BTreeSet<String>,
+    /// Every line, as written (`_turn_lines`), and the waits they asked for.
+    lines: Vec<String>,
+    wait_ms: f64,
+    /// What this turn typed, and whether a Return or Tab left the field.
+    typed: bool,
+    submits: bool,
+    typed_texts: Vec<String>,
+    /// It pressed the app search shortcut.
+    launches: bool,
+    /// Opens skipped because the page had just opened.
+    open_again_skips: usize,
+    /// The line the repeat guard skipped last (`_repeat_tail`).
+    repeat_tail: Option<String>,
+    same_line: Option<SameLine>,
+    /// The screen was not ready for this turn's plan, and nothing of it ran.
+    not_ready: Option<EarlyAnswer>,
     done: Option<String>,
     /// The run ends now (a denied line, an error).
     end: Option<RunResult>,
@@ -1068,6 +1253,11 @@ pub struct Session {
     decider: Arc<dyn Decider>,
     decider_spec: String,
     frame_arrived: Notify,
+    /// A decision failed in this run: the element table proves nothing then
+    /// (`decider_failed`).
+    decision_failed: AtomicBool,
+    /// Whose home holds the acting lock; None: the user's.
+    acting_home: Mutex<Option<std::path::PathBuf>>,
     /// The pointer lane `point` lines go to (`cfg.pointer`); None: off.
     pointer: Mutex<Option<DexterPointer>>,
     /// Live mode: the agent while it is on, and what it may use.
@@ -1172,6 +1362,8 @@ impl Session {
     ) -> Arc<Session> {
         Arc::new_cyclic(|me| Session {
             me: me.clone(),
+            decision_failed: AtomicBool::new(false),
+            acting_home: Mutex::new(None),
             inner: Mutex::new(Inner {
                 id: format!("s_{}", random_hex()),
                 created: false,
@@ -1256,6 +1448,20 @@ impl Session {
             workflows: Mutex::default(),
             telemetry: Mutex::default(),
         })
+    }
+
+    /// Keeps the acting lock under `home` instead of the user's home, for
+    /// tests that replay several acting sessions side by side.
+    pub fn set_acting_home(&self, home: std::path::PathBuf) {
+        *self.acting_home.lock().unwrap() = Some(home);
+    }
+
+    /// The machine-wide lock that lets one agent act at a time.
+    fn acting(&self) -> Result<crate::acting::ActingLock, crate::acting::ActingError> {
+        match &*self.acting_home.lock().unwrap() {
+            Some(home) => crate::acting::acting_at(home),
+            None => crate::acting::acting(),
+        }
     }
 
     /// Sends `point` lines to `pointer` (a dexter-server), for clients that
@@ -2274,7 +2480,7 @@ impl Session {
         // A run that posts real input holds the acting lock throughout
         // (loop.py `acting`); dry-run never does.
         let _acting = if posts_input(&self.mode()) {
-            match crate::acting::acting() {
+            match self.acting() {
                 Ok(lock) => Some(lock),
                 Err(e) => {
                     self.refuse(task, &e);
@@ -2366,6 +2572,8 @@ impl Session {
         };
         let mut st = self.run_state(platform);
         st.recording = record;
+        st.task = title.to_string();
+        self.decision_failed.store(false, Ordering::SeqCst);
         let max_turns = turns_for(&mode);
         let start = self.now();
         let mut result = RunResult::new("max_turns");
@@ -2376,6 +2584,9 @@ impl Session {
         // This turn is planned once more after a model blip (busy, a 5xx, a
         // dropped connection) before any of its lines ran.
         let mut blip_retried = false;
+        // How often this step was planned again because the screen was not
+        // ready for it.
+        let mut early_waits = 0;
         while turn < max_turns {
             if self.now() - start > MAX_SECONDS.as_secs_f64() {
                 result.status = "timeout";
@@ -2388,8 +2599,11 @@ impl Session {
                     result = end;
                     break;
                 }
-                st.feedback
-                    .push("The user interrupted; re-check the screen before acting.".into());
+                if std::mem::take(&mut st.rejected)
+                    && !st.feedback.iter().any(|f| f == rules::REJECTED_FEEDBACK)
+                {
+                    st.feedback.push(rules::REJECTED_FEEDBACK.into());
+                }
                 st.interrupted = false;
             }
             if let Some(why) = self.wait_frames().await {
@@ -2402,16 +2616,25 @@ impl Session {
             // task is already done while the planner starts on the same frame;
             // the planner's lines wait for the answer (`_early_done`).
             let mut early =
-                (st.turn_mutated && !st.refused_turn && !st.strokes.capped && st.mode != "dry-run")
+                (st.turn_mutated
+                    && !st.refused_turn
+                    && !st.strokes.capped
+                    && !st.retyped
+                    && st.mode != "dry-run")
                     .then(|| self.me.upgrade())
                     .flatten()
                     .map(|me| {
                         let check = self.app_check(&st);
                         let title = title.to_string();
+                        let proof = Proof {
+                            turn,
+                            clean: crate::table_proof::all_ran(&st.confirmed),
+                            record: st.proof.clone(),
+                        };
                         Early {
-                            job: Some(tokio::spawn(
-                                async move { me.early_done(&title, check).await },
-                            )),
+                            job: tokio::spawn(async move {
+                                me.early_done(&title, check, proof).await
+                            }),
                             answer: None,
                         }
                     });
@@ -2419,26 +2642,66 @@ impl Session {
             st.refused_turn = false;
             st.showed = false;
             st.inspected = false;
-            let changes0 = self.inner.lock().unwrap().changes;
+            for line in std::mem::take(&mut st.same_skipped) {
+                st.feedback.push(format!(
+                    "Your last reply wrote {line} again and again. It ran {} times in a row with no \
+                     change on screen, so the next copy and the rest of that reply were skipped. Look \
+                     at the screen and do something different, or say what is blocking you.",
+                    rules::SAME_LINE_LIMIT
+                ));
+            }
+            st.turn_no = turn;
+            st.step_start_t = self.now();
+            let (changes0, table0) = {
+                let s = self.inner.lock().unwrap();
+                (s.changes, s.elements.latest.clone())
+            };
             // The turn hands these to the model and clears them; a turn
             // planned again after a model blip gets them back.
             let (feedback_before, images_before) = (st.feedback.clone(), st.extra_images.clone());
+            st.may_wait = early_waits < crate::settle::MAX_EARLY_WAITS;
             let out = self.turn(turn, title, &hints, &mut st, &mut early).await;
             self.report_updates(&mut st);
-            let early_p = match early.as_mut() {
-                Some(e) => e.get().await,
-                None => None,
-            };
-            if let Some(p) = out
-                .early_done
-                .or(early_p.filter(|p| *p >= EARLY_DONE_THRESHOLD))
-            {
+            if let Some(a) = out.early_done {
+                let by = if a.by_table {
+                    "the element table (table_proof)".to_string()
+                } else {
+                    format!("step_done (p={:.2})", a.p.unwrap_or(0.0))
+                };
                 result.status = "done";
-                result.summary = format!(
-                    "verified complete by step_done (p={p:.2}) without another planner turn"
-                );
+                result.summary = format!("verified complete by {by} without another planner turn");
                 turn -= 1; // that planner turn was abandoned before it acted
                 break;
+            }
+            let restore = |st: &mut RunState| {
+                // The dropped turn took this feedback and these pictures.
+                let added: Vec<String> = st
+                    .feedback
+                    .drain(..)
+                    .filter(|f| !feedback_before.contains(f))
+                    .collect();
+                st.feedback = feedback_before.iter().cloned().chain(added).collect();
+                st.extra_images = images_before
+                    .iter()
+                    .cloned()
+                    .chain(st.extra_images.drain(..))
+                    .collect();
+            };
+            if let Some(a) = out.not_ready {
+                // The turn was planned on a page still loading or a sheet
+                // still opening. None of its lines ran: wait for the screen
+                // (bounded), and plan the same turn again on what it shows.
+                early_waits += 1;
+                let rule = crate::settle::early_wait_rule();
+                self.act_or_wait(self.now(), None, &rule, rules::Judge::Decision(a.asked))
+                    .await;
+                restore(&mut st);
+                st.turn_mutated = true; // the same checks again before the new plan acts
+                turn -= 1;
+                continue;
+            }
+            if early.is_some() {
+                early_waits = 0;
             }
             if let Some(end) = out.end {
                 let unreadable = out.model_failed && unreadable_reply(&end.error);
@@ -2465,16 +2728,7 @@ impl Session {
                     // safe. Once per turn; a second failure ends the run.
                     blip_retried = true;
                     tokio::time::sleep(wait).await;
-                    let added: Vec<String> = st
-                        .feedback
-                        .drain(..)
-                        .filter(|f| !feedback_before.contains(f))
-                        .collect();
-                    st.feedback = feedback_before.into_iter().chain(added).collect();
-                    st.extra_images = images_before
-                        .into_iter()
-                        .chain(st.extra_images.drain(..))
-                        .collect();
+                    restore(&mut st);
                     turn -= 1; // the same turn again
                     continue;
                 }
@@ -2532,6 +2786,68 @@ impl Session {
                 break;
             }
             let dry_run = st.mode == "dry-run";
+            if let Some(summary) = out.done.clone()
+                && crate::sends::draw_only_done(
+                    st.mode == "guide",
+                    dry_run,
+                    st.drew,
+                    st.ran_action,
+                    st.draw_refused,
+                    st.answered,
+                    st.spoke,
+                    title,
+                )
+            {
+                // The model only drew and said done: the task asks for an
+                // action, which a drawing never does (public #95).
+                (st.draw_refused, st.answered) = (true, false);
+                st.feedback.push(
+                    "You wrote done, but you only drew on the screen (box, circle, ...), and a \
+                     drawing changes nothing in the app. If the task only asked to show it, say so \
+                     with answer and done: answer \"<what you showed>\" then done. If it asks for an \
+                     action, do it with click, type or press, or say what is blocking you."
+                        .into(),
+                );
+                if let Some(stuck) = self.after_repeat(&mut st, &out, changes0, table0.as_ref()) {
+                    result = stuck;
+                    break;
+                }
+                if turn < max_turns {
+                    continue;
+                }
+                result.status = "unverified";
+                result.summary = summary;
+                result.error =
+                    "model said done but only drew on the screen; the task asks for an action"
+                        .into();
+                break;
+            }
+            if let Some(summary) = out.done.clone()
+                && st.repeats_typing(&out)
+            {
+                // The same text typed again, then done: the screen changed
+                // because the field now holds it once more, not because the
+                // task is finished (public #1313).
+                if let Some(stuck) = self.after_repeat(&mut st, &out, changes0, table0.as_ref()) {
+                    result = stuck;
+                    break;
+                }
+                st.feedback.push(
+                    "You wrote done after typing exactly the same text as last turn. Typing it \
+                     again is not progress: a field that keeps its text may now hold it twice. \
+                     Check the field and fix it, or say what is blocking you. Do not type the same \
+                     text again."
+                        .into(),
+                );
+                if turn < max_turns {
+                    continue;
+                }
+                result.status = "unverified";
+                result.summary = summary;
+                result.error =
+                    "model said done after typing the same text again (no turns left)".into();
+                break;
+            }
             if let Some(summary) = out.done.clone() {
                 // Live, the screen settles first: a done whose own action
                 // changed nothing on screen is not done (public #624). In
@@ -2543,7 +2859,7 @@ impl Session {
                          done alone; otherwise try another way."
                             .into(),
                     );
-                    if let Some(stuck) = self.after_repeat(&mut st, &out, changes0) {
+                    if let Some(stuck) = self.after_repeat(&mut st, &out, changes0, table0.as_ref()) {
                         result = stuck;
                         break;
                     }
@@ -2587,7 +2903,7 @@ impl Session {
                 }
                 if let Some(p) = p.filter(|p| *p < DONE_THRESHOLD) {
                     if !dry_run {
-                        if let Some(stuck) = self.after_repeat(&mut st, &out, changes0) {
+                        if let Some(stuck) = self.after_repeat(&mut st, &out, changes0, table0.as_ref()) {
                             result = stuck;
                             break;
                         }
@@ -2617,7 +2933,7 @@ impl Session {
             }
             // Let the screen react before the next observation.
             self.settle(&mut st).await;
-            if let Some(stuck) = self.after_repeat(&mut st, &out, changes0) {
+            if let Some(stuck) = self.after_repeat(&mut st, &out, changes0, table0.as_ref()) {
                 result = stuck;
                 break;
             }
@@ -2667,9 +2983,17 @@ impl Session {
         st: &mut RunState,
         out: &TurnOutcome,
         changes0: u64,
+        table0: Option<&ElementTable>,
     ) -> Option<RunResult> {
-        let moved = self.inner.lock().unwrap().changes > changes0;
-        after_repeat(st, out, moved)
+        let after = {
+            let s = self.inner.lock().unwrap();
+            rules::After {
+                moved: s.changes > changes0,
+                table_moved: s.elements.latest.as_ref().map(|t| &t.elements)
+                    != table0.map(|t| &t.elements),
+            }
+        };
+        rules::after_repeat(st, out, &after)
     }
 
     /// `_settle`: live, wait (bounded) until the screen shows a reaction to
@@ -2679,9 +3003,13 @@ impl Session {
         let Some((t, client_t)) = st.last_dispatch.filter(|_| st.mode != "dry-run") else {
             return false;
         };
+        // Once the screen reacted, the next observation is held while a page
+        // loads or a sheet slides in, at most a second past it.
+        let rule = crate::settle::settle_rule(APP_RESPONSE_TIMEOUT.as_secs_f64());
         let changed = self
-            .wait_change_after(t, APP_RESPONSE_TIMEOUT, client_t)
-            .await;
+            .act_or_wait(t, client_t, &rule, rules::Judge::Local)
+            .await
+            .changed;
         let mut no_change = false;
         if let Some(m) = st.last_mutation.take()
             && changed.is_none()
@@ -2793,31 +3121,91 @@ impl Session {
         }
     }
 
-    /// `_early_done`: step_done about the whole task on the newest frame.
-    async fn early_done(&self, title: &str, app_check: Option<String>) -> Option<f64> {
+    /// `_early_done`: step_done about the whole task on the newest frame,
+    /// while the frame's element table may prove the task first
+    /// (`table_proof.race`): then nothing waits for the model's answer.
+    async fn early_done(
+        &self,
+        title: &str,
+        app_check: Option<String>,
+        proof: Proof,
+    ) -> EarlyAnswer {
         if self.inner.lock().unwrap().frames_held.is_some() {
-            return None; // the newest frame may be stale
+            return EarlyAnswer::default(); // the newest frame may be stale
         }
         if app_check.is_some() {
-            return Some(0.0);
+            return EarlyAnswer {
+                p: Some(0.0),
+                ..EarlyAnswer::default()
+            };
         }
+        let Some((seq, width, height)) = ({
+            let s = self.inner.lock().unwrap();
+            s.frames.last().map(|f| (f.seq, f.width, f.height))
+        }) else {
+            return EarlyAnswer::default();
+        };
         // The act-or-wait questions ride along (same frame, same request): a
         // page still loading or a sheet still opening holds this turn's
         // lines, which were planned on a frame that is not ready.
-        let (answers, _) = self
-            .ask_about_screen(
+        let text =
+            format!("Task: {title}\nExpected effect: everything the task asks for is complete.");
+        const QUESTIONS: [crate::decide::Question; 4] = [
+            crate::decide::STEP_DONE,
+            crate::decide::PAGE_LOADING,
+            crate::decide::SHEET_OPENING,
+            crate::decide::AGENT_ACTING,
+        ];
+        let decision = self.ask_about_screen(&QUESTIONS, &text);
+        tokio::pin!(decision);
+        let answers = tokio::select! {
+            biased;
+            answers = &mut decision => answers,
+            table = self.table_for(seq, width, height) => {
+                let frame = crate::table_proof::FrameInfo {
+                    seq: seq as i64,
+                    width: i64::from(width),
+                    height: i64::from(height),
+                };
+                let why_not = crate::table_proof::prove(
+                    title,
+                    &proof.record.lines,
+                    proof.turn,
+                    table.as_ref(),
+                    Some(frame),
+                    proof.clean,
+                    proof.record.same_task(title),
+                    !self.decision_failed.load(Ordering::SeqCst),
+                );
+                if why_not.is_none() {
+                    return EarlyAnswer {
+                        p: Some(crate::table_proof::PROOF_P),
+                        by_table: true,
+                        ..EarlyAnswer::default()
+                    };
+                }
+                decision.await
+            }
+        };
+        let Some((a, frame)) = answers else {
+            return EarlyAnswer::default();
+        };
+        if a[0].is_none() {
+            return EarlyAnswer::default();
+        }
+        EarlyAnswer {
+            p: a[0],
+            by_table: false,
+            wait: crate::settle::wait_reason(
                 &[
-                    crate::decide::STEP_DONE,
-                    crate::decide::PAGE_LOADING,
-                    crate::decide::SHEET_OPENING,
-                    crate::decide::AGENT_ACTING,
+                    ("page_loading", a[1]),
+                    ("sheet_opening", a[2]),
+                    ("agent_acting", a[3]),
                 ],
-                &format!(
-                    "Task: {title}\nExpected effect: everything the task asks for is complete."
-                ),
-            )
-            .await?;
-        answers[0]
+                crate::settle::WAIT_THRESHOLD,
+            ),
+            asked: Some((frame.seq, [a[1], a[2], a[3]])),
+        }
     }
 
     /// `_replan_watch`: during a turn, an unexpected screen change (not right
@@ -3118,7 +3506,11 @@ impl Session {
                     .collect(),
                 shown,
             )),
-            _ => None,
+            _ => {
+                // No table proof for the rest of the run (`decision_failed`).
+                self.decision_failed.store(true, Ordering::SeqCst);
+                None
+            }
         }
     }
 
@@ -3289,7 +3681,8 @@ impl Session {
         // Not in dry-run: an unexpected screen change during the turn asks
         // the decider whether the plan is stale (`_replan_watch`).
         let replan_hit = Arc::new(AtomicBool::new(false));
-        let _replan = (st.mode != "dry-run")
+        // Guide acts on nothing, so no plan of it goes stale.
+        let _replan = (st.mode != "dry-run" && st.mode != "guide")
             .then(|| self.me.upgrade())
             .flatten()
             .map(|me| {
@@ -3331,16 +3724,50 @@ impl Session {
         let mut line_start: Option<f64> = None;
         let mut failed: Option<String> = None;
         let mut rx = Some(rx);
-        loop {
+        // The early check, until its answer lets this turn's lines run.
+        let mut checking = early.as_mut();
+        // How long a `wait` line at the front may still wait to hear that
+        // the reply ended, which lets it end early.
+        let mut wait_grace: Option<tokio::time::Instant> = None;
+        'turn: loop {
             // Read what the model has sent so far; wait for more only when
             // no planned line is waiting to run. A reply that arrives at once
             // is read whole before its first line runs, as in Python.
             while let Some(stream) = rx.as_mut() {
                 let msg = if planned.lines.is_empty() {
-                    stream.recv().await
+                    // The check's answer may end or drop this turn before
+                    // the planner writes its first line.
+                    let answer = async {
+                        match checking.as_mut() {
+                            Some(e) => e.get().await,
+                            None => std::future::pending().await,
+                        }
+                    };
+                    tokio::select! {
+                        biased;
+                        msg = stream.recv() => msg,
+                        a = answer => {
+                            checking = None;
+                            if early_ends(a, st, &mut out) {
+                                break 'turn;
+                            }
+                            continue;
+                        }
+                    }
                 } else {
                     match stream.try_recv() {
                         Ok(m) => Some(m),
+                        Err(mpsc::error::TryRecvError::Empty)
+                            if planned.lines.front().is_some_and(|(c, ..)| c.verb == "wait") =>
+                        {
+                            let end = *wait_grace.get_or_insert_with(|| {
+                                tokio::time::Instant::now() + WAIT_REPLY_GRACE
+                            });
+                            match tokio::time::timeout_at(end, stream.recv()).await {
+                                Ok(m) => m,
+                                Err(_) => break,
+                            }
+                        }
                         Err(mpsc::error::TryRecvError::Empty) => break,
                         Err(mpsc::error::TryRecvError::Disconnected) => None,
                     }
@@ -3440,13 +3867,17 @@ impl Session {
                 continue;
             };
             // The lines wait for the early done check; when it finds the
-            // task done, none of them runs.
-            if let Some(e) = early.as_mut()
-                && let Some(p) = e.get().await.filter(|p| *p >= EARLY_DONE_THRESHOLD)
-            {
-                out.early_done = Some(p);
-                break;
+            // task done, or the screen not ready, none of them runs.
+            if let Some(e) = checking.take() {
+                let answer = e.get().await;
+                if early_ends(answer, st, &mut out) {
+                    break;
+                }
             }
+            wait_grace = None;
+            st.lines_after = rx
+                .is_none()
+                .then(|| planned.lines.iter().map(|(c, ..)| c.clone()).collect());
             self.run_lines(
                 std::slice::from_ref(&cmd),
                 &frame,
@@ -3502,6 +3933,17 @@ impl Session {
                 // The rest of this turn never runs; stop reading the reply.
                 break;
             }
+        }
+        st.lines_after = Some(vec![]);
+        if failed.is_none()
+            && let Some(e) = checking.take()
+        {
+            // No line of this turn waited for the check.
+            let answer = e.get().await;
+            early_ends(answer, st, &mut out);
+        }
+        if out.early_done.is_some() || out.not_ready.is_some() {
+            return out;
         }
         // Mid-task fast-lane command emitted by the GUI planner: execute
         // once queued lines ahead of it finish, and pass its fenced output
@@ -3595,11 +4037,16 @@ impl Session {
             line_start_t,
             line_done_t,
         } = times;
-        for cmd in lines {
+        for (at, cmd) in lines.iter().enumerate() {
             out.verbs.insert(cmd.verb.clone());
             // The move back and release that let go of the mouse are never
             // refused by the mode (`refuses` with `_releasing`).
+            let refused_before = st.refused_turn;
             if !st.let_go && self.refuse_in_mode(cmd, st) {
+                out.lines.push(cmd.as_written().to_string());
+                if st.refused_turn && !refused_before {
+                    self.release_held_keys(st, frame).await;
+                }
                 if st.mode == "guide" {
                     // An instant command in Guide did not run (`guide_mode`).
                     out.failure.get_or_insert_with(|| "guide_mode".into());
@@ -3695,6 +4142,7 @@ impl Session {
                     st.recoveries += 1;
                     st.feedback.push(why);
                     st.interrupted = true;
+                    st.rejected = true;
                 } else {
                     let mut r = RunResult::new("stopped");
                     r.summary = "command failed or denied".into();
@@ -3702,10 +4150,10 @@ impl Session {
                 }
                 return;
             }
-            // Guide: this turn showed something (loop.py `_showed`).
-            st.showed = true;
-            if cmd.verb == "inspect" {
-                st.inspected = true;
+            out.lines.push(cmd.as_written().to_string());
+            let wait_ms = cmd.args.get("ms").and_then(Value::as_f64).unwrap_or(0.0);
+            if cmd.verb == "wait" {
+                out.wait_ms += wait_ms;
             }
             let cmd_id = {
                 let mut s = self.inner.lock().unwrap();
@@ -3728,7 +4176,12 @@ impl Session {
             let note_task = (cmd.verb == "note")
                 .then(|| self.inner.lock().unwrap().tasks.active().map(|t| t.id))
                 .flatten();
-            if cmd.verb == "task" {
+            // A missing id would leave the old task active.
+            let unknown_task = (cmd.verb == "task")
+                .then(|| cmd.args.get("id").and_then(Value::as_i64))
+                .flatten()
+                .filter(|id| self.inner.lock().unwrap().tasks.get(*id).is_none());
+            if cmd.verb == "task" && unknown_task.is_none() {
                 let feedback = self.task_line(cmd);
                 st.feedback.push(feedback);
             }
@@ -3776,14 +4229,23 @@ impl Session {
                         .unwrap_or_default();
                 }
             }
-            // The repeat guard: a third attempt at the same actions is skipped.
-            let mut blocked = false;
-            if MUTATING.contains(&cmd.verb.as_str()) {
-                out.actions.push(written.clone());
-                let n = out.actions.len();
-                blocked = st.repeat_streak >= 1
-                    && st.prev_actions.len() >= n
-                    && st.prev_actions[..n] == out.actions[..];
+            // The guards that skip a line: a third attempt at the same
+            // actions, a page that just opened, the same line over and over.
+            let skip = if unknown_task.is_some() {
+                None
+            } else {
+                let changes = self.inner.lock().unwrap().changes;
+                st.skip(cmd, changes, self.now(), out)
+            };
+            let blocked = skip.is_some();
+            if !blocked && unknown_task.is_none() {
+                // Guide: this turn showed something (loop.py `_showed`).
+                st.showed = true;
+                st.inspected |= cmd.verb == "inspect";
+            }
+            if cmd.verb == "say" || cmd.verb == "answer" || cmd.verb == "el_answer" {
+                st.spoke = true;
+                st.answered |= cmd.verb != "say";
             }
             let held: Vec<String> = self.inner.lock().unwrap().held.clone();
             // The keys and button the gate counts as down before this line:
@@ -3799,11 +4261,14 @@ impl Session {
             // without asking the gate.
             let refused_hold =
                 !blocked && !st.let_go && mouse && cmd.verb == "hold" && hold_at.is_none();
-            let verdict = if blocked {
+            let verdict = if blocked || unknown_task.is_some() {
                 Assessment {
                     outcome: "block",
                     risk: None,
-                    reason: "repeated action".into(),
+                    reason: match unknown_task {
+                        Some(id) => format!("unknown task #{id}"),
+                        None => "repeated action".into(),
+                    },
                     fast: false,
                     force: false,
                     confirmed: false,
@@ -3815,7 +4280,7 @@ impl Session {
                 Assessment {
                     outcome: "allow",
                     risk: None,
-                    reason: RELEASE_WHERE_PRESSED.into(),
+                    reason: st.let_go_reason.into(),
                     fast: false,
                     force: false,
                     confirmed: false,
@@ -3932,7 +4397,12 @@ impl Session {
                 if moves_focus(cmd) {
                     st.focus = None;
                 }
-                if blocked {
+                if let Some(skip) = skip {
+                    let refused_before = st.refused_turn;
+                    self.note_skip(cmd, &written, skip, st, out);
+                    if st.refused_turn && !refused_before {
+                        self.release_held_keys(st, frame).await;
+                    }
                     if preview {
                         self.emit(
                             "computer.safety.finished",
@@ -3940,16 +4410,24 @@ impl Session {
                         );
                     }
                     self.emit("clock.report", clock(self.now()));
-                    st.note_element(
-                        cmd,
-                        "skipped: the same action already ran in the last two turns",
-                    );
-                    out.blocked.push(written);
+                    if st.refused_line.as_ref() == Some(&written) {
+                        // The app refused this same line last time: taking a
+                        // done after it would end the task as if it had run.
+                        let mut r = RunResult::new("stopped");
+                        r.summary = "command failed or denied".into();
+                        out.end = Some(r);
+                        return;
+                    }
                     continue;
                 }
                 // A denied line stops the task; the lines after it never run.
                 st.refused_turn = true;
-                st.note_element(cmd, &format!("denied: {}", verdict.reason));
+                if unknown_task.is_some() {
+                    st.confirmed
+                        .push(format!("{written} (error: {})", verdict.reason));
+                } else {
+                    st.note_element(cmd, &format!("denied: {}", verdict.reason));
+                }
                 // A refused release leaves the button down, and letting go
                 // where the pointer is would fire the control under it: move
                 // back to where it went down and let go there first.
@@ -4013,6 +4491,16 @@ impl Session {
                     }
                 }
             }
+            // A `wait` may end before its time only when every line after it
+            // is known and aims at no screen point or key; then the brain
+            // waits itself, after the client's own checks.
+            let after: Option<Vec<Command>> = st.lines_after.as_ref().map(|rest| {
+                let mut all = lines[at + 1..].to_vec();
+                all.extend(rest.iter().cloned());
+                all
+            });
+            let ends_early =
+                cmd.verb == "wait" && crate::settle::may_end_early(after.as_deref());
             let mut ring0 = (0, 0);
             let outcome = match refused {
                 Some(error) => Err(error),
@@ -4020,11 +4508,15 @@ impl Session {
                     self.label("Working");
                     let mut item = json!({
                         "cmd_id": cmd_id,
-                        "line": cmd.raw,
+                        "line": if ends_early { "wait 0" } else { cmd.raw.as_str() },
                         "seq": frame.seq,
                         "frame_seq": frame.seq,
                         "mode": st.mode,
                     });
+                    if verdict.confirmed {
+                        // The user said yes to this very line.
+                        item["confirmed"] = json!(true);
+                    }
                     if let Some(t) = target {
                         item["target"] = t;
                     }
@@ -4059,14 +4551,19 @@ impl Session {
                         self.inner.lock().unwrap().moving_back = None;
                     }
                     match answer {
-                        Ok(Ok(r)) if r.ok => Ok(r),
-                        Ok(Ok(r)) => Err(r.error.unwrap_or_else(|| "failed".into())),
+                        Ok(Ok(r)) if r.ok => {
+                            if ends_early {
+                                self.wait_line(wait_ms, st).await;
+                            }
+                            Ok(r)
+                        }
+                        Ok(Ok(r)) => Err(r
+                            .error
+                            .filter(|e| !e.is_empty())
+                            .unwrap_or_else(|| "refused by the app".into())),
                         _ => {
                             self.inner.lock().unwrap().pending.remove(&cmd_id);
-                            let mut r = RunResult::new("error");
-                            r.error = format!("no acknowledgement for {written}");
-                            out.end = Some(r);
-                            return;
+                            Err(rules::NO_ACKNOWLEDGEMENT.into())
                         }
                     }
                 }
@@ -4092,9 +4589,14 @@ impl Session {
             let posted_t = self.now();
             let report = clock(posted_t);
             self.emit("clock.report", report.clone());
-            if MUTATING.contains(&cmd.verb.as_str()) {
-                // The settle wait is for the last line sent, failed or not;
-                // the no-change check for the last line that ran (#263).
+            let nothing_posted = outcome
+                .as_ref()
+                .err()
+                .is_some_and(|e| self.posted_nothing(e, &st.mode));
+            if MUTATING.contains(&cmd.verb.as_str()) && !nothing_posted {
+                // The settle wait is for the last line sent, failed or not,
+                // unless the app surely did nothing with it; the no-change
+                // check for the last line that ran (#263).
                 let at = outcome
                     .as_ref()
                     .ok()
@@ -4118,9 +4620,33 @@ impl Session {
                 s.focus_moved = Some(Instant::now());
                 s.focus_moved_serial = s.serial;
             }
+            if MUTATING.contains(&cmd.verb.as_str()) || drawing {
+                st.proof.note(
+                    st.turn_no,
+                    cmd,
+                    verdict.force || verdict.confirmed,
+                    outcome.as_ref().err().map(String::as_str),
+                    table.cloned(),
+                    &st.task,
+                );
+            }
+            if outcome.is_ok() {
+                if MUTATING.contains(&cmd.verb.as_str()) {
+                    st.ran_action = true;
+                    // Only the same address back to back is a loop: after
+                    // another line, going back to the page is meant.
+                    st.last_open_url = None;
+                } else if drawing {
+                    st.drew = true;
+                }
+            }
             match outcome {
                 Ok(result) => {
                     if cmd.verb == "open" {
+                        let address = text_arg(cmd);
+                        if is_url_scheme(freefall_pycompat::text::strip(&address)) {
+                            st.last_open_url = Some((rules::open_address(&address), self.now()));
+                        }
                         // A URL names a resource, not the browser or mail app
                         // that handles it. In Drive the client says which app
                         // came up.
@@ -4186,7 +4712,7 @@ impl Session {
                         self.publish_tasks();
                     }
                     if MUTATING.contains(&cmd.verb.as_str()) {
-                        st.recoveries = 0;
+                        st.note_line_ran();
                         // A line the gate let through and the client ran:
                         // the routine being recorded gets its step.
                         if let Some(rec) = st.recording.as_mut()
@@ -4212,10 +4738,27 @@ impl Session {
                     if moves_focus(cmd) {
                         st.focus = None;
                     }
+                    let unanswered = error == rules::NO_ACKNOWLEDGEMENT;
                     // The line did not run: the model hears why.
                     out.failure.get_or_insert_with(|| error.clone());
-                    st.note_element(cmd, &format!("error: {error}"));
-                    st.feedback.push(format!("{written} failed: {error}"));
+                    if unanswered {
+                        st.note_element(cmd, "sent, no acknowledgement: it may have run");
+                        st.feedback.push(format!(
+                            "{written} was sent but the app did not acknowledge it, so it may have \
+                             run. Check the screen before repeating it."
+                        ));
+                    } else {
+                        st.note_element(cmd, &format!("error: {error}"));
+                        st.feedback.push(format!("{written} failed: {error}"));
+                        if cmd.verb == "hold"
+                            && let Some(k) = key
+                            && !held_before.contains(k)
+                        {
+                            // It never went down: later lines are not checked
+                            // against a key that is up.
+                            st.rules.held.remove(k);
+                        }
+                    }
                     if drawing {
                         self.inner
                             .lock()
@@ -4231,38 +4774,84 @@ impl Session {
                     // A previous click may have succeeded; its screen cannot
                     // verify the refused step (no early done next turn).
                     st.refused_turn = true;
-                    let code = error.split(':').next().unwrap_or("").trim().to_string();
+                    st.refused_line = Some(written.clone());
                     {
                         // Nor did a refused Return run the text typed before it.
                         let mut s = self.inner.lock().unwrap();
-                        if s.typed == Default::default() {
+                        if !unanswered && s.typed == Default::default() {
                             s.typed = typed_before.clone();
                         }
                     }
-                    let hint = if allowed_by_user && code == "stale_target" {
-                        // It did nothing, so writing it again is no repeat:
-                        // the guard would skip it as one that already ran.
+                    let changed_since = allowed_by_user && error == "stale_target";
+                    if out.actions.last() == Some(&written)
+                        && (changed_since || (!verdict.confirmed && nothing_posted))
+                    {
+                        // It did nothing, so trying it again is no repeat. A
+                        // line the user had to approve still is, unless the
+                        // place changed while they were asked.
                         out.actions.pop();
+                        out.action_verbs.pop();
+                    }
+                    let stop = |summary: String| {
+                        let mut r = RunResult::new("stopped");
+                        r.summary = summary;
+                        r
+                    };
+                    let failed = || stop("command failed or denied".into());
+                    if changed_since {
                         st.rules.held = held_before;
                         self.inner.lock().unwrap().typed = typed_before;
-                        Some(CHANGED_SINCE_ASKED)
-                    } else {
-                        recovery_hint(&code).filter(|_| crate::modes::may_recover(&st.mode))
-                    };
-                    if let Some(hint) = hint
-                        && st.recoveries < MAX_RECOVERIES
-                    {
-                        // A refusal the planner can work around: the rest of
-                        // this turn is dropped and the next turn is warned.
+                        if st.count_refusal() >= MAX_RECOVERIES {
+                            out.end = Some(failed());
+                            return;
+                        }
                         st.recoveries += 1;
-                        st.feedback
-                            .push(format!("{} did not run ({code}): {hint}", cmd.raw));
-                        st.interrupted = true;
+                        st.feedback.push(format!(
+                            "{} did not run (stale_target): {CHANGED_SINCE_ASKED}",
+                            cmd.raw
+                        ));
+                    } else if self.held_back(&error) {
+                        // The next turn waits for the pictures (`wait_frames`).
+                    } else if error == "stale_target" {
+                        if !self.newer_frame(frame.seq).await {
+                            out.end = Some(stop("no fresh frame".into()));
+                            return;
+                        }
+                    } else if let Some(hint) = crate::modes::recoverable(&error, &st.mode) {
+                        let code = crate::modes::error_code(&error).to_string();
+                        let drive = st.mode == "drive";
+                        if drive && st.not_found.is_some() || st.count_refusal() >= MAX_RECOVERIES {
+                            if drive {
+                                // One recovery turn per name not found.
+                                let name = st
+                                    .not_found
+                                    .take()
+                                    .map_or_else(|| text_arg(cmd), |(_, name)| name);
+                                out.end = Some(stop(crate::modes::not_installed(&name)));
+                                return;
+                            }
+                            if out.blocked.is_empty() {
+                                out.end = Some(failed());
+                                return;
+                            }
+                            // The repeat guard already skipped a line of this
+                            // turn: it ends as stuck, with its own reason.
+                        } else {
+                            // The client posted nothing: the planner may try
+                            // another way next turn.
+                            if drive {
+                                st.not_found = Some((st.turn_no, text_arg(cmd)));
+                            }
+                            st.recoveries += 1;
+                            st.feedback
+                                .push(format!("{} did not run ({code}): {hint}", cmd.raw));
+                        }
+                    } else {
+                        out.end = Some(failed());
                         return;
                     }
-                    let mut r = RunResult::new("stopped");
-                    r.summary = "command failed or denied".into();
-                    out.end = Some(r);
+                    st.interrupted = true;
+                    st.rejected = true;
                     return;
                 }
             }
@@ -5117,7 +5706,7 @@ impl Session {
         self.publish_tasks();
         self.label("Thinking");
         let _acting = if posts_input(&self.mode()) {
-            match crate::acting::acting() {
+            match self.acting() {
                 Ok(lock) => Some(lock),
                 Err(e) => {
                     self.refuse(task, &e);
@@ -5301,6 +5890,62 @@ impl Session {
         st
     }
 
+    /// What a skipped line leaves behind for the model and the guards.
+    fn note_skip(
+        &self,
+        cmd: &Command,
+        written: &str,
+        skip: rules::Skip,
+        st: &mut RunState,
+        out: &mut TurnOutcome,
+    ) {
+        match skip {
+            rules::Skip::Repeat { launch } => {
+                out.blocked.push(if cmd.verb == "type" || cmd.verb == "el_type" {
+                    "type [redacted]".into()
+                } else {
+                    written.to_string()
+                });
+                out.repeat_tail = Some(written.to_string());
+                let mut why = "skipped: the same action already ran in the last two turns".to_string();
+                if launch {
+                    // The lines after it were planned for the app search it
+                    // would have opened (public #2997).
+                    why.push_str("; the rest of the reply was skipped");
+                    st.refused_turn = true;
+                }
+                st.note_element(cmd, &why);
+            }
+            rules::Skip::OpenAgain(ago) => {
+                out.open_again_skips += 1;
+                st.note_element(
+                    cmd,
+                    &format!("skipped: this address already opened {ago:.0} s ago in this task"),
+                );
+                st.feedback.push(format!(
+                    "{written} already ran {ago:.0} s ago, so it was not opened again: each open \
+                     makes a new tab. The page is open (in Background mode it may be behind the \
+                     window in front) and may still be loading. If opening it was the task, write \
+                     done; otherwise go on with the next step."
+                ));
+            }
+            rules::Skip::SameLine => {
+                // The lines after it were planned for a screen these copies
+                // were meant to reach.
+                st.refused_turn = true;
+                st.same_skipped.push(written.to_string());
+                st.note_element(
+                    cmd,
+                    &format!(
+                        "skipped: it already ran {} times in a row in this reply and the screen did \
+                         not change; the rest of the reply was skipped",
+                        rules::SAME_LINE_LIMIT
+                    ),
+                );
+            }
+        }
+    }
+
     /// `refuses` and `_refuse`: Background refuses system-wide shortcuts,
     /// Private Drive those and screenshot chords, and once one is refused,
     /// every later line of that turn. A refused line gets no command id and
@@ -5322,12 +5967,27 @@ impl Session {
             ));
             return true;
         }
-        let shortcut = if st.private_drive {
-            crate::modes::private_drive_shortcut(cmd, st.platform)
-        } else if st.mode == "background" {
-            crate::modes::global_shortcut(cmd, st.platform)
-        } else {
+        let (held, mouse_down) = {
+            let s = self.inner.lock().unwrap();
+            (
+                st.rules.held_keys(&s.held),
+                s.held_at.is_some() || st.rules.mouse_held(&s.held),
+            )
+        };
+        if st.refused_turn
+            && cmd.verb == "release"
+            && (cmd.args.get("key").and_then(Value::as_str) != Some("mouse") || mouse_down)
+        {
+            // `_lets_go`: letting go of what is held always runs, so a
+            // `hold shift` before the refused line is not left down.
             return false;
+        }
+        let held: Vec<&str> = held.iter().map(String::as_str).collect();
+        let shortcut = if st.private_drive {
+            crate::modes::private_drive_shortcut_held(cmd, st.platform, &held)
+        } else {
+            st.mode == "background"
+                && crate::modes::global_shortcut_held(cmd, st.platform, &held)
         };
         if !st.refused_turn && !shortcut {
             return false;
@@ -5505,7 +6165,7 @@ impl Session {
         self.label("Thinking");
         // A routine that posts real input holds the acting lock throughout.
         let _acting = if posts_input(&self.mode()) {
-            match crate::acting::acting() {
+            match self.acting() {
                 Ok(lock) => Some(lock),
                 Err(e) => {
                     self.refuse(task, &e);
@@ -5704,7 +6364,7 @@ impl Session {
         }
         // Lines that post real input hold the acting lock (`raw`'s `acting`).
         let _acting = if posts_input(&self.mode()) {
-            match crate::acting::acting() {
+            match self.acting() {
                 Ok(lock) => Some(lock),
                 Err(e) => {
                     self.refuse(task, &e);
@@ -5747,6 +6407,10 @@ impl Session {
                             .iter()
                             .find(|(c, _)| *c == code)
                             .map_or(why.clone(), |(_, m)| m.to_string());
+                        let why = (code == "open_not_found")
+                            .then(|| open_not_found_hint(&intent))
+                            .flatten()
+                            .unwrap_or(why);
                         let title: String = title.chars().take(80).collect();
                         let message: String = format!("“{title}” did not run: {why}")
                             .chars()
@@ -6012,55 +6676,6 @@ impl Session {
         // As a stop does (`close` stops): never leave the button down.
         self.let_go_now();
     }
-}
-
-/// `_after_repeat`: after a turn without done, update the repeat streak.
-/// Returns the run's end when every action of the turn was skipped.
-fn after_repeat(st: &mut RunState, out: &TurnOutcome, moved: bool) -> Option<RunResult> {
-    let acts = &out.actions;
-    if acts.is_empty() {
-        // A refused line is never an action, so a planner that keeps writing
-        // one (`press cmd+space` in Background) used every turn and ended as
-        // max_turns with nothing sent (public #1226): three such turns stop.
-        if st.refused_turn && st.mode != "guide" {
-            st.refused_streak += 1;
-            if st.refused_streak >= REFUSED_TURNS_LIMIT {
-                let mut r = RunResult::new("stuck");
-                r.error = format!(
-                    "{REFUSED_STUCK} in {} turns in a row, so nothing ran",
-                    st.refused_streak
-                );
-                return Some(r);
-            }
-        }
-        return None; // a turn without actions neither repeats nor resets
-    }
-    st.refused_streak = 0;
-    if *acts == st.prev_actions && !moved {
-        st.repeat_streak += 1;
-    } else {
-        st.repeat_streak = 0;
-    }
-    st.prev_actions = acts.clone();
-    if out.blocked.len() == acts.len() {
-        let mut r = RunResult::new("stuck");
-        r.error = format!(
-            "skipped a third attempt at the same actions: {}",
-            out.blocked.join("; ")
-        )
-        .chars()
-        .take(300)
-        .collect();
-        return Some(r);
-    }
-    if st.repeat_streak == 1 {
-        st.feedback.push(format!(
-            "You wrote exactly the same actions as last turn: {}. They did not finish the task. Do something \
-             different, or say what is blocking you. The same actions again will be skipped.",
-            acts.join("; ")
-        ));
-    }
-    None
 }
 
 /// dispatch.py `target`: where a coordinate line points, on which display.
@@ -6452,6 +7067,7 @@ mod tests {
             turns,
             failed_model: String::new(),
             routine: None,
+            stuck_reason: String::new(),
         }
     }
 

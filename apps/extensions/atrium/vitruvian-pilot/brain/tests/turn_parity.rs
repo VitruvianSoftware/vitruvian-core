@@ -442,6 +442,9 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
             static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
         }));
+    // Its own acting lock too: only one session may act on a computer at a
+    // time (`acting.rs`), and these run side by side.
+    s.set_acting_home(data_dir.clone());
     // A pointer lane, as the recording's session had it: Python's scripted
     // dexter-server, ported.
     if let Some(p) = f["scenario"].get("pointer") {
@@ -645,9 +648,14 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
             }
         }
         if let Some(png) = ev["data"]["cmds"][0]["image"]["png"].as_str() {
-            let theirs = python_raw[i]["data"]["cmds"][0]["image"]["png"]
-                .as_str()
-                .expect("Python copied a picture too");
+            // Events left out of the ordered stream shift the recording's
+            // numbering, so the picture is found by its command.
+            let theirs = python_raw
+                .iter()
+                .map(|e| &e["data"]["cmds"][0])
+                .find(|c| c["cmd_id"] == ev["data"]["cmds"][0]["cmd_id"])
+                .and_then(|c| c["image"]["png"].as_str())
+                .unwrap_or_else(|| panic!("{name}: event {i}: Python copied no picture here"));
             let d = pixel_distance(&format!("{name}: event {i} copy"), png, theirs);
             assert!(
                 d <= COPY_TOLERANCE,

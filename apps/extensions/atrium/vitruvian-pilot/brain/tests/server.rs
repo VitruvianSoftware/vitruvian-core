@@ -1190,10 +1190,10 @@ async fn withdrawn_drive_consent_leaves_drive() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_refusal_in_drive_stops_the_task() {
-    // In Background the model would get another turn to work around an
-    // unknown app; in Drive, where the real pointer and keyboard are in
-    // play, every refusal stops the task.
+async fn an_app_drive_cannot_find_gets_one_more_try_and_no_third() {
+    // In Drive, where the real pointer and keyboard are in play, a refusal
+    // stops the task; only a name no app has gets one more try, and the
+    // second miss stops it with words for the user.
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let planner = Arc::new(Planning {
         reply: "open \"Notez\"\n",
@@ -1208,14 +1208,16 @@ async fn a_refusal_in_drive_stops_the_task() {
     ))
     .await
     .unwrap();
-    let cmds = next_of(&mut rx, "computer.commands").await;
-    assert_eq!(cmds["data"]["cmds"][0]["mode"], "drive");
-    let cmd_id = cmds["data"]["cmds"][0]["cmd_id"].clone();
-    let refused = json!({"results": [{"cmd_id": cmd_id, "ok": false, "at": 1.0,
-                                      "error": "open_not_found: no app or folder by that name"}]});
-    tx.send(event(&session, "computer.command.results", refused))
-        .await
-        .unwrap();
+    for _ in 0..2 {
+        let cmds = next_of(&mut rx, "computer.commands").await;
+        assert_eq!(cmds["data"]["cmds"][0]["mode"], "drive");
+        let cmd_id = cmds["data"]["cmds"][0]["cmd_id"].clone();
+        let refused = json!({"results": [{"cmd_id": cmd_id, "ok": false, "at": 1.0,
+                                          "error": "open_not_found: no app or folder by that name"}]});
+        tx.send(event(&session, "computer.command.results", refused))
+            .await
+            .unwrap();
+    }
     let ended = loop {
         let t = next_of(&mut rx, "task.updated").await;
         if t["data"]["state"] != "active" {
@@ -1223,10 +1225,14 @@ async fn a_refusal_in_drive_stops_the_task() {
         }
     };
     assert_eq!(ended["data"]["state"], "stopped", "{ended}");
+    assert!(
+        ended.to_string().contains("No app named \u{201c}Notez\u{201d}"),
+        "{ended}"
+    );
     assert_eq!(
         calls.load(std::sync::atomic::Ordering::SeqCst),
-        1,
-        "a second turn was planned"
+        2,
+        "one more try, and no third"
     );
 }
 

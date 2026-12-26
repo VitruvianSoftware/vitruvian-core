@@ -376,7 +376,7 @@ impl Session {
         }
         // Lines that post real input hold the acting lock (`raw`'s `acting`).
         let _acting = if posts_input(&self.mode()) {
-            Some(crate::acting::acting().map_err(|e| e.message())?)
+            Some(self.acting().map_err(|e| e.message())?)
         } else {
             None
         };
