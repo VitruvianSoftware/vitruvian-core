@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.21](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.20...vitruvian-relay-connector-v0.1.21) (2026-12-26)
+
+
+### Bug Fixes
+
+* **vitruvian-relay-connector:** make the setup window's ask buttons work, and stop waiting for a lost request ([#7185](https://github.com/VitruvianSoftware/vitruvian-core/issues/7185)) ([2e1c422](https://github.com/VitruvianSoftware/vitruvian-core/commit/2e1c422209d0cf06dd4468a6eb5b37dee971aa1f))
+
 ## [0.1.20](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.19...vitruvian-relay-connector-v0.1.20) (2026-12-20)
 
 
