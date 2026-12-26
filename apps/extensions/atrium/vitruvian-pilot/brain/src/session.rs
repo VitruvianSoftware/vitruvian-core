@@ -79,7 +79,9 @@ use crate::point::dexter::{self as pointer_lane, DexterPointer, PointResult};
 use crate::prompt::{CompanionPrompt, Context, Platform, SystemPrompt};
 use crate::pyjson::{Ordered, dumps, envelope_data};
 use crate::routines::{self, Catalog, Recording, Routine};
-use crate::safety::{Assessment, Plan, RISK_THRESHOLD, RISK_TIMEOUT, RiskCheck, TypedLine, check};
+use crate::safety::{
+    Assessment, GateState, Plan, RISK_THRESHOLD, RISK_TIMEOUT, RiskCheck, TypedLine, check_with,
+};
 use crate::stream_guard::StreamGuard;
 use crate::tasks::{Status, TaskStore};
 use freefall_lines::draw::{self as draw_lines, DrawBudget};
@@ -228,6 +230,8 @@ struct Inner {
     target_app: Option<String>,
     /// The client's accessibility element tables (`ax.elements`).
     elements: ElementStore,
+    /// Off-screen elements from the latest `ax.elements`, keyed by table id.
+    offscreen: Option<(String, Vec<Element>)>,
     /// When the last client.state arrived (session.py `state_t`).
     state_t: Option<Instant>,
     /// When the last line that may move keyboard focus ran, and the serial
@@ -755,6 +759,8 @@ struct RunState {
     /// Turns in a row that ran nothing because every line was refused
     /// (`_refused_streak`, public #1226).
     refused_streak: u32,
+    /// Per-task safety gate state (request, typed_in_task, exemptions).
+    gate: GateState,
     rules: Rules,
     /// `inspect` zooms for the next turn's model call.
     extra_images: Vec<Frame>,
@@ -908,6 +914,7 @@ impl RunState {
             platform,
             replan: Arc::default(),
             fastlane_calls: 0,
+            gate: GateState::new(),
             rules: Rules::new(match platform {
                 Platform::Macos => GatePlatform::Macos,
                 Platform::Windows => GatePlatform::Windows,
@@ -1177,6 +1184,7 @@ impl Session {
                 typed: TypedLine::default(),
                 target_app: None,
                 elements: ElementStore::default(),
+                offscreen: None,
                 state_t: None,
                 focus_moved: None,
                 focus_moved_serial: 0,
@@ -1581,7 +1589,16 @@ impl Session {
                     let mut s = self.inner.lock().unwrap();
                     s.target_app.is_some()
                         && match serde_json::to_value(&table) {
-                            Ok(Value::Object(m)) => s.elements.receive(&m).is_ok(),
+                            Ok(Value::Object(m)) => {
+                                let ok = s.elements.receive(&m).is_ok();
+                                if ok && table.unchanged != Some(true) {
+                                    s.offscreen = Some((
+                                        table.table.clone(),
+                                        crate::element_gate::parse_offscreen(&table),
+                                    ));
+                                }
+                                ok
+                            }
                             _ => false,
                         }
                 };
@@ -3696,11 +3713,31 @@ impl Session {
                 let held = self.inner.lock().unwrap().held.clone();
                 st.rules.held_keys(&held)
             };
-            let plan = if st.let_go {
+            let mut plan = if st.let_go {
                 Plan::default()
             } else {
                 plan_line(cmd, table, &planned_held, st)
             };
+            {
+                let s = self.inner.lock().unwrap();
+                plan.target_app = s.target_app.clone();
+                match s.tasks.active() {
+                    Some(t) => plan.request = Some(t.title.clone()),
+                    None => {
+                        plan.request = Some(String::new());
+                        plan.untasked = true;
+                    }
+                }
+                if let Some(t) = table {
+                    plan.screen = t.elements.iter().map(|(_, el)| el.clone()).collect();
+                    plan.offscreen = s
+                        .offscreen
+                        .as_ref()
+                        .filter(|(id, _)| id == &t.table)
+                        .map(|(_, v)| v.clone())
+                        .unwrap_or_default();
+                }
+            }
             // The repeat guard: a third attempt at the same actions is skipped.
             let mut blocked = false;
             if MUTATING.contains(&cmd.verb.as_str()) {
@@ -3718,6 +3755,7 @@ impl Session {
             // The text typed so far on the line, for the same reason: a Return
             // that did not run must not make the gate forget what it would send.
             let typed_before = self.inner.lock().unwrap().typed.clone();
+            let typed_in_task_before = st.gate.typed_in_task;
             // With no known point, a refused release could not move back to
             // where the button went down: the hold is refused instead,
             // without asking the gate.
@@ -3729,6 +3767,8 @@ impl Session {
                     risk: None,
                     reason: "repeated action".into(),
                     fast: false,
+                    force: false,
+                    confirmed: false,
                 }
             } else if st.let_go {
                 // They undo a press the gate allowed: allowed, and counted
@@ -3739,6 +3779,8 @@ impl Session {
                     risk: None,
                     reason: RELEASE_WHERE_PRESSED.into(),
                     fast: false,
+                    force: false,
+                    confirmed: false,
                 }
             } else if refused_hold {
                 st.feedback.push(format!(
@@ -3749,6 +3791,8 @@ impl Session {
                     risk: None,
                     reason: HOLD_NEEDS_A_POINT.into(),
                     fast: false,
+                    force: false,
+                    confirmed: false,
                 }
             } else {
                 let (mut typed, confirmations, ask_every) = {
@@ -3771,9 +3815,10 @@ impl Session {
                 let v = match tokio::runtime::Handle::current().runtime_flavor() {
                     tokio::runtime::RuntimeFlavor::MultiThread => {
                         tokio::task::block_in_place(|| {
-                            check(
+                            check_with(
                                 &mut st.rules,
                                 &mut typed,
+                                &mut st.gate,
                                 cmd,
                                 &held,
                                 &risk,
@@ -3782,9 +3827,10 @@ impl Session {
                             )
                         })
                     }
-                    _ => check(
+                    _ => check_with(
                         &mut st.rules,
                         &mut typed,
+                        &mut st.gate,
                         cmd,
                         &held,
                         &risk,
@@ -3811,11 +3857,13 @@ impl Session {
                     allowed_by_user = true;
                     verdict.outcome = "allow";
                     verdict.reason += " (confirmed by user)";
+                    verdict.confirmed = true;
                 } else {
                     verdict.outcome = "block";
                     verdict.reason += " (not confirmed)";
                     st.rules.held = held_before.clone();
                     self.inner.lock().unwrap().typed = typed_before.clone();
+                    st.gate.typed_in_task = typed_in_task_before;
                 }
             }
             let clock = |posted_t: f64| {
@@ -5211,6 +5259,7 @@ impl Session {
         let s = self.inner.lock().unwrap();
         st.mode = s.mode.clone();
         st.private_drive = s.mode == "drive" && s.capture_mode == "app" && s.target_app.is_some();
+        st.gate.target_app = s.target_app.clone();
         st
     }
 
@@ -5787,6 +5836,7 @@ impl Session {
         }
         let mut st = self.run_state(platform);
         st.client_focus = self.client_focus();
+        st.plan_app = self.front_bundle();
         let draw = {
             let s = self.inner.lock().unwrap();
             s.capabilities.iter().any(|c| c == "draw")
@@ -6171,7 +6221,11 @@ fn plan_line(
     if !keeps_app(cmd, hit_now.as_ref(), focus_before.as_ref(), held) {
         st.plan_app = None;
     }
-    Plan { targets, app }
+    Plan {
+        targets,
+        app,
+        ..Plan::default()
+    }
 }
 
 /// `keeps_app`: after this planned line, keys surely still go to the same

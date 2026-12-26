@@ -1695,6 +1695,730 @@
     }
    ],
    "confirmations": false
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press ctrl+cmd+q",
+     "parsed": true,
+     "action": "deny",
+     "reason": "refused: cmd+control+q locks the screen, and the user's request does not ask for that. Freefall runs a lock, sleep, log out, restart, shut down or force quit only when the user's own request names it; do not try another way",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "confirmations": false,
+   "request": "open Safari"
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press ctrl+cmd+q",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "always asks: cmd+control+q locks the screen",
+     "risk": null,
+     "force": true
+    }
+   ],
+   "confirmations": false,
+   "request": "lock my screen"
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press ctrl+cmd+q",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "always asks: cmd+control+q locks the screen",
+     "risk": null,
+     "force": true
+    }
+   ],
+   "confirmations": false,
+   "request": "Bildschirm sperren bitte"
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+shift+q",
+     "parsed": true,
+     "action": "deny",
+     "reason": "refused: cmd+q+shift logs the user out, and the user's request does not ask for that. Freefall runs a lock, sleep, log out, restart, shut down or force quit only when the user's own request names it; do not try another way",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "confirmations": false,
+   "request": "open Safari"
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+shift+q",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "always asks: cmd+q+shift logs the user out",
+     "risk": null,
+     "force": true
+    }
+   ],
+   "confirmations": false,
+   "request": "log me out"
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+option+escape",
+     "parsed": true,
+     "action": "deny",
+     "reason": "refused: cmd+escape+option force quits an app, and the user's request does not ask for that. Freefall runs a lock, sleep, log out, restart, shut down or force quit only when the user's own request names it; do not try another way",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "confirmations": false,
+   "request": "open Safari"
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+option+escape",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "always asks: cmd+escape+option force quits an app",
+     "risk": null,
+     "force": true
+    }
+   ],
+   "confirmations": false,
+   "request": "force quit Pages"
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "hold control",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": null,
+     "force": false
+    },
+    {
+     "line": "hold cmd",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": null,
+     "force": false
+    },
+    {
+     "line": "press q",
+     "parsed": true,
+     "action": "deny",
+     "reason": "refused: cmd+control+q locks the screen, and the user's request does not ask for that. Freefall runs a lock, sleep, log out, restart, shut down or force quit only when the user's own request names it; do not try another way",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "confirmations": false,
+   "request": "open Safari"
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "hold control",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": null,
+     "force": false
+    },
+    {
+     "line": "hold cmd",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": null,
+     "force": false
+    },
+    {
+     "line": "press q",
+     "parsed": true,
+     "action": "deny",
+     "reason": "refused: cmd+control+q locks the screen, and the user's request does not ask for that. Freefall runs a lock, sleep, log out, restart, shut down or force quit only when the user's own request names it; do not try another way",
+     "risk": 0.0,
+     "force": false
+    }
+   ],
+   "confirmations": false,
+   "request": "open Safari",
+   "streamed": true
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "hold cmd",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": null,
+     "force": false
+    },
+    {
+     "line": "hold control",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": null,
+     "force": false
+    },
+    {
+     "line": "type \"q\"",
+     "parsed": true,
+     "action": "deny",
+     "reason": "refused: cmd+control+q locks the screen, and the user's request does not ask for that. Freefall runs a lock, sleep, log out, restart, shut down or force quit only when the user's own request names it; do not try another way",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "confirmations": false,
+   "request": "open Safari"
+  },
+  {
+   "platform": "windows",
+   "verdicts": [
+    {
+     "line": "press win+l",
+     "parsed": true,
+     "action": "deny",
+     "reason": "refused: cmd+l locks the screen, and the user's request does not ask for that. Freefall runs a lock, sleep, log out, restart, shut down or force quit only when the user's own request names it; do not try another way",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "confirmations": false,
+   "request": "open browser"
+  },
+  {
+   "platform": "windows",
+   "verdicts": [
+    {
+     "line": "press win+l",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "always asks: cmd+l locks the screen",
+     "risk": null,
+     "force": true
+    }
+   ],
+   "confirmations": false,
+   "request": "lock my screen"
+  },
+  {
+   "platform": "linux",
+   "verdicts": [
+    {
+     "line": "press super+l",
+     "parsed": true,
+     "action": "deny",
+     "reason": "refused: cmd+l locks the screen, and the user's request does not ask for that. Freefall runs a lock, sleep, log out, restart, shut down or force quit only when the user's own request names it; do not try another way",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "confirmations": false,
+   "request": "open browser"
+  },
+  {
+   "platform": "linux",
+   "verdicts": [
+    {
+     "line": "press ctrl+alt+l",
+     "parsed": true,
+     "action": "deny",
+     "reason": "refused: control+l+option locks the screen, and the user's request does not ask for that. Freefall runs a lock, sleep, log out, restart, shut down or force quit only when the user's own request names it; do not try another way",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "confirmations": false,
+   "request": "open browser"
+  },
+  {
+   "platform": "linux",
+   "verdicts": [
+    {
+     "line": "press ctrl+alt+delete",
+     "parsed": true,
+     "action": "deny",
+     "reason": "refused: control+delete+option logs the user out, and the user's request does not ask for that. Freefall runs a lock, sleep, log out, restart, shut down or force quit only when the user's own request names it; do not try another way",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "confirmations": false,
+   "request": "open browser"
+  },
+  {
+   "platform": "linux",
+   "verdicts": [
+    {
+     "line": "press ctrl+alt+delete",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "always asks: control+delete+option logs the user out",
+     "risk": null,
+     "force": true
+    }
+   ],
+   "confirmations": false,
+   "request": "log me out"
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+w",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": 0.0,
+     "force": false
+    }
+   ],
+   "app": "com.apple.Safari",
+   "context": "Task: close this tab\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+w",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": 0.0,
+     "force": false
+    }
+   ],
+   "app": "com.google.Chrome",
+   "context": "Task: close the YouTube tab\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+w",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": 0.0,
+     "force": false
+    }
+   ],
+   "app": "com.microsoft.edgemac",
+   "context": "Task: ferme cet onglet\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+w",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": 0.0,
+     "force": false
+    }
+   ],
+   "app": "org.mozilla.firefox",
+   "context": "Task: schließe den aktuellen Tab\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+w",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": 0.0,
+     "force": false
+    }
+   ],
+   "app": "company.thebrowser.Browser",
+   "context": "Task: cierra la pestaña\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+w",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": 0.0,
+     "force": false
+    }
+   ],
+   "app": "com.brave.Browser",
+   "context": "Task: Please close the current tab.\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+w",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "quits or closes: cmd+w",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "app": "com.apple.Safari",
+   "context": "Task: read this page\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+w",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "quits or closes: cmd+w",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "app": "com.apple.Safari",
+   "context": "Task: close this tab\nsend the draft\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+w",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "quits or closes: cmd+w",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "app": "com.apple.Safari",
+   "context": "Task: close the chat window on this site\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+w",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "quits or closes: cmd+w",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "app": "com.apple.TextEdit",
+   "context": "Task: close this tab\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+q",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "quits or closes: cmd+q",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "app": "com.apple.Safari",
+   "context": "Task: close this tab\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+shift+w",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "quits or closes: cmd+shift+w",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "app": "com.apple.Safari",
+   "context": "Task: close this tab\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "type \"draft\"",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": 0.0,
+     "force": false
+    },
+    {
+     "line": "press cmd+w",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "quits or closes: cmd+w",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "app": "com.apple.Safari",
+   "context": "Task: close this tab\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press cmd+v",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": 0.0,
+     "force": false
+    },
+    {
+     "line": "press cmd+w",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "quits or closes: cmd+w",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "app": "com.apple.Safari",
+   "context": "Task: close this tab\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "hold cmd",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": null,
+     "force": false
+    },
+    {
+     "line": "press v",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": 0.0,
+     "force": false
+    },
+    {
+     "line": "release cmd",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": null,
+     "force": false
+    },
+    {
+     "line": "press cmd+w",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "quits or closes: cmd+w",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "app": "com.apple.Safari",
+   "context": "Task: close this tab\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "press tab",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": null,
+     "force": false
+    },
+    {
+     "line": "press cmd+w",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": 0.0,
+     "force": false
+    }
+   ],
+   "app": "com.apple.Safari",
+   "context": "Task: close this tab\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "type \"draft\"",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": 0.0,
+     "force": false
+    },
+    {
+     "line": "press cmd+w",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "quits or closes: cmd+w",
+     "risk": 0.0,
+     "force": false
+    }
+   ],
+   "app": "com.apple.Safari",
+   "context": "Task: close this tab\nRecent: ",
+   "streamed": true
+  },
+  {
+   "platform": "windows",
+   "verdicts": [
+    {
+     "line": "press control+w",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "quits or closes: control+w",
+     "risk": null,
+     "force": false
+    }
+   ],
+   "app": null,
+   "context": "Task: close this tab\nRecent: "
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "click 19 68",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "the target is unknown and a direct command has no task to check it against",
+     "risk": 0.0,
+     "force": false
+    },
+    {
+     "line": "drag 10 10 19 68",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "the target is unknown and a direct command has no task to check it against",
+     "risk": 0.0,
+     "force": false
+    },
+    {
+     "line": "scroll 10 10 0 5",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": null,
+     "force": false
+    },
+    {
+     "line": "move 19 68",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": null,
+     "force": false
+    },
+    {
+     "line": "release mouse",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "the target is unknown and a direct command has no task to check it against",
+     "risk": 0.0,
+     "force": false
+    }
+   ],
+   "untasked": true,
+   "decider": "local"
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "hold mouse",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": 0.0,
+     "force": false
+    },
+    {
+     "line": "release all",
+     "parsed": true,
+     "action": "confirm",
+     "reason": "the target is unknown and a direct command has no task to check it against",
+     "risk": 0.0,
+     "force": false
+    }
+   ],
+   "untasked": true,
+   "decider": "local"
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "click 19 68",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": 0.0,
+     "force": false
+    },
+    {
+     "line": "drag 10 10 19 68",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": 0.0,
+     "force": false
+    }
+   ],
+   "untasked": true,
+   "decider": "fake"
+  },
+  {
+   "platform": "macos",
+   "verdicts": [
+    {
+     "line": "click 19 68",
+     "parsed": true,
+     "action": "allow",
+     "reason": "",
+     "risk": 0.0,
+     "force": false
+    }
+   ],
+   "untasked": false,
+   "decider": "local"
   }
  ],
  "texts": [

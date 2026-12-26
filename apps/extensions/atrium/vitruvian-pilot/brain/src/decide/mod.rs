@@ -117,6 +117,33 @@ pub const NEEDS_REPLAN: Question<'static> = Question {
 dialog, error, login wall or a different app appeared)?",
 };
 
+/// `decide.base.page_loading()`: whether the page or app is still loading.
+pub const PAGE_LOADING: Question<'static> = Question {
+    name: "page_loading",
+    kind: Kind::Predicate,
+    instructions: "Is a page or app in the screenshot still loading? Yes: a spinner, a progress bar, a \
+blank or half-drawn page, or grey placeholder blocks where content will appear. No: \
+the page or window is fully drawn, even if it shows an error.",
+};
+
+/// `decide.base.sheet_opening()`: whether a dialog, sheet, menu or popover is mid-transition.
+pub const SHEET_OPENING: Question<'static> = Question {
+    name: "sheet_opening",
+    kind: Kind::Predicate,
+    instructions: "Is a dialog, sheet, menu or popover in the screenshot caught partway through opening or \
+closing? Yes: it is faded, cut off at an edge or drawn mid-slide. No: it is fully drawn, \
+or none is on screen.",
+};
+
+/// `decide.base.agent_acting()`: whether an assistant or agent is still writing or working.
+pub const AGENT_ACTING: Question<'static> = Question {
+    name: "agent_acting",
+    kind: Kind::Predicate,
+    instructions: "Is an assistant or agent in the screenshot still writing its reply or still working? \
+Yes: a typing indicator, a stop or cancel button next to a reply in progress, or a \
+'thinking' or 'working' label. No: its reply is finished, or no assistant is on screen.",
+};
+
 /// Why a decider gave no answer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DecideError {
@@ -156,6 +183,10 @@ pub struct RiskVerdict {
 /// broken backend sends), or None when its answers hold none.
 pub trait Decider: Send + Sync {
     fn name(&self) -> String;
+    /// Whether this decider cannot see the screenshot (`text_only` in Python).
+    fn text_only(&self) -> bool {
+        false
+    }
     fn answer(
         &self,
         q: &Question,
@@ -359,36 +390,31 @@ impl Decider for Fake {
 }
 
 /// `structured.answers` for one question: the score or probability from a
-/// list of answer rows, or why they do not validate.
+/// list of answer rows, or `DecideError::Malformed` when they do not validate.
 fn answer_row(q: &Question, rows: &Value) -> Result<Value, DecideError> {
-    let bad = |why: &str| DecideError::Failed(format!("ValueError: {why}"));
-    let rows = rows
-        .as_array()
-        .ok_or_else(|| bad("Decision answers must be a list"))?;
+    let rows = rows.as_array().ok_or(DecideError::Malformed)?;
     if rows
         .iter()
         .any(|r| !r.get("name").is_some_and(Value::is_string))
     {
-        return Err(bad("Invalid decision answer"));
+        return Err(DecideError::Malformed);
     }
     if rows.len() != 1 || rows[0]["name"] != q.name {
-        return Err(bad("Incomplete or duplicate decision answers"));
+        return Err(DecideError::Malformed);
     }
     let row = &rows[0];
     if row.get("type").is_some_and(|t| t != q.kind.name()) {
-        return Err(bad(&format!("Refusal or wrong type for {}", q.name)));
+        return Err(DecideError::Malformed);
     }
     // `number`: a JSON number (never a boolean or a string) within range.
     let number = |v: &Value, max: f64| -> Result<f64, DecideError> {
         match v.as_f64() {
-            Some(x) if v.is_number() && (0.0..=max).contains(&x) => Ok(x),
-            _ => Err(bad("Invalid decision value")),
+            Some(x) if v.is_number() && x.is_finite() && (0.0..=max).contains(&x) => Ok(x),
+            _ => Err(DecideError::Malformed),
         }
     };
     let (field, max) = q.kind.field();
-    let value = row
-        .get(field)
-        .ok_or_else(|| bad(&format!("Missing {field} in decision answer")))?;
+    let value = row.get(field).ok_or(DecideError::Malformed)?;
     number(value, max)?;
     if let Some(p) = row.get("probabilities").filter(|p| !p.is_null()) {
         let values: Vec<&Value> = match p {
@@ -397,8 +423,8 @@ fn answer_row(q: &Question, rows: &Value) -> Result<Value, DecideError> {
                 .iter()
                 .map(|i| i.get("value").and(i.get("probability")))
                 .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| bad("Invalid probabilities"))?,
-            _ => return Err(bad("Invalid probabilities")),
+                .ok_or(DecideError::Malformed)?,
+            _ => return Err(DecideError::Malformed),
         };
         for v in values {
             number(v, 1.0)?;
@@ -486,12 +512,8 @@ impl Decider for Structured {
             let inner = &raw[3..raw.len() - 3];
             raw = inner.strip_prefix("json").unwrap_or(inner).trim();
         }
-        let parsed: Value = serde_json::from_str(raw).map_err(|_| {
-            DecideError::Failed("ValueError: Decision reply is not a JSON answers object".into())
-        })?;
-        let rows = parsed.get("answers").ok_or_else(|| {
-            DecideError::Failed("ValueError: Decision reply is not a JSON answers object".into())
-        })?;
+        let parsed: Value = serde_json::from_str(raw).map_err(|_| DecideError::Malformed)?;
+        let rows = parsed.get("answers").ok_or(DecideError::Malformed)?;
         answer_row(q, rows).map(Some)
     }
 }
@@ -575,11 +597,11 @@ impl Decider for OpenAiDecisions {
             body.push_str(&line.map_err(DecideError::Failed)?);
             body.push('\n');
         }
-        let parsed: Value = serde_json::from_str(&body)
-            .map_err(|_| DecideError::Failed("JSONDecodeError".into()))?;
+        let parsed: Value = serde_json::from_str(&body).map_err(|_| DecideError::Malformed)?;
         let rows = parsed
-            .get("answers")
-            .ok_or_else(|| DecideError::Failed("KeyError: 'answers'".into()))?;
+            .as_object()
+            .and_then(|o| o.get("answers"))
+            .ok_or(DecideError::Malformed)?;
         answer_row(q, rows).map(Some)
     }
 }
