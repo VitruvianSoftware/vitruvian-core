@@ -414,7 +414,7 @@ impl Session {
             let sent = self.inner.lock().unwrap().sent_serial;
             self.reported_app(sent)
         };
-        let (around, target_app, request) = {
+        let (around, target_app) = {
             let s = self.inner.lock().unwrap();
             // `reads_tables`: a frame without a table is a failed read.
             let table_blind = (s.target_app.is_some() && s.elements.received > 0).then(|| {
@@ -445,16 +445,14 @@ impl Session {
                     && (st.mode == "background" || s.capture_mode == "app"),
                 app_now,
             };
-            (
-                around,
-                s.target_app.clone(),
-                s.tasks.active().map(|t| t.title.clone()),
-            )
+            (around, s.target_app.clone())
         };
         let mut plan = plan_line(cmd, &around, st);
         plan.target_app = target_app;
-        plan.untasked = request.is_none();
-        plan.request = Some(request.unwrap_or_default());
+        // The user's own request, never a task title: the model writes those
+        // too (`task add`), and only the user's words can let a shut down or
+        // a permission prompt ask instead of being refused.
+        plan.request = Some(st.task.clone());
         plan.screen = around.screen;
         plan.offscreen = around.offscreen;
         plan

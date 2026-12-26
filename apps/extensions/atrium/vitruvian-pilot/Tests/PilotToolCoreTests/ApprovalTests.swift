@@ -183,6 +183,31 @@ final class ApprovalTests: XCTestCase {
         XCTAssertNotNil(KeyTarget(pid: 7, window: 70).changed(to: KeyTarget(pid: 7, window: 71)))
     }
 
+    /// Drive kept to one app sends keys to that app, whatever is in front, so
+    /// that is the app to compare before and after the answer.
+    func testKeysOfADriveKeptToOneAppDoNotFollowTheFront() {
+        XCTAssertTrue(KeyTarget.followsFront(drive: true, keptToTarget: false))
+        XCTAssertFalse(KeyTarget.followsFront(drive: true, keptToTarget: true))
+        XCTAssertFalse(KeyTarget.followsFront(drive: false, keptToTarget: false))
+    }
+
+    /// The saved list of apps to set back is read at the start and gone after
+    /// it, and gone again once Pilot ends (this one names no running process).
+    func testTheAccessibilityListIsClearedAtTheStartAndTheEnd() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            SecureFieldMask.manualStateFile = nil
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let list = folder.appendingPathComponent("manual-accessibility.json")
+        for end in [{ AccessibilityCleanup.start(in: folder) }, { AccessibilityCleanup.finish() }] {
+            try Data("[[99999999,1,1]]".utf8).write(to: list)
+            end()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: list.path))
+        }
+    }
+
     /// A dry run (it posts nothing) against a stand-in brain that asks about
     /// `press return`, hears yes, and sends it. Its one result.
     func resultOfAnAllowedReturn(recheck: Bool, moving: Bool) throws -> CommandResult {

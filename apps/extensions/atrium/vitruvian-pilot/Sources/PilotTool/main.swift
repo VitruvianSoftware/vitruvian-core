@@ -29,6 +29,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import FreefallClient
+import FreefallCore
 import PilotToolCore
 import VitruvianToolKit
 import VitruvianToolProtocol
@@ -1564,7 +1565,10 @@ func signInWithChatGPT() {
     p.standardOutput = out
     p.standardError = err
     out.fileHandleForReading.readabilityHandler = { handle in
-        let chunk = String(decoding: handle.availableData, as: UTF8.self)
+        let read = PipeRead.next(handle)  // never availableData: it raises on EAGAIN, which ends the tool
+        if read == .end { handle.readabilityHandler = nil }
+        guard case .data(let data) = read else { return }
+        let chunk = String(decoding: data, as: UTF8.self)
         guard let link = chunk.split(whereSeparator: \.isNewline).lazy
             .compactMap({ PilotModels.signInLink(in: String($0)) }).first else { return }
         waker.later { app in
@@ -1724,6 +1728,7 @@ func remember(_ app: App, _ key: String, _ value: String) {
 
 tool.onStart = { app in
     didStart = true
+    AccessibilityCleanup.start(in: app.dataFolder)
     // Load persisted companion profile, image engine settings, decider settings, voice settings, and fast-lane settings from `<ToolData>/`.
     companionStore = CompanionStore(toolDataDirectory: app.dataFolder)
     companionSettingsStore = CompanionSettingsStore(toolDataDirectory: app.dataFolder)
@@ -1905,7 +1910,11 @@ if dryRun {
             show(app, island)
         }
     }
-    let link = Thread { exit(tool.serve()) }
+    let link = Thread {
+        let code = tool.serve()
+        AccessibilityCleanup.finish()
+        exit(code)
+    }
     link.name = "vitruvian-pilot.link"
     link.stackSize = 8 << 20
     link.start()

@@ -360,9 +360,15 @@ public final class ClientSession {
     /// the front, and the keys go back to the app the user was asked about.
     public var offersAllow: (pid_t) -> Bool = { _ in false }
 
-    /// The app keys go to: Drive types into whatever is in front.
+    /// Drive types into whatever is in front, unless it is kept to one app.
+    private var keysFollowFront: Bool {
+        KeyTarget.followsFront(drive: config.mode == .drive, keptToTarget: executor.keysStayInApp)
+    }
+
+    /// The app keys go to.
     private func keysPID() -> pid_t? {
-        config.mode == .drive ? Apps.frontmost?.processIdentifier : executor.targetPID(at: nil)
+        if keysFollowFront { return Apps.frontmost?.processIdentifier }
+        return config.mode == .drive ? executor.keyTarget()?.pid : executor.targetPID(at: nil)
     }
 
     /// Focus read for `FocusGuard`, except in an app that offers Allow while
@@ -378,7 +384,7 @@ public final class ClientSession {
     private func keysMoved(_ cmd: WireCommand, _ command: Command) -> String? {
         guard rechecksAfterConfirm, command.sendsKeys, let asked, asked.cmdID == cmd.cmd_id else { return nil }
         var front = keysPID()
-        if config.mode == .drive, let was = asked.keys.pid, let f = front, f != was, offersAllow(f) {
+        if keysFollowFront, let was = asked.keys.pid, let f = front, f != was, offersAllow(f) {
             executor.bringForward(was)
             _ = executor.waitFrontmost(was)
             front = keysPID()
@@ -1763,6 +1769,12 @@ public final class ClientSession {
             }
             // Return or Space: re-read focus right before posting. In a new
             // sheet, dialog or window since the gate's read: post nothing.
+            var recheck = recheck
+            // Answered in an app that offers Allow: `recheck` was taken while
+            // that one was in front, and `keysMoved` brought the asked one back.
+            if self.keysFollowFront, self.asked?.cmdID == cmd.cmd_id, let app = recheck?.app, self.offersAllow(app.processIdentifier) {
+                recheck?.app = AXSearch.app(target: nil)
+            }
             if let check = recheck, !check.allowsNow() {
                 let refused = Self.focusMoved()
                 DispatchQueue.main.async {
@@ -1785,7 +1797,7 @@ public final class ClientSession {
     /// before the previous command finished). nil for other lines, and for
     /// dry-run, which posts nothing.
     struct FocusCheck {
-        let app: NSRunningApplication?
+        var app: NSRunningApplication?
         let guardReads: FocusGuard<AXContainer>
         let since: Double
         let read: (NSRunningApplication?) -> AXContainer?

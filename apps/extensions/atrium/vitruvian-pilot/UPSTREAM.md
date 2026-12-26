@@ -56,7 +56,8 @@ give the vendored Swift and protocol files.
 - **001, `patches/001-brand-name-env.patch`:** text a person sees or hears
   (overlay announcements and labels, note and answer cards, password-check
   notices, the unverified-brain message), and what the model is told about a
-  line kept off this client's own windows, names `Brand.name`
+  line kept off this client's own windows, and the pill's "Blocked by" note
+  when one of those is in the way, names `Brand.name`
   (`app/Sources/FreefallClient/Brand.swift`, added), which
   `FREEFALL_BRAND_NAME` sets. Pilot's `bin/tool` sets it to "Vitruvian
   Pilot". Unset, it is "Freefall". Log lines, error domains and notification
@@ -149,7 +150,9 @@ give the vendored Swift and protocol files.
   `app/Sources/FreefallClient/ConfirmRecheck.swift`, added). Otherwise the
   line is refused as `stale_target`. When answering brought an app that
   offers Allow to the front (`ClientSession.offersAllow`), Drive first brings
-  back the app the user was asked about (`Executor.bringForward`, made public),
+  back the app the user was asked about (`Executor.bringForward`, made public)
+  and checks the keyboard focus there; Drive kept to one app compares that app,
+  which gets the keys whatever is in front (`KeyTarget.followsFront`);
   and while the question is open that app is not recorded as the one the user
   works in (`askOpen`). `BuddyModel.approvalCheck` lets the app refuse a yes;
   Pilot's `ApprovalOrigin` uses it. `ConfirmSource.panel` names a button in

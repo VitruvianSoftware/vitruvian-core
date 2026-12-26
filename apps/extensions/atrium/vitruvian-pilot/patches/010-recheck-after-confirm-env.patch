@@ -12,7 +12,7 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
          let browser: () -> URL? = { [weak self] in
              guard let self, let target = self.config.targetApp else { return nil }
              let bound = self.capturer?.bound
-@@ -335,6 +339,57 @@
+@@ -335,6 +339,63 @@
      /// numbered badges on the target app's controls all at once, on their own
      /// layer (`ink.draw` shape `numbers`, `numberBadges`). Unset, as upstream.
      public var drawsNumberBadges: Bool = ProcessInfo.processInfo.environment["FREEFALL_NUMBER_BADGES"] == "1"
@@ -37,9 +37,15 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
 +    /// the front, and the keys go back to the app the user was asked about.
 +    public var offersAllow: (pid_t) -> Bool = { _ in false }
 +
-+    /// The app keys go to: Drive types into whatever is in front.
++    /// Drive types into whatever is in front, unless it is kept to one app.
++    private var keysFollowFront: Bool {
++        KeyTarget.followsFront(drive: config.mode == .drive, keptToTarget: executor.keysStayInApp)
++    }
++
++    /// The app keys go to.
 +    private func keysPID() -> pid_t? {
-+        config.mode == .drive ? Apps.frontmost?.processIdentifier : executor.targetPID(at: nil)
++        if keysFollowFront { return Apps.frontmost?.processIdentifier }
++        return config.mode == .drive ? executor.keyTarget()?.pid : executor.targetPID(at: nil)
 +    }
 +
 +    /// Focus read for `FocusGuard`, except in an app that offers Allow while
@@ -55,7 +61,7 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
 +    private func keysMoved(_ cmd: WireCommand, _ command: Command) -> String? {
 +        guard rechecksAfterConfirm, command.sendsKeys, let asked, asked.cmdID == cmd.cmd_id else { return nil }
 +        var front = keysPID()
-+        if config.mode == .drive, let was = asked.keys.pid, let f = front, f != was, offersAllow(f) {
++        if keysFollowFront, let was = asked.keys.pid, let f = front, f != was, offersAllow(f) {
 +            executor.bringForward(was)
 +            _ = executor.waitFrontmost(was)
 +            front = keysPID()
@@ -70,7 +76,7 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
  
      /// What this client tells the brain it can do.
      var capabilities: [String] {
-@@ -996,7 +1051,7 @@
+@@ -996,7 +1057,7 @@
          send(EventType.mediaFrameMeta, f.meta)
          history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect, changedRects: f.changedRects)
          frames[f.seq] = f.mapping
@@ -79,7 +85,7 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
          latest = f.mapping
          events.frame(f)
          refreshElements(seq: f.seq, mapping: f.mapping)
-@@ -1142,7 +1197,7 @@
+@@ -1142,7 +1203,7 @@
                  if trusted {
                      self.lastFocus = f
                      self.lastFocusAfter = after
@@ -88,7 +94,7 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
                  }
                  self.lastState = nil
                  self.publishState(force: true)
-@@ -1181,7 +1236,7 @@
+@@ -1181,7 +1242,7 @@
                      self.lastFocus = f
                      self.lastFocusAfter = after
                      let t = self.clock.now()
@@ -97,7 +103,7 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
                      if let menu { self.recordMenu(menu, at: t) }
                      self.readingFocus = false
                  }
-@@ -1349,6 +1404,14 @@
+@@ -1349,6 +1410,14 @@
      }
  
      func confirm(_ r: ConfirmRequest) {
@@ -112,7 +118,7 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
          if let o = overlay {
              o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
                                     countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
-@@ -1624,10 +1687,11 @@
+@@ -1624,10 +1693,11 @@
          let readsItsFrame: Bool = { if case .inspect = command { return true } else { return false } }()
          if !readsItsFrame, let pt = command.point {
              let now = clock.now()
@@ -126,7 +132,7 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
              }
              // An open menu changes the screen around its items as the pointer
              // moves over it: a click on one of its items is not stale for
-@@ -1686,6 +1750,17 @@
+@@ -1686,8 +1756,25 @@
          work.async { [weak self] in
              // Stopped while this waited on the queue: post nothing.
              guard let self, self.generation == ticket else { return }
@@ -143,8 +149,25 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
 +            }
              // Return or Space: re-read focus right before posting. In a new
              // sheet, dialog or window since the gate's read: post nothing.
++            var recheck = recheck
++            // Answered in an app that offers Allow: `recheck` was taken while
++            // that one was in front, and `keysMoved` brought the asked one back.
++            if self.keysFollowFront, self.asked?.cmdID == cmd.cmd_id, let app = recheck?.app, self.offersAllow(app.processIdentifier) {
++                recheck?.app = AXSearch.app(target: nil)
++            }
              if let check = recheck, !check.allowsNow() {
-@@ -1900,6 +1975,7 @@
+                 let refused = Self.focusMoved()
+                 DispatchQueue.main.async {
+@@ -1710,7 +1797,7 @@
+     /// before the previous command finished). nil for other lines, and for
+     /// dry-run, which posts nothing.
+     struct FocusCheck {
+-        let app: NSRunningApplication?
++        var app: NSRunningApplication?
+         let guardReads: FocusGuard<AXContainer>
+         let since: Double
+         let read: (NSRunningApplication?) -> AXContainer?
+@@ -1900,6 +1987,7 @@
          busy = !queue.isEmpty
          lastRanCmd = cmd.cmd_id
          lastFinishedAt = clock.now()
@@ -156,7 +179,7 @@ diff --git a/app/Sources/FreefallClient/ConfirmRecheck.swift b/app/Sources/Freef
 new file mode 100644
 --- /dev/null
 +++ b/app/Sources/FreefallClient/ConfirmRecheck.swift
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,68 @@
 +import AppKit
 +import CoreGraphics
 +import Foundation
@@ -190,6 +213,10 @@ new file mode 100644
 +        self.window = window
 +        self.field = field
 +    }
++
++    /// Whether keys go to whatever app is in front: Drive, unless it is kept
++    /// to one app, whose own process then gets them.
++    public static func followsFront(drive: Bool, keptToTarget: Bool) -> Bool { drive && !keptToTarget }
 +
 +    /// Why keys would land somewhere else in `now`, or nil. An app that named
 +    /// no field when the user was asked is compared by its window alone.

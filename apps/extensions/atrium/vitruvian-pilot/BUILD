@@ -140,6 +140,7 @@ swift_binary(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":FreefallClient",
+        ":FreefallCore",
         ":PilotToolCore",
         # Push-to-talk: Vitruvian Scribe's offline dictation (Sources/PilotTool/Voice.swift).
         "//apps/extensions/atrium/vitruvian-scribe:ScribeToolCore",

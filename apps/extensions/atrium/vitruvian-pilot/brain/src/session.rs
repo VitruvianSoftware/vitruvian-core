@@ -2971,7 +2971,7 @@ impl Session {
                         ));
                         break Some(0.0);
                     }
-                    let holds = self.inner.lock().unwrap().frames_held.is_some();
+                    let holds = self.inner.lock().unwrap().frames_held_now();
                     if holds && let Some(why) = self.wait_frames().await {
                         held = Some(why);
                         break None;
@@ -3236,7 +3236,7 @@ impl Session {
         app_check: Option<String>,
         proof: Proof,
     ) -> EarlyAnswer {
-        if self.inner.lock().unwrap().frames_held.is_some() {
+        if self.inner.lock().unwrap().frames_held_now() {
             return EarlyAnswer::default(); // the newest frame may be stale
         }
         if app_check.is_some() {
@@ -4634,7 +4634,7 @@ impl Session {
                 st.secure_focus = true; // Space and Return there ask too
                 self.restore(&before, st);
                 self.start_cmd(&mut going);
-                let v = Assessment::ask(SECURE_FOCUS_REASON);
+                let v = self.recheck(cmd, Assessment::ask(SECURE_FOCUS_REASON), st);
                 verdict = self.finalize(&going, v, &before, st).await;
                 outcome = if verdict.denies() {
                     Err(format!("denied: {}", verdict.reason))
@@ -5043,6 +5043,7 @@ impl Session {
                 return;
             };
             s.serial += 1;
+            s.sent_serial = s.serial; // a report from before it is not fresh
             (format!("c_{:012}", s.serial), seq, s.mode.clone())
         };
         self.emit(
@@ -5064,6 +5065,7 @@ impl Session {
             match (s.held_at.take(), s.frames.last().cloned()) {
                 (Some(at), Some(frame)) => {
                     s.serial += 1;
+                    s.sent_serial = s.serial;
                     Some((at, frame, format!("c_{:012}", s.serial), s.mode.clone()))
                 }
                 _ => None,
@@ -6309,6 +6311,7 @@ impl Session {
             (s.platform, s.capabilities.iter().any(|c| c == "draw"))
         };
         let mut st = self.run_state(platform);
+        st.task = routine.request.clone();
         // The line before this one: its frame, and when it was posted.
         let mut previous: Option<Posted> = None;
         // `completed`: the steps that ran before this one.
@@ -7539,6 +7542,7 @@ mod tests {
     /// controls on the screen then, not by those the batch started on.
     #[tokio::test]
     async fn each_line_of_a_batch_reads_the_newest_controls() {
+        let _acting = ACTING.lock().await;
         let (tx, mut rx) = mpsc::unbounded_channel();
         let s = Session::new(Arc::new(crate::planner::Scripted::demo()), tx);
         let say = |kind, data| s.receive_text(&event(kind, data)).unwrap();
@@ -7579,6 +7583,121 @@ mod tests {
                 .contains("Delete account")
         );
         run.abort();
+    }
+
+    /// Direct lines hold the machine's one acting lock: one such test at a time.
+    static ACTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// A background session on one 1000x500 frame.
+    fn on_one_frame() -> (Arc<Session>, mpsc::UnboundedReceiver<String>) {
+        on_one_frame_with(Arc::new(crate::decide::Fake::default()), "fake")
+    }
+
+    fn on_one_frame_with(
+        decider: Arc<dyn Decider>,
+        spec: &str,
+    ) -> (Arc<Session>, mpsc::UnboundedReceiver<String>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let planner = Arc::new(crate::planner::Scripted::demo());
+        let s = Session::with_decider(planner, decider, spec, tx);
+        s.receive_text(&event(
+            "session.create",
+            json!({
+                "mode": "background", "modes": ["dry-run", "background"],
+                "target_app": "com.apple.notes", "capture": "app"
+            }),
+        ))
+        .unwrap();
+        s.receive_binary(&make_media_frame(1, 1000, 500)).unwrap();
+        (s, rx)
+    }
+
+    fn hold_and_clear(s: &Arc<Session>) {
+        for why in [json!("a password field"), Value::Null] {
+            let mut state = json!({ "held": [], "pointer": { "x": 0.0, "y": 0.0 } });
+            if !why.is_null() {
+                state["frames_held"] = why;
+            }
+            s.receive_text(&event("client.state", state)).unwrap();
+        }
+    }
+
+    /// Lines a caller wrote have no request behind them, even with a task
+    /// left on the list: a click on nothing known asks.
+    #[tokio::test]
+    async fn a_task_left_on_the_list_does_not_vouch_for_direct_lines() {
+        let _acting = ACTING.lock().await;
+        let (s, mut rx) = on_one_frame_with(Arc::new(crate::decide::Local), "local");
+        s.inner.lock().unwrap().tasks.add("open Safari", true);
+        let run = {
+            let s = s.clone();
+            tokio::spawn(async move { s.direct(vec!["click 600 300".into()]).await })
+        };
+        let first = next_of(&mut rx, &["computer.commands", "confirm.request"]).await;
+        assert_eq!(first["type"], "confirm.request", "{first}");
+        run.abort();
+    }
+
+    /// A hold that came and went leaves the newest frame from before it:
+    /// a finished task is not judged on that one.
+    #[tokio::test]
+    async fn a_frame_from_before_a_hold_judges_nothing() {
+        let (s, _rx) = on_one_frame();
+        let judged = async || {
+            let proof = Proof {
+                turn: 1,
+                clean: true,
+                record: Default::default(),
+            };
+            s.early_done("t", Some("Notes is not in front".into()), proof)
+                .await
+                .p
+        };
+        assert_eq!(judged().await, Some(0.0));
+        hold_and_clear(&s);
+        assert_eq!(judged().await, None);
+        s.receive_binary(&make_media_frame(2, 1000, 500)).unwrap();
+        assert_eq!(judged().await, Some(0.0));
+    }
+
+    /// A hold and its clear during the wait for a fresh frame refuse the
+    /// action, even when a new frame came by the time it is looked at.
+    #[tokio::test]
+    async fn a_hold_during_the_wait_refuses_the_action() {
+        for held in [false, true] {
+            let (s, _rx) = on_one_frame();
+            {
+                let mut inner = s.inner.lock().unwrap();
+                inner.fresh_after = inner.frames.last().map(|f| f.t);
+            }
+            let wait = {
+                let s = s.clone();
+                tokio::spawn(async move { s.fresh().await })
+            };
+            tokio::task::yield_now().await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            if held {
+                hold_and_clear(&s);
+            }
+            s.receive_binary(&make_media_frame(2, 1000, 500)).unwrap();
+            assert_eq!(wait.await.unwrap().is_err(), held);
+        }
+    }
+
+    /// The lines that let go of the mouse count as sent: a report from
+    /// before them does not say which app is in front now.
+    #[tokio::test]
+    async fn letting_go_makes_older_reports_stale() {
+        let (s, _rx) = on_one_frame();
+        s.release_unanswered();
+        let sent = || {
+            let inner = s.inner.lock().unwrap();
+            (inner.sent_serial, inner.serial)
+        };
+        assert_eq!(sent(), (1, 1));
+        s.inner.lock().unwrap().held_at = Some((10, 10));
+        s.let_go_now();
+        assert_eq!(sent(), (3, 3));
     }
 
     #[tokio::test]

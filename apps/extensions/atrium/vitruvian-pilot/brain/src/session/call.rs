@@ -200,11 +200,17 @@ impl Session {
     /// `fresh`: after a stop, wait (up to 5 s) for a frame from after it.
     pub(super) async fn fresh(&self) -> Result<(), String> {
         let deadline = tokio::time::Instant::now() + FRESH_WAIT;
+        let holds = self.inner.lock().unwrap().holds;
         loop {
             let waiting = self.frame_arrived.notified();
             {
                 let mut s = self.inner.lock().unwrap();
                 s.held()?;
+                // A hold and its clear can both land during the wait, back to
+                // back: it refuses the action all the same.
+                if s.holds != holds {
+                    return Err(s.held_message());
+                }
                 let after = s.fresh_after;
                 if !s.frame_hold(None)
                     && after.is_none_or(|t| s.frames.last().is_some_and(|f| f.t > t))
@@ -379,6 +385,7 @@ impl Session {
             None
         };
         let mut st = self.run_state(platform);
+        st.gate.untasked = true; // no task text stands behind these lines
         st.table_for = Some(frame.seq);
         st.one_by_one();
         let now = self.now();

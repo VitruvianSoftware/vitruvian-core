@@ -75,6 +75,15 @@ impl Inner {
                 .is_none_or(|i| i.after_hold != Some(self.holds))
     }
 
+    /// `_frames_held_now`: the client holds frames, or the newest one is
+    /// from before a hold or a stop.
+    pub(super) fn frames_held_now(&self) -> bool {
+        self.frames_held.is_some()
+            || self.frames.last().is_some_and(|f| {
+                self.fresh_after.is_some_and(|t| f.t <= t) || self.frame_hold(None)
+            })
+    }
+
     /// `held_message`.
     pub(super) fn held_message(&self) -> String {
         match &self.frames_held {
@@ -249,6 +258,22 @@ impl Session {
             v = asks(&v, reason);
         }
         v
+    }
+
+    /// A line put back to be asked about: it counts again as typed text and
+    /// held keys, or the lines after it would be judged without it. A "no"
+    /// takes it back (`finalize`).
+    pub(super) fn recheck(&self, cmd: &Command, v: Assessment, st: &mut RunState) -> Assessment {
+        let mut s = self.inner.lock().unwrap();
+        let confirmations = s.confirmations;
+        crate::safety::finalize(
+            &mut st.rules,
+            &mut s.typed,
+            &mut st.gate,
+            cmd,
+            v,
+            confirmations,
+        )
     }
 
     /// `SafetyGate.finalize`: live, a line the gate would ask about is asked

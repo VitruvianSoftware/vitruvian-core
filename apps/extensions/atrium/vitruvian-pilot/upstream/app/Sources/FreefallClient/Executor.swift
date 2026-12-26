@@ -127,7 +127,7 @@ public final class Executor {
                            windowServer: pid_t? = WindowServerProcess.pid,
                            dock: (pid: pid_t, displays: [CGRect], bar: [CGRect]?)? = nil) -> [StackedWindow] {
         var out = ownTakingClicks.map {
-            StackedWindow(x: Double($0.minX), y: Double($0.minY), w: Double($0.width), h: Double($0.height), isTarget: false, owner: "Freefall")
+            StackedWindow(x: Double($0.minX), y: Double($0.minY), w: Double($0.width), h: Double($0.height), isTarget: false, owner: Brand.name)
         }
         for w in info {
             guard let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
@@ -500,7 +500,7 @@ public final class Executor {
                 }
                 // Freefall's own pill is over the point: it yields within a frame or two.
                 let deadline = Date().addingTimeInterval(pillWait)
-                while CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation())?.blocker?.owner == "Freefall",
+                while CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation())?.blocker?.owner == Brand.name,
                       Date() < deadline {
                     usleep(10_000)
                     stack = windowStack() ?? []

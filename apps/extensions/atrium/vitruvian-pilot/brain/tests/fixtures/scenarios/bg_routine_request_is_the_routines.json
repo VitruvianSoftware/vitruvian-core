@@ -1,0 +1,365 @@
+{
+  "scenario": {
+    "name": "bg_routine_request_is_the_routines",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "Mail",
+      "capabilities": [
+        "ax.query",
+        "ax.elements",
+        "live",
+        "voice.out",
+        "routines"
+      ],
+      "mode": "background",
+      "modes": ["dry-run", "background"],
+      "capture": "app"
+    },
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXMenuItem",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Restart…",
+            "id": "restart:"
+          }
+        ]
+      }
+    ],
+    "replies": ["done \"ok\""],
+    "routines_set": {
+      "routines": [
+        {
+          "name": "Morning",
+          "plan": {
+            "request": "restart the mac",
+            "target": "Mail",
+            "steps": [
+              {
+                "action": "press",
+                "role": "AXMenuItem",
+                "label": "Restart…"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "text": "run morning",
+    "frames_after": {
+      "1": {
+        "kind": "changed",
+        "captured": 1.05,
+        "changed_rect": [0, 0, 128, 96]
+      }
+    },
+    "confirm_answers": [false]
+  },
+  "app_notes_file": null,
+  "client": [
+    {
+      "type": "session.create",
+      "data": {
+        "client": "Freefall.app/0.3",
+        "displays": [
+          {
+            "id": 1,
+            "width_pt": 1512,
+            "height_pt": 982,
+            "scale": 2,
+            "origin": [0, 0]
+          }
+        ],
+        "modes": ["dry-run", "background"],
+        "mode": "background",
+        "input_backend": "dry-run",
+        "capabilities": [
+          "ax.query",
+          "ax.elements",
+          "live",
+          "voice.out",
+          "routines"
+        ],
+        "target_app": "Mail",
+        "capture": "app"
+      }
+    },
+    {
+      "binary": {
+        "kind": 1,
+        "ts": 0.5,
+        "seq": 17,
+        "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
+      }
+    },
+    {
+      "type": "media.frame.meta",
+      "id": "evt_c2",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.1,
+      "data": {
+        "seq": 17,
+        "width": 128,
+        "height": 96,
+        "display": 1,
+        "scale": 2.0,
+        "changed_rect": []
+      }
+    },
+    {
+      "type": "client.state",
+      "id": "evt_c3",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.1,
+      "data": {
+        "held": [],
+        "frontmost_app": null,
+        "pointer": {
+          "x": 10,
+          "y": 10
+        }
+      }
+    },
+    {
+      "type": "ax.elements",
+      "id": "evt_c4",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.1,
+      "data": {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXMenuItem",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Restart…",
+            "id": "restart:"
+          }
+        ]
+      }
+    },
+    {
+      "type": "routines.set",
+      "id": "evt_c5",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.1,
+      "data": {
+        "routines": [
+          {
+            "name": "Morning",
+            "plan": {
+              "request": "restart the mac",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "press",
+                  "role": "AXMenuItem",
+                  "label": "Restart…"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "input.text.append",
+      "id": "evt_c6",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.1,
+      "data": {
+        "text": "run morning"
+      }
+    },
+    {
+      "type": "confirm.reply",
+      "id": "evt_c7",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.1,
+      "data": {
+        "confirm_id": "c5cbe5353f6742b68268724342795938",
+        "approved": false
+      },
+      "after_brain": 8
+    }
+  ],
+  "brain": [
+    {
+      "type": "session.created",
+      "id": "evt_2bc166a21bf74d18be0debe8cc52d135",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.0004398749442771077,
+      "data": {
+        "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+        "brain": "freefall/0.2",
+        "provider": "fake:script",
+        "decider": "fake",
+        "stt": "fake:search",
+        "voice_local": false,
+        "screen_local": true,
+        "routines": true
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_45ce702344d64d30aba3f6831f4a68de",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.0009028329513967037,
+      "data": {
+        "label": "Listening"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_e0066447daa548e78074c97157ce1550",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.0041924999095499516,
+      "data": {
+        "task_id": 1,
+        "title": "run morning",
+        "state": "active",
+        "notes": [],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_a4b17c0915204eb1817ea800f8f4c652",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.004391999915242195,
+      "data": {
+        "label": "Thinking"
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_d5368604afec4feea98281185ec8af79",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.0046108749229460955,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "target": {
+          "x": 12,
+          "y": 7,
+          "display": 1
+        },
+        "frame_seq": 17
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_bce26478289847c2aa57cb2607f9d660",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.004874957958236337,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "outcome": "confirm",
+        "risk": null,
+        "reason": "always asks: menuitem \"Restart…\" restarts the computer"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_46979459970d413c80725c1692460b81",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.005043666926212609,
+      "data": {
+        "label": "Waiting for you"
+      }
+    },
+    {
+      "type": "confirm.request",
+      "id": "evt_19c6b57508c64867a8946a47b2ef07e5",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.005072207888588309,
+      "data": {
+        "confirm_id": "c5cbe5353f6742b68268724342795938",
+        "cmd_id": "c_000000000001",
+        "summary": "press #1 (menuitem \"Restart…\") (always asks: menuitem \"Restart…\" restarts the computer)",
+        "countdown_s": 60
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_9ae37602ddc5476a99e96cbcc27f67a6",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.005262582912109792,
+      "data": {
+        "label": "Working"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_e9c2621fda3a463abc2df1811e605e1a",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.005290166940540075,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "withdrawn": true
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_b63bfad6217241afb494b53e3ba1db34",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.005307541927322745,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "obs": 3.3,
+        "net": 0.0,
+        "inf": 0.0,
+        "line": 0.0,
+        "disp": 0.7,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "error",
+      "id": "evt_7f1b500158fd44d3af64e0843c25e97e",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.005660707945935428,
+      "data": {
+        "code": "stopped",
+        "message": "Task stopped: routine action refused"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_5d9321a70f9d43c2bc9d0b01b74c2b3c",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.0059082499938085675,
+      "data": {
+        "task_id": 1,
+        "title": "run morning",
+        "state": "stopped",
+        "notes": ["Task stopped: routine action refused"],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_5efdd80d0274406bb509dcfc381c3ce8",
+      "session": "s_c4772fe0dadf47b9a7cead1f95d2eb4c",
+      "ts": 0.006056416896171868,
+      "data": {
+        "label": "Listening"
+      }
+    }
+  ],
+  "model_calls": [],
+  "decisions": []
+}
