@@ -71,7 +71,8 @@ package_group(
 )
 
 # Batched Mac presubmit unit for the SDK and the small tools built on it
-# (GitHub, Scribe, Remote menu-bar). Kept in consumers/BUILD because
+# (GitHub, Scribe, Remote menu-bar), plus the vrelay setup window's tests, too
+# small for a Mac runner of their own. Kept in consumers/BUILD because
 # packages/vitruvian-sdk:release_version_test forbids naming //apps/... in
 # packages/vitruvian-sdk/BUILD and consumers/ is excluded from SDK releases.
 pipeline_unit(
@@ -101,6 +102,7 @@ pipeline_unit(
         "//apps/mobile/vitruvian-remote/macmenu:RemoteMenuTests",
         "//apps/mobile/vitruvian-remote/macmenu:RemoteToolTests",
         "//apps/mobile/vitruvian-remote/macmenu:tool_conformance_test",
+        "//apps/suites/vitruvian-relay/connector/setup:VrelaySetupTests",
     ],
     tier = "L1",
     timeout_minutes = 45,
