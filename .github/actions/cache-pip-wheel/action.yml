@@ -36,12 +36,12 @@ outputs:
     value: ${{ steps.cache-restore.outputs.cache-hit == 'true' || steps.cache-save.outputs.cache-hit == 'true' }}
   wheel-dir:
     description: Path to the cached pip wheel directory.
-    value: ${{ steps.cache-key.outputs.path }}
+    value: .pip-wheels
 
 runs:
   using: composite
   steps:
-    - name: Compute pip wheel cache key and path
+    - name: Compute pip wheel cache key
       id: cache-key
       shell: bash
       env:
@@ -116,10 +116,9 @@ runs:
         py_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
         # Bump the v1 segment to drop a bad cache entry.
         key = f"pip-wheel-v1-{runner_os}-{runner_arch}-py{py_ver}-{target_norm}-{block_sha}"
-        wheel_dir = os.path.join(runner_temp, "pip-wheels", key)
         req_out = os.path.join(runner_temp, f"pip-req-{key}.txt")
 
-        for val in (wheel_dir, key, req_out):
+        for val in (key, req_out):
             if "\n" in val or "\r" in val:
                 print("::error::Unexpected newline in computed cache metadata", file=sys.stderr)
                 sys.exit(1)
@@ -129,17 +128,18 @@ runs:
             f.write(block_text)
 
         with open(github_output, "a", encoding="utf-8") as out:
-            out.write(f"path={wheel_dir}\n")
             out.write(f"key={key}\n")
             out.write(f"req-file={req_out}\n")
         PY
 
+    # In the checkout, not runner.temp: a cache is only found again under the
+    # same path, and the merge queue's runner has another temp folder.
     - name: Restore pip wheel cache (read-only)
       id: cache-restore
       if: github.ref != 'refs/heads/main' && steps.cache-key.outputs.key != ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
-        path: ${{ steps.cache-key.outputs.path }}
+        path: .pip-wheels
         key: ${{ steps.cache-key.outputs.key }}
 
     - name: Restore and save pip wheel cache (main only)
@@ -147,14 +147,14 @@ runs:
       if: github.ref == 'refs/heads/main' && steps.cache-key.outputs.key != ''
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
-        path: ${{ steps.cache-key.outputs.path }}
+        path: .pip-wheels
         key: ${{ steps.cache-key.outputs.key }}
 
     - name: Install pip package from wheel cache
       shell: bash
       env:
         CACHE_HIT: ${{ steps.cache-restore.outputs.cache-hit == 'true' || steps.cache-save.outputs.cache-hit == 'true' }}
-        WHEEL_DIR: ${{ steps.cache-key.outputs.path }}
+        WHEEL_DIR: .pip-wheels
         REQ_FILE: ${{ steps.cache-key.outputs.req-file }}
         # Ubuntu 26.04 system Python on ephemeral homelab runners enforces PEP 668.
         PIP_BREAK_SYSTEM_PACKAGES: "1"
