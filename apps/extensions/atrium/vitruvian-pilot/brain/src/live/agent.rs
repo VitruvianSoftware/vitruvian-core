@@ -843,9 +843,8 @@ impl LiveAgent {
             h.abort();
         }
         if !others.is_empty() {
-            let _ =
-                tokio::time::timeout(PUMP_CLOSE_WAIT_S, futures_util::future::join_all(others))
-                    .await;
+            let _ = tokio::time::timeout(PUMP_CLOSE_WAIT_S, futures_util::future::join_all(others))
+                .await;
         }
         self.backend.close().await;
     }
@@ -867,7 +866,10 @@ impl LiveAgent {
         if pcm.is_empty() {
             return;
         }
-        if matches!(self.audio_tx.try_send(pcm), Err(mpsc::error::TrySendError::Full(_))) {
+        if matches!(
+            self.audio_tx.try_send(pcm),
+            Err(mpsc::error::TrySendError::Full(_))
+        ) {
             let mut st = self.st.lock().unwrap();
             st.audio_overrun = true;
             st.metrics.dropped_audio_chunks += 1;
@@ -1315,10 +1317,8 @@ impl LiveAgent {
                     st.metrics.tool_calls += 1;
                 }
                 let ms = (done - t0) * 1000.0;
-                self.trace(
-                    json!({"t": round_to(t0, 3), "ms": ms.round(),
-                    "tool": name, "args": args, "result": result}),
-                );
+                self.trace(json!({"t": round_to(t0, 3), "ms": ms.round(),
+                    "tool": name, "args": args, "result": result}));
                 eprintln!("pilot-brain: {}", format_tool_log(&name, &result, ms));
                 self.reply(&call_id, &name, &result).await;
             }
@@ -2801,7 +2801,10 @@ mod tests {
 
     #[test]
     fn format_tool_log_omits_arguments_and_quoted_text() {
-        assert!(format_tool_log("act", &json!({"ok": true}), 12.4).starts_with("live tool act: ok (12 ms)"));
+        assert!(
+            format_tool_log("act", &json!({"ok": true}), 12.4)
+                .starts_with("live tool act: ok (12 ms)")
+        );
         let err = format_tool_log(
             "act",
             &json!({"ok": false, "error": r#"type "secret words" (denied: background mode)"#}),
@@ -2908,7 +2911,12 @@ mod tests {
             .events("live.transcript")
             .into_iter()
             .filter(|e| e["role"] == "user")
-            .map(|e| (e["text"].as_str().unwrap().into(), e["final"].as_bool().unwrap()))
+            .map(|e| {
+                (
+                    e["text"].as_str().unwrap().into(),
+                    e["final"].as_bool().unwrap(),
+                )
+            })
             .collect();
         assert_eq!(
             captions,

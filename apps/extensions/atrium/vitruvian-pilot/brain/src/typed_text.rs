@@ -223,9 +223,7 @@ pub fn scrub(text: &str) -> String {
     if text.is_empty() {
         return String::new();
     }
-    let out = TYPE_LINE
-        .replace_all(text, replace_line)
-        .into_owned();
+    let out = TYPE_LINE.replace_all(text, replace_line).into_owned();
     let out = TYPE_BARE
         .replace_all(&out, |caps: &Captures<'_, str>| {
             let lead = caps.get(1).map_or("", |m| m.as_str());

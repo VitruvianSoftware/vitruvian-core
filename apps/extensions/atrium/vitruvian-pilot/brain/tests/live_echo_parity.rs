@@ -90,7 +90,10 @@ fn transcript_echo_matches_python() {
         let mut echo = TranscriptEcho::new(window);
         for (idx, step) in case["steps"].as_array().unwrap().iter().enumerate() {
             match step["op"].as_str().unwrap() {
-                "note" => echo.note(step["text"].as_str().unwrap(), step["now"].as_f64().unwrap()),
+                "note" => echo.note(
+                    step["text"].as_str().unwrap(),
+                    step["now"].as_f64().unwrap(),
+                ),
                 "clear" => echo.clear(),
                 "is_echo" => {
                     let text = step["text"].as_str().unwrap();

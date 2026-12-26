@@ -296,7 +296,10 @@ fn sends_parity() {
 
     let mut second = Sends::default();
     second.carry(&first);
-    assert_eq!(second.sent[0].0, carry["carried_turn"].as_u64().unwrap() as u32);
+    assert_eq!(
+        second.sent[0].0,
+        carry["carried_turn"].as_u64().unwrap() as u32
+    );
     let c3 = cmd("type \"hi there\"", None);
     let s3 = second.sends(&ctx.as_ctx(), &c3, &[], &[]).is_some();
     second.note_typed_with_desktop(&ctx.as_ctx(), &c3, &[], s3, None);
@@ -318,11 +321,9 @@ fn seen_frame(v: &Value) -> SeenFrame {
         width: v["width"].as_u64().unwrap_or(1280) as u32,
         height: v["height"].as_u64().unwrap_or(800) as u32,
         changed: v["changed"].as_bool().unwrap_or(true),
-        changed_rect: v["changed_rect"].as_array().map(|a| {
-            a.iter()
-                .filter_map(Value::as_f64)
-                .collect::<Vec<_>>()
-        }),
+        changed_rect: v["changed_rect"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_f64).collect::<Vec<_>>()),
         windows: v["windows"].as_u64().map(|w| w as u32),
     }
 }
@@ -445,9 +446,7 @@ fn settle_parity() {
             .iter()
             .map(seen_frame)
             .collect();
-        let tbl: Option<ElementTable> = c["table"]
-            .as_object()
-            .map(|m| parse_table(m).unwrap());
+        let tbl: Option<ElementTable> = c["table"].as_object().map(|m| parse_table(m).unwrap());
         let view = View {
             since: c["since"].as_f64().unwrap(),
             now: c["now"].as_f64().unwrap(),
@@ -460,8 +459,16 @@ fn settle_parity() {
             client_t: None,
         };
         let sig = local_look(&view);
-        assert_eq!(sig.loading, c["want"]["loading"].as_f64(), "local_look[{i}] loading");
-        assert_eq!(sig.opening, c["want"]["opening"].as_f64(), "local_look[{i}] opening");
+        assert_eq!(
+            sig.loading,
+            c["want"]["loading"].as_f64(),
+            "local_look[{i}] loading"
+        );
+        assert_eq!(
+            sig.opening,
+            c["want"]["opening"].as_f64(),
+            "local_look[{i}] opening"
+        );
         assert_eq!(
             sig.other_acting,
             c["want"]["other_acting"].as_f64(),
@@ -500,8 +507,16 @@ fn settle_parity() {
         };
         let d = plan.decide(&view, &sig, c["recheck_s"].as_f64().unwrap());
         assert_eq!(d.act, c["want"]["act"].as_bool().unwrap(), "plan[{i}] act");
-        assert_eq!(d.reason, c["want"]["reason"].as_str().unwrap(), "plan[{i}] reason");
-        approx_opt(d.wake_at, c["want"]["wake_at"].as_f64(), &format!("plan[{i}] wake_at"));
+        assert_eq!(
+            d.reason,
+            c["want"]["reason"].as_str().unwrap(),
+            "plan[{i}] reason"
+        );
+        approx_opt(
+            d.wake_at,
+            c["want"]["wake_at"].as_f64(),
+            &format!("plan[{i}] wake_at"),
+        );
     }
 
     for (i, c) in st["may_end_early"].as_array().unwrap().iter().enumerate() {
@@ -564,16 +579,16 @@ fn settle_parity() {
         let quiet_s = c["quiet_s"].as_f64().unwrap_or(QUIET_S);
         let mut now = 0.0_f64;
         let vis0 = bench_visible(&timeline, now);
-        let mut stepper = Stepper::with_config(&rule, 0.0, None, now, &vis0, quiet_s, WAIT_THRESHOLD);
+        let mut stepper =
+            Stepper::with_config(&rule, 0.0, None, now, &vis0, quiet_s, WAIT_THRESHOLD);
         let end = loop {
             let stopped = stop_at.is_some_and(|s| now >= s);
             let vis = bench_visible(&timeline, now);
             match stepper.next(now, stopped, &vis) {
                 Next::Reaction { until } => {
                     let timeout = (until - now).max(0.0);
-                    let found = bench_wait_for(&timeline, &mut now, timeout, |f, _| {
-                        f.changed && f.t > 0.0
-                    });
+                    let found =
+                        bench_wait_for(&timeline, &mut now, timeout, |f, _| f.changed && f.t > 0.0);
                     stepper.reacted(found);
                 }
                 Next::WakeAt(at) => {
@@ -637,20 +652,36 @@ fn settle_parity() {
             }
         };
         let want = &c["want"];
-        approx_eq(now, want["end_t"].as_f64().unwrap(), &format!("replay {name} end_t"));
+        approx_eq(
+            now,
+            want["end_t"].as_f64().unwrap(),
+            &format!("replay {name} end_t"),
+        );
         approx_eq(
             end.waited_s,
             want["waited_s"].as_f64().unwrap(),
             &format!("replay {name} waited_s"),
         );
-        assert_eq!(end.reason, want["reason"].as_str().unwrap(), "replay {name} reason");
+        assert_eq!(
+            end.reason,
+            want["reason"].as_str().unwrap(),
+            "replay {name} reason"
+        );
         assert_eq!(
             end.changed.as_ref().map(|f| f.seq),
             want["changed_seq"].as_u64(),
             "replay {name} changed_seq"
         );
-        assert_eq!(end.looks, want["looks"].as_u64().unwrap() as u32, "replay {name} looks");
-        assert_eq!(end.asks, want["asks"].as_u64().unwrap() as u32, "replay {name} asks");
+        assert_eq!(
+            end.looks,
+            want["looks"].as_u64().unwrap() as u32,
+            "replay {name} looks"
+        );
+        assert_eq!(
+            end.asks,
+            want["asks"].as_u64().unwrap() as u32,
+            "replay {name} asks"
+        );
         let want_waits: Vec<String> = want["waits"]
             .as_array()
             .unwrap()
@@ -736,12 +767,20 @@ fn table_proof_parity() {
             .iter()
             .map(|v| v.as_str().unwrap().to_string())
             .collect();
-        assert_eq!(all_ran(&confirmed), c["want"].as_bool().unwrap(), "all_ran[{i}]");
+        assert_eq!(
+            all_ran(&confirmed),
+            c["want"].as_bool().unwrap(),
+            "all_ran[{i}]"
+        );
     }
 
     for (i, c) in tp["risky_task"].as_array().unwrap().iter().enumerate() {
         let task = c["task"].as_str().unwrap();
-        assert_eq!(risky_task(task), c["want"].as_bool().unwrap(), "risky_task[{i}] {task:?}");
+        assert_eq!(
+            risky_task(task),
+            c["want"].as_bool().unwrap(),
+            "risky_task[{i}] {task:?}"
+        );
     }
 
     for (i, c) in tp["submits_typing"].as_array().unwrap().iter().enumerate() {
@@ -790,12 +829,36 @@ fn table_proof_parity() {
             Some(tbl),
             c["task"].as_str().unwrap(),
         );
-        assert_eq!(rec.lines.len(), c["want_len"].as_u64().unwrap() as usize, "record[{i}] len");
-        assert_eq!(rec.changed, c["want_changed"].as_bool().unwrap(), "record[{i}] changed");
-        assert_eq!(rec.same_task("a"), c["want_same_a"].as_bool().unwrap(), "record[{i}] same_a");
-        assert_eq!(rec.same_task("b"), c["want_same_b"].as_bool().unwrap(), "record[{i}] same_b");
-        assert_eq!(rec.lines.last().unwrap().ok, c["want_last_ok"].as_bool().unwrap(), "record[{i}] ok");
-        assert_eq!(rec.lines.last().unwrap().asked, c["want_last_asked"].as_bool().unwrap(), "record[{i}] asked");
+        assert_eq!(
+            rec.lines.len(),
+            c["want_len"].as_u64().unwrap() as usize,
+            "record[{i}] len"
+        );
+        assert_eq!(
+            rec.changed,
+            c["want_changed"].as_bool().unwrap(),
+            "record[{i}] changed"
+        );
+        assert_eq!(
+            rec.same_task("a"),
+            c["want_same_a"].as_bool().unwrap(),
+            "record[{i}] same_a"
+        );
+        assert_eq!(
+            rec.same_task("b"),
+            c["want_same_b"].as_bool().unwrap(),
+            "record[{i}] same_b"
+        );
+        assert_eq!(
+            rec.lines.last().unwrap().ok,
+            c["want_last_ok"].as_bool().unwrap(),
+            "record[{i}] ok"
+        );
+        assert_eq!(
+            rec.lines.last().unwrap().asked,
+            c["want_last_asked"].as_bool().unwrap(),
+            "record[{i}] asked"
+        );
     }
 }
 

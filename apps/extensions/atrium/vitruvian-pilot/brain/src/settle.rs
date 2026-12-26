@@ -141,11 +141,7 @@ impl<'a> View<'a> {
         if let Some(b) = &self.before {
             return Some(b.clone());
         }
-        self.frames
-            .iter()
-            .rev()
-            .find(|f| !self.after(f))
-            .cloned()
+        self.frames.iter().rev().find(|f| !self.after(f)).cloned()
     }
 }
 
@@ -181,7 +177,8 @@ pub fn churn_areas(frames: &[SeenFrame], since: f64, client_t: Option<f64>) -> V
         .filter(|f| !shows_after(f, since, client_t) && f.changed)
         .filter_map(|f| {
             let r = rect4(f)?;
-            (!caret(&r) && r[2] * r[3] < 0.5 * f64::from(f.width) * f64::from(f.height)).then_some(r)
+            (!caret(&r) && r[2] * r[3] < 0.5 * f64::from(f.width) * f64::from(f.height))
+                .then_some(r)
         })
         .collect();
     rects
@@ -441,7 +438,10 @@ pub fn may_end_early(after: Option<&[Command]>) -> bool {
     let Some(lines) = after else {
         return false;
     };
-    !lines.is_empty() && lines.iter().all(|c| EARLY_END_OK.contains(&c.verb.as_str()))
+    !lines.is_empty()
+        && lines
+            .iter()
+            .all(|c| EARLY_END_OK.contains(&c.verb.as_str()))
 }
 
 /// First of `(page_loading, sheet_opening, agent_acting)` at or above `threshold`.
@@ -642,13 +642,7 @@ impl Stepper {
         Next::Look
     }
 
-    pub fn looked(
-        &mut self,
-        now: f64,
-        view: &View,
-        signals: &Signals,
-        recheck_s: f64,
-    ) -> Next {
+    pub fn looked(&mut self, now: f64, view: &View, signals: &Signals, recheck_s: f64) -> Next {
         self.looks += 1;
         self.asks += signals.asks;
         let d = self.plan.decide(view, signals, recheck_s);

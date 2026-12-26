@@ -722,10 +722,7 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
         let rust: Vec<Value> = fake
             .asked()
             .into_iter()
-            .filter(|a| {
-                a.question
-                    .starts_with(pilot_brain::decide::STEP_DONE.name)
-            })
+            .filter(|a| a.question.starts_with(pilot_brain::decide::STEP_DONE.name))
             .map(|a| {
                 let questions: Vec<&str> = a.question.split(',').collect();
                 json!({"questions": questions, "text": a.text, "images": a.images})

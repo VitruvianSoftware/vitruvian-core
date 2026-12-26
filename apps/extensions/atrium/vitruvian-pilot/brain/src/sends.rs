@@ -156,9 +156,7 @@ fn mail_apps_re() -> &'static PyRe {
 
 fn mail_only_apps_re() -> &'static PyRe {
     static R: OnceLock<PyRe> = OnceLock::new();
-    R.get_or_init(|| {
-        re_i(r"\b(?:mail|outlook|olk|superhuman|mimestream|airmail|mailspring)\b")
-    })
+    R.get_or_init(|| re_i(r"\b(?:mail|outlook|olk|superhuman|mimestream|airmail|mailspring)\b"))
 }
 
 fn mail_field_name_re() -> &'static PyRe {
@@ -624,10 +622,11 @@ impl Sends {
     ) -> bool {
         let v = cmd.verb.as_str();
         if presses_focused(cmd)
-            && focused
-                .iter()
-                .filter(|f| !takes_text(f))
-                .any(|f| element_names(f).iter().any(|n| send_target_re().is_search(n)))
+            && focused.iter().filter(|f| !takes_text(f)).any(|f| {
+                element_names(f)
+                    .iter()
+                    .any(|n| send_target_re().is_search(n))
+            })
         {
             return true;
         }
@@ -804,8 +803,7 @@ impl Sends {
             }
         } else if (v == "press" && has_return(&raw_keys(cmd)))
             || (v == "hold"
-                && RETURN_KEYS
-                    .contains(&cmd.args.get("key").and_then(Value::as_str).unwrap_or("")))
+                && RETURN_KEYS.contains(&cmd.args.get("key").and_then(Value::as_str).unwrap_or("")))
         {
             self.typed.clear();
         } else if matches!(v, "click" | "double" | "el_press") {

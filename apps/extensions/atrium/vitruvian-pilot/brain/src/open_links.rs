@@ -1,3 +1,23 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
 //! The site a planner's `open "name"` means: `planner_link` in upstream's
 //! open_links.py. The link rules themselves are the vendored line parser's.
 
@@ -50,9 +70,7 @@ pub fn planner_link(name: &str, front: Option<&str>) -> Option<String> {
     if host.matches('.').count() == 1 {
         let ending = lower(host.rsplit('.').next().unwrap_or(""));
         let front = front.map(|f| lower(strip(f))).unwrap_or_default();
-        if FILE_LIKE_TLDS.contains(&ending.as_str())
-            || FILE_APPS.contains(&front.as_str())
-        {
+        if FILE_LIKE_TLDS.contains(&ending.as_str()) || FILE_APPS.contains(&front.as_str()) {
             return None;
         }
     }
@@ -78,7 +96,12 @@ pub fn as_sent(cmd: &Command, front: Option<&str>) -> Option<Command> {
     let link = planner_link(cmd.args.get("text")?.as_str()?, front)?;
     let mut args = cmd.args.clone();
     args.insert("text".into(), link.as_str().into());
-    let mut sent = Command::new(&cmd.verb, args, &format!("open {}", quote(&link)), cmd.index);
+    let mut sent = Command::new(
+        &cmd.verb,
+        args,
+        &format!("open {}", quote(&link)),
+        cmd.index,
+    );
     sent.source = Some(cmd.as_written().to_string());
     Some(sent)
 }
@@ -90,19 +113,31 @@ mod tests {
     #[test]
     fn a_bare_site_is_a_link_and_a_file_is_not() {
         let link = |name: &str, front| planner_link(name, front);
-        assert_eq!(link("youtube.com", None).as_deref(), Some("https://youtube.com"));
+        assert_eq!(
+            link("youtube.com", None).as_deref(),
+            Some("https://youtube.com")
+        );
         assert_eq!(
             link(" docs.rs/tokio ", Some("Google Chrome")),
             None,
             "one dot and a file ending"
         );
         assert_eq!(link("logo.ai", Some(" Finder ")), None);
-        assert_eq!(link("logo.ai", Some("Safari")).as_deref(), Some("https://logo.ai"));
+        assert_eq!(
+            link("logo.ai", Some("Safari")).as_deref(),
+            Some("https://logo.ai")
+        );
         assert_eq!(
             link("www.logo.ai", Some("Finder")).as_deref(),
             Some("https://www.logo.ai")
         );
-        for name in ["invoice.zip", "Notes", "zoom.us", "https://a.dev", "~/a.com"] {
+        for name in [
+            "invoice.zip",
+            "Notes",
+            "zoom.us",
+            "https://a.dev",
+            "~/a.com",
+        ] {
             assert_eq!(link(name, None), None, "{name}");
         }
         assert_eq!(link(&format!("a.com/{}", "x".repeat(200)), None), None);

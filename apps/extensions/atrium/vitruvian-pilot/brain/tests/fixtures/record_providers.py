@@ -45,7 +45,12 @@ from PIL import Image
 
 from freefall.config import Config, check_base_url
 from freefall.providers import get_provider
-from freefall.redact import describe_error, error_text, redact_provider_text, redact_value
+from freefall.redact import (
+    describe_error,
+    error_text,
+    redact_provider_text,
+    redact_value,
+)
 from freefall.types import Frame, Message
 
 OUT = Path(sys.argv[1])
@@ -629,7 +634,11 @@ CASES = [
                 200,
                 "text/event-stream",
                 sse(
-                    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "wait 1\n"}},
+                    {
+                        "type": "content_block_delta",
+                        "index": 0,
+                        "delta": {"type": "text_delta", "text": "wait 1\n"},
+                    },
                     {"type": "message_stop"},
                 ),
             )
@@ -645,7 +654,11 @@ CASES = [
                 200,
                 "text/event-stream",
                 sse(
-                    {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "wait 1\n"}},
+                    {
+                        "type": "content_block_delta",
+                        "index": 0,
+                        "delta": {"type": "text_delta", "text": "wait 1\n"},
+                    },
                     {"type": "message_stop"},
                 ),
             )
@@ -676,7 +689,14 @@ CASES = [
                 "text/event-stream",
                 sse(
                     {"choices": [{"delta": {"content": "wait 1\n"}}]},
-                    {"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.000412}},
+                    {
+                        "choices": [],
+                        "usage": {
+                            "prompt_tokens": 100,
+                            "completion_tokens": 10,
+                            "cost": 0.000412,
+                        },
+                    },
                     done=True,
                 ),
             )
@@ -693,7 +713,14 @@ CASES = [
                 "text/event-stream",
                 sse(
                     {"choices": [{"delta": {"content": "wait 1\n"}}]},
-                    {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 1, "cost": 0}},
+                    {
+                        "choices": [],
+                        "usage": {
+                            "prompt_tokens": 10,
+                            "completion_tokens": 1,
+                            "cost": 0,
+                        },
+                    },
                     done=True,
                 ),
             )
@@ -710,7 +737,14 @@ CASES = [
                 "text/event-stream",
                 sse(
                     {"choices": [{"delta": {"content": "wait 1\n"}}]},
-                    {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 1, "cost": -1}},
+                    {
+                        "choices": [],
+                        "usage": {
+                            "prompt_tokens": 10,
+                            "completion_tokens": 1,
+                            "cost": -1,
+                        },
+                    },
                     done=True,
                 ),
             )
@@ -725,7 +759,15 @@ CASES = [
             (
                 400,
                 "application/json",
-                json.dumps({"error": {"code": 400, "message": "API key not valid.", "status": "INVALID_ARGUMENT"}}),
+                json.dumps(
+                    {
+                        "error": {
+                            "code": 400,
+                            "message": "API key not valid.",
+                            "status": "INVALID_ARGUMENT",
+                        }
+                    }
+                ),
             )
         ],
     ),
@@ -738,7 +780,15 @@ CASES = [
             (
                 400,
                 "application/json",
-                json.dumps({"error": {"code": 400, "message": "Request contains an invalid argument.", "status": "INVALID_ARGUMENT"}}),
+                json.dumps(
+                    {
+                        "error": {
+                            "code": 400,
+                            "message": "Request contains an invalid argument.",
+                            "status": "INVALID_ARGUMENT",
+                        }
+                    }
+                ),
             ),
             (
                 200,
@@ -766,14 +816,26 @@ CASES = [
         "openai:gpt-6-luna",
         "openai",
         "OPENAI_API_KEY",
-        [(200, "text/event-stream", 'data: {"type": "response.output_text.delta"}\n\n')],
+        [
+            (
+                200,
+                "text/event-stream",
+                'data: {"type": "response.output_text.delta"}\n\n',
+            )
+        ],
     ),
     (
         "openai_completed_bad_response",
         "openai:gpt-6-luna",
         "openai",
         "OPENAI_API_KEY",
-        [(200, "text/event-stream", 'data: {"type": "response.completed", "response": []}\n\n')],
+        [
+            (
+                200,
+                "text/event-stream",
+                'data: {"type": "response.completed", "response": []}\n\n',
+            )
+        ],
     ),
 ]
 
@@ -922,7 +984,9 @@ async def main():
             "msg": "x" * 270 + key_plain,
             "limit": 300,
             "with_type": True,
-            "out": describe_error(RuntimeError("x" * 270 + key_plain), 300, with_type=True),
+            "out": describe_error(
+                RuntimeError("x" * 270 + key_plain), 300, with_type=True
+            ),
         },
         {
             "type": "ValueError",
@@ -934,8 +998,13 @@ async def main():
     ]
     redact_value_cases = [
         {
-            "value": {"error": f"echoed {key_plain}", "nested": {"why": [key_plain, 42]}},
-            "out": redact_value({"error": f"echoed {key_plain}", "nested": {"why": [key_plain, 42]}}),
+            "value": {
+                "error": f"echoed {key_plain}",
+                "nested": {"why": [key_plain, 42]},
+            },
+            "out": redact_value(
+                {"error": f"echoed {key_plain}", "nested": {"why": [key_plain, 42]}}
+            ),
         }
     ]
     OUT.write_text(

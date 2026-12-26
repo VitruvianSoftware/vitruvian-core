@@ -244,7 +244,13 @@ def main():
         ({"pointer": "someone-new"}, {}),
         ({"pointer": "dexter", "dexter_url": "ws://127.0.0.1:8770/ws"}, {}),
         ({"pointer": "dexter", "dexter_url": "wss://pointer.example.com/ws"}, {}),
-        ({"pointer": "dexter:ws://pointer.lan:8770/ws", "dexter_allow_cleartext": True}, {}),
+        (
+            {
+                "pointer": "dexter:ws://pointer.lan:8770/ws",
+                "dexter_allow_cleartext": True,
+            },
+            {},
+        ),
         ({"allowed_providers": ["ollama", "openai:gpt-6-luna"]}, {}),
         ({"allowed_deciders": ["structured:openrouter"]}, {}),
         ({}, {"FREEFALL_LMSTUDIO_BASE_URL": "http://192.168.1.9:1234/v1"}),
@@ -255,7 +261,14 @@ def main():
         for k in [k for k in os.environ if k.startswith("FREEFALL_")]:
             del os.environ[k]
         os.environ.update(env)
-        c = Config(**{"provider": "ollama:qwen2.5vl:7b", "decider": "local", "stt": "openai:gpt-4o-mini-transcribe", **kw})
+        c = Config(
+            **{
+                "provider": "ollama:qwen2.5vl:7b",
+                "decider": "local",
+                "stt": "openai:gpt-4o-mini-transcribe",
+                **kw,
+            }
+        )
         screen_local.append(
             {
                 "resolved": {

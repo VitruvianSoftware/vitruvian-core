@@ -1832,9 +1832,9 @@ public final class ClientSession {
     var lastGiveBack: Double?
     static let giveBackEvery: Double = 10
 
-    static let freefallWasInFront = ExecOutcome(
+    static var freefallWasInFront: ExecOutcome { ExecOutcome(
         ok: false, error: "stale_target", via: "none",
-        observed: ["detail": "Freefall was in front; the app the user was in is in front again, nothing was posted"])
+        observed: ["detail": "\(Brand.name) was in front; the app the user was in is in front again, nothing was posted"]) }
 
     /// Lines whose keys or pointer go to the app in front in Drive.
     static func postsToFront(_ c: Command) -> Bool {
@@ -1888,9 +1888,9 @@ public final class ClientSession {
     /// Closes the command box (set by the app); the app in front then has the keyboard again.
     public var closeCommandBox: () -> Void = {}
 
-    static let commandBoxHadKeyboard = ExecOutcome(
+    static var commandBoxHadKeyboard: ExecOutcome { ExecOutcome(
         ok: false, error: "stale_target", via: "none",
-        observed: ["detail": "the Freefall command box had the keyboard; it was closed, nothing was posted"])
+        observed: ["detail": "the \(Brand.name) command box had the keyboard; it was closed, nothing was posted"]) }
 
     /// Lines whose keys go to the key window in Drive. Clicks are not among
     /// them: a click on another app's window takes the keyboard from the box

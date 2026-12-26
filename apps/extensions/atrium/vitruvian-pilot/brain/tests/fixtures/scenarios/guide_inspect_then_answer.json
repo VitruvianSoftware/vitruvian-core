@@ -1,406 +1,387 @@
 {
- "scenario": {
-  "name": "guide_inspect_then_answer",
-  "provider": "fake:script",
-  "create": {
-   "mode": "guide",
-   "modes": [
-    "dry-run",
-    "guide"
-   ]
-  },
-  "text": "what does the title say?",
-  "replies": [
-   "inspect 0 0 64 48",
-   "say \"It says Shopping.\""
-  ]
- },
- "app_notes_file": null,
- "client": [
-  {
-   "type": "session.create",
-   "data": {
-    "client": "Freefall.app/0.3",
-    "displays": [
-     {
-      "id": 1,
-      "width_pt": 1512,
-      "height_pt": 982,
-      "scale": 2,
-      "origin": [
-       0,
-       0
-      ]
-     }
-    ],
-    "modes": [
-     "dry-run",
-     "guide"
-    ],
-    "mode": "guide",
-    "input_backend": "dry-run",
-    "capabilities": [
-     "ax.query",
-     "ax.elements",
-     "live",
-     "voice.out"
-    ]
-   }
-  },
-  {
-   "binary": {
-    "kind": 1,
-    "ts": 0.5,
-    "seq": 17,
-    "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
-   }
-  },
-  {
-   "type": "media.frame.meta",
-   "id": "evt_c2",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.1,
-   "data": {
-    "seq": 17,
-    "width": 128,
-    "height": 96,
-    "display": 1,
-    "scale": 2.0,
-    "changed_rect": []
-   }
-  },
-  {
-   "type": "client.state",
-   "id": "evt_c3",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.1,
-   "data": {
-    "held": [],
-    "frontmost_app": null,
-    "pointer": {
-     "x": 10,
-     "y": 10
-    }
-   }
-  },
-  {
-   "type": "input.text.append",
-   "id": "evt_c4",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.1,
-   "data": {
-    "text": "what does the title say?"
-   }
-  },
-  {
-   "type": "computer.command.results",
-   "id": "evt_c5",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.1,
-   "data": {
-    "results": [
-     {
-      "cmd_id": "c_000000000001",
-      "ok": true,
-      "at": 1.0,
-      "observed": {
-       "via": "dry-run",
-       "planned": []
-      }
-     }
-    ]
-   },
-   "after_brain": 9
-  },
-  {
-   "type": "computer.command.results",
-   "id": "evt_c6",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.1,
-   "data": {
-    "results": [
-     {
-      "cmd_id": "c_000000000002",
-      "ok": true,
-      "at": 1.0,
-      "observed": {
-       "via": "dry-run",
-       "planned": []
-      }
-     }
-    ]
-   },
-   "after_brain": 14
-  }
- ],
- "brain": [
-  {
-   "type": "session.created",
-   "id": "evt_ccfbeafe1b984d4a8cb2566de1bdb7f9",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.000867250026203692,
-   "data": {
-    "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-    "brain": "freefall/0.2",
+  "scenario": {
+    "name": "guide_inspect_then_answer",
     "provider": "fake:script",
-    "decider": "fake",
-    "stt": "fake:search",
-    "voice_local": false,
-    "screen_local": true
-   }
-  },
-  {
-   "type": "computer.label.updated",
-   "id": "evt_fc47ce89e9784415aa9161519467c425",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.0014624999603256583,
-   "data": {
-    "label": "Listening"
-   }
-  },
-  {
-   "type": "task.updated",
-   "id": "evt_e62224c43e2a4905b918a639bb932d3f",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.003961708047427237,
-   "data": {
-    "task_id": 1,
-    "title": "what does the title say?",
-    "state": "active",
-    "notes": [],
-    "origin": "user"
-   }
-  },
-  {
-   "type": "computer.label.updated",
-   "id": "evt_5489c5e926974af293b5b804b6df4334",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.004387542023323476,
-   "data": {
-    "label": "Thinking"
-   }
-  },
-  {
-   "type": "computer.safety.started",
-   "id": "evt_c56669c539c5486f8735e7a8c4ec95f8",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.00494779204018414,
-   "data": {
-    "cmd_id": "c_000000000001"
-   }
-  },
-  {
-   "type": "computer.safety.finished",
-   "id": "evt_e39e4dc5054142b2a53e20365c9f7fb6",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.00615733303129673,
-   "data": {
-    "cmd_id": "c_000000000001",
-    "outcome": "allow",
-    "risk": null,
-    "reason": ""
-   }
-  },
-  {
-   "type": "ink.draw",
-   "id": "evt_c2a6341dd60e4e45996433e25a65f717",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.0062133329920470715,
-   "data": {
-    "shape": "rect",
-    "params": {
-     "x": 0,
-     "y": 0,
-     "w": 64,
-     "h": 48
-    },
-    "color": "#4285ff",
-    "ttl_ms": 1200
-   }
-  },
-  {
-   "type": "computer.label.updated",
-   "id": "evt_757e98b4a778474da8bf7c41c96273ae",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.006481250049546361,
-   "data": {
-    "label": "Working"
-   }
-  },
-  {
-   "type": "computer.commands",
-   "id": "evt_716d98fdf8064e0c90d37dd174d53e57",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.006516125053167343,
-   "data": {
-    "cmds": [
-     {
-      "cmd_id": "c_000000000001",
-      "line": "inspect 0 0 64 48",
-      "seq": 17,
-      "frame_seq": 17,
+    "create": {
       "mode": "guide",
-      "target": {
-       "x": 0,
-       "y": 0,
-       "display": 1
+      "modes": ["dry-run", "guide"]
+    },
+    "text": "what does the title say?",
+    "replies": ["inspect 0 0 64 48", "say \"It says Shopping.\""]
+  },
+  "app_notes_file": null,
+  "client": [
+    {
+      "type": "session.create",
+      "data": {
+        "client": "Freefall.app/0.3",
+        "displays": [
+          {
+            "id": 1,
+            "width_pt": 1512,
+            "height_pt": 982,
+            "scale": 2,
+            "origin": [0, 0]
+          }
+        ],
+        "modes": ["dry-run", "guide"],
+        "mode": "guide",
+        "input_backend": "dry-run",
+        "capabilities": ["ax.query", "ax.elements", "live", "voice.out"]
       }
-     }
-    ]
-   }
-  },
-  {
-   "type": "clock.report",
-   "id": "evt_cd8d2d0c4551441088f73d49c99bedfa",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.006630541989579797,
-   "data": {
-    "cmd_id": "c_000000000001",
-    "obs": 2.7,
-    "net": 0.1,
-    "inf": 0.0,
-    "line": 0.0,
-    "disp": 1.8,
-    "app": null,
-    "fb": null
-   }
-  },
-  {
-   "type": "computer.safety.started",
-   "id": "evt_1b8d4a902e0e4a31838ada1148c8d1ab",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.006880917004309595,
-   "data": {
-    "cmd_id": "c_000000000002"
-   }
-  },
-  {
-   "type": "computer.safety.finished",
-   "id": "evt_9d276a373baa48809c2dc2deaa10ae3e",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.006940582999959588,
-   "data": {
-    "cmd_id": "c_000000000002",
-    "outcome": "allow",
-    "risk": null,
-    "reason": ""
-   }
-  },
-  {
-   "type": "say",
-   "id": "evt_9602bafb458948d1b224655043a2b1a8",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.006959917023777962,
-   "data": {
-    "text": "It says Shopping."
-   }
-  },
-  {
-   "type": "computer.commands",
-   "id": "evt_ceddfa7b7ba84d6db4ccddf6a064afb9",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.006975542055442929,
-   "data": {
-    "cmds": [
-     {
-      "cmd_id": "c_000000000002",
-      "line": "say \"It says Shopping.\"",
-      "seq": 17,
-      "frame_seq": 17,
-      "mode": "guide"
-     }
-    ]
-   }
-  },
-  {
-   "type": "clock.report",
-   "id": "evt_7e85de46045340dcb3ef90bd01bbd287",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.00704649998806417,
-   "data": {
-    "cmd_id": "c_000000000002",
-    "obs": 4.8,
-    "net": 0.1,
-    "inf": 0.0,
-    "line": 0.0,
-    "disp": 0.2,
-    "app": null,
-    "fb": null
-   }
-  },
-  {
-   "type": "task.updated",
-   "id": "evt_263562e45ac445a38d81214368c56cd0",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.007517875055782497,
-   "data": {
-    "task_id": 1,
-    "title": "what does the title say?",
-    "state": "done",
-    "notes": [
-     "It says Shopping."
-    ],
-    "origin": "user"
-   }
-  },
-  {
-   "type": "computer.label.updated",
-   "id": "evt_3fd307339bb5471ea94bf4eb96d023d3",
-   "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
-   "ts": 0.007660832954570651,
-   "data": {
-    "label": "Listening"
-   }
-  }
- ],
- "model_calls": [
-  {
-   "messages": [
-    {
-     "role": "system",
-     "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
     },
     {
-     "role": "user",
-     "content": "User asks: what does the title say?\nTasks:\n#1 [active] what does the title say?\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 1 of 6. Reply with command lines only."
-    }
-   ],
-   "images": [
-    {
-     "seq": 17,
-     "width": 128,
-     "height": 96,
-     "label": ""
-    }
-   ]
-  },
-  {
-   "messages": [
-    {
-     "role": "system",
-     "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
+      "binary": {
+        "kind": 1,
+        "ts": 0.5,
+        "seq": 17,
+        "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
+      }
     },
     {
-     "role": "user",
-     "content": "User asks: what does the title say?\nTasks:\n#1 [active] what does the title say?\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: inspect 0 0 64 48 (ok)\nFeedback: Use image 1 for screen coordinates. Zooms from the previous turn use pixel bounds (left, top, right, bottom). Image 2 shows inspect (0, 0, 64, 48).\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 2 of 6. Reply with command lines only."
-    }
-   ],
-   "images": [
-    {
-     "seq": 17,
-     "width": 128,
-     "height": 96,
-     "label": ""
+      "type": "media.frame.meta",
+      "id": "evt_c2",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.1,
+      "data": {
+        "seq": 17,
+        "width": 128,
+        "height": 96,
+        "display": 1,
+        "scale": 2.0,
+        "changed_rect": []
+      }
     },
     {
-     "seq": 0,
-     "width": 256,
-     "height": 192,
-     "label": "inspect (0, 0, 64, 48)",
-     "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCADAAQADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD6pooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD//Z"
+      "type": "client.state",
+      "id": "evt_c3",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.1,
+      "data": {
+        "held": [],
+        "frontmost_app": null,
+        "pointer": {
+          "x": 10,
+          "y": 10
+        }
+      }
+    },
+    {
+      "type": "input.text.append",
+      "id": "evt_c4",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.1,
+      "data": {
+        "text": "what does the title say?"
+      }
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c5",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000001",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 9
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c6",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000002",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 14
     }
-   ]
-  }
- ],
- "decisions": []
+  ],
+  "brain": [
+    {
+      "type": "session.created",
+      "id": "evt_ccfbeafe1b984d4a8cb2566de1bdb7f9",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.000867250026203692,
+      "data": {
+        "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+        "brain": "freefall/0.2",
+        "provider": "fake:script",
+        "decider": "fake",
+        "stt": "fake:search",
+        "voice_local": false,
+        "screen_local": true
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_fc47ce89e9784415aa9161519467c425",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.0014624999603256583,
+      "data": {
+        "label": "Listening"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_e62224c43e2a4905b918a639bb932d3f",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.003961708047427237,
+      "data": {
+        "task_id": 1,
+        "title": "what does the title say?",
+        "state": "active",
+        "notes": [],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_5489c5e926974af293b5b804b6df4334",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.004387542023323476,
+      "data": {
+        "label": "Thinking"
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_c56669c539c5486f8735e7a8c4ec95f8",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.00494779204018414,
+      "data": {
+        "cmd_id": "c_000000000001"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_e39e4dc5054142b2a53e20365c9f7fb6",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.00615733303129673,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "ink.draw",
+      "id": "evt_c2a6341dd60e4e45996433e25a65f717",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.0062133329920470715,
+      "data": {
+        "shape": "rect",
+        "params": {
+          "x": 0,
+          "y": 0,
+          "w": 64,
+          "h": 48
+        },
+        "color": "#4285ff",
+        "ttl_ms": 1200
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_757e98b4a778474da8bf7c41c96273ae",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.006481250049546361,
+      "data": {
+        "label": "Working"
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_716d98fdf8064e0c90d37dd174d53e57",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.006516125053167343,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000001",
+            "line": "inspect 0 0 64 48",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide",
+            "target": {
+              "x": 0,
+              "y": 0,
+              "display": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_cd8d2d0c4551441088f73d49c99bedfa",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.006630541989579797,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "obs": 2.7,
+        "net": 0.1,
+        "inf": 0.0,
+        "line": 0.0,
+        "disp": 1.8,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_1b8d4a902e0e4a31838ada1148c8d1ab",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.006880917004309595,
+      "data": {
+        "cmd_id": "c_000000000002"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_9d276a373baa48809c2dc2deaa10ae3e",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.006940582999959588,
+      "data": {
+        "cmd_id": "c_000000000002",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "say",
+      "id": "evt_9602bafb458948d1b224655043a2b1a8",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.006959917023777962,
+      "data": {
+        "text": "It says Shopping."
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_ceddfa7b7ba84d6db4ccddf6a064afb9",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.006975542055442929,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000002",
+            "line": "say \"It says Shopping.\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide"
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_7e85de46045340dcb3ef90bd01bbd287",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.00704649998806417,
+      "data": {
+        "cmd_id": "c_000000000002",
+        "obs": 4.8,
+        "net": 0.1,
+        "inf": 0.0,
+        "line": 0.0,
+        "disp": 0.2,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_263562e45ac445a38d81214368c56cd0",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.007517875055782497,
+      "data": {
+        "task_id": 1,
+        "title": "what does the title say?",
+        "state": "done",
+        "notes": ["It says Shopping."],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_3fd307339bb5471ea94bf4eb96d023d3",
+      "session": "s_5e575ab2e8fa48aeb93e3ddfdce1b837",
+      "ts": 0.007660832954570651,
+      "data": {
+        "label": "Listening"
+      }
+    }
+  ],
+  "model_calls": [
+    {
+      "messages": [
+        {
+          "role": "system",
+          "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
+        },
+        {
+          "role": "user",
+          "content": "User asks: what does the title say?\nTasks:\n#1 [active] what does the title say?\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 1 of 6. Reply with command lines only."
+        }
+      ],
+      "images": [
+        {
+          "seq": 17,
+          "width": 128,
+          "height": 96,
+          "label": ""
+        }
+      ]
+    },
+    {
+      "messages": [
+        {
+          "role": "system",
+          "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
+        },
+        {
+          "role": "user",
+          "content": "User asks: what does the title say?\nTasks:\n#1 [active] what does the title say?\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: inspect 0 0 64 48 (ok)\nFeedback: Use image 1 for screen coordinates. Zooms from the previous turn use pixel bounds (left, top, right, bottom). Image 2 shows inspect (0, 0, 64, 48).\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 2 of 6. Reply with command lines only."
+        }
+      ],
+      "images": [
+        {
+          "seq": 17,
+          "width": 128,
+          "height": 96,
+          "label": ""
+        },
+        {
+          "seq": 0,
+          "width": 256,
+          "height": 192,
+          "label": "inspect (0, 0, 64, 48)",
+          "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCADAAQADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD6pooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigD//Z"
+        }
+      ]
+    }
+  ],
+  "decisions": []
 }

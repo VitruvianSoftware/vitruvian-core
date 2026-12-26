@@ -20,7 +20,7 @@
 
 """Records Freefall's `typed_text.py` and `brain/loop.py`'s `typed_kind`.
 
-    /private/tmp/claude-501/s/266241787212/scratchpad/oracle1226/bin/python -I record_typed_text.py typed_text.json
+/private/tmp/claude-501/s/266241787212/scratchpad/oracle1226/bin/python -I record_typed_text.py typed_text.json
 """
 
 import json
@@ -64,9 +64,7 @@ def main():
         None,
         "other reason",
     ]
-    typed_kinds = [
-        {"reason": r, "out": typed_kind(r)} for r in typed_kind_cases
-    ]
+    typed_kinds = [{"reason": r, "out": typed_kind(r)} for r in typed_kind_cases]
 
     placeholder_cases = [
         ("", "text"),
@@ -89,7 +87,7 @@ def main():
         "write: \u201csmart quotes\u201d",
         'cmd 1.2  type "unterminated',
         f'type "{CARD}"',
-        'rejected: \'type "abc"\' (too long)',
+        "rejected: 'type \"abc\"' (too long)",
         "press cmd+t",
         "",
         "type [typed 7 chars: text]",
@@ -135,9 +133,7 @@ def main():
         f"paid with {CARD}",
         "plain and plaintext",
     ]
-    stateful_scrub = [
-        {"text": s, "out": typed_text.scrub(s)} for s in stateful_inputs
-    ]
+    stateful_scrub = [{"text": s, "out": typed_text.scrub(s)} for s in stateful_inputs]
 
     # scrub_obj with and without keep.
     obj_input = {

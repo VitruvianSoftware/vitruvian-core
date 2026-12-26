@@ -56,7 +56,11 @@ fn outcome(action: &str) -> &str {
 fn line_sequences_get_pythons_verdicts() {
     let f = fixture();
     let seqs = f["sequences"].as_array().unwrap();
-    assert!(seqs.len() >= 90, "the fixture lost sequences: {}", seqs.len());
+    assert!(
+        seqs.len() >= 90,
+        "the fixture lost sequences: {}",
+        seqs.len()
+    );
     let off = seqs.iter().filter(|q| q["confirmations"] == false).count();
     assert!(off >= 19, "only {off} sequences with confirmations off");
     let mut checked = 0;

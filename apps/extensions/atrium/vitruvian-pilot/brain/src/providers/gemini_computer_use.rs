@@ -44,7 +44,10 @@ use super::http::{Http, failure_text, sse_json};
 use crate::frame::Frame;
 use crate::planner::{Message, ModelCall};
 
-pub const DEFAULT_MODEL: &str = "gemini-3.5-flash-lite";
+/// Pilot keeps the newer model its settings offer
+/// (`PilotModels.geminiComputerUseDefault`); Freefall 0.3.1 went to
+/// `gemini-3.5-flash-lite`.
+pub const DEFAULT_MODEL: &str = "gemini-4-neon";
 pub const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 pub const DEFAULT_ENVIRONMENT: &str = "ENVIRONMENT_DESKTOP";
 /// The model's grid: points run 0-999 on each axis.

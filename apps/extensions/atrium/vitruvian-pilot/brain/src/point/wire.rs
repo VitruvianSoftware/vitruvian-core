@@ -333,7 +333,10 @@ fn level(value: &Value, name: &str) -> Result<f64, WireError> {
         (0.0, "0")
     };
     if !(low..=1.0).contains(&x) {
-        return bad(format!("field '{name}' must be {low_str}..1, not {}", repr(value)));
+        return bad(format!(
+            "field '{name}' must be {low_str}..1, not {}",
+            repr(value)
+        ));
     }
     Ok(x)
 }

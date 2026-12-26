@@ -1,3 +1,23 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
 //! loop.py's rules around a turn's lines: what a repeated or refused line
 //! means, when a run is stuck, and how long to wait for the screen.
 
@@ -564,8 +584,7 @@ impl Session {
     /// yields once, so a look due at once never spins.
     async fn next_frame_or(&self, seq: Option<u64>, at: f64) {
         tokio::task::yield_now().await;
-        let end =
-            tokio::time::Instant::now() + Duration::from_secs_f64((at - self.now()).max(0.0));
+        let end = tokio::time::Instant::now() + Duration::from_secs_f64((at - self.now()).max(0.0));
         loop {
             let arrived = self.frame_arrived.notified();
             tokio::pin!(arrived);
@@ -640,11 +659,7 @@ impl Session {
     pub(super) fn held_back(&self, error: &str, frame: Option<&Frame>) -> bool {
         error.starts_with("held:")
             || (["stale_target", "off_target_window"].contains(&error)
-                && self
-                    .inner
-                    .lock()
-                    .unwrap()
-                    .frame_hold(frame.map(|f| f.seq)))
+                && self.inner.lock().unwrap().frame_hold(frame.map(|f| f.seq)))
     }
 
     /// `posted_nothing`: a refusal after which the app has surely done
@@ -678,8 +693,14 @@ mod tests {
         ] {
             assert_eq!(open_address(a), open_address(b));
         }
-        assert_ne!(open_address("https://a.dev/X"), open_address("https://a.dev/x"));
-        assert_ne!(open_address("https://a.dev/?q"), open_address("https://a.dev/"));
+        assert_ne!(
+            open_address("https://a.dev/X"),
+            open_address("https://a.dev/x")
+        );
+        assert_ne!(
+            open_address("https://a.dev/?q"),
+            open_address("https://a.dev/")
+        );
         assert_eq!(open_address("Notes"), "Notes");
         assert_eq!(open_address("9p:x"), "9p:x");
     }

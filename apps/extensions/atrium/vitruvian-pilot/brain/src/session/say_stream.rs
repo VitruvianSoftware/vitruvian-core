@@ -1,3 +1,23 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
 //! A say line's words while the model still writes it (loop.py `say_so_far`,
 //! dispatch.py `SayStream`), for a client that shows them.
 
@@ -21,20 +41,22 @@ fn say_so_far(parser: &LineParser) -> Option<String> {
         .trim_start_matches([' ', ':'])
         .chars()
         .find(|c| *c == '"' || *c == '\'')?;
-    [s.to_string(), format!("{s}{q}")].iter().find_map(|line| {
-        match parse_line(
-            line,
-            parser.width,
-            parser.height,
-            parser.count,
-            None,
-            parser.windows_keys,
-        ) {
-            Some(Parsed::Command(c)) if c.verb == "say" => Some(text_arg(&c)),
-            _ => None,
-        }
-    })
-    .filter(|text| !freefall_pycompat::text::strip(text).is_empty())
+    [s.to_string(), format!("{s}{q}")]
+        .iter()
+        .find_map(|line| {
+            match parse_line(
+                line,
+                parser.width,
+                parser.height,
+                parser.count,
+                None,
+                parser.windows_keys,
+            ) {
+                Some(Parsed::Command(c)) if c.verb == "say" => Some(text_arg(&c)),
+                _ => None,
+            }
+        })
+        .filter(|text| !freefall_pycompat::text::strip(text).is_empty())
 }
 
 /// One reply's streamed words. Dropped with words still showing (the turn
@@ -122,7 +144,15 @@ mod tests {
         assert_eq!(so_far("say \"Hel").as_deref(), Some("Hel"));
         assert_eq!(so_far("  SAY 'Hi th").as_deref(), Some("Hi th"));
         assert_eq!(so_far("say \"Done.\"").as_deref(), Some("Done."));
-        for none in ["", "sa", "say", "say \"", "say \"  ", "type \"Hel", "say \"a\\"] {
+        for none in [
+            "",
+            "sa",
+            "say",
+            "say \"",
+            "say \"  ",
+            "type \"Hel",
+            "say \"a\\",
+        ] {
             assert_eq!(so_far(none), None, "{none:?}");
         }
     }

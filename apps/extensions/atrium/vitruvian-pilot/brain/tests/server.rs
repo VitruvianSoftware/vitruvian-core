@@ -1226,7 +1226,9 @@ async fn an_app_drive_cannot_find_gets_one_more_try_and_no_third() {
     };
     assert_eq!(ended["data"]["state"], "stopped", "{ended}");
     assert!(
-        ended.to_string().contains("No app named \u{201c}Notez\u{201d}"),
+        ended
+            .to_string()
+            .contains("No app named \u{201c}Notez\u{201d}"),
         "{ended}"
     );
     assert_eq!(

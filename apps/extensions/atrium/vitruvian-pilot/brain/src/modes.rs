@@ -328,7 +328,10 @@ pub const RECOVERY_HINTS: &[(&str, &str)] = &[
 
 /// Windows client `bad_command` refusals mapped to recovery codes (`dispatch.py`).
 const WINDOWS_REFUSALS: &[(&str, &str)] = &[
-    ("bad_command: element has no press action", "element_no_press"),
+    (
+        "bad_command: element has no press action",
+        "element_no_press",
+    ),
     ("bad_command: the field is read-only", "element_read_only"),
     (
         "bad_command: could not read the current field value",

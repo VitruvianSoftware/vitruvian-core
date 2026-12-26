@@ -1,133 +1,5 @@
-diff --git a/app/Sources/FreefallClient/Capture.swift b/app/Sources/FreefallClient/Capture.swift
-index c831d549b..ca0807523 100644
---- a/app/Sources/FreefallClient/Capture.swift
-+++ b/app/Sources/FreefallClient/Capture.swift
-@@ -358,7 +358,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
-     func wireMaskLog() {
-         SecureFieldMask.shared.onLog = { [weak self] in self?.onLog?($0) }
-     }
--    public static let needsAccessibility = "Freefall needs Accessibility access to hide password fields, so no screen is sent until it is allowed in System Settings > Privacy & Security > Accessibility."
-+    public static let needsAccessibility = "\(Brand.name) needs Accessibility access to hide password fields, so no screen is sent until it is allowed in System Settings > Privacy & Security > Accessibility."
- 
-     /// The fields to mask, or nil when this frame is held.
-     func maskFields(_ scope: SecureFieldMask.Scope) -> [CGRect]? {
-diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/FreefallClient/ClientSession.swift
-index 29d0895ce..e4ec44873 100644
---- a/app/Sources/FreefallClient/ClientSession.swift
-+++ b/app/Sources/FreefallClient/ClientSession.swift
-@@ -378,7 +378,7 @@ public final class ClientSession {
-         return true
-     }
- 
--    public static let unverifiedBrain = "Another program is answering on the brain's port and could not prove it is the brain Freefall started. Nothing was sent to it."
-+    public static let unverifiedBrain = "Another program is answering on the brain's port and could not prove it is the brain \(Brand.name) started. Nothing was sent to it."
- 
-     /// A capturer for this session. A restart (Private mode retry) continues
-     /// the numbering: the brain refuses a frame whose seq is not above the
-diff --git a/app/Sources/FreefallClient/SecureFieldMask.swift b/app/Sources/FreefallClient/SecureFieldMask.swift
-index 7f7097214..eaac6d780 100644
---- a/app/Sources/FreefallClient/SecureFieldMask.swift
-+++ b/app/Sources/FreefallClient/SecureFieldMask.swift
-@@ -54,10 +54,10 @@ public final class SecureFieldMask: @unchecked Sendable {
-             switch self {
-             case .noAccess: return "Allow Accessibility to share the screen"
-             case .noBounds: return "Screen paused: a password field is focused"
--            case .focusedUnknown: return "Freefall can't check the focused field for a password. Click into the app to continue."
--            case .webFieldUnknown: return "Freefall can't check this page for password fields. Click into the page to continue."
-+            case .focusedUnknown: return "\(Brand.name) can't check the focused field for a password. Click into the app to continue."
-+            case .webFieldUnknown: return "\(Brand.name) can't check this page for password fields. Click into the page to continue."
-             case .webPageTooLarge: return "This page is too large to check for password fields. Click into a field to continue."
--            case .webPageHidden: return "Freefall can't see this page's content, so it can't check it for password fields."
-+            case .webPageHidden: return "\(Brand.name) can't see this page's content, so it can't check it for password fields."
-             }
-         }
-     }
-diff --git a/app/Sources/FreefallClient/UI/BuddyModel.swift b/app/Sources/FreefallClient/UI/BuddyModel.swift
-index e2b9a9e94..d1b5efd24 100644
---- a/app/Sources/FreefallClient/UI/BuddyModel.swift
-+++ b/app/Sources/FreefallClient/UI/BuddyModel.swift
-@@ -138,7 +138,7 @@ public final class BuddyModel: ObservableObject {
-         labelText = text ?? s.word
-         if changed {
-             lastStateChange = Self.now
--            Announcer.shared.announce("Freefall is \(labelText.isEmpty ? "idle" : labelText)")
-+            Announcer.shared.announce("\(Brand.name) is \(labelText.isEmpty ? "idle" : labelText)")
-         }
-         errorStart = s == .error ? Self.now : nil
-         if s == .done { burstStart = Self.now }
-@@ -192,7 +192,7 @@ public final class BuddyModel: ObservableObject {
-     public func requestConfirm(id: String, summary: String, countdown: Double) {
-         confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock())
-         set(state: .waiting, text: "Waiting for you")
--        Announcer.shared.announce("Freefall wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
-+        Announcer.shared.announce("\(Brand.name) wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
-     }
- 
-     /// A "no" always counts. A "yes" counts only from the user: never in the
-diff --git a/app/Sources/FreefallClient/UI/BuddyViews.swift b/app/Sources/FreefallClient/UI/BuddyViews.swift
-index 436fa7320..705ff6dfd 100644
---- a/app/Sources/FreefallClient/UI/BuddyViews.swift
-+++ b/app/Sources/FreefallClient/UI/BuddyViews.swift
-@@ -173,7 +173,7 @@ public struct LabelPill: View {
-         .floatingSurface(Capsule(), material: .ultraThinMaterial)
-         .fixedSize()
-         .accessibilityElement(children: .combine)
--        .accessibilityLabel("Freefall, \(text)")
-+        .accessibilityLabel("\(Brand.name), \(text)")
-     }
- 
-     @ViewBuilder var labelText: some View {
-@@ -241,7 +241,7 @@ public struct ConfirmPill: View {
-         .floatingSurface(Capsule(), material: .ultraThinMaterial)
-         .fixedSize()
-         .accessibilityElement(children: .contain)
--        .accessibilityLabel("Freefall wants to \(summary.lowercased()) in \(secs) seconds")
-+        .accessibilityLabel("\(Brand.name) wants to \(summary.lowercased()) in \(secs) seconds")
-         .accessibilityAction(named: "Cancel", onCancel)
-         .accessibilityAction(named: "Do it now") { onApprove(.accessibility) }
-     }
-diff --git a/app/Sources/FreefallClient/UI/DrawLayer.swift b/app/Sources/FreefallClient/UI/DrawLayer.swift
-index 8a870469e..a4da324e7 100644
---- a/app/Sources/FreefallClient/UI/DrawLayer.swift
-+++ b/app/Sources/FreefallClient/UI/DrawLayer.swift
-@@ -410,14 +410,14 @@ struct NoteCard: View {
-         VStack(alignment: .leading, spacing: 4) {
-             HStack(spacing: 5) {
-                 Image(systemName: icon ?? "text.bubble.fill").foregroundStyle(accent).font(.system(size: 11, weight: .semibold))
--                Text("Freefall").font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
-+                Text(Brand.name).font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
-             }
-             .frame(height: DrawMetrics.cardHeader - 4)
-             Text(text).font(Font(DrawMetrics.cardFont)).foregroundStyle(Theme.Palette.ink)
-                 .fixedSize(horizontal: false, vertical: true)
-         }
-         .accessibilityElement(children: .combine)
--        .accessibilityLabel("Freefall note: \(text)")
-+        .accessibilityLabel("\(Brand.name) note: \(text)")
-         .padding(.horizontal, 14)
-         .padding(.vertical, 11)
-         .overlay(alignment: .leading) {
-@@ -440,7 +440,7 @@ struct AnswerCard: View {
-         VStack(alignment: .leading, spacing: 0) {
-             HStack(spacing: 6) {
-                 Image(systemName: icon ?? "text.bubble.fill").foregroundStyle(accent).font(.system(size: 12, weight: .semibold))
--                Text("Freefall").font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
-+                Text(Brand.name).font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
-                 Spacer()
-                 // Plain SwiftUI taps (no AppKit buttons): the same in the panel and in offscreen renders.
-                 CardButton(title: copied ? "Copied" : "Copy", symbol: copied ? "checkmark" : "doc.on.doc", help: "Copy the answer") {
-@@ -466,7 +466,7 @@ struct AnswerCard: View {
-         // Belt and braces with attributed(): no URL ever opens from the card.
-         .environment(\.openURL, OpenURLAction { _ in .discarded })
-         .accessibilityElement(children: .contain)
--        .accessibilityLabel("Freefall's answer")
-+        .accessibilityLabel("\(Brand.name)'s answer")
-     }
- 
-     var blocks: some View {
 diff --git a/app/Sources/FreefallClient/Brand.swift b/app/Sources/FreefallClient/Brand.swift
 new file mode 100644
-index 000000000..7477beb5a
 --- /dev/null
 +++ b/app/Sources/FreefallClient/Brand.swift
 @@ -0,0 +1,13 @@
@@ -144,3 +16,182 @@ index 000000000..7477beb5a
 +        return set.isEmpty ? "Freefall" : set
 +    }()
 +}
+diff --git a/app/Sources/FreefallClient/Capture.swift b/app/Sources/FreefallClient/Capture.swift
+--- a/app/Sources/FreefallClient/Capture.swift
++++ b/app/Sources/FreefallClient/Capture.swift
+@@ -520,7 +520,7 @@
+     /// Names the page that holds the switch on this macOS: Device Control and
+     /// Data Access on 27.0 to 27.2, not Accessibility (public #1582, #1595).
+     static func accessibilityMessage(page: String) -> String {
+-        "Freefall needs Accessibility access to hide password fields, so no screen is sent until it is allowed in System Settings > Privacy & Security > \(page)."
++        "\(Brand.name) needs Accessibility access to hide password fields, so no screen is sent until it is allowed in System Settings > Privacy & Security > \(page)."
+     }
+ 
+     /// On-screen windows now, as CGWindowListCopyWindowInfo reports them.
+diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/FreefallClient/ClientSession.swift
+--- a/app/Sources/FreefallClient/ClientSession.swift
++++ b/app/Sources/FreefallClient/ClientSession.swift
+@@ -469,7 +469,7 @@
+         return true
+     }
+ 
+-    public static let unverifiedBrain = "Another program is answering on the brain's port and could not prove it is the brain Freefall started. Nothing was sent to it."
++    public static let unverifiedBrain = "Another program is answering on the brain's port and could not prove it is the brain \(Brand.name) started. Nothing was sent to it."
+ 
+     /// A capturer for this session. A restart (Private mode retry) continues
+     /// the numbering: the brain refuses a frame whose seq is not above the
+@@ -1670,9 +1670,9 @@
+     var lastGiveBack: Double?
+     static let giveBackEvery: Double = 10
+ 
+-    static let freefallWasInFront = ExecOutcome(
++    static var freefallWasInFront: ExecOutcome { ExecOutcome(
+         ok: false, error: "stale_target", via: "none",
+-        observed: ["detail": "Freefall was in front; the app the user was in is in front again, nothing was posted"])
++        observed: ["detail": "\(Brand.name) was in front; the app the user was in is in front again, nothing was posted"]) }
+ 
+     /// Lines whose keys or pointer go to the app in front in Drive.
+     static func postsToFront(_ c: Command) -> Bool {
+@@ -1726,9 +1726,9 @@
+     /// Closes the command box (set by the app); the app in front then has the keyboard again.
+     public var closeCommandBox: () -> Void = {}
+ 
+-    static let commandBoxHadKeyboard = ExecOutcome(
++    static var commandBoxHadKeyboard: ExecOutcome { ExecOutcome(
+         ok: false, error: "stale_target", via: "none",
+-        observed: ["detail": "the Freefall command box had the keyboard; it was closed, nothing was posted"])
++        observed: ["detail": "the \(Brand.name) command box had the keyboard; it was closed, nothing was posted"]) }
+ 
+     /// Lines whose keys go to the key window in Drive. Clicks are not among
+     /// them: a click on another app's window takes the keyboard from the box
+diff --git a/app/Sources/FreefallClient/Executor.swift b/app/Sources/FreefallClient/Executor.swift
+--- a/app/Sources/FreefallClient/Executor.swift
++++ b/app/Sources/FreefallClient/Executor.swift
+@@ -180,9 +180,9 @@
+         }
+         return nil
+     }
+-    static let ownWindowPoint = "a Freefall window is at that point; nothing was posted"
+-    static let ownWindowKeys = "Freefall is the app in front, so keys would go to it; nothing was posted"
+-    static let ownBoxKeys = "the Freefall command box has the keyboard, so keys would go to it; nothing was posted"
++    static var ownWindowPoint: String { "a \(Brand.name) window is at that point; nothing was posted" }
++    static var ownWindowKeys: String { "\(Brand.name) is the app in front, so keys would go to it; nothing was posted" }
++    static var ownBoxKeys: String { "the \(Brand.name) command box has the keyboard, so keys would go to it; nothing was posted" }
+     /// The command box, a non-activating panel, is the key window: keys go
+     /// to it though another app is in front. Replaceable in tests.
+     public var commandBoxHasKeyboard: () -> Bool = { CommandBoxKeyboard.shared.held }
+@@ -593,7 +593,7 @@
+         // Never Freefall itself (a shared app named Freefall, a pid it was told).
+         if pid == ownPID {
+             return ExecOutcome(ok: false, error: "stale_target", via: "none",
+-                               observed: ["detail": "the events would go to Freefall itself; nothing was posted"])
++                               observed: ["detail": "the events would go to \(Brand.name) itself; nothing was posted"])
+         }
+         if !held.isEmpty && lastPID != pid {
+             releaseAll()
+diff --git a/app/Sources/FreefallClient/SecureFieldMask.swift b/app/Sources/FreefallClient/SecureFieldMask.swift
+--- a/app/Sources/FreefallClient/SecureFieldMask.swift
++++ b/app/Sources/FreefallClient/SecureFieldMask.swift
+@@ -55,10 +55,10 @@
+             switch self {
+             case .noAccess: return "Allow Accessibility to share the screen"
+             case .noBounds: return "Screen paused: a password field is focused"
+-            case .focusedUnknown: return "Freefall can't check the focused field for a password. Click into the app to continue."
+-            case .webFieldUnknown: return "Freefall can't check this page for password fields. Click into the page to continue."
++            case .focusedUnknown: return "\(Brand.name) can't check the focused field for a password. Click into the app to continue."
++            case .webFieldUnknown: return "\(Brand.name) can't check this page for password fields. Click into the page to continue."
+             case .webPageTooLarge: return "This page is too large to check for password fields. Click into a field to continue."
+-            case .webPageHidden: return "Freefall can't see this page's content, so it can't check it for password fields."
++            case .webPageHidden: return "\(Brand.name) can't see this page's content, so it can't check it for password fields."
+             }
+         }
+     }
+diff --git a/app/Sources/FreefallClient/UI/BuddyModel.swift b/app/Sources/FreefallClient/UI/BuddyModel.swift
+--- a/app/Sources/FreefallClient/UI/BuddyModel.swift
++++ b/app/Sources/FreefallClient/UI/BuddyModel.swift
+@@ -184,7 +184,7 @@
+         labelText = text ?? s.word
+         if changed {
+             lastStateChange = Self.now
+-            Announcer.shared.announce("Freefall is \(labelText.isEmpty ? "idle" : labelText)")
++            Announcer.shared.announce("\(Brand.name) is \(labelText.isEmpty ? "idle" : labelText)")
+         }
+         errorStart = s == .error ? Self.now : nil
+         if s == .done { burstStart = Self.now }
+@@ -274,7 +274,7 @@
+     public func requestConfirm(id: String, summary: String, countdown: Double) {
+         confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock())
+         set(state: .waiting, text: "Waiting for you")
+-        Announcer.shared.announce("Freefall wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
++        Announcer.shared.announce("\(Brand.name) wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
+     }
+ 
+     /// A "no" always counts, at once. A "yes" counts only from the user:
+diff --git a/app/Sources/FreefallClient/UI/BuddyViews.swift b/app/Sources/FreefallClient/UI/BuddyViews.swift
+--- a/app/Sources/FreefallClient/UI/BuddyViews.swift
++++ b/app/Sources/FreefallClient/UI/BuddyViews.swift
+@@ -157,7 +157,7 @@
+             Circle().fill(state.dot).frame(width: 6, height: 6)
+                 .opacity(state == .listening ? 0.55 + 0.45 * cos(2 * .pi * time / 1.2) : 1)
+             labelText
+-                .accessibilityLabel("Freefall, \(text)")
++                .accessibilityLabel("\(Brand.name), \(text)")
+             // The word, not only an icon: the way out is obvious (Esc twice
+             // does the same through onStop).
+             Button(action: onStop) {
+@@ -171,7 +171,7 @@
+                 .contentShape(Capsule())
+             }
+             .buttonStyle(.plain)
+-            .accessibilityLabel("Stop Freefall")
++            .accessibilityLabel("Stop \(Brand.name)")
+             .background(GeometryReader { g in
+                 Color.clear.preference(key: StopFrameKey.self, value: g.frame(in: .named("overlay")))
+             })
+@@ -258,7 +258,7 @@
+         .floatingSurface(Capsule(), material: .ultraThinMaterial)
+         .fixedSize()
+         .accessibilityElement(children: .contain)
+-        .accessibilityLabel("Freefall wants to \(summary.lowercased()) in \(secs) seconds")
++        .accessibilityLabel("\(Brand.name) wants to \(summary.lowercased()) in \(secs) seconds")
+         .accessibilityAction(named: "Cancel", onCancel)
+         .accessibilityAction(named: "Do it now") { onApprove(.accessibility) }
+     }
+diff --git a/app/Sources/FreefallClient/UI/DrawLayer.swift b/app/Sources/FreefallClient/UI/DrawLayer.swift
+--- a/app/Sources/FreefallClient/UI/DrawLayer.swift
++++ b/app/Sources/FreefallClient/UI/DrawLayer.swift
+@@ -410,14 +410,14 @@
+         VStack(alignment: .leading, spacing: 4) {
+             HStack(spacing: 5) {
+                 Image(systemName: icon ?? "text.bubble.fill").foregroundStyle(accent).font(.system(size: 11, weight: .semibold))
+-                Text("Freefall").font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
++                Text(Brand.name).font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
+             }
+             .frame(height: DrawMetrics.cardHeader - 4)
+             Text(text).font(Font(DrawMetrics.cardFont)).foregroundStyle(Theme.Palette.ink)
+                 .fixedSize(horizontal: false, vertical: true)
+         }
+         .accessibilityElement(children: .combine)
+-        .accessibilityLabel("Freefall note: \(text)")
++        .accessibilityLabel("\(Brand.name) note: \(text)")
+         .padding(.horizontal, 14)
+         .padding(.vertical, 11)
+         .overlay(alignment: .leading) {
+@@ -440,7 +440,7 @@
+         VStack(alignment: .leading, spacing: 0) {
+             HStack(spacing: 6) {
+                 Image(systemName: icon ?? "text.bubble.fill").foregroundStyle(accent).font(.system(size: 12, weight: .semibold))
+-                Text("Freefall").font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
++                Text(Brand.name).font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
+                 Spacer()
+                 // Plain SwiftUI taps (no AppKit buttons): the same in the panel and in offscreen renders.
+                 CardButton(title: copied ? "Copied" : "Copy", symbol: copied ? "checkmark" : "doc.on.doc", help: "Copy the answer") {
+@@ -466,7 +466,7 @@
+         // Belt and braces with attributed(): no URL ever opens from the card.
+         .environment(\.openURL, OpenURLAction { _ in .discarded })
+         .accessibilityElement(children: .contain)
+-        .accessibilityLabel("Freefall's answer")
++        .accessibilityLabel("\(Brand.name)'s answer")
+     }
+ 
+     var blocks: some View {

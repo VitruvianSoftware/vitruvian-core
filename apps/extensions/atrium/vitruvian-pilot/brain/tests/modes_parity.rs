@@ -157,7 +157,9 @@ fn held_shortcuts_match_python() {
             c["private_drive"].as_bool().unwrap(),
         );
         if got != want {
-            failures.push(format!("{text} held={held:?} on {p:?}: rust {got:?}, python {want:?}"));
+            failures.push(format!(
+                "{text} held={held:?} on {p:?}: rust {got:?}, python {want:?}"
+            ));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -189,7 +191,10 @@ fn recovery_hints_error_codes_and_not_installed_match_python() {
     if let Some(dh) = f.get("drive_hints").and_then(Value::as_object) {
         for (k, v) in dh {
             assert_eq!(
-                DRIVE_HINTS.iter().find(|(ck, _)| *ck == k).map(|(_, hv)| *hv),
+                DRIVE_HINTS
+                    .iter()
+                    .find(|(ck, _)| *ck == k)
+                    .map(|(_, hv)| *hv),
                 v.as_str(),
                 "DRIVE_HINTS[{k:?}]"
             );

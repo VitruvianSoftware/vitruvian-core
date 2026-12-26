@@ -111,7 +111,9 @@ def playback_cases():
         voice = [math.sin(i * 0.087) for i in range(len(echo))]
         echo_power = sum(x * x for x in echo) / len(echo)
         gain = math.sqrt(
-            echo_power * 10 ** (-below_db / 10) / (sum(v * v for v in voice) / len(voice))
+            echo_power
+            * 10 ** (-below_db / 10)
+            / (sum(v * v for v in voice) / len(voice))
         )
         stop = [e + int(gain * v) for e, v in zip(echo, voice, strict=True)]
         cases.append(
@@ -218,8 +220,16 @@ def transcript_cases():
             "exact_and_short_replies",
             10.0,
             [
-                {"op": "note", "text": "Opening the Downloads folder for you now.", "now": 1.0},
-                {"op": "is_echo", "text": "Opening the Downloads folder for you now.", "now": 2.0},
+                {
+                    "op": "note",
+                    "text": "Opening the Downloads folder for you now.",
+                    "now": 1.0,
+                },
+                {
+                    "op": "is_echo",
+                    "text": "Opening the Downloads folder for you now.",
+                    "now": 2.0,
+                },
                 {"op": "is_echo", "text": "open the Downloads folder", "now": 2.0},
                 {"op": "is_echo", "text": "Opening the Downloads", "now": 2.0},
                 {"op": "note", "text": "I saved your file.", "now": 3.0},
@@ -367,9 +377,21 @@ def transcript_cases():
             "window_expiry_keep_limit_and_clear",
             10.0,
             [
-                {"op": "note", "text": "This is the first remembered reply.", "now": 1.0},
-                {"op": "is_echo", "text": "This is the first remembered reply.", "now": 11.0},
-                {"op": "is_echo", "text": "This is the first remembered reply.", "now": 11.01},
+                {
+                    "op": "note",
+                    "text": "This is the first remembered reply.",
+                    "now": 1.0,
+                },
+                {
+                    "op": "is_echo",
+                    "text": "This is the first remembered reply.",
+                    "now": 11.0,
+                },
+                {
+                    "op": "is_echo",
+                    "text": "This is the first remembered reply.",
+                    "now": 11.01,
+                },
                 *[
                     {
                         "op": "note",

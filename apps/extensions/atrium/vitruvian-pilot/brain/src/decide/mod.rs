@@ -499,23 +499,26 @@ impl Structured {
         let s = |v: &str| Ordered::String(v.into());
         let question = |q: &Question| {
             Ordered::Object(vec![
-            ("name".into(), s(q.name)),
-            ("type".into(), s(q.kind.name())),
-            ("instructions".into(), s(q.instructions)),
-            ("options".into(), Ordered::Null),
-            (
-                "levels".into(),
-                match q.kind {
-                    Kind::Score(levels) => Ordered::Number(levels.into()),
-                    Kind::Predicate => Ordered::Null,
-                },
-            ),
-        ])
+                ("name".into(), s(q.name)),
+                ("type".into(), s(q.kind.name())),
+                ("instructions".into(), s(q.instructions)),
+                ("options".into(), Ordered::Null),
+                (
+                    "levels".into(),
+                    match q.kind {
+                        Kind::Score(levels) => Ordered::Number(levels.into()),
+                        Kind::Predicate => Ordered::Null,
+                    },
+                ),
+            ])
         };
         dumps(&Ordered::Object(vec![
             ("text".into(), s(text)),
             ("state".into(), Ordered::Null),
-            ("questions".into(), Ordered::Array(qs.iter().map(question).collect())),
+            (
+                "questions".into(),
+                Ordered::Array(qs.iter().map(question).collect()),
+            ),
         ]))
     }
 }

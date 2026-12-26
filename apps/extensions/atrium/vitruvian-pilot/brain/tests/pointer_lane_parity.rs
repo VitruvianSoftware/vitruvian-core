@@ -292,11 +292,17 @@ fn privacy_inputs_match_python() {
     }
     let mut in_png = vec![];
     painted(40, 30, &json!([[10, 10, 30, 30, 255, 255, 255]]))
-        .write_to(&mut std::io::Cursor::new(&mut in_png), image::ImageFormat::Png)
+        .write_to(
+            &mut std::io::Cursor::new(&mut in_png),
+            image::ImageFormat::Png,
+        )
         .unwrap();
     let mut all_png = vec![];
     painted(40, 30, &json!([[0, 0, 40, 30, 255, 255, 255]]))
-        .write_to(&mut std::io::Cursor::new(&mut all_png), image::ImageFormat::Png)
+        .write_to(
+            &mut std::io::Cursor::new(&mut all_png),
+            image::ImageFormat::Png,
+        )
         .unwrap();
     let cases = pi["lit_outside_rects"].as_array().unwrap();
     assert_eq!(

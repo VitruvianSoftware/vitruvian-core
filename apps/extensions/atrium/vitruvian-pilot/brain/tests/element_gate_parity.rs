@@ -134,7 +134,11 @@ fn extra_element_gate_rules_match_pythons() {
     let extra = f["extra_cases"]
         .as_array()
         .expect("extra_cases present in element_gate.json");
-    assert!(extra.len() >= 100, "expected >= 100 extra cases, got {}", extra.len());
+    assert!(
+        extra.len() >= 100,
+        "expected >= 100 extra cases, got {}",
+        extra.len()
+    );
     for (idx, case) in extra.iter().enumerate() {
         let plat = Platform::parse(case["platform"].as_str().unwrap()).expect("platform");
         let confirmations = case["confirmations"].as_bool().unwrap_or(true);
@@ -167,10 +171,11 @@ fn extra_element_gate_rules_match_pythons() {
             parse_table(&m).expect("valid extra table")
         });
         let p_els = parsed_table.as_ref().map(parser_elements);
-        let parse = |line: &str| match parse_line(line, Some(150), Some(120), 0, p_els.as_ref(), false) {
-            Some(Parsed::Command(c)) => Some(c),
-            _ => None,
-        };
+        let parse =
+            |line: &str| match parse_line(line, Some(150), Some(120), 0, p_els.as_ref(), false) {
+                Some(Parsed::Command(c)) => Some(c),
+                _ => None,
+            };
         for b in case["before"].as_array().into_iter().flatten() {
             let b = parse(b.as_str().unwrap()).expect("before line");
             check_with(
@@ -186,7 +191,10 @@ fn extra_element_gate_rules_match_pythons() {
         }
         let line = case["line"].as_str().unwrap();
         let Some(cmd) = parse(line) else {
-            assert_eq!(case["parsed"], false, "extra[{idx}] {line}: Python parsed it");
+            assert_eq!(
+                case["parsed"], false,
+                "extra[{idx}] {line}: Python parsed it"
+            );
             continue;
         };
         let plan = Plan {

@@ -798,11 +798,16 @@ def main():
     box_cases = []
     for pts in ([], [(10, 20, 30, 40)], [(0, 5, 10, 10), (20, 1, 5, 15)]):
         try:
-            box_cases.append({"points": [list(p) for p in pts], "ok": list(privacy.box_around(pts))})
+            box_cases.append(
+                {"points": [list(p) for p in pts], "ok": list(privacy.box_around(pts))}
+            )
         except ValueError as exc:
             box_cases.append({"points": [list(p) for p in pts], "error": str(exc)})
     rects_cases = [
-        {"rects": [["0", "0", "10", "10"], [0, 0, 10, 10]], "filtered": privacy._rects([["0", "0", "10", "10"], [0, 0, 10, 10]])},
+        {
+            "rects": [["0", "0", "10", "10"], [0, 0, 10, 10]],
+            "filtered": privacy._rects([["0", "0", "10", "10"], [0, 0, 10, 10]]),
+        },
         {"rects": [[0, 0, None, 10]], "filtered": privacy._rects([[0, 0, None, 10]])},
         {"rects": [[0, 0, 10]], "filtered": privacy._rects([[0, 0, 10]])},
         {"rects": [[0, 0, True, 10]], "filtered": privacy._rects([[0, 0, True, 10]])},

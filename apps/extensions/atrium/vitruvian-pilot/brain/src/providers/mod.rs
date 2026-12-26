@@ -370,8 +370,7 @@ pub fn anthropic_output_budget(model: &str, max_tokens: u32) -> u32 {
     if !model.contains("claude") {
         return max_tokens;
     }
-    static CLAUDE_GENERATION: std::sync::OnceLock<fancy_regex::Regex> =
-        std::sync::OnceLock::new();
+    static CLAUDE_GENERATION: std::sync::OnceLock<fancy_regex::Regex> = std::sync::OnceLock::new();
     let re = CLAUDE_GENERATION.get_or_init(|| {
         fancy_regex::Regex::new(r"claude-(?:[a-z]+-)?(\d+)").expect("valid claude regex")
     });
@@ -381,7 +380,11 @@ pub fn anthropic_output_budget(model: &str, max_tokens: u32) -> u32 {
     {
         return max_tokens;
     }
-    max_tokens.max(max_tokens.saturating_add(ANTHROPIC_THINKING_HEADROOM).min(ANTHROPIC_MAX_OUTPUT_CAP))
+    max_tokens.max(
+        max_tokens
+            .saturating_add(ANTHROPIC_THINKING_HEADROOM)
+            .min(ANTHROPIC_MAX_OUTPUT_CAP),
+    )
 }
 
 fn requires_unit_temperature(model: &str) -> bool {
@@ -996,7 +999,10 @@ impl Model {
                     }
                 }
                 Some("message_delta") => {
-                    self.note_end(ev.get("delta").and_then(|d| d.get("stop_reason")), "max_tokens");
+                    self.note_end(
+                        ev.get("delta").and_then(|d| d.get("stop_reason")),
+                        "max_tokens",
+                    );
                     if let Some(u) = ev.get("usage") {
                         let inp = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
                         let out = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);

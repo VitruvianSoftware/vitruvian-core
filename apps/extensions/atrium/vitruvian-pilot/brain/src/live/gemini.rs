@@ -815,11 +815,8 @@ impl Backend for GeminiBackend {
                 match self.recv_message().await {
                     Ok(msg) => {
                         let mut s = self.state.lock().unwrap();
-                        let evs = parse_events(
-                            &msg,
-                            &mut s.caption,
-                            std::slice::from_ref(&self.key),
-                        );
+                        let evs =
+                            parse_events(&msg, &mut s.caption, std::slice::from_ref(&self.key));
                         s.queued.extend(evs);
                     }
                     Err(e) => {

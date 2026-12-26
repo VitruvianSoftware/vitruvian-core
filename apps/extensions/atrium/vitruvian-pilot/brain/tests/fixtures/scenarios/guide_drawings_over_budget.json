@@ -1,873 +1,850 @@
 {
- "scenario": {
-  "name": "guide_drawings_over_budget",
-  "provider": "fake:script",
-  "create": {
-   "mode": "guide",
-   "modes": [
-    "dry-run",
-    "guide"
-   ],
-   "capabilities": [
-    "ax.query",
-    "ax.elements",
-    "live",
-    "voice.out",
-    "draw"
-   ]
-  },
-  "text": "show me everything",
-  "replies": [
-   "box 0 0 10 10 \"a\"\nbox 10 0 10 10 \"b\"\nbox 20 0 10 10 \"c\"\nbox 30 0 10 10 \"d\"\nbox 40 0 10 10 \"e\"\nbox 50 0 10 10 \"f\"\nbox 60 0 10 10 \"g\"\nbox 70 0 10 10 \"h\"\nanswer \"Eight parts\""
-  ]
- },
- "app_notes_file": null,
- "client": [
-  {
-   "type": "session.create",
-   "data": {
-    "client": "Freefall.app/0.3",
-    "displays": [
-     {
-      "id": 1,
-      "width_pt": 1512,
-      "height_pt": 982,
-      "scale": 2,
-      "origin": [
-       0,
-       0
-      ]
-     }
-    ],
-    "modes": [
-     "dry-run",
-     "guide"
-    ],
-    "mode": "guide",
-    "input_backend": "dry-run",
-    "capabilities": [
-     "ax.query",
-     "ax.elements",
-     "live",
-     "voice.out",
-     "draw"
-    ]
-   }
-  },
-  {
-   "binary": {
-    "kind": 1,
-    "ts": 0.5,
-    "seq": 17,
-    "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
-   }
-  },
-  {
-   "type": "media.frame.meta",
-   "id": "evt_c2",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.1,
-   "data": {
-    "seq": 17,
-    "width": 128,
-    "height": 96,
-    "display": 1,
-    "scale": 2.0,
-    "changed_rect": []
-   }
-  },
-  {
-   "type": "client.state",
-   "id": "evt_c3",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.1,
-   "data": {
-    "held": [],
-    "frontmost_app": null,
-    "pointer": {
-     "x": 10,
-     "y": 10
-    }
-   }
-  },
-  {
-   "type": "input.text.append",
-   "id": "evt_c4",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.1,
-   "data": {
-    "text": "show me everything"
-   }
-  },
-  {
-   "type": "computer.command.results",
-   "id": "evt_c5",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.1,
-   "data": {
-    "results": [
-     {
-      "cmd_id": "c_000000000001",
-      "ok": true,
-      "at": 1.0,
-      "observed": {
-       "via": "dry-run",
-       "planned": []
-      }
-     }
-    ]
-   },
-   "after_brain": 8
-  },
-  {
-   "type": "computer.command.results",
-   "id": "evt_c6",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.1,
-   "data": {
-    "results": [
-     {
-      "cmd_id": "c_000000000002",
-      "ok": true,
-      "at": 1.0,
-      "observed": {
-       "via": "dry-run",
-       "planned": []
-      }
-     }
-    ]
-   },
-   "after_brain": 12
-  },
-  {
-   "type": "computer.command.results",
-   "id": "evt_c7",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.1,
-   "data": {
-    "results": [
-     {
-      "cmd_id": "c_000000000003",
-      "ok": true,
-      "at": 1.0,
-      "observed": {
-       "via": "dry-run",
-       "planned": []
-      }
-     }
-    ]
-   },
-   "after_brain": 16
-  },
-  {
-   "type": "computer.command.results",
-   "id": "evt_c8",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.1,
-   "data": {
-    "results": [
-     {
-      "cmd_id": "c_000000000004",
-      "ok": true,
-      "at": 1.0,
-      "observed": {
-       "via": "dry-run",
-       "planned": []
-      }
-     }
-    ]
-   },
-   "after_brain": 20
-  },
-  {
-   "type": "computer.command.results",
-   "id": "evt_c9",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.1,
-   "data": {
-    "results": [
-     {
-      "cmd_id": "c_000000000005",
-      "ok": true,
-      "at": 1.0,
-      "observed": {
-       "via": "dry-run",
-       "planned": []
-      }
-     }
-    ]
-   },
-   "after_brain": 24
-  },
-  {
-   "type": "computer.command.results",
-   "id": "evt_c10",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.1,
-   "data": {
-    "results": [
-     {
-      "cmd_id": "c_000000000006",
-      "ok": true,
-      "at": 1.0,
-      "observed": {
-       "via": "dry-run",
-       "planned": []
-      }
-     }
-    ]
-   },
-   "after_brain": 28
-  },
-  {
-   "type": "computer.command.results",
-   "id": "evt_c11",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.1,
-   "data": {
-    "results": [
-     {
-      "cmd_id": "c_000000000007",
-      "ok": true,
-      "at": 1.0,
-      "observed": {
-       "via": "dry-run",
-       "planned": []
-      }
-     }
-    ]
-   },
-   "after_brain": 32
-  },
-  {
-   "type": "computer.command.results",
-   "id": "evt_c12",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.1,
-   "data": {
-    "results": [
-     {
-      "cmd_id": "c_000000000008",
-      "ok": true,
-      "at": 1.0,
-      "observed": {
-       "via": "dry-run",
-       "planned": []
-      }
-     }
-    ]
-   },
-   "after_brain": 36
-  },
-  {
-   "type": "computer.command.results",
-   "id": "evt_c13",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.1,
-   "data": {
-    "results": [
-     {
-      "cmd_id": "c_000000000009",
-      "ok": true,
-      "at": 1.0,
-      "observed": {
-       "via": "dry-run",
-       "planned": []
-      }
-     }
-    ]
-   },
-   "after_brain": 40
-  }
- ],
- "brain": [
-  {
-   "type": "session.created",
-   "id": "evt_f02190894d534f23bc68d047fb857b6f",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.00044170801993459463,
-   "data": {
-    "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-    "brain": "freefall/0.2",
+  "scenario": {
+    "name": "guide_drawings_over_budget",
     "provider": "fake:script",
-    "decider": "fake",
-    "stt": "fake:search",
-    "voice_local": false,
-    "screen_local": true
-   }
-  },
-  {
-   "type": "computer.label.updated",
-   "id": "evt_83c5117014884ce9ab02738c87e3073a",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.0009547079680487514,
-   "data": {
-    "label": "Listening"
-   }
-  },
-  {
-   "type": "task.updated",
-   "id": "evt_2dffbeb26cd14c6ca1546814c619f4ba",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.004836375010199845,
-   "data": {
-    "task_id": 1,
-    "title": "show me everything",
-    "state": "active",
-    "notes": [],
-    "origin": "user"
-   }
-  },
-  {
-   "type": "computer.label.updated",
-   "id": "evt_fa05127829334cb3af2b988290b9ea8b",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.005213874974288046,
-   "data": {
-    "label": "Thinking"
-   }
-  },
-  {
-   "type": "computer.safety.started",
-   "id": "evt_81ac531394f64c40997541df00d4e49e",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.006479250034317374,
-   "data": {
-    "cmd_id": "c_000000000001"
-   }
-  },
-  {
-   "type": "computer.safety.finished",
-   "id": "evt_8d27248fa44c49af84c35b8ffd7d71fa",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.006595124956220388,
-   "data": {
-    "cmd_id": "c_000000000001",
-    "outcome": "allow",
-    "risk": null,
-    "reason": ""
-   }
-  },
-  {
-   "type": "computer.label.updated",
-   "id": "evt_35d4f4ee3c7c4b898a8ddfa4ebc33c7d",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.00680500001180917,
-   "data": {
-    "label": "Working"
-   }
-  },
-  {
-   "type": "computer.commands",
-   "id": "evt_909796f617d448288ce5791ce2604775",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.0068318749545142055,
-   "data": {
-    "cmds": [
-     {
-      "cmd_id": "c_000000000001",
-      "line": "box 0 0 10 10 \"a\"",
-      "seq": 17,
-      "frame_seq": 17,
-      "mode": "guide"
-     }
+    "create": {
+      "mode": "guide",
+      "modes": ["dry-run", "guide"],
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    },
+    "text": "show me everything",
+    "replies": [
+      "box 0 0 10 10 \"a\"\nbox 10 0 10 10 \"b\"\nbox 20 0 10 10 \"c\"\nbox 30 0 10 10 \"d\"\nbox 40 0 10 10 \"e\"\nbox 50 0 10 10 \"f\"\nbox 60 0 10 10 \"g\"\nbox 70 0 10 10 \"h\"\nanswer \"Eight parts\""
     ]
-   }
   },
-  {
-   "type": "clock.report",
-   "id": "evt_5cbbb24a1adb45048d96f93c9d0158ed",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.006945500033907592,
-   "data": {
-    "cmd_id": "c_000000000001",
-    "obs": 3.9,
-    "net": 0.1,
-    "inf": 0.0,
-    "line": 0.0,
-    "disp": 1.3,
-    "app": null,
-    "fb": null
-   }
-  },
-  {
-   "type": "computer.safety.started",
-   "id": "evt_a4bfcde2e1e94eec94415206f5d8e062",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.006966750021092594,
-   "data": {
-    "cmd_id": "c_000000000002"
-   }
-  },
-  {
-   "type": "computer.safety.finished",
-   "id": "evt_6a28294cdcd44910868af9c9c93a9248",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.006987208034843206,
-   "data": {
-    "cmd_id": "c_000000000002",
-    "outcome": "allow",
-    "risk": null,
-    "reason": ""
-   }
-  },
-  {
-   "type": "computer.commands",
-   "id": "evt_f95aaabd8042423e8f229a374384bec1",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.0070096669951453805,
-   "data": {
-    "cmds": [
-     {
-      "cmd_id": "c_000000000002",
-      "line": "box 10 0 10 10 \"b\"",
-      "seq": 17,
-      "frame_seq": 17,
-      "mode": "guide"
-     }
-    ]
-   }
-  },
-  {
-   "type": "clock.report",
-   "id": "evt_c36a5981d7d24eec92fcf5f39c6c74f7",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007083208067342639,
-   "data": {
-    "cmd_id": "c_000000000002",
-    "obs": 3.9,
-    "net": 0.1,
-    "inf": 0.0,
-    "line": 0.2,
-    "disp": 1.2,
-    "app": null,
-    "fb": null
-   }
-  },
-  {
-   "type": "computer.safety.started",
-   "id": "evt_1a1b3f22e9994e50996c082ea1779b37",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007098249974660575,
-   "data": {
-    "cmd_id": "c_000000000003"
-   }
-  },
-  {
-   "type": "computer.safety.finished",
-   "id": "evt_2fa880fb426d4da4b509176df59baaae",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007114458014257252,
-   "data": {
-    "cmd_id": "c_000000000003",
-    "outcome": "allow",
-    "risk": null,
-    "reason": ""
-   }
-  },
-  {
-   "type": "computer.commands",
-   "id": "evt_0a8a825d81254dffa81b8cf3806622c5",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007132583064958453,
-   "data": {
-    "cmds": [
-     {
-      "cmd_id": "c_000000000003",
-      "line": "box 20 0 10 10 \"c\"",
-      "seq": 17,
-      "frame_seq": 17,
-      "mode": "guide"
-     }
-    ]
-   }
-  },
-  {
-   "type": "clock.report",
-   "id": "evt_46ba952741f042e8906a19a871302e16",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.00720204203389585,
-   "data": {
-    "cmd_id": "c_000000000003",
-    "obs": 3.9,
-    "net": 0.1,
-    "inf": 0.2,
-    "line": 0.1,
-    "disp": 1.3,
-    "app": null,
-    "fb": null
-   }
-  },
-  {
-   "type": "computer.safety.started",
-   "id": "evt_5251632edcb04c6e81ec768013217a42",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007220583036541939,
-   "data": {
-    "cmd_id": "c_000000000004"
-   }
-  },
-  {
-   "type": "computer.safety.finished",
-   "id": "evt_b74adb0b3adc4d1298fc30c619b488b9",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.00723512505646795,
-   "data": {
-    "cmd_id": "c_000000000004",
-    "outcome": "allow",
-    "risk": null,
-    "reason": ""
-   }
-  },
-  {
-   "type": "computer.commands",
-   "id": "evt_6278798c474a4c4aadfdefa028051eb3",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007249957998283207,
-   "data": {
-    "cmds": [
-     {
-      "cmd_id": "c_000000000004",
-      "line": "box 30 0 10 10 \"d\"",
-      "seq": 17,
-      "frame_seq": 17,
-      "mode": "guide"
-     }
-    ]
-   }
-  },
-  {
-   "type": "clock.report",
-   "id": "evt_6f1140798f4e453197de77938615d2b0",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007322708028368652,
-   "data": {
-    "cmd_id": "c_000000000004",
-    "obs": 3.9,
-    "net": 0.1,
-    "inf": 0.4,
-    "line": 0.0,
-    "disp": 1.3,
-    "app": null,
-    "fb": null
-   }
-  },
-  {
-   "type": "computer.safety.started",
-   "id": "evt_6c3eb5ce024743f895c22fa4b878a576",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007342166965827346,
-   "data": {
-    "cmd_id": "c_000000000005"
-   }
-  },
-  {
-   "type": "computer.safety.finished",
-   "id": "evt_91b77fa2906047f1b99d880b23a51470",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007356374990195036,
-   "data": {
-    "cmd_id": "c_000000000005",
-    "outcome": "allow",
-    "risk": null,
-    "reason": ""
-   }
-  },
-  {
-   "type": "computer.commands",
-   "id": "evt_31ec0433863d48c1a1444654e9884ff8",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007372708059847355,
-   "data": {
-    "cmds": [
-     {
-      "cmd_id": "c_000000000005",
-      "line": "box 40 0 10 10 \"e\"",
-      "seq": 17,
-      "frame_seq": 17,
-      "mode": "guide"
-     }
-    ]
-   }
-  },
-  {
-   "type": "clock.report",
-   "id": "evt_101e8c3bfe3c4c2b8eef45170cfcfb34",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007438750006258488,
-   "data": {
-    "cmd_id": "c_000000000005",
-    "obs": 3.9,
-    "net": 0.1,
-    "inf": 0.4,
-    "line": 0.1,
-    "disp": 1.4,
-    "app": null,
-    "fb": null
-   }
-  },
-  {
-   "type": "computer.safety.started",
-   "id": "evt_03811e0533de4f7684dbcff77ed0f436",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007454292033798993,
-   "data": {
-    "cmd_id": "c_000000000006"
-   }
-  },
-  {
-   "type": "computer.safety.finished",
-   "id": "evt_25893cb0995c44aba6579abaf59c1cc2",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007467249990440905,
-   "data": {
-    "cmd_id": "c_000000000006",
-    "outcome": "allow",
-    "risk": null,
-    "reason": ""
-   }
-  },
-  {
-   "type": "computer.commands",
-   "id": "evt_d25efa4f11e64409a8d29591b17f5104",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.00747812504414469,
-   "data": {
-    "cmds": [
-     {
-      "cmd_id": "c_000000000006",
-      "line": "box 50 0 10 10 \"f\"",
-      "seq": 17,
-      "frame_seq": 17,
-      "mode": "guide"
-     }
-    ]
-   }
-  },
-  {
-   "type": "clock.report",
-   "id": "evt_549056516567449a91e069c77485af1c",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007539542042650282,
-   "data": {
-    "cmd_id": "c_000000000006",
-    "obs": 3.9,
-    "net": 0.1,
-    "inf": 0.4,
-    "line": 0.0,
-    "disp": 1.4,
-    "app": null,
-    "fb": null
-   }
-  },
-  {
-   "type": "computer.safety.started",
-   "id": "evt_0b24a539946e44d19adc7a4d85a22679",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007557542063295841,
-   "data": {
-    "cmd_id": "c_000000000007"
-   }
-  },
-  {
-   "type": "computer.safety.finished",
-   "id": "evt_752ba217bbac4e81ac6d437a12c359e7",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007572417031042278,
-   "data": {
-    "cmd_id": "c_000000000007",
-    "outcome": "allow",
-    "risk": null,
-    "reason": ""
-   }
-  },
-  {
-   "type": "computer.commands",
-   "id": "evt_5d16becdd89d461f8431a4895e6d2806",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007584625040180981,
-   "data": {
-    "cmds": [
-     {
-      "cmd_id": "c_000000000007",
-      "line": "box 60 0 10 10 \"g\"",
-      "seq": 17,
-      "frame_seq": 17,
-      "mode": "guide"
-     }
-    ]
-   }
-  },
-  {
-   "type": "clock.report",
-   "id": "evt_4b823a98848b443f8f7f1c88108a6be1",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007651000050827861,
-   "data": {
-    "cmd_id": "c_000000000007",
-    "obs": 3.9,
-    "net": 0.1,
-    "inf": 0.5,
-    "line": 0.1,
-    "disp": 1.4,
-    "app": null,
-    "fb": null
-   }
-  },
-  {
-   "type": "computer.safety.started",
-   "id": "evt_97f38db79f314d5b971a921b3e401e91",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007665458018891513,
-   "data": {
-    "cmd_id": "c_000000000008"
-   }
-  },
-  {
-   "type": "computer.safety.finished",
-   "id": "evt_815973c613e7462cabbeefeb8b1996c9",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007676042034290731,
-   "data": {
-    "cmd_id": "c_000000000008",
-    "outcome": "allow",
-    "risk": null,
-    "reason": ""
-   }
-  },
-  {
-   "type": "computer.commands",
-   "id": "evt_1bbbacf82b3f42d89e097e755d890a70",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007689582998864353,
-   "data": {
-    "cmds": [
-     {
-      "cmd_id": "c_000000000008",
-      "line": "box 70 0 10 10 \"h\"",
-      "seq": 17,
-      "frame_seq": 17,
-      "mode": "guide"
-     }
-    ]
-   }
-  },
-  {
-   "type": "clock.report",
-   "id": "evt_02ba8ae6211d4c47a0fccee8d81aca9e",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007753583020530641,
-   "data": {
-    "cmd_id": "c_000000000008",
-    "obs": 3.9,
-    "net": 0.1,
-    "inf": 0.6,
-    "line": 0.1,
-    "disp": 1.5,
-    "app": null,
-    "fb": null
-   }
-  },
-  {
-   "type": "computer.safety.started",
-   "id": "evt_aa14b96c886c436eb0e026849c4c4374",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007768167066387832,
-   "data": {
-    "cmd_id": "c_000000000009"
-   }
-  },
-  {
-   "type": "computer.safety.finished",
-   "id": "evt_6f8ea37ab0d24cdfa111a25b3336e1cd",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007781374966725707,
-   "data": {
-    "cmd_id": "c_000000000009",
-    "outcome": "allow",
-    "risk": null,
-    "reason": ""
-   }
-  },
-  {
-   "type": "computer.commands",
-   "id": "evt_ee248f3267d94d62b63eabd141b3ae2d",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.007794499979354441,
-   "data": {
-    "cmds": [
-     {
-      "cmd_id": "c_000000000009",
-      "line": "answer \"Eight parts\"",
-      "seq": 17,
-      "frame_seq": 17,
-      "mode": "guide"
-     }
-    ]
-   }
-  },
-  {
-   "type": "clock.report",
-   "id": "evt_1d2c8d853c414e8a9ea1d81848f3c7dc",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.00785845797508955,
-   "data": {
-    "cmd_id": "c_000000000009",
-    "obs": 3.9,
-    "net": 0.1,
-    "inf": 0.7,
-    "line": 0.1,
-    "disp": 1.5,
-    "app": null,
-    "fb": null
-   }
-  },
-  {
-   "type": "task.updated",
-   "id": "evt_f8e57bfdeee14603881b1f653dd7496b",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.008405416971072555,
-   "data": {
-    "task_id": 1,
-    "title": "show me everything",
-    "state": "done",
-    "notes": [
-     "Eight parts"
-    ],
-    "origin": "user"
-   }
-  },
-  {
-   "type": "computer.label.updated",
-   "id": "evt_2fc8859670804d3588f0a03432751219",
-   "session": "s_299a6335a0db4f898b909fa9c3b94f05",
-   "ts": 0.008579791989177465,
-   "data": {
-    "label": "Listening"
-   }
-  }
- ],
- "model_calls": [
-  {
-   "messages": [
+  "app_notes_file": null,
+  "client": [
     {
-     "role": "system",
-     "content": "You are Freefall in Guide mode: a patient teacher with a pen who shows the user how to do things on their Mac. In this mode you never operate the computer. You answer in writing, point and draw on the screen; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nanswer \"text\"             (your written answer, shown as a card on screen; \\n starts a new line)\npoint X Y \"label\"         (the pointer overlay glides to X Y and shows the label; the user's own pointer does not move)\nbox X Y W H \"label\"       (outline a rectangle; highlight X Y W H is the same)\ncircle X Y R              (draw a circle of radius R around X Y; ellipse X Y W H for an oval)\narrow X1 Y1 X2 Y2 \"label\" (a curved arrow from the first point to the second)\nstep K X Y \"label\"        (numbered badge K, for the K-th step)\nlabel X Y \"text\"          (a short tag next to X Y)\ncard X Y \"text\"           (a small glass note)\nline X1 Y1 X2 Y2          stroke X1 Y1 X2 Y2 X3 Y3 ...   (a straight line, a smooth freehand path)\npen X Y DX DY DX DY ...   (draw by hand from X Y, each move relative; marker ... is a wide highlighter)\nerase @id                 clear      (remove one named drawing, or all of them)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\nsay \"short line\"          (a short spoken line; only when the user asked you to talk)\nOptions at the end of a drawing: @id (names it; the same @id draws it again in a new place), color=red or color=#RRGGBB, keep (stays until erased; otherwise it fades after a few seconds), width=N, speed=slow|fast.\n\nHow to answer:\n- Start with answer: the full written answer in plain words, with every detail the user needs: numbered steps (\"1. \", \"2. \"), \"## \" headings for long answers, \"- \" lists, the exact names of buttons, menus and settings, values, shortcuts and `code`. One answer line; use \\n between lines.\n- Then show where on screen: point at the first thing to use, step badges in order for a sequence, and box, circle or arrow for anything else the answer mentions. At most 6 drawings, labels of 1-5 words.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so in the answer and say where to look.\n"
+      "type": "session.create",
+      "data": {
+        "client": "Freefall.app/0.3",
+        "displays": [
+          {
+            "id": 1,
+            "width_pt": 1512,
+            "height_pt": 982,
+            "scale": 2,
+            "origin": [0, 0]
+          }
+        ],
+        "modes": ["dry-run", "guide"],
+        "mode": "guide",
+        "input_backend": "dry-run",
+        "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+      }
     },
     {
-     "role": "user",
-     "content": "User asks: show me everything\nTasks:\n#1 [active] show me everything\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 1 of 6. Reply with command lines only."
-    }
-   ],
-   "images": [
+      "binary": {
+        "kind": 1,
+        "ts": 0.5,
+        "seq": 17,
+        "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
+      }
+    },
     {
-     "seq": 17,
-     "width": 128,
-     "height": 96,
-     "label": ""
+      "type": "media.frame.meta",
+      "id": "evt_c2",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.1,
+      "data": {
+        "seq": 17,
+        "width": 128,
+        "height": 96,
+        "display": 1,
+        "scale": 2.0,
+        "changed_rect": []
+      }
+    },
+    {
+      "type": "client.state",
+      "id": "evt_c3",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.1,
+      "data": {
+        "held": [],
+        "frontmost_app": null,
+        "pointer": {
+          "x": 10,
+          "y": 10
+        }
+      }
+    },
+    {
+      "type": "input.text.append",
+      "id": "evt_c4",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.1,
+      "data": {
+        "text": "show me everything"
+      }
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c5",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000001",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 8
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c6",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000002",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 12
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c7",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000003",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 16
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c8",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000004",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 20
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c9",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000005",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 24
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c10",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000006",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 28
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c11",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000007",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 32
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c12",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000008",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 36
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c13",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000009",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 40
     }
-   ]
-  }
- ],
- "decisions": []
+  ],
+  "brain": [
+    {
+      "type": "session.created",
+      "id": "evt_f02190894d534f23bc68d047fb857b6f",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.00044170801993459463,
+      "data": {
+        "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+        "brain": "freefall/0.2",
+        "provider": "fake:script",
+        "decider": "fake",
+        "stt": "fake:search",
+        "voice_local": false,
+        "screen_local": true
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_83c5117014884ce9ab02738c87e3073a",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.0009547079680487514,
+      "data": {
+        "label": "Listening"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_2dffbeb26cd14c6ca1546814c619f4ba",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.004836375010199845,
+      "data": {
+        "task_id": 1,
+        "title": "show me everything",
+        "state": "active",
+        "notes": [],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_fa05127829334cb3af2b988290b9ea8b",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.005213874974288046,
+      "data": {
+        "label": "Thinking"
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_81ac531394f64c40997541df00d4e49e",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.006479250034317374,
+      "data": {
+        "cmd_id": "c_000000000001"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_8d27248fa44c49af84c35b8ffd7d71fa",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.006595124956220388,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_35d4f4ee3c7c4b898a8ddfa4ebc33c7d",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.00680500001180917,
+      "data": {
+        "label": "Working"
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_909796f617d448288ce5791ce2604775",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.0068318749545142055,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000001",
+            "line": "box 0 0 10 10 \"a\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide"
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_5cbbb24a1adb45048d96f93c9d0158ed",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.006945500033907592,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "obs": 3.9,
+        "net": 0.1,
+        "inf": 0.0,
+        "line": 0.0,
+        "disp": 1.3,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_a4bfcde2e1e94eec94415206f5d8e062",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.006966750021092594,
+      "data": {
+        "cmd_id": "c_000000000002"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_6a28294cdcd44910868af9c9c93a9248",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.006987208034843206,
+      "data": {
+        "cmd_id": "c_000000000002",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_f95aaabd8042423e8f229a374384bec1",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.0070096669951453805,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000002",
+            "line": "box 10 0 10 10 \"b\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide"
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_c36a5981d7d24eec92fcf5f39c6c74f7",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007083208067342639,
+      "data": {
+        "cmd_id": "c_000000000002",
+        "obs": 3.9,
+        "net": 0.1,
+        "inf": 0.0,
+        "line": 0.2,
+        "disp": 1.2,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_1a1b3f22e9994e50996c082ea1779b37",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007098249974660575,
+      "data": {
+        "cmd_id": "c_000000000003"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_2fa880fb426d4da4b509176df59baaae",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007114458014257252,
+      "data": {
+        "cmd_id": "c_000000000003",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_0a8a825d81254dffa81b8cf3806622c5",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007132583064958453,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000003",
+            "line": "box 20 0 10 10 \"c\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide"
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_46ba952741f042e8906a19a871302e16",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.00720204203389585,
+      "data": {
+        "cmd_id": "c_000000000003",
+        "obs": 3.9,
+        "net": 0.1,
+        "inf": 0.2,
+        "line": 0.1,
+        "disp": 1.3,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_5251632edcb04c6e81ec768013217a42",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007220583036541939,
+      "data": {
+        "cmd_id": "c_000000000004"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_b74adb0b3adc4d1298fc30c619b488b9",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.00723512505646795,
+      "data": {
+        "cmd_id": "c_000000000004",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_6278798c474a4c4aadfdefa028051eb3",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007249957998283207,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000004",
+            "line": "box 30 0 10 10 \"d\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide"
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_6f1140798f4e453197de77938615d2b0",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007322708028368652,
+      "data": {
+        "cmd_id": "c_000000000004",
+        "obs": 3.9,
+        "net": 0.1,
+        "inf": 0.4,
+        "line": 0.0,
+        "disp": 1.3,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_6c3eb5ce024743f895c22fa4b878a576",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007342166965827346,
+      "data": {
+        "cmd_id": "c_000000000005"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_91b77fa2906047f1b99d880b23a51470",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007356374990195036,
+      "data": {
+        "cmd_id": "c_000000000005",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_31ec0433863d48c1a1444654e9884ff8",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007372708059847355,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000005",
+            "line": "box 40 0 10 10 \"e\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide"
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_101e8c3bfe3c4c2b8eef45170cfcfb34",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007438750006258488,
+      "data": {
+        "cmd_id": "c_000000000005",
+        "obs": 3.9,
+        "net": 0.1,
+        "inf": 0.4,
+        "line": 0.1,
+        "disp": 1.4,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_03811e0533de4f7684dbcff77ed0f436",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007454292033798993,
+      "data": {
+        "cmd_id": "c_000000000006"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_25893cb0995c44aba6579abaf59c1cc2",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007467249990440905,
+      "data": {
+        "cmd_id": "c_000000000006",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_d25efa4f11e64409a8d29591b17f5104",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.00747812504414469,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000006",
+            "line": "box 50 0 10 10 \"f\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide"
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_549056516567449a91e069c77485af1c",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007539542042650282,
+      "data": {
+        "cmd_id": "c_000000000006",
+        "obs": 3.9,
+        "net": 0.1,
+        "inf": 0.4,
+        "line": 0.0,
+        "disp": 1.4,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_0b24a539946e44d19adc7a4d85a22679",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007557542063295841,
+      "data": {
+        "cmd_id": "c_000000000007"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_752ba217bbac4e81ac6d437a12c359e7",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007572417031042278,
+      "data": {
+        "cmd_id": "c_000000000007",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_5d16becdd89d461f8431a4895e6d2806",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007584625040180981,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000007",
+            "line": "box 60 0 10 10 \"g\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide"
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_4b823a98848b443f8f7f1c88108a6be1",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007651000050827861,
+      "data": {
+        "cmd_id": "c_000000000007",
+        "obs": 3.9,
+        "net": 0.1,
+        "inf": 0.5,
+        "line": 0.1,
+        "disp": 1.4,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_97f38db79f314d5b971a921b3e401e91",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007665458018891513,
+      "data": {
+        "cmd_id": "c_000000000008"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_815973c613e7462cabbeefeb8b1996c9",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007676042034290731,
+      "data": {
+        "cmd_id": "c_000000000008",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_1bbbacf82b3f42d89e097e755d890a70",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007689582998864353,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000008",
+            "line": "box 70 0 10 10 \"h\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide"
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_02ba8ae6211d4c47a0fccee8d81aca9e",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007753583020530641,
+      "data": {
+        "cmd_id": "c_000000000008",
+        "obs": 3.9,
+        "net": 0.1,
+        "inf": 0.6,
+        "line": 0.1,
+        "disp": 1.5,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_aa14b96c886c436eb0e026849c4c4374",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007768167066387832,
+      "data": {
+        "cmd_id": "c_000000000009"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_6f8ea37ab0d24cdfa111a25b3336e1cd",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007781374966725707,
+      "data": {
+        "cmd_id": "c_000000000009",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_ee248f3267d94d62b63eabd141b3ae2d",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.007794499979354441,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000009",
+            "line": "answer \"Eight parts\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide"
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_1d2c8d853c414e8a9ea1d81848f3c7dc",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.00785845797508955,
+      "data": {
+        "cmd_id": "c_000000000009",
+        "obs": 3.9,
+        "net": 0.1,
+        "inf": 0.7,
+        "line": 0.1,
+        "disp": 1.5,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_f8e57bfdeee14603881b1f653dd7496b",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.008405416971072555,
+      "data": {
+        "task_id": 1,
+        "title": "show me everything",
+        "state": "done",
+        "notes": ["Eight parts"],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_2fc8859670804d3588f0a03432751219",
+      "session": "s_299a6335a0db4f898b909fa9c3b94f05",
+      "ts": 0.008579791989177465,
+      "data": {
+        "label": "Listening"
+      }
+    }
+  ],
+  "model_calls": [
+    {
+      "messages": [
+        {
+          "role": "system",
+          "content": "You are Freefall in Guide mode: a patient teacher with a pen who shows the user how to do things on their Mac. In this mode you never operate the computer. You answer in writing, point and draw on the screen; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nanswer \"text\"             (your written answer, shown as a card on screen; \\n starts a new line)\npoint X Y \"label\"         (the pointer overlay glides to X Y and shows the label; the user's own pointer does not move)\nbox X Y W H \"label\"       (outline a rectangle; highlight X Y W H is the same)\ncircle X Y R              (draw a circle of radius R around X Y; ellipse X Y W H for an oval)\narrow X1 Y1 X2 Y2 \"label\" (a curved arrow from the first point to the second)\nstep K X Y \"label\"        (numbered badge K, for the K-th step)\nlabel X Y \"text\"          (a short tag next to X Y)\ncard X Y \"text\"           (a small glass note)\nline X1 Y1 X2 Y2          stroke X1 Y1 X2 Y2 X3 Y3 ...   (a straight line, a smooth freehand path)\npen X Y DX DY DX DY ...   (draw by hand from X Y, each move relative; marker ... is a wide highlighter)\nerase @id                 clear      (remove one named drawing, or all of them)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\nsay \"short line\"          (a short spoken line; only when the user asked you to talk)\nOptions at the end of a drawing: @id (names it; the same @id draws it again in a new place), color=red or color=#RRGGBB, keep (stays until erased; otherwise it fades after a few seconds), width=N, speed=slow|fast.\n\nHow to answer:\n- Start with answer: the full written answer in plain words, with every detail the user needs: numbered steps (\"1. \", \"2. \"), \"## \" headings for long answers, \"- \" lists, the exact names of buttons, menus and settings, values, shortcuts and `code`. One answer line; use \\n between lines.\n- Then show where on screen: point at the first thing to use, step badges in order for a sequence, and box, circle or arrow for anything else the answer mentions. At most 6 drawings, labels of 1-5 words.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so in the answer and say where to look.\n"
+        },
+        {
+          "role": "user",
+          "content": "User asks: show me everything\nTasks:\n#1 [active] show me everything\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 1 of 6. Reply with command lines only."
+        }
+      ],
+      "images": [
+        {
+          "seq": 17,
+          "width": 128,
+          "height": 96,
+          "label": ""
+        }
+      ]
+    }
+  ],
+  "decisions": []
 }

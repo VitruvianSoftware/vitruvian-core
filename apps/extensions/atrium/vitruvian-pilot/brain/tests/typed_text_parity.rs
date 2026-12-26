@@ -27,7 +27,8 @@ use pilot_brain::typed_text;
 use serde_json::Value;
 
 fn fixture() -> Value {
-    let path = PathBuf::from(std::env::var("TYPED_TEXT").expect("TYPED_TEXT points at the fixture"));
+    let path =
+        PathBuf::from(std::env::var("TYPED_TEXT").expect("TYPED_TEXT points at the fixture"));
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -35,7 +36,10 @@ fn fixture() -> Value {
 fn typed_text_matches_python() {
     let f = fixture();
     let c = &f["consts"];
-    assert_eq!(c["max_values"].as_u64().unwrap() as usize, typed_text::MAX_VALUES);
+    assert_eq!(
+        c["max_values"].as_u64().unwrap() as usize,
+        typed_text::MAX_VALUES
+    );
     assert_eq!(
         c["min_value_chars"].as_u64().unwrap() as usize,
         typed_text::MIN_VALUE_CHARS
@@ -104,7 +108,11 @@ fn typed_text_matches_python() {
             .iter()
             .map(|v| v.as_str().unwrap())
             .collect();
-        assert_eq!(typed_text::scrub_obj(&case["obj"], &keep), case["out"], "{case}");
+        assert_eq!(
+            typed_text::scrub_obj(&case["obj"], &keep),
+            case["out"],
+            "{case}"
+        );
     }
 
     typed_text::forget_all();

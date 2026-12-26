@@ -1,8 +1,7 @@
 diff --git a/app/Sources/FreefallClient/Capture.swift b/app/Sources/FreefallClient/Capture.swift
-index 0000000..0000000 100644
 --- a/app/Sources/FreefallClient/Capture.swift
 +++ b/app/Sources/FreefallClient/Capture.swift
-@@ -424,16 +424,36 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
+@@ -458,16 +458,36 @@
  
      /// The whole display, with Freefall's own windows left out except the
      /// drawing layer while the model may see its drawings (OwnWindowFilter).

@@ -105,7 +105,10 @@ impl PlaybackMatch {
             self.clear();
         }
         // The app sends 20–40 ms. Pass short tails and unexpected packets through.
-        if self.reference.is_empty() || !(960..=1920).contains(&pcm.len()) || !pcm.len().is_multiple_of(2) {
+        if self.reference.is_empty()
+            || !(960..=1920).contains(&pcm.len())
+            || !pcm.len().is_multiple_of(2)
+        {
             return pcm.to_vec();
         }
         let queued_samples = round(0.0_f64.max(self.end - now) * RATE as f64) as isize;
@@ -304,9 +307,9 @@ fn says_stop(words: &[String]) -> bool {
         return true;
     }
     let joined = words.concat(); // CJK stop words come in as single characters
-    stops.iter().any(|w| {
-        w.chars().count() > 1 && w.chars().all(is_no_space) && joined.contains(w.as_str())
-    })
+    stops
+        .iter()
+        .any(|w| w.chars().count() > 1 && w.chars().all(is_no_space) && joined.contains(w.as_str()))
 }
 
 /// Longest common subsequence of two word lists.

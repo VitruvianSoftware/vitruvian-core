@@ -34,7 +34,8 @@ port or decide.
      sync --report /tmp/vitruvian-pilot-sync.md
    ```
 4. Resolve any `<<<<<<<` markers, keeping upstream's fix and each row's `why`.
-   Refresh `patches/*.patch` (none yet) and update `UPSTREAM.md` with the new
+   Refresh `patches/*.patch` (applied in number order to the new base they must
+   give the vendored files) and update `UPSTREAM.md` with the new
    pinned commit, tree and sync date.
 5. Act on the report's hints:
    - **`app/Package.swift`**: upstream changed how its client builds (a new framework, a language mode, the macOS floor). Mirror it in `BUILD`'s `:FreefallCore` / `:FreefallClient` and re-run `:minos_test`.

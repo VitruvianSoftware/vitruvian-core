@@ -85,10 +85,10 @@ use crate::safety::{
 };
 use crate::stream_guard::StreamGuard;
 use crate::tasks::{Status, TaskStore};
-use plan::{arg_i64, hit, keys, moves_focus};
-use wire::{Going, SECURE_FOCUS_REASON};
 use freefall_lines::draw::{self as draw_lines, DrawBudget};
 use freefall_lines::elements::{ElementStore, ElementTable, MAX_ELEMENTS};
+use plan::{arg_i64, hit, keys, moves_focus};
+use wire::{Going, SECURE_FOCUS_REASON};
 
 /// What `session.created` calls this brain.
 // The owner-only control channel's operations (MCP clients).
@@ -801,7 +801,14 @@ fn scrubbed(kind: &str, data: Value) -> Value {
         )
     });
     let redact = |v: &Value| crate::providers::redact::redact_value(v, secrets);
-    if ["error", "task.updated", "computer.label.updated", "live.state"].contains(&kind) {
+    if [
+        "error",
+        "task.updated",
+        "computer.label.updated",
+        "live.state",
+    ]
+    .contains(&kind)
+    {
         return redact(&data);
     }
     let mut data = data;
@@ -1211,7 +1218,10 @@ impl RunState {
             .clone()
             .map(|i| self.named.get(&i).unwrap_or(&self.confirmed[i]).clone())
             .collect();
-        (lines, shown.into_iter().any(|i| self.named.contains_key(&i)))
+        (
+            lines,
+            shown.into_iter().any(|i| self.named.contains_key(&i)),
+        )
     }
 }
 
@@ -2563,7 +2573,11 @@ impl Session {
         } else {
             None
         };
-        let result = match tokio::time::timeout(MAX_SECONDS, self.run(&title, vec![], record, Carried::default())).await
+        let result = match tokio::time::timeout(
+            MAX_SECONDS,
+            self.run(&title, vec![], record, Carried::default()),
+        )
+        .await
         {
             Ok(r) => r,
             Err(_) => {
@@ -2691,29 +2705,26 @@ impl Session {
             // Overlap: after a turn that acted, the decider judges whether the
             // task is already done while the planner starts on the same frame;
             // the planner's lines wait for the answer (`_early_done`).
-            let mut early =
-                (st.turn_mutated
-                    && !st.refused_turn
-                    && !st.strokes.capped
-                    && !st.retyped
-                    && st.mode != "dry-run")
-                    .then(|| self.me.upgrade())
-                    .flatten()
-                    .map(|me| {
-                        let check = self.app_check(&st);
-                        let title = title.to_string();
-                        let proof = Proof {
-                            turn,
-                            clean: crate::table_proof::all_ran(&st.confirmed),
-                            record: st.proof.clone(),
-                        };
-                        Early {
-                            job: tokio::spawn(async move {
-                                me.early_done(&title, check, proof).await
-                            }),
-                            answer: None,
-                        }
-                    });
+            let mut early = (st.turn_mutated
+                && !st.refused_turn
+                && !st.strokes.capped
+                && !st.retyped
+                && st.mode != "dry-run")
+                .then(|| self.me.upgrade())
+                .flatten()
+                .map(|me| {
+                    let check = self.app_check(&st);
+                    let title = title.to_string();
+                    let proof = Proof {
+                        turn,
+                        clean: crate::table_proof::all_ran(&st.confirmed),
+                        record: st.proof.clone(),
+                    };
+                    Early {
+                        job: tokio::spawn(async move { me.early_done(&title, check, proof).await }),
+                        answer: None,
+                    }
+                });
             st.turn_mutated = false;
             st.refused_turn = false;
             st.showed = false;
@@ -2935,7 +2946,8 @@ impl Session {
                          done alone; otherwise try another way."
                             .into(),
                     );
-                    if let Some(stuck) = self.after_repeat(&mut st, &out, changes0, table0.as_ref()) {
+                    if let Some(stuck) = self.after_repeat(&mut st, &out, changes0, table0.as_ref())
+                    {
                         result = stuck;
                         break;
                     }
@@ -2954,7 +2966,7 @@ impl Session {
                 let p = loop {
                     held = None;
                     if let Some(why) = self.app_check(&st) {
-                    st.feedback.push(format!(
+                        st.feedback.push(format!(
                         "You wrote done, but {why}. Check the screen and continue, or say what went wrong."
                         ));
                         break Some(0.0);
@@ -2994,7 +3006,9 @@ impl Session {
                 }
                 if let Some(p) = p.filter(|p| *p < DONE_THRESHOLD) {
                     if !dry_run {
-                        if let Some(stuck) = self.after_repeat(&mut st, &out, changes0, table0.as_ref()) {
+                        if let Some(stuck) =
+                            self.after_repeat(&mut st, &out, changes0, table0.as_ref())
+                        {
                             result = stuck;
                             break;
                         }
@@ -3448,8 +3462,12 @@ impl Session {
     async fn target_windows(&self, f: &Frame) -> Option<Vec<[i64; 4]>> {
         let reply = self.window_query().await?;
         let covers = reply.covers?;
-        (reply.frame == Some([f.width, f.height]))
-            .then(|| covers.into_iter().filter(|r| r[2] > 0 && r[3] > 0).collect())
+        (reply.frame == Some([f.width, f.height])).then(|| {
+            covers
+                .into_iter()
+                .filter(|r| r[2] > 0 && r[3] > 0)
+                .collect()
+        })
     }
 
     /// `_same_elements`: the accessibility table read for frame `f` is the
@@ -3592,10 +3610,10 @@ impl Session {
         let text = format!("{text}{state}");
         let decider = self.decider.clone();
         let shown = frame.clone();
-        let ask =
-            tokio::task::spawn_blocking(move || decider.answers(questions, &text, &[frame]));
+        let ask = tokio::task::spawn_blocking(move || decider.answers(questions, &text, &[frame]));
         match tokio::time::timeout(DECIDE_TIMEOUT, ask).await {
-            Ok(Ok(Ok(answers))) => Ok((                answers
+            Ok(Ok(Ok(answers))) => Ok((
+                answers
                     .into_iter()
                     .map(|v| v.and_then(|v| v.as_f64()))
                     .collect(),
@@ -3863,7 +3881,10 @@ impl Session {
                     match stream.try_recv() {
                         Ok(m) => Some(m),
                         Err(mpsc::error::TryRecvError::Empty)
-                            if planned.lines.front().is_some_and(|(c, ..)| c.verb == "wait") =>
+                            if planned
+                                .lines
+                                .front()
+                                .is_some_and(|(c, ..)| c.verb == "wait") =>
                         {
                             let end = *wait_grace.get_or_insert_with(|| {
                                 tokio::time::Instant::now() + WAIT_REPLY_GRACE
@@ -3909,8 +3930,10 @@ impl Session {
                             // never meant. The finished lines ran.
                             cut = true;
                             let last = std::mem::take(&mut parser.buffer);
-                            let last: String =
-                                freefall_pycompat::text::strip(&last).chars().take(80).collect();
+                            let last: String = freefall_pycompat::text::strip(&last)
+                                .chars()
+                                .take(80)
+                                .collect();
                             st.feedback.push(format!(
                                 "Your reply was cut off at the token limit, so its last line {} did \
                                  not run. Resend that command, and keep replies shorter.",
@@ -4676,8 +4699,7 @@ impl Session {
                     s.focus_moved = Some(Instant::now());
                     s.focus_moved_serial = s.serial;
                 }
-                if outcome.is_ok()
-                    && !(typed && !crate::element_gate::leaves_field(&text_arg(cmd)))
+                if outcome.is_ok() && !(typed && !crate::element_gate::leaves_field(&text_arg(cmd)))
                 {
                     // Focus may have left the password field (or Return sent it).
                     st.secure_focus = false;
@@ -4721,8 +4743,8 @@ impl Session {
                         st.opened = if is_url_scheme(freefall_pycompat::text::strip(&text)) {
                             None
                         } else {
-let shown = Some(&result)
-                                .filter(|_| st.mode == "drive")
+                            let shown = (st.mode == "drive")
+                                .then_some(&result)
                                 .and_then(wire::opened_app);
                             Some(shown.unwrap_or(text))
                         };
@@ -5962,13 +5984,15 @@ let shown = Some(&result)
     ) {
         match skip {
             rules::Skip::Repeat { launch } => {
-                out.blocked.push(if cmd.verb == "type" || cmd.verb == "el_type" {
-                    "type [redacted]".into()
-                } else {
-                    written.to_string()
-                });
+                out.blocked
+                    .push(if cmd.verb == "type" || cmd.verb == "el_type" {
+                        "type [redacted]".into()
+                    } else {
+                        written.to_string()
+                    });
                 out.repeat_tail = Some(written.to_string());
-                let mut why = "skipped: the same action already ran in the last two turns".to_string();
+                let mut why =
+                    "skipped: the same action already ran in the last two turns".to_string();
                 if launch {
                     // The lines after it were planned for the app search it
                     // would have opened (public #2997).
@@ -6047,8 +6071,7 @@ let shown = Some(&result)
         let shortcut = if st.private_drive {
             crate::modes::private_drive_shortcut_held(cmd, st.platform, &held)
         } else {
-            st.mode == "background"
-                && crate::modes::global_shortcut_held(cmd, st.platform, &held)
+            st.mode == "background" && crate::modes::global_shortcut_held(cmd, st.platform, &held)
         };
         if !st.refused_turn && !shortcut {
             return false;
@@ -6275,7 +6298,7 @@ let shown = Some(&result)
     /// `routines.replay`: each step on the newest frame's element table,
     /// through the gate and the client like any line. Ok: how the replay
     /// ended; Err: a step could not be run, and the model takes over.
-    async fn replay(&self, routine: &Routine) -> Result<RunResult, Handoff> {
+    async fn replay(&self, routine: &Routine) -> Result<RunResult, Box<Handoff>> {
         if self.first_frame().await.is_none() {
             let mut r = RunResult::new("error");
             r.error = "No screen frame for this routine".into();
@@ -6298,7 +6321,7 @@ let shown = Some(&result)
                 None => self.first_step_screen(step).await,
                 Some(posted) => match self.next_step_screen(step, &posted).await {
                     Ok(seen) => seen,
-                    Err(end) => return Ok(end),
+                    Err(end) => return Ok(*end),
                 },
             };
             let planned = seen.and_then(|(frame, table)| {
@@ -6306,7 +6329,7 @@ let shown = Some(&result)
                 Some((frame, table, cmd))
             });
             let Some((frame, table, cmd)) = planned else {
-                return Err(st.hand_off(completed));
+                return Err(Box::new(st.hand_off(completed)));
             };
             st.table_for = Some(frame.seq);
             st.client_stale = false;
@@ -6352,7 +6375,7 @@ let shown = Some(&result)
                     return Ok(r);
                 }
                 // An explicit refusal that posted nothing: the model may try.
-                Some(_) => return Err(st.hand_off(completed)),
+                Some(_) => return Err(Box::new(st.hand_off(completed))),
             }
             if st.mode != "dry-run" {
                 previous = st.last_dispatch.map(|(posted_t, client_t)| Posted {
@@ -6375,9 +6398,7 @@ let shown = Some(&result)
         if step.action == "plan" {
             return None;
         }
-        let table = self
-            .table_for(frame.seq, frame.width, frame.height)
-            .await?;
+        let table = self.table_for(frame.seq, frame.width, frame.height).await?;
         let frame = newest()?;
         reads(&table, &frame).then_some((frame, table))
     }
@@ -6389,7 +6410,7 @@ let shown = Some(&result)
         &self,
         step: &routines::Step,
         posted: &Posted,
-    ) -> Result<Option<(Frame, ElementTable)>, RunResult> {
+    ) -> Result<Option<(Frame, ElementTable)>, Box<RunResult>> {
         let deadline = tokio::time::Instant::now() + APP_RESPONSE_TIMEOUT;
         let mut seen: Option<(Frame, Option<ElementTable>)> = None;
         loop {
@@ -6397,16 +6418,16 @@ let shown = Some(&result)
             let Some(frame) = self.wait_next_after(posted, deadline, accepted).await else {
                 let mut r = RunResult::new("stopped");
                 r.summary = "No fresh screen arrived after the routine action".into();
-                return Err(r);
+                return Err(Box::new(r));
             };
             {
                 let s = self.inner.lock().unwrap();
                 if s.frame_hold(Some(frame.seq)) {
                     let why = s.frames_held.as_ref().map(|(why, _)| why.clone());
-                    return Err(stopped_sending(
+                    return Err(Box::new(stopped_sending(
                         why.as_deref()
                             .unwrap_or("waiting for a fresh frame after capture resumed"),
-                    ));
+                    )));
                 }
             }
             if step.action == "plan" || self.inner.lock().unwrap().target_app.is_none() {
@@ -6455,9 +6476,8 @@ let shown = Some(&result)
                     && let Some(info) = s.frame_info.get(&f.seq)
                     && shows_after(f.t, info, posted.posted_t, posted.client_t)
                 {
-                    let timed = posted.client_t.is_none()
-                        || info.captured.is_some()
-                        || info.meta_received;
+                    let timed =
+                        posted.client_t.is_none() || info.captured.is_some() || info.meta_received;
                     let sends_meta = s.frame_info.values().any(|i| i.meta_received);
                     if timed || (!sends_meta && accepted == Some(f.seq)) {
                         return Some(f.clone());
@@ -6470,7 +6490,9 @@ let shown = Some(&result)
             if now >= deadline {
                 return None;
             }
-            let wake = grace.filter(|g| *g > now).map_or(deadline, |g| g.min(deadline));
+            let wake = grace
+                .filter(|g| *g > now)
+                .map_or(deadline, |g| g.min(deadline));
             tokio::select! {
                 _ = arrived => {}
                 _ = tokio::time::sleep_until(wake) => {}
@@ -7497,7 +7519,10 @@ mod tests {
                 "client.state",
                 json!({ "held": [], "pointer": { "x": 400.0, "y": 200.0 } }),
             );
-            say("input.text.append", json!({ "text": "click", "spoken": true }));
+            say(
+                "input.text.append",
+                json!({ "text": "click", "spoken": true }),
+            );
             let ev = next_of(&mut rx, &["computer.commands", "error"]).await;
             if placed {
                 assert_eq!(ev["data"]["cmds"][0]["line"], "click 200 100");
@@ -7547,7 +7572,12 @@ mod tests {
         );
         let second = next_of(&mut rx, &["computer.commands", "confirm.request"]).await;
         assert_eq!(second["type"], "confirm.request", "{second}");
-        assert!(second["data"]["summary"].as_str().unwrap().contains("Delete account"));
+        assert!(
+            second["data"]["summary"]
+                .as_str()
+                .unwrap()
+                .contains("Delete account")
+        );
         run.abort();
     }
 

@@ -96,9 +96,7 @@ def make_stub_brain(ctx, state=None, hits=None, xdg_desktop=None):
     b._typed = state.get("typed", "")
     b._typed_since_click = state.get("typed_since_click", "")
     b._in_opener = state.get("in_opener", "")
-    b._sent = [
-        (t, tuple(k)) for t, k in state.get("sent", [])
-    ]
+    b._sent = [(t, tuple(k)) for t, k in state.get("sent", [])]
     b._turn_no = state.get("turn", 1)
     b.print = lambda msg: None
     return b
@@ -280,109 +278,903 @@ def record_sends():
         "table": "t2",
         "frame_seq": 1,
         "frame": [1280, 831],
-        "elements": [{"n": 1, "role": "AXTextField", "title": "Search or start new chat", "x": 0, "y": 0, "w": 300, "h": 40}],
+        "elements": [
+            {
+                "n": 1,
+                "role": "AXTextField",
+                "title": "Search or start new chat",
+                "x": 0,
+                "y": 0,
+                "w": 300,
+                "h": 40,
+            }
+        ],
     }
 
     single_steps = [
         # Mail fields & shortcuts
-        (ctx_dict(front_app="Mail", task="email Sam that it works"), {"typed": "Hi"}, 'type "Sam,\\nIt works."', [mail_body], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="email Sam"), {"typed": "Hi"}, 'type "Hi\\n"', [gmail_body], [], None, None),
-        (ctx_dict(front_app="Mail", task="email Sam"), {"typed": "Hi"}, "press return", [mail_body], [], None, None),
-        (ctx_dict(front_app="Mail", task="email Sam"), {"typed": "Hi"}, "press shift+return", [mail_body], [], None, None),
-        (ctx_dict(front_app="Mail", task="email Sam"), {"typed": "Hi"}, "press cmd+return", [mail_body], [], None, None),
-        (ctx_dict(front_app="Mail", task="email Sam"), {}, "press cmd+shift+d", [mail_body], [], None, None),
-        (ctx_dict(front_app="Mail", held=["cmd", "shift"], task="email Sam"), {}, "press d", [mail_body], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="email Sam"), {}, "press cmd+shift+d", [unnamed_area], [], None, None),
-        (ctx_dict(platform="windows", front_app="OUTLOOK.EXE", task="email Sam"), {}, "press alt+s", [mail_body], [], None, None),
-        (ctx_dict(front_app="Slack", task="email Sam"), {"typed": "Hi"}, 'type "Hi\\n"', [mail_body], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="email Sam"), {"typed": "Hi"}, 'type "Hi\\n"', [{"role": "AXTextArea", "title": "Chat", "id": "chat-body"}], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="email Sam"), {"typed": "Hi"}, 'type "Hi\\n"', [{"role": "AXTextField", "title": "Subject"}], [], None, None),
-        (ctx_dict(front_app="Spark", task="email Sam"), {"typed": "Hi"}, 'type "Hi\\n"', [{"role": "AXTextArea", "title": "Comment"}], [], None, None),
-        (ctx_dict(front_app="Thunderbird", task="email Sam"), {"typed": "Hi"}, 'type "Hi\\n"', [unnamed_area], [], None, None),
-        (ctx_dict(front_app="Mail", task="email Sam"), {"typed": "Hi"}, 'type "Hi\\n"', [], [], None, None),
-        (ctx_dict(front_app="Mail", task="email Sam"), {"typed": "Hi"}, 'type "sam@example.com\\n"', [{"role": "AXTextField", "title": "To:"}], [], None, None),
-        (ctx_dict(front_app="Mail", task="email Sam"), {"typed": "Hi"}, 'type "Hello\\n"', [{"role": "AXTextField", "title": "Subject"}], [], None, None),
-        (ctx_dict(front_app="Mail", task="email Sam"), {"typed": "Hi"}, 'type "Body\\n"', [{"role": "AXWebArea"}], [], None, None),
-        (ctx_dict(front_app="Microsoft Outlook", task="email Sam"), {"typed": "Hi"}, 'type "Body\\n"', [unnamed_area], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="email Sam"), {"typed": "Hi"}, 'type "a@b.com\\n"', [{"role": "AXTextField", "title": "To recipients"}], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="email Sam"), {"typed": "Hi"}, 'type "a\\n"', [{"role": "AXTextField", "title": "cc"}], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="email Sam"), {"typed": "Hi"}, 'type "a\\n"', [{"role": "AXTextField", "placeholder": "Bcc"}], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="email Sam"), {"typed": "Hi"}, 'type "a\\n"', [{"role": "AXTextArea", "label": "E-mail body"}], [], None, None),
-        (ctx_dict(front_app=None, opened="Slack", task="email Sam"), {"typed": "Hi"}, 'type "Hi\\n"', [{"role": "AXTextField", "title": "To"}], [], None, None),
-        (ctx_dict(notes_app="Slack", front_app="Mail", task="email Sam"), {"typed": "Hi"}, 'type "Hi\\n"', [mail_body], [], None, None),
-        (ctx_dict(front_app="Superhuman", task="email Sam"), {"typed": "Hi"}, 'type "Hi\\n"', [unnamed_area], [], None, None),
-        (ctx_dict(front_app="Mailspring", task="email Sam"), {"typed": "Hi"}, 'type "Hi\\n"', [unnamed_area], [], None, None),
-        (ctx_dict(front_app="ProtonMail", task="email Sam"), {}, "press cmd+shift+d", [mail_body], [], None, None),
-        (ctx_dict(front_app="Mail", held=["control"], task="email Sam"), {"typed": "Hi"}, "press return", [mail_body], [], None, None),
+        (
+            ctx_dict(front_app="Mail", task="email Sam that it works"),
+            {"typed": "Hi"},
+            'type "Sam,\\nIt works."',
+            [mail_body],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="email Sam"),
+            {"typed": "Hi"},
+            'type "Hi\\n"',
+            [gmail_body],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Mail", task="email Sam"),
+            {"typed": "Hi"},
+            "press return",
+            [mail_body],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Mail", task="email Sam"),
+            {"typed": "Hi"},
+            "press shift+return",
+            [mail_body],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Mail", task="email Sam"),
+            {"typed": "Hi"},
+            "press cmd+return",
+            [mail_body],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Mail", task="email Sam"),
+            {},
+            "press cmd+shift+d",
+            [mail_body],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Mail", held=["cmd", "shift"], task="email Sam"),
+            {},
+            "press d",
+            [mail_body],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="email Sam"),
+            {},
+            "press cmd+shift+d",
+            [unnamed_area],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(platform="windows", front_app="OUTLOOK.EXE", task="email Sam"),
+            {},
+            "press alt+s",
+            [mail_body],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Slack", task="email Sam"),
+            {"typed": "Hi"},
+            'type "Hi\\n"',
+            [mail_body],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="email Sam"),
+            {"typed": "Hi"},
+            'type "Hi\\n"',
+            [{"role": "AXTextArea", "title": "Chat", "id": "chat-body"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="email Sam"),
+            {"typed": "Hi"},
+            'type "Hi\\n"',
+            [{"role": "AXTextField", "title": "Subject"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Spark", task="email Sam"),
+            {"typed": "Hi"},
+            'type "Hi\\n"',
+            [{"role": "AXTextArea", "title": "Comment"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Thunderbird", task="email Sam"),
+            {"typed": "Hi"},
+            'type "Hi\\n"',
+            [unnamed_area],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Mail", task="email Sam"),
+            {"typed": "Hi"},
+            'type "Hi\\n"',
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Mail", task="email Sam"),
+            {"typed": "Hi"},
+            'type "sam@example.com\\n"',
+            [{"role": "AXTextField", "title": "To:"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Mail", task="email Sam"),
+            {"typed": "Hi"},
+            'type "Hello\\n"',
+            [{"role": "AXTextField", "title": "Subject"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Mail", task="email Sam"),
+            {"typed": "Hi"},
+            'type "Body\\n"',
+            [{"role": "AXWebArea"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Microsoft Outlook", task="email Sam"),
+            {"typed": "Hi"},
+            'type "Body\\n"',
+            [unnamed_area],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="email Sam"),
+            {"typed": "Hi"},
+            'type "a@b.com\\n"',
+            [{"role": "AXTextField", "title": "To recipients"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="email Sam"),
+            {"typed": "Hi"},
+            'type "a\\n"',
+            [{"role": "AXTextField", "title": "cc"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="email Sam"),
+            {"typed": "Hi"},
+            'type "a\\n"',
+            [{"role": "AXTextField", "placeholder": "Bcc"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="email Sam"),
+            {"typed": "Hi"},
+            'type "a\\n"',
+            [{"role": "AXTextArea", "label": "E-mail body"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app=None, opened="Slack", task="email Sam"),
+            {"typed": "Hi"},
+            'type "Hi\\n"',
+            [{"role": "AXTextField", "title": "To"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(notes_app="Slack", front_app="Mail", task="email Sam"),
+            {"typed": "Hi"},
+            'type "Hi\\n"',
+            [mail_body],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Superhuman", task="email Sam"),
+            {"typed": "Hi"},
+            'type "Hi\\n"',
+            [unnamed_area],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Mailspring", task="email Sam"),
+            {"typed": "Hi"},
+            'type "Hi\\n"',
+            [unnamed_area],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="ProtonMail", task="email Sam"),
+            {},
+            "press cmd+shift+d",
+            [mail_body],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Mail", held=["control"], task="email Sam"),
+            {"typed": "Hi"},
+            "press return",
+            [mail_body],
+            [],
+            None,
+            None,
+        ),
         # Clicks, el_press, hidden send, unnamed button
-        (ctx_dict(notes_app="WhatsApp", task="tell Sam it works"), {"typed_since_click": "a"}, "click 100 100", [], [send_btn], None, None),
-        (ctx_dict(notes_app="WhatsApp", task="tell Sam it works"), {"typed_since_click": "a"}, "click 100 100", [], [row_sam, send_btn], None, None),
-        (ctx_dict(front_app="Google Chrome", task="let Sam know it works"), {"typed_since_click": "a"}, "click 100 100", [], [send_btn], None, None),
-        (ctx_dict(front_app="Google Chrome", task="answer Sara on LinkedIn"), {"typed_since_click": "a"}, "click 100 100", [], [unnamed_btn], None, None),
-        (ctx_dict(notes_app="WhatsApp", task="tell Sam it works"), {"typed_since_click": "a"}, "click 1240 780", [], [], None, None),
-        (ctx_dict(notes_app="WhatsApp", task="tell Sam it works"), {"typed_since_click": "   "}, "click 1240 780", [], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="open the file"), {"typed_since_click": "a"}, "click 1240 780", [], [], None, None),
-        (ctx_dict(front_app="Notes", task="save note"), {}, "press #1", [], [], tbl_send, None),
-        (ctx_dict(front_app="Notes", task="save note"), {"typed_since_click": "x"}, "double 100 100", [], [send_btn], None, None),
-        (ctx_dict(front_app="Notes", task="save note"), {"typed_since_click": "x"}, "click 100 100", [], [row_sam], None, None),
+        (
+            ctx_dict(notes_app="WhatsApp", task="tell Sam it works"),
+            {"typed_since_click": "a"},
+            "click 100 100",
+            [],
+            [send_btn],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(notes_app="WhatsApp", task="tell Sam it works"),
+            {"typed_since_click": "a"},
+            "click 100 100",
+            [],
+            [row_sam, send_btn],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="let Sam know it works"),
+            {"typed_since_click": "a"},
+            "click 100 100",
+            [],
+            [send_btn],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="answer Sara on LinkedIn"),
+            {"typed_since_click": "a"},
+            "click 100 100",
+            [],
+            [unnamed_btn],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(notes_app="WhatsApp", task="tell Sam it works"),
+            {"typed_since_click": "a"},
+            "click 1240 780",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(notes_app="WhatsApp", task="tell Sam it works"),
+            {"typed_since_click": "   "},
+            "click 1240 780",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="open the file"),
+            {"typed_since_click": "a"},
+            "click 1240 780",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Notes", task="save note"),
+            {},
+            "press #1",
+            [],
+            [],
+            tbl_send,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Notes", task="save note"),
+            {"typed_since_click": "x"},
+            "double 100 100",
+            [],
+            [send_btn],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Notes", task="save note"),
+            {"typed_since_click": "x"},
+            "click 100 100",
+            [],
+            [row_sam],
+            None,
+            None,
+        ),
         # Focused send buttons
-        (ctx_dict(front_app="Google Chrome", task="finish the feedback form"), {}, "press space", [{"role": "AXButton", "title": "Send"}], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="finish the feedback form"), {}, "press return", [{"role": "AXButton", "title": "Submit"}], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="finish the feedback form"), {}, "hold space", [{"role": "AXButton", "title": "Post"}], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="finish the feedback form"), {}, 'type " "', [{"role": "AXButton", "title": "Reply"}], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="finish the feedback form"), {}, "press shift+space", [{"role": "AXButton", "title": "Send"}], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="finish the feedback form"), {}, "press cmd+space", [{"role": "AXButton", "title": "Send"}], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="finish the feedback form"), {}, 'type "hi there"', [{"role": "AXTextField", "placeholder": "Send a message"}], [], None, None),
+        (
+            ctx_dict(front_app="Google Chrome", task="finish the feedback form"),
+            {},
+            "press space",
+            [{"role": "AXButton", "title": "Send"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="finish the feedback form"),
+            {},
+            "press return",
+            [{"role": "AXButton", "title": "Submit"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="finish the feedback form"),
+            {},
+            "hold space",
+            [{"role": "AXButton", "title": "Post"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="finish the feedback form"),
+            {},
+            'type " "',
+            [{"role": "AXButton", "title": "Reply"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="finish the feedback form"),
+            {},
+            "press shift+space",
+            [{"role": "AXButton", "title": "Send"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="finish the feedback form"),
+            {},
+            "press cmd+space",
+            [{"role": "AXButton", "title": "Send"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="finish the feedback form"),
+            {},
+            'type "hi there"',
+            [{"role": "AXTextField", "placeholder": "Send a message"}],
+            [],
+            None,
+            None,
+        ),
         # Return in search, message, chat vs non-chat
-        (ctx_dict(task="send Sam a message"), {"typed": "a"}, "press return", [search_box], [], None, None),
-        (ctx_dict(front_app="Slack", task="say hi in job-search"), {"typed": "hi"}, "press return", [composer], [], None, None),
-        (ctx_dict(front_app="Numbers", task="put 42 in B2"), {"typed": "42"}, "press return", [{"role": "AXTextField", "title": "B2"}], [], None, None),
-        (ctx_dict(front_app="Terminal", task="run ls and then pwd"), {"typed": "ls"}, "press return", [], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="open the report file"), {"typed": ""}, "press return", [], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="add great work under the video"), {"typed": "great"}, "press return", [{"role": "AXTextArea", "placeholder": "Add a comment..."}], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="add great work under the video"), {"typed": ""}, "press return", [{"role": "AXTextArea", "placeholder": "Add a comment..."}], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="commit message edit"), {"typed": "fix"}, "press return", [], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="error message check"), {"typed": "ok"}, "press return", [], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="text field test"), {"typed": "ok"}, "press return", [], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="tell me the time"), {"typed": "ok"}, "press return", [], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="ask me later"), {"typed": "ok"}, "press return", [], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="write to Sam"), {"typed": "ok"}, "press return", [], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="let Sam know"), {"typed": "ok"}, "press return", [], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="text Sam"), {"typed": "ok"}, "press return", [], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="envoyer à Sam"), {"typed": "ok"}, "press return", [], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="enviar a Sam"), {"typed": "ok"}, "press return", [], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="antworte Sam"), {"typed": "ok"}, "press return", [], [], None, None),
-        (ctx_dict(task="reply to Sam"), {"typed": "hi"}, "hold return", [], [], None, None),
-        (ctx_dict(task="reply to Sam"), {"typed": "hi"}, "press enter", [], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="send"), {"typed": "a"}, 'type "b\\rc"', [], [], None, None),
-        (ctx_dict(front_app="Google Chrome", task="add comment"), {"typed": ""}, 'type #1 "hi\\n"', [], [], tbl_search, None),
+        (
+            ctx_dict(task="send Sam a message"),
+            {"typed": "a"},
+            "press return",
+            [search_box],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Slack", task="say hi in job-search"),
+            {"typed": "hi"},
+            "press return",
+            [composer],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Numbers", task="put 42 in B2"),
+            {"typed": "42"},
+            "press return",
+            [{"role": "AXTextField", "title": "B2"}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Terminal", task="run ls and then pwd"),
+            {"typed": "ls"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="open the report file"),
+            {"typed": ""},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="add great work under the video"),
+            {"typed": "great"},
+            "press return",
+            [{"role": "AXTextArea", "placeholder": "Add a comment..."}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="add great work under the video"),
+            {"typed": ""},
+            "press return",
+            [{"role": "AXTextArea", "placeholder": "Add a comment..."}],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="commit message edit"),
+            {"typed": "fix"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="error message check"),
+            {"typed": "ok"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="text field test"),
+            {"typed": "ok"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="tell me the time"),
+            {"typed": "ok"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="ask me later"),
+            {"typed": "ok"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="write to Sam"),
+            {"typed": "ok"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="let Sam know"),
+            {"typed": "ok"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="text Sam"),
+            {"typed": "ok"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="envoyer à Sam"),
+            {"typed": "ok"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="enviar a Sam"),
+            {"typed": "ok"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="antworte Sam"),
+            {"typed": "ok"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(task="reply to Sam"),
+            {"typed": "hi"},
+            "hold return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(task="reply to Sam"),
+            {"typed": "hi"},
+            "press enter",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="send"),
+            {"typed": "a"},
+            'type "b\\rc"',
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(front_app="Google Chrome", task="add comment"),
+            {"typed": ""},
+            'type #1 "hi\\n"',
+            [],
+            [],
+            tbl_search,
+            None,
+        ),
         # Openers: seen via search box or launcher frontmost app, blocked on message box or chat app or non-GNOME/KDE linux
-        (ctx_dict(platform="macos", front_app="Google Chrome", task="message Sam", focused_now=[search_box]), {"in_opener": "app", "typed": "wa"}, "press return", [], [], None, None),
-        (ctx_dict(platform="macos", front_app="Spotlight", task="message Sam"), {"in_opener": "app", "typed": "wa"}, "press return", [], [], None, None),
-        (ctx_dict(platform="windows", front_app="SearchHost.exe", task="message Sam"), {"in_opener": "app", "typed": "wa"}, "press return", [], [], None, None),
-        (ctx_dict(platform="linux", front_app="gnome-shell", task="message Sam"), {"in_opener": "app", "typed": "wa"}, "press return", [], [], None, "ubuntu:GNOME"),
-        (ctx_dict(platform="macos", front_app="Google Chrome", task="message Sam"), {"in_opener": "address", "typed": "wa"}, "press return", [], [], None, None),
-        (ctx_dict(platform="macos", front_app="Google Chrome", task="message Sam", focused_now=[search_box]), {"in_opener": "address", "typed": "wa"}, "press return", [], [], None, None),
-        (ctx_dict(platform="macos", front_app="Google Chrome", task="message Sam", focused_now=[search_box]), {"in_opener": "app", "typed": "wa"}, "press return", [msg_box], [], None, None),
-        (ctx_dict(platform="macos", front_app="Google Chrome", task="message Sam", focused_now=[search_box]), {"in_opener": "app", "typed": "wa"}, "press cmd+return", [], [], None, None),
-        (ctx_dict(platform="macos", front_app="Google Chrome", task="message Sam"), {"in_opener": "app", "typed": "wa"}, "press return", [unnamed_area], [], None, None),
-        (ctx_dict(platform="macos", front_app="Google Chrome", task="message Sam", focused_now=[search_box]), {"in_opener": "app", "typed": "wa"}, 'type "x"', [], [], None, None),
-        (ctx_dict(platform="macos", front_app="Google Chrome", task="message Sam"), {}, "press cmd+space", [], [], None, None),
-        (ctx_dict(platform="macos", front_app="Google Chrome", task="message Sam"), {"in_opener": "app"}, "press cmd+space", [], [], None, None),
-        (ctx_dict(platform="macos", front_app="Google Chrome", task="message Sam"), {}, "press cmd+l", [], [], None, None),
-        (ctx_dict(platform="macos", front_app="Slack", task="message Sam"), {}, "press cmd+l", [], [], None, None),
-        (ctx_dict(platform="macos", front_app=None, task="message Sam"), {}, "press cmd+l", [], [], None, None),
-        (ctx_dict(platform="linux", front_app=None, task="message Sam"), {}, "press win", [], [], None, "GNOME"),
-        (ctx_dict(platform="linux", front_app=None, task="message Sam"), {}, "press win", [], [], None, "i3"),
-        (ctx_dict(platform="linux", front_app=None, task="message Sam"), {}, "press alt+f2", [], [], None, "KDE"),
-        (ctx_dict(platform="windows", front_app=None, task="message Sam"), {}, "press win", [], [], None, None),
-        (ctx_dict(platform="windows", front_app="Google Chrome", task="message Sam"), {"in_opener": "address"}, "press ctrl+a", [], [], None, None),
-        (ctx_dict(platform="windows", front_app="Google Chrome", task="message Sam"), {"in_opener": "address"}, "press down", [], [], None, None),
-        (ctx_dict(platform="windows", front_app="Google Chrome", task="message Sam"), {"in_opener": "address"}, "press tab", [], [], None, None),
-        (ctx_dict(platform="windows", front_app="Google Chrome", task="message Sam"), {"in_opener": "address"}, 'type "x\\t"', [], [], None, None),
-        (ctx_dict(platform="windows", front_app="Google Chrome", task="message Sam"), {"in_opener": "address"}, "move 10 10", [], [], None, None),
-        (ctx_dict(platform="windows", front_app="Google Chrome", task="message Sam"), {"in_opener": "address"}, "wait 100", [], [], None, None),
-        (ctx_dict(platform="windows", front_app="Google Chrome", task="message Sam", held=["shift"]), {"in_opener": "address"}, "press down", [], [], None, None),
+        (
+            ctx_dict(
+                platform="macos",
+                front_app="Google Chrome",
+                task="message Sam",
+                focused_now=[search_box],
+            ),
+            {"in_opener": "app", "typed": "wa"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(platform="macos", front_app="Spotlight", task="message Sam"),
+            {"in_opener": "app", "typed": "wa"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(
+                platform="windows", front_app="SearchHost.exe", task="message Sam"
+            ),
+            {"in_opener": "app", "typed": "wa"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(platform="linux", front_app="gnome-shell", task="message Sam"),
+            {"in_opener": "app", "typed": "wa"},
+            "press return",
+            [],
+            [],
+            None,
+            "ubuntu:GNOME",
+        ),
+        (
+            ctx_dict(platform="macos", front_app="Google Chrome", task="message Sam"),
+            {"in_opener": "address", "typed": "wa"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(
+                platform="macos",
+                front_app="Google Chrome",
+                task="message Sam",
+                focused_now=[search_box],
+            ),
+            {"in_opener": "address", "typed": "wa"},
+            "press return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(
+                platform="macos",
+                front_app="Google Chrome",
+                task="message Sam",
+                focused_now=[search_box],
+            ),
+            {"in_opener": "app", "typed": "wa"},
+            "press return",
+            [msg_box],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(
+                platform="macos",
+                front_app="Google Chrome",
+                task="message Sam",
+                focused_now=[search_box],
+            ),
+            {"in_opener": "app", "typed": "wa"},
+            "press cmd+return",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(platform="macos", front_app="Google Chrome", task="message Sam"),
+            {"in_opener": "app", "typed": "wa"},
+            "press return",
+            [unnamed_area],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(
+                platform="macos",
+                front_app="Google Chrome",
+                task="message Sam",
+                focused_now=[search_box],
+            ),
+            {"in_opener": "app", "typed": "wa"},
+            'type "x"',
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(platform="macos", front_app="Google Chrome", task="message Sam"),
+            {},
+            "press cmd+space",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(platform="macos", front_app="Google Chrome", task="message Sam"),
+            {"in_opener": "app"},
+            "press cmd+space",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(platform="macos", front_app="Google Chrome", task="message Sam"),
+            {},
+            "press cmd+l",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(platform="macos", front_app="Slack", task="message Sam"),
+            {},
+            "press cmd+l",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(platform="macos", front_app=None, task="message Sam"),
+            {},
+            "press cmd+l",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(platform="linux", front_app=None, task="message Sam"),
+            {},
+            "press win",
+            [],
+            [],
+            None,
+            "GNOME",
+        ),
+        (
+            ctx_dict(platform="linux", front_app=None, task="message Sam"),
+            {},
+            "press win",
+            [],
+            [],
+            None,
+            "i3",
+        ),
+        (
+            ctx_dict(platform="linux", front_app=None, task="message Sam"),
+            {},
+            "press alt+f2",
+            [],
+            [],
+            None,
+            "KDE",
+        ),
+        (
+            ctx_dict(platform="windows", front_app=None, task="message Sam"),
+            {},
+            "press win",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(platform="windows", front_app="Google Chrome", task="message Sam"),
+            {"in_opener": "address"},
+            "press ctrl+a",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(platform="windows", front_app="Google Chrome", task="message Sam"),
+            {"in_opener": "address"},
+            "press down",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(platform="windows", front_app="Google Chrome", task="message Sam"),
+            {"in_opener": "address"},
+            "press tab",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(platform="windows", front_app="Google Chrome", task="message Sam"),
+            {"in_opener": "address"},
+            'type "x\\t"',
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(platform="windows", front_app="Google Chrome", task="message Sam"),
+            {"in_opener": "address"},
+            "move 10 10",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(platform="windows", front_app="Google Chrome", task="message Sam"),
+            {"in_opener": "address"},
+            "wait 100",
+            [],
+            [],
+            None,
+            None,
+        ),
+        (
+            ctx_dict(
+                platform="windows",
+                front_app="Google Chrome",
+                task="message Sam",
+                held=["shift"],
+            ),
+            {"in_opener": "address"},
+            "press down",
+            [],
+            [],
+            None,
+            None,
+        ),
     ]
 
     single_cases = []
@@ -393,7 +1185,14 @@ def record_sends():
         key = list(b._send_key(cmd, focused)) if sends else None
         reason = None
         if key is not None:
-            v = SimpleNamespace(action="allow", reason="", force=False, risk=0.0, decision_ms=0.0, backend="fake")
+            v = SimpleNamespace(
+                action="allow",
+                reason="",
+                force=False,
+                risk=0.0,
+                decision_ms=0.0,
+                backend="fake",
+            )
             rv = b._resend_verdict(cmd, v, tuple(key))
             reason = rv.reason if rv.reason else None
         b._note_typed(cmd, focused, sends)
@@ -458,30 +1257,90 @@ def record_sends():
         },
         {
             "name": "opener_then_first_and_second_message_macos",
-            "ctx": ctx_dict(platform="macos", front_app="Google Chrome", task="message Sam on WhatsApp", focused_now=[search_box]),
+            "ctx": ctx_dict(
+                platform="macos",
+                front_app="Google Chrome",
+                task="message Sam on WhatsApp",
+                focused_now=[search_box],
+            ),
             "desktop": None,
             "steps": [
                 {"turn": 1, "line": "press cmd+space", "focused": [], "hits": []},
-                {"turn": 1, "line": 'type "whatsapp"', "focused": [search_box], "hits": []},
-                {"turn": 1, "line": "press return", "focused": [search_box], "hits": []},
+                {
+                    "turn": 1,
+                    "line": 'type "whatsapp"',
+                    "focused": [search_box],
+                    "hits": [],
+                },
+                {
+                    "turn": 1,
+                    "line": "press return",
+                    "focused": [search_box],
+                    "hits": [],
+                },
                 {"turn": 2, "line": "click 640 700", "focused": [], "hits": []},
-                {"turn": 2, "line": 'type "Running late"', "focused": [unnamed_area], "hits": []},
-                {"turn": 2, "line": "press return", "focused": [unnamed_area], "hits": []},
-                {"turn": 3, "line": 'type "Running late!"', "focused": [unnamed_area], "hits": []},
-                {"turn": 3, "line": "press return", "focused": [unnamed_area], "hits": []},
+                {
+                    "turn": 2,
+                    "line": 'type "Running late"',
+                    "focused": [unnamed_area],
+                    "hits": [],
+                },
+                {
+                    "turn": 2,
+                    "line": "press return",
+                    "focused": [unnamed_area],
+                    "hits": [],
+                },
+                {
+                    "turn": 3,
+                    "line": 'type "Running late!"',
+                    "focused": [unnamed_area],
+                    "hits": [],
+                },
+                {
+                    "turn": 3,
+                    "line": "press return",
+                    "focused": [unnamed_area],
+                    "hits": [],
+                },
             ],
         },
         {
             "name": "opener_clicked_out_windows",
-            "ctx": ctx_dict(platform="windows", front_app="Google Chrome", task="message Sam on WhatsApp", focused_now=[search_box]),
+            "ctx": ctx_dict(
+                platform="windows",
+                front_app="Google Chrome",
+                task="message Sam on WhatsApp",
+                focused_now=[search_box],
+            ),
             "desktop": None,
             "steps": [
                 {"turn": 1, "line": "press win", "focused": [], "hits": []},
                 {"turn": 1, "line": "click 640 700", "focused": [], "hits": []},
-                {"turn": 1, "line": 'type "Running late"', "focused": [unnamed_area], "hits": []},
-                {"turn": 1, "line": "press return", "focused": [unnamed_area], "hits": []},
-                {"turn": 2, "line": 'type "Running later"', "focused": [unnamed_area], "hits": []},
-                {"turn": 2, "line": "press return", "focused": [unnamed_area], "hits": []},
+                {
+                    "turn": 1,
+                    "line": 'type "Running late"',
+                    "focused": [unnamed_area],
+                    "hits": [],
+                },
+                {
+                    "turn": 1,
+                    "line": "press return",
+                    "focused": [unnamed_area],
+                    "hits": [],
+                },
+                {
+                    "turn": 2,
+                    "line": 'type "Running later"',
+                    "focused": [unnamed_area],
+                    "hits": [],
+                },
+                {
+                    "turn": 2,
+                    "line": "press return",
+                    "focused": [unnamed_area],
+                    "hits": [],
+                },
             ],
         },
         {
@@ -489,8 +1348,18 @@ def record_sends():
             "ctx": ctx_dict(front_app="WhatsApp", task="send message"),
             "desktop": None,
             "steps": [
-                {"turn": 1, "line": 'type "' + ("é" * 400) + '"', "focused": [], "hits": []},
-                {"turn": 1, "line": 'type "' + ("a" * 200) + '"', "focused": [], "hits": []},
+                {
+                    "turn": 1,
+                    "line": 'type "' + ("é" * 400) + '"',
+                    "focused": [],
+                    "hits": [],
+                },
+                {
+                    "turn": 1,
+                    "line": 'type "' + ("a" * 200) + '"',
+                    "focused": [],
+                    "hits": [],
+                },
                 {"turn": 1, "line": "press return", "focused": [], "hits": []},
             ],
         },
@@ -508,7 +1377,14 @@ def record_sends():
             key = list(b._send_key(cmd, step["focused"])) if sends else None
             reason = None
             if key is not None:
-                v = SimpleNamespace(action="allow", reason="", force=False, risk=0.0, decision_ms=0.0, backend="fake")
+                v = SimpleNamespace(
+                    action="allow",
+                    reason="",
+                    force=False,
+                    risk=0.0,
+                    decision_ms=0.0,
+                    backend="fake",
+                )
                 rv = b._resend_verdict(cmd, v, tuple(key))
                 reason = rv.reason if rv.reason else None
                 b._sent.append((step["turn"], tuple(key)))
@@ -547,7 +1423,14 @@ def record_sends():
     b2._note_typed(c3, [], b2._sends(c3, []))
     c4 = parse_cmd("press return")
     k2 = b2._send_key(c4, [])
-    v = SimpleNamespace(action="allow", reason="", force=False, risk=0.0, decision_ms=0.0, backend="fake")
+    v = SimpleNamespace(
+        action="allow",
+        reason="",
+        force=False,
+        risk=0.0,
+        decision_ms=0.0,
+        backend="fake",
+    )
     carry_case = {
         "first_key": list(k1),
         "second_key": list(k2),
@@ -567,7 +1450,9 @@ def record_sends():
 
 
 def _load_bench():
-    path = Path("/private/tmp/claude-501/s/266241787212/scratchpad/ff-up/scripts/bench_wait.py")
+    path = Path(
+        "/private/tmp/claude-501/s/266241787212/scratchpad/ff-up/scripts/bench_wait.py"
+    )
     spec = importlib.util.spec_from_file_location("bench_wait", path)
     mod = importlib.util.module_from_spec(spec)
     sys.modules["bench_wait"] = mod
@@ -585,7 +1470,14 @@ def _sframe(d):
         meta["changed_rect"] = d["changed_rect"]
     if d.get("windows") is not None:
         meta["windows"] = d["windows"]
-    f = Frame(b"", d.get("width", 1280), d.get("height", 800), d["t"], changed=d.get("changed", True), meta=meta)
+    f = Frame(
+        b"",
+        d.get("width", 1280),
+        d.get("height", 800),
+        d["t"],
+        changed=d.get("changed", True),
+        meta=meta,
+    )
     f.seq = d.get("seq", 0)
     return f
 
@@ -623,25 +1515,89 @@ def record_settle():
         ({"seq": 11, "t": 10.5, "captured": 1.6, "client_ts": 1.4}, 10.0, 1.5),
     ]
     shows_after_cases = [
-        {"frame": {**fd, "width": W, "height": H, "changed": True, "changed_rect": None, "windows": None}, "t": t, "client_t": ct, "want": shows_after(_sframe(fd), t, ct)}
+        {
+            "frame": {
+                **fd,
+                "width": W,
+                "height": H,
+                "changed": True,
+                "changed_rect": None,
+                "windows": None,
+            },
+            "t": t,
+            "client_t": ct,
+            "want": shows_after(_sframe(fd), t, ct),
+        }
         for fd, t, ct in sa_inputs
     ]
 
     # churn + real_changes + changing_until
     def mk(seq, t, rect=None, windows=1, changed=True, captured=None, client_ts=None):
-        return {"seq": seq, "t": t, "captured": captured, "client_ts": client_ts, "width": W, "height": H, "changed": changed, "changed_rect": rect, "windows": windows}
+        return {
+            "seq": seq,
+            "t": t,
+            "captured": captured,
+            "client_ts": client_ts,
+            "width": W,
+            "height": H,
+            "changed": changed,
+            "changed_rect": rect,
+            "windows": windows,
+        }
 
     video = [100, 100, 640, 360]
     rc_specs = [
-        (0.0, 0.5, None, [mk(1, -1.0, video), mk(2, -0.5, video), mk(3, 0.2, video), mk(4, 0.4, [310, 306, 2, 18])]),
-        (0.0, 0.5, None, [mk(1, -1.0, video), mk(2, -0.5, video), mk(3, 0.2, video), mk(4, 0.45, [900, 500, 200, 60])]),
-        (0.0, 0.3, None, [mk(1, -0.5, [100, 100, 300, 300]), mk(2, 0.2, [120, 120, 100, 100])]),
+        (
+            0.0,
+            0.5,
+            None,
+            [
+                mk(1, -1.0, video),
+                mk(2, -0.5, video),
+                mk(3, 0.2, video),
+                mk(4, 0.4, [310, 306, 2, 18]),
+            ],
+        ),
+        (
+            0.0,
+            0.5,
+            None,
+            [
+                mk(1, -1.0, video),
+                mk(2, -0.5, video),
+                mk(3, 0.2, video),
+                mk(4, 0.45, [900, 500, 200, 60]),
+            ],
+        ),
+        (
+            0.0,
+            0.3,
+            None,
+            [mk(1, -0.5, [100, 100, 300, 300]), mk(2, 0.2, [120, 120, 100, 100])],
+        ),
         (0.0, 0.3, None, [mk(1, -0.25, [], changed=False), mk(2, 0.25, [])]),
         (0.0, 0.3, None, [mk(1, 0.25, [], changed=False)]),
         (0.0, 0.3, None, [mk(1, 0.25, None)]),
         (0.0, 0.6, None, [mk(1, 0.25, [0, 0, 200, 200])]),
-        (0.0, 0.3, None, [mk(1, -1.0, [0, 0, 1000, 700]), mk(2, -0.5, [0, 0, 1000, 700]), mk(3, 0.2, [0, 0, 100, 100])]),
-        (10.0, 10.2, 1.5, [mk(1, 9.9, [0, 0, 200, 200], captured=1.6), mk(2, 10.5, [0, 0, 200, 200], captured=1.4)]),
+        (
+            0.0,
+            0.3,
+            None,
+            [
+                mk(1, -1.0, [0, 0, 1000, 700]),
+                mk(2, -0.5, [0, 0, 1000, 700]),
+                mk(3, 0.2, [0, 0, 100, 100]),
+            ],
+        ),
+        (
+            10.0,
+            10.2,
+            1.5,
+            [
+                mk(1, 9.9, [0, 0, 200, 200], captured=1.6),
+                mk(2, 10.5, [0, 0, 200, 200], captured=1.4),
+            ],
+        ),
     ]
     real_change_cases = []
     for since, now, ct, fs in rc_specs:
@@ -661,25 +1617,117 @@ def record_settle():
 
     # local_look
     spin = [620, 380, 40, 40]
-    busy_tbl = {"table": "b1", "frame_seq": 3, "frame": [W, H], "elements": [{"n": 1, "role": "AXProgressIndicator", "x": 300, "y": 396, "w": 600, "h": 10}]}
-    stale_tbl = {"table": "b2", "frame_seq": 1, "frame": [W, H], "elements": [{"n": 1, "role": "AXProgressIndicator", "x": 300, "y": 396, "w": 600, "h": 10}]}
-    still_tbl = {"table": "b3", "frame_seq": 2, "frame": [W, H], "elements": [{"n": 1, "role": "AXProgressIndicator", "x": 40, "y": 700, "w": 300, "h": 10}]}
+    busy_tbl = {
+        "table": "b1",
+        "frame_seq": 3,
+        "frame": [W, H],
+        "elements": [
+            {
+                "n": 1,
+                "role": "AXProgressIndicator",
+                "x": 300,
+                "y": 396,
+                "w": 600,
+                "h": 10,
+            }
+        ],
+    }
+    stale_tbl = {
+        "table": "b2",
+        "frame_seq": 1,
+        "frame": [W, H],
+        "elements": [
+            {
+                "n": 1,
+                "role": "AXProgressIndicator",
+                "x": 300,
+                "y": 396,
+                "w": 600,
+                "h": 10,
+            }
+        ],
+    }
+    still_tbl = {
+        "table": "b3",
+        "frame_seq": 2,
+        "frame": [W, H],
+        "elements": [
+            {
+                "n": 1,
+                "role": "AXProgressIndicator",
+                "x": 40,
+                "y": 700,
+                "w": 300,
+                "h": 10,
+            }
+        ],
+    }
     local_specs = [
         (0.0, 1.0, False, None, [mk(1, -0.25), mk(2, 0.25, [400, 300, 120, 40])]),
-        (0.0, 0.8, False, None, [mk(1, -0.25), mk(2, 0.25, spin), mk(3, 0.5, spin), mk(4, 0.75, spin)]),
-        (0.0, 0.4, False, None, [mk(1, -0.2, [600, 20, 32, 32]), mk(2, 0.1, [600, 20, 32, 32]), mk(3, 0.25, [600, 20, 32, 32])]),
-        (0.0, 1.0, False, busy_tbl, [mk(1, -0.25), mk(2, 0.5, [300, 400, 90, 3]), mk(3, 0.75, [300, 400, 120, 3])]),
-        (0.0, 1.0, False, stale_tbl, [mk(1, -0.25), mk(2, 0.5, [300, 400, 90, 3]), mk(3, 0.75, [300, 400, 120, 3])]),
+        (
+            0.0,
+            0.8,
+            False,
+            None,
+            [mk(1, -0.25), mk(2, 0.25, spin), mk(3, 0.5, spin), mk(4, 0.75, spin)],
+        ),
+        (
+            0.0,
+            0.4,
+            False,
+            None,
+            [
+                mk(1, -0.2, [600, 20, 32, 32]),
+                mk(2, 0.1, [600, 20, 32, 32]),
+                mk(3, 0.25, [600, 20, 32, 32]),
+            ],
+        ),
+        (
+            0.0,
+            1.0,
+            False,
+            busy_tbl,
+            [
+                mk(1, -0.25),
+                mk(2, 0.5, [300, 400, 90, 3]),
+                mk(3, 0.75, [300, 400, 120, 3]),
+            ],
+        ),
+        (
+            0.0,
+            1.0,
+            False,
+            stale_tbl,
+            [
+                mk(1, -0.25),
+                mk(2, 0.5, [300, 400, 90, 3]),
+                mk(3, 0.75, [300, 400, 120, 3]),
+            ],
+        ),
         (0.0, 1.0, False, still_tbl, [mk(1, -0.25), mk(2, 0.25, [400, 300, 120, 40])]),
-        (0.0, 0.4, False, None, [mk(1, -0.25, windows=1), mk(2, 0.25, [340, 0, 600, 400], windows=2)]),
-        (0.0, 1.0, False, None, [mk(1, -0.25, windows=1), mk(2, 0.25, [340, 0, 600, 400], windows=2)]),
+        (
+            0.0,
+            0.4,
+            False,
+            None,
+            [mk(1, -0.25, windows=1), mk(2, 0.25, [340, 0, 600, 400], windows=2)],
+        ),
+        (
+            0.0,
+            1.0,
+            False,
+            None,
+            [mk(1, -0.25, windows=1), mk(2, 0.25, [340, 0, 600, 400], windows=2)],
+        ),
         (0.0, 1.0, True, None, []),
     ]
     local_look_cases = []
     for since, now, other, tbl_data, fs in local_specs:
         frames = [_sframe(f) for f in fs]
         tbl = parse_table(tbl_data) if tbl_data else None
-        sig = asyncio.run(LocalJudge().look(View(since, now, frames, table=tbl, other_acting=other)))
+        sig = asyncio.run(
+            LocalJudge().look(View(since, now, frames, table=tbl, other_acting=other))
+        )
         local_look_cases.append(
             {
                 "since": since,
@@ -687,17 +1735,41 @@ def record_settle():
                 "other_acting": other,
                 "table": tbl_data,
                 "frames": fs,
-                "want": {"loading": sig.loading, "opening": sig.opening, "other_acting": sig.other_acting},
+                "want": {
+                    "loading": sig.loading,
+                    "opening": sig.opening,
+                    "other_acting": sig.other_acting,
+                },
             }
         )
 
     # StepPlan.decide sequences
     plan_cases = []
     plan_seq = [
-        (1.0, [mk(1, 0.9, [0, 0, 100, 100])], {"loading": 0.7, "opening": None, "other_acting": None}, 0.3),
-        (1.0, [mk(1, 0.9, [0, 0, 100, 100])], {"loading": None, "opening": 0.95, "other_acting": None}, 0.3),
-        (1.0, [mk(1, 0.5, [0, 0, 100, 100])], {"loading": None, "opening": 0.95, "other_acting": None}, 0.3),
-        (1.0, [mk(1, 0.5, [0, 0, 100, 100])], {"loading": None, "opening": None, "other_acting": 1.0}, 0.3),
+        (
+            1.0,
+            [mk(1, 0.9, [0, 0, 100, 100])],
+            {"loading": 0.7, "opening": None, "other_acting": None},
+            0.3,
+        ),
+        (
+            1.0,
+            [mk(1, 0.9, [0, 0, 100, 100])],
+            {"loading": None, "opening": 0.95, "other_acting": None},
+            0.3,
+        ),
+        (
+            1.0,
+            [mk(1, 0.5, [0, 0, 100, 100])],
+            {"loading": None, "opening": 0.95, "other_acting": None},
+            0.3,
+        ),
+        (
+            1.0,
+            [mk(1, 0.5, [0, 0, 100, 100])],
+            {"loading": None, "opening": None, "other_acting": 1.0},
+            0.3,
+        ),
         (1.0, [], {"loading": 0.5, "opening": None, "other_acting": None}, 0.3),
         (1.3, [], {"loading": 0.5, "opening": None, "other_acting": None}, 0.3),
         (1.0, [], {"loading": 0.1, "opening": 0.2, "other_acting": 0.0}, 0.3),
@@ -724,12 +1796,49 @@ def record_settle():
     may_end_cases = [
         {"after": None, "want": may_end_early(None)},
         {"after": [], "want": may_end_early([])},
-        {"after": ["el_press", "done"], "want": may_end_early([SimpleNamespace(verb="el_press"), SimpleNamespace(verb="done")])},
-        {"after": ["el_type", "say", "wait"], "want": may_end_early([SimpleNamespace(verb="el_type"), SimpleNamespace(verb="say"), SimpleNamespace(verb="wait")])},
-        {"after": ["el_press", "click"], "want": may_end_early([SimpleNamespace(verb="el_press"), SimpleNamespace(verb="click")])},
-        {"after": ["el_press", "press"], "want": may_end_early([SimpleNamespace(verb="el_press"), SimpleNamespace(verb="press")])},
-        {"after": ["el_press", "type"], "want": may_end_early([SimpleNamespace(verb="el_press"), SimpleNamespace(verb="type")])},
-        {"after": ["answer", "el_answer", "note", "task", "el_focus"], "want": may_end_early([SimpleNamespace(verb=v) for v in ("answer", "el_answer", "note", "task", "el_focus")])},
+        {
+            "after": ["el_press", "done"],
+            "want": may_end_early(
+                [SimpleNamespace(verb="el_press"), SimpleNamespace(verb="done")]
+            ),
+        },
+        {
+            "after": ["el_type", "say", "wait"],
+            "want": may_end_early(
+                [
+                    SimpleNamespace(verb="el_type"),
+                    SimpleNamespace(verb="say"),
+                    SimpleNamespace(verb="wait"),
+                ]
+            ),
+        },
+        {
+            "after": ["el_press", "click"],
+            "want": may_end_early(
+                [SimpleNamespace(verb="el_press"), SimpleNamespace(verb="click")]
+            ),
+        },
+        {
+            "after": ["el_press", "press"],
+            "want": may_end_early(
+                [SimpleNamespace(verb="el_press"), SimpleNamespace(verb="press")]
+            ),
+        },
+        {
+            "after": ["el_press", "type"],
+            "want": may_end_early(
+                [SimpleNamespace(verb="el_press"), SimpleNamespace(verb="type")]
+            ),
+        },
+        {
+            "after": ["answer", "el_answer", "note", "task", "el_focus"],
+            "want": may_end_early(
+                [
+                    SimpleNamespace(verb=v)
+                    for v in ("answer", "el_answer", "note", "task", "el_focus")
+                ]
+            ),
+        },
     ]
 
     # wait_reason
@@ -740,12 +1849,21 @@ def record_settle():
         ([("page_loading", 0.7), ("sheet_opening", 0.9), ("agent_acting", 0.8)], 0.7),
         ([("page_loading", 0.1), ("sheet_opening", 0.9), ("agent_acting", 0.8)], 0.7),
         ([("page_loading", 0.1), ("sheet_opening", 0.1), ("agent_acting", 0.8)], 0.7),
-        ([("page_loading", None), ("sheet_opening", None), ("agent_acting", None)], 0.7),
+        (
+            [("page_loading", None), ("sheet_opening", None), ("agent_acting", None)],
+            0.7,
+        ),
         ([], 0.7),
         ([("other", 0.99), ("page_loading", 0.5)], 0.5),
     ]:
         ans_objs = [Answer(n, "predicate", probability=p) for n, p in answers]
-        wr_cases.append({"answers": answers, "threshold": thresh, "want": wait_reason(ans_objs, thresh)})
+        wr_cases.append(
+            {
+                "answers": answers,
+                "threshold": thresh,
+                "want": wait_reason(ans_objs, thresh),
+            }
+        )
 
     # Full ActOrWait virtual-clock replays (bench_wait scenarios + edge cases)
     class FixedJudge:
@@ -758,7 +1876,18 @@ def record_settle():
         async def look(self, view):
             return Signals(**self.sig)
 
-    def run_replay(name, frames_in, rule_kind, rule_arg, judge_kind, judge_sig=None, table_spec=None, acting_until=None, stop_at=None, quiet_s=None):
+    def run_replay(
+        name,
+        frames_in,
+        rule_kind,
+        rule_arg,
+        judge_kind,
+        judge_sig=None,
+        table_spec=None,
+        acting_until=None,
+        stop_at=None,
+        quiet_s=None,
+    ):
         clock = bench.VirtualClock()
         frames = [_sframe(f) for f in frames_in]
         ring = bench.VirtualRing(frames, clock)
@@ -768,7 +1897,21 @@ def record_settle():
         def table_fn(f):
             if table_spec and table_spec["from"] <= clock.t <= table_spec["until"]:
                 x, y, w, h = table_spec["rect"]
-                return type("Table", (), {"elements": {1: {"role": table_spec["role"], "x": x, "y": y, "w": w, "h": h}}})()
+                return type(
+                    "Table",
+                    (),
+                    {
+                        "elements": {
+                            1: {
+                                "role": table_spec["role"],
+                                "x": x,
+                                "y": y,
+                                "w": w,
+                                "h": h,
+                            }
+                        }
+                    },
+                )()
             return None
 
         def acting():
@@ -791,7 +1934,15 @@ def record_settle():
             rule = rule_kind
 
         out = asyncio.run(
-            ActOrWait(ring, judge, clock, stopped=stopped, table=table_fn, other_acting=acting, **kw).wait(0.0, **rule)
+            ActOrWait(
+                ring,
+                judge,
+                clock,
+                stopped=stopped,
+                table=table_fn,
+                other_acting=acting,
+                **kw,
+            ).wait(0.0, **rule)
         )
         return {
             "name": name,
@@ -848,7 +1999,14 @@ def record_settle():
         run_replay(
             "wrong_wait_hits_cap",
             [mk(1, -0.5), mk(2, 0.25, [0, 0, 300, 300])],
-            {"react_s": 1.5, "cap_s": 4.0, "need_reaction": True, "trust_first": False, "min_changes": 1, "quiet_s": None},
+            {
+                "react_s": 1.5,
+                "cap_s": 4.0,
+                "need_reaction": True,
+                "trust_first": False,
+                "min_changes": 1,
+                "quiet_s": None,
+            },
             None,
             "fixed",
             judge_sig={"loading": 0.99},
@@ -857,8 +2015,16 @@ def record_settle():
     replays.append(
         run_replay(
             "never_settles_hits_cap",
-            [mk(1, -0.5)] + [mk(i + 1, 0.25 * i, [0, 0, 900, 700]) for i in range(1, 40)],
-            {"react_s": 1.5, "cap_s": 2.0, "need_reaction": True, "trust_first": False, "min_changes": 1, "quiet_s": None},
+            [mk(1, -0.5)]
+            + [mk(i + 1, 0.25 * i, [0, 0, 900, 700]) for i in range(1, 40)],
+            {
+                "react_s": 1.5,
+                "cap_s": 2.0,
+                "need_reaction": True,
+                "trust_first": False,
+                "min_changes": 1,
+                "quiet_s": None,
+            },
             None,
             "fixed",
             judge_sig={},
@@ -868,7 +2034,14 @@ def record_settle():
         run_replay(
             "no_reaction_reported",
             [mk(1, -0.5)],
-            {"react_s": 1.5, "cap_s": 4.0, "need_reaction": True, "trust_first": False, "min_changes": 1, "quiet_s": None},
+            {
+                "react_s": 1.5,
+                "cap_s": 4.0,
+                "need_reaction": True,
+                "trust_first": False,
+                "min_changes": 1,
+                "quiet_s": None,
+            },
             None,
             "fixed",
             judge_sig={},
@@ -878,7 +2051,14 @@ def record_settle():
         run_replay(
             "trust_first_vs_not",
             [mk(1, -0.5), mk(2, 0.25, [400, 300, 120, 40])],
-            {"react_s": 1.5, "cap_s": 4.0, "need_reaction": True, "trust_first": True, "min_changes": 1, "quiet_s": None},
+            {
+                "react_s": 1.5,
+                "cap_s": 4.0,
+                "need_reaction": True,
+                "trust_first": True,
+                "min_changes": 1,
+                "quiet_s": None,
+            },
             None,
             "local",
         )
@@ -887,7 +2067,14 @@ def record_settle():
         run_replay(
             "no_trust_first_waits_quiet",
             [mk(1, -0.5), mk(2, 0.25, [400, 300, 120, 40])],
-            {"react_s": 1.5, "cap_s": 4.0, "need_reaction": False, "trust_first": False, "min_changes": 1, "quiet_s": None},
+            {
+                "react_s": 1.5,
+                "cap_s": 4.0,
+                "need_reaction": False,
+                "trust_first": False,
+                "min_changes": 1,
+                "quiet_s": None,
+            },
             None,
             "local",
         )
@@ -934,7 +2121,14 @@ def record_settle():
         run_replay(
             "unsure_rechecks_once_then_acts",
             [mk(1, -0.5), mk(2, 0.25, [400, 300, 120, 40])],
-            {"react_s": 1.5, "cap_s": 4.0, "need_reaction": True, "trust_first": True, "min_changes": 1, "quiet_s": None},
+            {
+                "react_s": 1.5,
+                "cap_s": 4.0,
+                "need_reaction": True,
+                "trust_first": True,
+                "min_changes": 1,
+                "quiet_s": None,
+            },
             None,
             "fixed",
             judge_sig={"loading": 0.5},
@@ -954,13 +2148,76 @@ def record_settle():
 
 def record_table_proof():
     W, H = 1280, 800
-    FIELD = {"n": 1, "role": "AXTextField", "placeholder": "Search", "x": 4, "y": 4, "w": 60, "h": 12}
-    SEARCH = {"n": 2, "role": "AXButton", "title": "Search", "id": "search-button", "x": 68, "y": 4, "w": 24, "h": 12}
-    RESULT = {"n": 3, "role": "AXStaticText", "value": "No results", "id": "result-label", "x": 4, "y": 24, "w": 80, "h": 12}
-    SEND = {"n": 4, "role": "AXButton", "title": "Send", "id": "send-button", "x": 4, "y": 48, "w": 30, "h": 12}
-    ACTIONS = {"n": 5, "role": "AXButton", "title": "Actions", "id": "actions-button", "x": 4, "y": 76, "w": 40, "h": 14}
-    ARCHIVE = {"n": 7, "role": "AXMenuItem", "title": "Archive", "id": "menu-archive", "x": 50, "y": 60, "w": 40, "h": 12, "layer": "menu"}
-    OPENED = {"n": 8, "role": "AXStaticText", "value": "Nothing opened", "id": "opened-label", "x": 50, "y": 80, "w": 60, "h": 12}
+    FIELD = {
+        "n": 1,
+        "role": "AXTextField",
+        "placeholder": "Search",
+        "x": 4,
+        "y": 4,
+        "w": 60,
+        "h": 12,
+    }
+    SEARCH = {
+        "n": 2,
+        "role": "AXButton",
+        "title": "Search",
+        "id": "search-button",
+        "x": 68,
+        "y": 4,
+        "w": 24,
+        "h": 12,
+    }
+    RESULT = {
+        "n": 3,
+        "role": "AXStaticText",
+        "value": "No results",
+        "id": "result-label",
+        "x": 4,
+        "y": 24,
+        "w": 80,
+        "h": 12,
+    }
+    SEND = {
+        "n": 4,
+        "role": "AXButton",
+        "title": "Send",
+        "id": "send-button",
+        "x": 4,
+        "y": 48,
+        "w": 30,
+        "h": 12,
+    }
+    ACTIONS = {
+        "n": 5,
+        "role": "AXButton",
+        "title": "Actions",
+        "id": "actions-button",
+        "x": 4,
+        "y": 76,
+        "w": 40,
+        "h": 14,
+    }
+    ARCHIVE = {
+        "n": 7,
+        "role": "AXMenuItem",
+        "title": "Archive",
+        "id": "menu-archive",
+        "x": 50,
+        "y": 60,
+        "w": 40,
+        "h": 12,
+        "layer": "menu",
+    }
+    OPENED = {
+        "n": 8,
+        "role": "AXStaticText",
+        "value": "Nothing opened",
+        "id": "opened-label",
+        "x": 50,
+        "y": 80,
+        "w": 60,
+        "h": 12,
+    }
 
     def pld(*els, seq=1, table=None, size=(W, H), truncated=False):
         d = {
@@ -982,7 +2239,9 @@ def record_table_proof():
     def result(v):
         return {**RESULT, "value": v}
 
-    def ran_dict(turn, verb, ok=True, asked=False, element=None, text="", keys=(), table=None):
+    def ran_dict(
+        turn, verb, ok=True, asked=False, element=None, text="", keys=(), table=None
+    ):
         return {
             "turn": turn,
             "verb": verb,
@@ -1036,7 +2295,11 @@ def record_table_proof():
         ]
     ]
     step_cases = [
-        {"tw": tp.words(s), "head": tp.steps(tp.words(s))[0], "steps": [[v, o] for v, o in tp.steps(tp.words(s))[1]]}
+        {
+            "tw": tp.words(s),
+            "head": tp.steps(tp.words(s))[0],
+            "steps": [[v, o] for v, o in tp.steps(tp.words(s))[1]],
+        }
         for s in [
             TASK,
             "Open the Actions menu and choose Archive.",
@@ -1088,9 +2351,13 @@ def record_table_proof():
 
     # submits_typing
     t_before = parse_table(BEFORE_P)
-    typed_r = ran_dict(1, "el_type", element=t_before.get(1), text="Jev", table=BEFORE_P)
+    typed_r = ran_dict(
+        1, "el_type", element=t_before.get(1), text="Jev", table=BEFORE_P
+    )
     pressed_r = ran_dict(1, "el_press", element=t_before.get(2), table=BEFORE_P)
-    pressed_t2 = ran_dict(2, "el_press", element=parse_table(TYPED_P).get(2), table=TYPED_P)
+    pressed_t2 = ran_dict(
+        2, "el_press", element=parse_table(TYPED_P).get(2), table=TYPED_P
+    )
     pressed_other = ran_dict(2, "el_press", element=SEND, table=TYPED_P)
     ret_r = ran_dict(1, "press", keys=("return",), table=BEFORE_P)
     esc_r = ran_dict(1, "press", keys=("escape",), table=BEFORE_P)
@@ -1115,7 +2382,14 @@ def record_table_proof():
     # prove cases hitting every refusal reason + valid proof
     closed_p = pld(FIELD, SEARCH, RESULT, ACTIONS, OPENED, seq=1)
     menu_p = pld(FIELD, SEARCH, RESULT, ACTIONS, OPENED, ARCHIVE, seq=2)
-    menu_done_p = pld(FIELD, SEARCH, RESULT, ACTIONS, {**OPENED, "value": "Archive from the menu"}, seq=3)
+    menu_done_p = pld(
+        FIELD,
+        SEARCH,
+        RESULT,
+        ACTIONS,
+        {**OPENED, "value": "Archive from the menu"},
+        seq=3,
+    )
     t_closed = parse_table(closed_p)
     t_menu = parse_table(menu_p)
     menu_press1 = ran_dict(1, "el_press", element=t_closed.get(5), table=closed_p)
@@ -1124,98 +2398,823 @@ def record_table_proof():
 
     other_btn = {**SEND, "title": "Go", "id": "go-button"}
     other_before_p = pld(FIELD, SEARCH, RESULT, other_btn, seq=1)
-    other_after_p = pld(field("Jev"), SEARCH, result("Results for Jev"), other_btn, seq=3)
+    other_after_p = pld(
+        field("Jev"), SEARCH, result("Results for Jev"), other_btn, seq=3
+    )
     t_other_b = parse_table(other_before_p)
 
-    no_layer_menu_p = pld(FIELD, SEARCH, RESULT, ACTIONS, OPENED, {**ARCHIVE, "layer": None}, seq=2)
+    no_layer_menu_p = pld(
+        FIELD, SEARCH, RESULT, ACTIONS, OPENED, {**ARCHIVE, "layer": None}, seq=2
+    )
 
-    link = {"n": 5, "role": "AXLink", "title": "Jev result 1", "x": 4, "y": 76, "w": 60, "h": 10}
+    link = {
+        "n": 5,
+        "role": "AXLink",
+        "title": "Jev result 1",
+        "x": 4,
+        "y": 76,
+        "w": 60,
+        "h": 10,
+    }
     link_before_p = pld(field("Jev"), SEARCH, result("Results for Jev"), link, seq=2)
-    link_after_p = pld(field("Jev"), SEARCH, result("Opened Jev result 1"), {**link, "title": "Back"}, seq=3)
+    link_after_p = pld(
+        field("Jev"),
+        SEARCH,
+        result("Opened Jev result 1"),
+        {**link, "title": "Back"},
+        seq=3,
+    )
     t_link_b = parse_table(link_before_p)
 
-    bar_el = {"n": 1, "role": "AXTextField", "label": "Address and search bar", "x": 10, "y": 4, "w": 100, "h": 12}
+    bar_el = {
+        "n": 1,
+        "role": "AXTextField",
+        "label": "Address and search bar",
+        "x": 10,
+        "y": 4,
+        "w": 100,
+        "h": 12,
+    }
     tools = [
         {"n": 2, "role": "AXButton", "title": "Back", "x": 0, "y": 4, "w": 8, "h": 8},
-        {"n": 3, "role": "AXButton", "title": "Forward", "x": 0, "y": 20, "w": 8, "h": 8},
-        {"n": 4, "role": "AXButton", "title": "Reload", "x": 0, "y": 36, "w": 8, "h": 8},
+        {
+            "n": 3,
+            "role": "AXButton",
+            "title": "Forward",
+            "x": 0,
+            "y": 20,
+            "w": 8,
+            "h": 8,
+        },
+        {
+            "n": 4,
+            "role": "AXButton",
+            "title": "Reload",
+            "x": 0,
+            "y": 36,
+            "w": 8,
+            "h": 8,
+        },
     ]
-    go_btn = {"n": 6, "role": "AXButton", "title": "Go", "x": 112, "y": 4, "w": 8, "h": 8}
+    go_btn = {
+        "n": 6,
+        "role": "AXButton",
+        "title": "Go",
+        "x": 112,
+        "y": 4,
+        "w": 8,
+        "h": 8,
+    }
     gh_before_p = pld(bar_el, *tools, go_btn, seq=1)
-    gh_after_p = pld({**bar_el, "value": "jev"}, *tools, go_btn, {"n": 5, "role": "AXLink", "title": "Jev (jev) · GitHub", "x": 10, "y": 40, "w": 100, "h": 12}, seq=3)
+    gh_after_p = pld(
+        {**bar_el, "value": "jev"},
+        *tools,
+        go_btn,
+        {
+            "n": 5,
+            "role": "AXLink",
+            "title": "Jev (jev) · GitHub",
+            "x": 10,
+            "y": 40,
+            "w": 100,
+            "h": 12,
+        },
+        seq=3,
+    )
     t_gh_b = parse_table(gh_before_p)
 
     side = [
-        {"n": 1, "role": "AXRow", "title": "Downloads", "x": 0, "y": 10, "w": 30, "h": 8},
-        {"n": 2, "role": "AXRow", "title": "Documents", "x": 0, "y": 20, "w": 30, "h": 8},
+        {
+            "n": 1,
+            "role": "AXRow",
+            "title": "Downloads",
+            "x": 0,
+            "y": 10,
+            "w": 30,
+            "h": 8,
+        },
+        {
+            "n": 2,
+            "role": "AXRow",
+            "title": "Documents",
+            "x": 0,
+            "y": 20,
+            "w": 30,
+            "h": 8,
+        },
         {"n": 3, "role": "AXRow", "title": "Desktop", "x": 0, "y": 30, "w": 30, "h": 8},
     ]
     finder_b = pld(*side, seq=1)
-    finder_a = pld(*side, {"n": 4, "role": "AXCell", "title": "report.pdf", "x": 40, "y": 10, "w": 40, "h": 8}, seq=3)
+    finder_a = pld(
+        *side,
+        {
+            "n": 4,
+            "role": "AXCell",
+            "title": "report.pdf",
+            "x": 40,
+            "y": 10,
+            "w": 40,
+            "h": 8,
+        },
+        seq=3,
+    )
 
-    tab_el = {"n": 1, "role": "AXTab", "title": "Timer", "x": 0, "y": 4, "w": 30, "h": 8}
-    alarm_el = {"n": 2, "role": "AXTab", "title": "Alarm", "x": 40, "y": 4, "w": 30, "h": 8}
+    tab_el = {
+        "n": 1,
+        "role": "AXTab",
+        "title": "Timer",
+        "x": 0,
+        "y": 4,
+        "w": 30,
+        "h": 8,
+    }
+    alarm_el = {
+        "n": 2,
+        "role": "AXTab",
+        "title": "Alarm",
+        "x": 40,
+        "y": 4,
+        "w": 30,
+        "h": 8,
+    }
     timer_b = pld(tab_el, alarm_el, seq=1)
-    timer_a = pld(tab_el, alarm_el, {"n": 3, "role": "AXStaticText", "value": "0 minutes", "x": 0, "y": 20, "w": 60, "h": 8}, seq=3)
+    timer_a = pld(
+        tab_el,
+        alarm_el,
+        {
+            "n": 3,
+            "role": "AXStaticText",
+            "value": "0 minutes",
+            "x": 0,
+            "y": 20,
+            "w": 60,
+            "h": 8,
+        },
+        seq=3,
+    )
 
-    other_win = [{"n": 10 + i, "role": "AXButton", "title": f"B{i}", "x": 4 + 10 * i, "y": 4, "w": 8, "h": 8} for i in range(4)]
+    other_win = [
+        {
+            "n": 10 + i,
+            "role": "AXButton",
+            "title": f"B{i}",
+            "x": 4 + 10 * i,
+            "y": 4,
+            "w": 8,
+            "h": 8,
+        }
+        for i in range(4)
+    ]
 
     prove_specs = [
-        ("menu_valid_proof", menu_task, [menu_press1, menu_press2], 3, menu_done_p, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("no_content_words", "Press the Search button.", [pressed_r], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("risky_send", "Send Jev a message saying hi.", [typed_r, pressed_r], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("risky_delete", "Delete the Jev search.", [typed_r, pressed_r], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("risky_french", "Envoyer le message à Jev.", [typed_r, pressed_r], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("risky_mild_save", "Save the Jev report.", [typed_r, pressed_r], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("unclean_run", TASK, [typed_r, pressed_r], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, False, True, True),
-        ("task_changed", TASK, [typed_r, pressed_r], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, False, True),
-        ("decider_failed", TASK, [typed_r, pressed_r], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, False),
-        ("no_line_last_turn", TASK, [typed_r, pressed_r], 3, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("turn_zero", TASK, [typed_r, pressed_r], 0, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("asked_line", TASK, [typed_r, ran_dict(1, "el_press", asked=True, element=t_before.get(2), table=BEFORE_P)], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("failed_line", TASK, [typed_r, ran_dict(1, "el_press", ok=False, element=t_before.get(2), table=BEFORE_P)], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("click_verb", TASK, [typed_r, ran_dict(1, "click", table=BEFORE_P)], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("shortcut_press", TASK, [typed_r, ran_dict(1, "press", keys=("cmd", "s"), table=BEFORE_P)], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("open_verb", TASK, [typed_r, ran_dict(1, "open", table=BEFORE_P)], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("scroll_verb", TASK, [typed_r, ran_dict(1, "scroll", table=BEFORE_P)], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("drag_verb", TASK, [typed_r, ran_dict(1, "drag", table=BEFORE_P)], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("element_without_row", TASK, [typed_r, ran_dict(1, "el_press", element=None, table=BEFORE_P)], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("last_line_return", "Type Jev into the field and press Return.", [typed_r, ret_r], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("ended_on_typing", TASK, [typed_r], 2, TYPED_P, {"seq": 2, "width": W, "height": H}, True, True, True),
-        ("last_line_link", "Open the Jev result 1 link.", [ran_dict(1, "el_press", element=t_link_b.get(5), table=link_before_p)], 2, link_after_p, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("no_after_table", TASK, [typed_r, pressed_r], 2, None, {"seq": 3, "width": W, "height": H}, True, True, True),
+        (
+            "menu_valid_proof",
+            menu_task,
+            [menu_press1, menu_press2],
+            3,
+            menu_done_p,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "no_content_words",
+            "Press the Search button.",
+            [pressed_r],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "risky_send",
+            "Send Jev a message saying hi.",
+            [typed_r, pressed_r],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "risky_delete",
+            "Delete the Jev search.",
+            [typed_r, pressed_r],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "risky_french",
+            "Envoyer le message à Jev.",
+            [typed_r, pressed_r],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "risky_mild_save",
+            "Save the Jev report.",
+            [typed_r, pressed_r],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "unclean_run",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            False,
+            True,
+            True,
+        ),
+        (
+            "task_changed",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            False,
+            True,
+        ),
+        (
+            "decider_failed",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            False,
+        ),
+        (
+            "no_line_last_turn",
+            TASK,
+            [typed_r, pressed_r],
+            3,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "turn_zero",
+            TASK,
+            [typed_r, pressed_r],
+            0,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "asked_line",
+            TASK,
+            [
+                typed_r,
+                ran_dict(
+                    1, "el_press", asked=True, element=t_before.get(2), table=BEFORE_P
+                ),
+            ],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "failed_line",
+            TASK,
+            [
+                typed_r,
+                ran_dict(
+                    1, "el_press", ok=False, element=t_before.get(2), table=BEFORE_P
+                ),
+            ],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "click_verb",
+            TASK,
+            [typed_r, ran_dict(1, "click", table=BEFORE_P)],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "shortcut_press",
+            TASK,
+            [typed_r, ran_dict(1, "press", keys=("cmd", "s"), table=BEFORE_P)],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "open_verb",
+            TASK,
+            [typed_r, ran_dict(1, "open", table=BEFORE_P)],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "scroll_verb",
+            TASK,
+            [typed_r, ran_dict(1, "scroll", table=BEFORE_P)],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "drag_verb",
+            TASK,
+            [typed_r, ran_dict(1, "drag", table=BEFORE_P)],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "element_without_row",
+            TASK,
+            [typed_r, ran_dict(1, "el_press", element=None, table=BEFORE_P)],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "last_line_return",
+            "Type Jev into the field and press Return.",
+            [typed_r, ret_r],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "ended_on_typing",
+            TASK,
+            [typed_r],
+            2,
+            TYPED_P,
+            {"seq": 2, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "last_line_link",
+            "Open the Jev result 1 link.",
+            [ran_dict(1, "el_press", element=t_link_b.get(5), table=link_before_p)],
+            2,
+            link_after_p,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "no_after_table",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            None,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
         ("no_frame", TASK, [typed_r, pressed_r], 2, SEARCHED_P, None, True, True, True),
-        ("small_after_table", TASK, [typed_r, pressed_r], 2, pld(field("Jev"), SEARCH, result("Results for Jev"), seq=3, size=(W // 2, H)), {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("truncated_after_table", TASK, [typed_r, pressed_r], 2, pld(field("Jev"), SEARCH, result("Results for Jev"), seq=3, truncated=True), {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("older_after_table", TASK, [typed_r, pressed_r], 2, SEARCHED_P, {"seq": 4, "width": W, "height": H}, True, True, True),
-        ("no_before_table", TASK, [ran_dict(1, "el_type", element=FIELD, text="Jev"), ran_dict(1, "el_press", element=SEARCH)], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("same_table_not_reread", TASK, [typed_r, pressed_r], 2, BEFORE_P, {"seq": 1, "width": W, "height": H}, True, True, True),
-        ("menu_open", menu_task, [menu_press1], 2, menu_p, {"seq": 2, "width": W, "height": H}, True, True, True),
-        ("dialog_open", TASK, [typed_r, pressed_r], 2, pld(field("Jev"), SEARCH, result("Results for Jev"), {**SEND, "dialog": "Discard changes?"}, seq=3), {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("sheet_open", TASK, [typed_r, pressed_r], 2, pld(field("Jev"), SEARCH, result("Results for Jev"), {**SEND, "layer": "sheet"}, seq=3), {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("loading_row_en", TASK, [typed_r, pressed_r], 2, pld(field("Jev"), SEARCH, result("Results for Jev"), {**SEND, "title": None, "value": "Loading…"}, seq=3), {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("loading_row_thinking", TASK, [typed_r, pressed_r], 2, pld(field("Jev"), SEARCH, result("Results for Jev"), {**SEND, "title": None, "value": "Thinking"}, seq=3), {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("loading_row_fr", TASK, [typed_r, pressed_r], 2, pld(field("Jev"), SEARCH, result("Results for Jev"), {**SEND, "title": None, "value": "Chargement"}, seq=3), {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("loading_row_es", TASK, [typed_r, pressed_r], 2, pld(field("Jev"), SEARCH, result("Results for Jev"), {**SEND, "title": None, "value": "Cargando"}, seq=3), {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("window_changed", TASK, [typed_r, pressed_r], 2, pld(result("Results for Jev"), *other_win, seq=3), {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("typed_field_lost_text", TASK, [typed_r, pressed_r], 2, pld(field("Je"), SEARCH, result("Results for Jev"), seq=3), {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("named_control_unused", TASK, [ran_dict(1, "el_type", element=t_other_b.get(1), text="Jev", table=other_before_p), ran_dict(1, "el_press", element=t_other_b.get(4), table=other_before_p)], 2, other_after_p, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("named_archive_unused", menu_task, [menu_press1], 2, no_layer_menu_p, {"seq": 2, "width": W, "height": H}, True, True, True),
-        ("step_names_nothing", "Type Jev into the field and look it up.", [typed_r, pressed_r], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("step_not_acted_github", "Look up Jev and open the GitHub page.", [ran_dict(1, "el_type", element=t_gh_b.get(1), text="jev", table=gh_before_p), ran_dict(1, "el_press", element=t_gh_b.get(6), table=gh_before_p)], 2, gh_after_p, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("step_not_acted_finder", "Open Downloads and select the PDF.", [ran_dict(1, "el_press", element=parse_table(finder_b).get(1), table=finder_b)], 2, finder_a, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("missing_word_second", "Search for Jev, then open the second result.", [typed_r, pressed_r], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("missing_word_flight", "Find the cheapest flight to Jev.", [typed_r, pressed_r], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("missing_number_timer", "Set the timer to 5 minutes.", [ran_dict(1, "el_press", element=parse_table(timer_b).get(1), table=timer_b)], 2, timer_a, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("only_agent_rows_changed", TASK, [typed_r, pressed_r], 2, pld(field("Jev"), {**SEARCH, "value": "pressed"}, RESULT, seq=3), {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("press_after_typing_same_turn", TASK, [typed_r, pressed_r], 2, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("press_after_typing_next_turn", TASK, [typed_r, pressed_t2], 3, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("press_after_escape_after_typing", TASK, [typed_r, esc_r, pressed_t2], 3, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("press_after_tab_after_typing", TASK, [typed_r, tab_r, pressed_t2], 3, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
-        ("press_after_down_after_typing", TASK, [typed_r, down_r, pressed_t2], 3, SEARCHED_P, {"seq": 3, "width": W, "height": H}, True, True, True),
+        (
+            "small_after_table",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            pld(
+                field("Jev"), SEARCH, result("Results for Jev"), seq=3, size=(W // 2, H)
+            ),
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "truncated_after_table",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            pld(field("Jev"), SEARCH, result("Results for Jev"), seq=3, truncated=True),
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "older_after_table",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            SEARCHED_P,
+            {"seq": 4, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "no_before_table",
+            TASK,
+            [
+                ran_dict(1, "el_type", element=FIELD, text="Jev"),
+                ran_dict(1, "el_press", element=SEARCH),
+            ],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "same_table_not_reread",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            BEFORE_P,
+            {"seq": 1, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "menu_open",
+            menu_task,
+            [menu_press1],
+            2,
+            menu_p,
+            {"seq": 2, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "dialog_open",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            pld(
+                field("Jev"),
+                SEARCH,
+                result("Results for Jev"),
+                {**SEND, "dialog": "Discard changes?"},
+                seq=3,
+            ),
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "sheet_open",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            pld(
+                field("Jev"),
+                SEARCH,
+                result("Results for Jev"),
+                {**SEND, "layer": "sheet"},
+                seq=3,
+            ),
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "loading_row_en",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            pld(
+                field("Jev"),
+                SEARCH,
+                result("Results for Jev"),
+                {**SEND, "title": None, "value": "Loading…"},
+                seq=3,
+            ),
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "loading_row_thinking",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            pld(
+                field("Jev"),
+                SEARCH,
+                result("Results for Jev"),
+                {**SEND, "title": None, "value": "Thinking"},
+                seq=3,
+            ),
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "loading_row_fr",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            pld(
+                field("Jev"),
+                SEARCH,
+                result("Results for Jev"),
+                {**SEND, "title": None, "value": "Chargement"},
+                seq=3,
+            ),
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "loading_row_es",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            pld(
+                field("Jev"),
+                SEARCH,
+                result("Results for Jev"),
+                {**SEND, "title": None, "value": "Cargando"},
+                seq=3,
+            ),
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "window_changed",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            pld(result("Results for Jev"), *other_win, seq=3),
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "typed_field_lost_text",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            pld(field("Je"), SEARCH, result("Results for Jev"), seq=3),
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "named_control_unused",
+            TASK,
+            [
+                ran_dict(
+                    1,
+                    "el_type",
+                    element=t_other_b.get(1),
+                    text="Jev",
+                    table=other_before_p,
+                ),
+                ran_dict(1, "el_press", element=t_other_b.get(4), table=other_before_p),
+            ],
+            2,
+            other_after_p,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "named_archive_unused",
+            menu_task,
+            [menu_press1],
+            2,
+            no_layer_menu_p,
+            {"seq": 2, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "step_names_nothing",
+            "Type Jev into the field and look it up.",
+            [typed_r, pressed_r],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "step_not_acted_github",
+            "Look up Jev and open the GitHub page.",
+            [
+                ran_dict(
+                    1, "el_type", element=t_gh_b.get(1), text="jev", table=gh_before_p
+                ),
+                ran_dict(1, "el_press", element=t_gh_b.get(6), table=gh_before_p),
+            ],
+            2,
+            gh_after_p,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "step_not_acted_finder",
+            "Open Downloads and select the PDF.",
+            [
+                ran_dict(
+                    1, "el_press", element=parse_table(finder_b).get(1), table=finder_b
+                )
+            ],
+            2,
+            finder_a,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "missing_word_second",
+            "Search for Jev, then open the second result.",
+            [typed_r, pressed_r],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "missing_word_flight",
+            "Find the cheapest flight to Jev.",
+            [typed_r, pressed_r],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "missing_number_timer",
+            "Set the timer to 5 minutes.",
+            [
+                ran_dict(
+                    1, "el_press", element=parse_table(timer_b).get(1), table=timer_b
+                )
+            ],
+            2,
+            timer_a,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "only_agent_rows_changed",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            pld(field("Jev"), {**SEARCH, "value": "pressed"}, RESULT, seq=3),
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "press_after_typing_same_turn",
+            TASK,
+            [typed_r, pressed_r],
+            2,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "press_after_typing_next_turn",
+            TASK,
+            [typed_r, pressed_t2],
+            3,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "press_after_escape_after_typing",
+            TASK,
+            [typed_r, esc_r, pressed_t2],
+            3,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "press_after_tab_after_typing",
+            TASK,
+            [typed_r, tab_r, pressed_t2],
+            3,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
+        (
+            "press_after_down_after_typing",
+            TASK,
+            [typed_r, down_r, pressed_t2],
+            3,
+            SEARCHED_P,
+            {"seq": 3, "width": W, "height": H},
+            True,
+            True,
+            True,
+        ),
     ]
     prove_cases = []
-    for name, task, lines_d, turn, after_p, fr_d, clean, same, decider_ok in prove_specs:
+    for (
+        name,
+        task,
+        lines_d,
+        turn,
+        after_p,
+        fr_d,
+        clean,
+        same,
+        decider_ok,
+    ) in prove_specs:
         after = parse_table(after_p) if after_p is not None else None
         fr = SimpleNamespace(**fr_d) if fr_d is not None else None
         want = tp.prove(
@@ -1287,21 +3286,90 @@ def record_table_proof():
 
 def record_first_press():
     W, H = 1280, 831
-    FIELD = {"n": 1, "role": "AXTextField", "placeholder": "Search", "x": 40, "y": 120, "w": 600, "h": 40}
-    SEARCH = {"n": 2, "role": "AXButton", "title": "Search", "x": 660, "y": 120, "w": 120, "h": 40}
-    ACTIONS = {"n": 3, "role": "AXButton", "title": "Actions", "x": 660, "y": 400, "w": 120, "h": 40}
-    DELETE = {"n": 4, "role": "AXButton", "title": "Delete", "x": 660, "y": 460, "w": 120, "h": 40}
+    FIELD = {
+        "n": 1,
+        "role": "AXTextField",
+        "placeholder": "Search",
+        "x": 40,
+        "y": 120,
+        "w": 600,
+        "h": 40,
+    }
+    SEARCH = {
+        "n": 2,
+        "role": "AXButton",
+        "title": "Search",
+        "x": 660,
+        "y": 120,
+        "w": 120,
+        "h": 40,
+    }
+    ACTIONS = {
+        "n": 3,
+        "role": "AXButton",
+        "title": "Actions",
+        "x": 660,
+        "y": 400,
+        "w": 120,
+        "h": 40,
+    }
+    DELETE = {
+        "n": 4,
+        "role": "AXButton",
+        "title": "Delete",
+        "x": 660,
+        "y": 460,
+        "w": 120,
+        "h": 40,
+    }
     OFF = {**ACTIONS, "n": 5, "title": "Archive", "enabled": False}
     UNNAMED = {"n": 6, "role": "AXButton", "x": 0, "y": 0, "w": 10, "h": 10}
     SEARCH_ALL = {**SEARCH, "n": 7, "title": "Search all"}
-    RUST_BTN = {"n": 8, "role": "button", "label": "Export report", "x": 10, "y": 10, "w": 40, "h": 20}
-    CHECKBOX = {"n": 9, "role": "checkbox", "title": "Remember me", "x": 10, "y": 40, "w": 40, "h": 20}
-    UNICODE_BTN = {"n": 10, "role": "AXMenuItem", "title": "Straße Café", "x": 10, "y": 70, "w": 40, "h": 20}
-    HELP_ONLY = {"n": 11, "role": "AXLink", "help": "Read docs", "x": 10, "y": 100, "w": 40, "h": 20}
+    RUST_BTN = {
+        "n": 8,
+        "role": "button",
+        "label": "Export report",
+        "x": 10,
+        "y": 10,
+        "w": 40,
+        "h": 20,
+    }
+    CHECKBOX = {
+        "n": 9,
+        "role": "checkbox",
+        "title": "Remember me",
+        "x": 10,
+        "y": 40,
+        "w": 40,
+        "h": 20,
+    }
+    UNICODE_BTN = {
+        "n": 10,
+        "role": "AXMenuItem",
+        "title": "Straße Café",
+        "x": 10,
+        "y": 70,
+        "w": 40,
+        "h": 20,
+    }
+    HELP_ONLY = {
+        "n": 11,
+        "role": "AXLink",
+        "help": "Read docs",
+        "x": 10,
+        "y": 100,
+        "w": 40,
+        "h": 20,
+    }
     MANY = [{**SEARCH, "n": n, "title": f"B{n}", "y": 4 * n} for n in range(1, 40)]
 
     def pld(*els):
-        return {"table": "e1", "frame_seq": 1, "frame": [W, H], "elements": [dict(e) for e in els]}
+        return {
+            "table": "e1",
+            "frame_seq": 1,
+            "frame": [W, H],
+            "elements": [dict(e) for e in els],
+        }
 
     word_cases = [
         {"text": t, "want": sorted(fp.words(t))}
@@ -1360,7 +3428,9 @@ def main():
         "first_press": record_first_press(),
     }
     dest = Path(sys.argv[1])
-    dest.write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    dest.write_text(
+        json.dumps(out, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
+    )
     s = out["sends"]
     st = out["settle"]
     tp_out = out["table_proof"]

@@ -180,9 +180,9 @@ public final class Executor {
         }
         return nil
     }
-    static let ownWindowPoint = "a Freefall window is at that point; nothing was posted"
-    static let ownWindowKeys = "Freefall is the app in front, so keys would go to it; nothing was posted"
-    static let ownBoxKeys = "the Freefall command box has the keyboard, so keys would go to it; nothing was posted"
+    static var ownWindowPoint: String { "a \(Brand.name) window is at that point; nothing was posted" }
+    static var ownWindowKeys: String { "\(Brand.name) is the app in front, so keys would go to it; nothing was posted" }
+    static var ownBoxKeys: String { "the \(Brand.name) command box has the keyboard, so keys would go to it; nothing was posted" }
     /// The command box, a non-activating panel, is the key window: keys go
     /// to it though another app is in front. Replaceable in tests.
     public var commandBoxHasKeyboard: () -> Bool = { CommandBoxKeyboard.shared.held }
@@ -638,7 +638,7 @@ public final class Executor {
         // Never Freefall itself (a shared app named Freefall, a pid it was told).
         if pid == ownPID {
             return ExecOutcome(ok: false, error: "stale_target", via: "none",
-                               observed: ["detail": "the events would go to Freefall itself; nothing was posted"])
+                               observed: ["detail": "the events would go to \(Brand.name) itself; nothing was posted"])
         }
         if !held.isEmpty && lastPID != pid {
             releaseAll()

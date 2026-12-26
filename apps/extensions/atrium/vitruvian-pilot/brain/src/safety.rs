@@ -56,7 +56,9 @@ use freefall_gate::{Action, Command as GateCommand, Platform, Rules};
 use freefall_lines::Command;
 use serde_json::Value;
 
-use crate::decide::{DecideError, Decider, LEVELS, Local, RiskVerdict, normalized_score, score_repr};
+use crate::decide::{
+    DecideError, Decider, LEVELS, Local, RiskVerdict, normalized_score, score_repr,
+};
 use crate::element_gate::{self, Element};
 use crate::frame::Frame;
 use crate::permission_prompts as perm;
@@ -317,7 +319,10 @@ impl RiskCheck<'_> {
         }
         if score.is_none() {
             backend = format!("{backend} (offline check returned no usable risk score)");
-        } else if answered && text_only && let Some(decided) = decided_score {
+        } else if answered
+            && text_only
+            && let Some(decided) = decided_score
+        {
             score = score.map(|s| s.max(decided));
         }
         (score, injection, backend)
@@ -527,7 +532,11 @@ pub fn system_target(
     let g = gate_command(cmd);
     for keys in command_chords(rules, &g, held) {
         if let Some(action) = system_items::chord_action(&keys, rules.platform) {
-            let combo = keys.iter().map(String::as_str).collect::<Vec<_>>().join("+");
+            let combo = keys
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("+");
             return Some((action, combo));
         }
     }
@@ -639,8 +648,8 @@ pub fn permission_target(
             own_parts.push(around_texts(el));
             let own = own_parts.join(" ");
             if perm::privacy_pane(&own) || names.iter().any(|n| perm::privacy_pane(n)) {
-                let kind = perm::kind_of(&own)
-                    .or_else(|| names.iter().find_map(|n| perm::kind_of(n)));
+                let kind =
+                    perm::kind_of(&own).or_else(|| names.iter().find_map(|n| perm::kind_of(n)));
                 return Some((kind, element_gate::element_describe(el)));
             }
         }
@@ -767,12 +776,7 @@ pub fn closes_asked_tab(
         return false;
     }
     let g = gate_command(cmd);
-    let cmd_keys: BTreeSet<&str> = g
-        .keys
-        .iter()
-        .flatten()
-        .map(String::as_str)
-        .collect();
+    let cmd_keys: BTreeSet<&str> = g.keys.iter().flatten().map(String::as_str).collect();
     let down = rules.keys_down(&g, held);
     if cmd_keys.len() != 2
         || !cmd_keys.contains("cmd")
@@ -808,7 +812,11 @@ pub fn leaves_field_check(
     let els = element_gate::elements_of(cmd, targets);
     if element_gate::goes_on_after_leaving(text) {
         let editor = (platform == Platform::Macos).then_some(app).flatten();
-        if !( !els.is_empty() && els.iter().all(|e| element_gate::editor_text_area(e, editor)) ) {
+        if !(!els.is_empty()
+            && els
+                .iter()
+                .all(|e| element_gate::editor_text_area(e, editor)))
+        {
             return element_gate::TAB_UNREAD.into();
         }
     }
@@ -896,7 +904,8 @@ pub fn assess_with(
             .insert(cmd as *const Command as usize, cmd.raw.clone());
     }
     let all_screen = plan.all_screen();
-    let always = element_gate::always_ask(cmd, &plan.under, &plan.targets, risk.context, &all_screen);
+    let always =
+        element_gate::always_ask(cmd, &plan.under, &plan.targets, risk.context, &all_screen);
     if !always.is_empty() {
         return Assessment {
             outcome: "confirm",
@@ -935,9 +944,7 @@ pub fn assess_with(
         {
             allow_fast = false;
         }
-        if allow_fast
-            && let Some(why) = element_gate::fast_allow(rules, cmd, held)
-        {
+        if allow_fast && let Some(why) = element_gate::fast_allow(rules, cmd, held) {
             Assessment {
                 outcome: "allow",
                 risk: None,
@@ -1290,9 +1297,7 @@ pub fn ordered_verdict(
     {
         v = Assessment { risk: v.risk, ..l };
     }
-    if v.outcome == "allow"
-        && v.fast
-        && (!rules.held_keys(&[]).is_empty() || rules.mouse_held(&[]))
+    if v.outcome == "allow" && v.fast && (!rules.held_keys(&[]).is_empty() || rules.mouse_held(&[]))
     {
         v = Assessment {
             outcome: "confirm",
@@ -1344,7 +1349,10 @@ pub fn in_order_verdict(
             state.target_app.as_deref(),
         )
     {
-        v = Assessment { risk: v.risk, ..sys };
+        v = Assessment {
+            risk: v.risk,
+            ..sys
+        };
     }
     v
 }
@@ -1403,7 +1411,16 @@ pub fn check(
     confirmations: bool,
 ) -> Assessment {
     let mut state = GateState::new();
-    check_with(rules, line, &mut state, cmd, held, risk, plan, confirmations)
+    check_with(
+        rules,
+        line,
+        &mut state,
+        cmd,
+        held,
+        risk,
+        plan,
+        confirmations,
+    )
 }
 
 /// The lines "ask before every action" holds for a yes (Pilot's own, from
@@ -1599,19 +1616,57 @@ mod tests {
             timeout: RISK_TIMEOUT,
             threshold: RISK_THRESHOLD,
         };
-        prefetch_risk(&mut state, Some(&decider), &cmd, None, risk.context, "", &[]);
-        let v = assess_with(&Rules::new(Platform::Macos), &mut state, &cmd, &[], &risk, &Plan::default());
+        prefetch_risk(
+            &mut state,
+            Some(&decider),
+            &cmd,
+            None,
+            risk.context,
+            "",
+            &[],
+        );
+        let v = assess_with(
+            &Rules::new(Platform::Macos),
+            &mut state,
+            &cmd,
+            &[],
+            &risk,
+            &Plan::default(),
+        );
         assert_eq!((v.outcome, v.risk), ("confirm", Some(0.75)));
         assert_eq!(fake.asked().len(), 1, "prefetched answer should be reused");
 
         // Different line drops the prefetched answer and asks again.
         let other = line("click 30 40");
-        prefetch_risk(&mut state, Some(&decider), &cmd, None, risk.context, "", &[]);
-        let _ = assess_with(&Rules::new(Platform::Macos), &mut state, &other, &[], &risk, &Plan::default());
+        prefetch_risk(
+            &mut state,
+            Some(&decider),
+            &cmd,
+            None,
+            risk.context,
+            "",
+            &[],
+        );
+        let _ = assess_with(
+            &Rules::new(Platform::Macos),
+            &mut state,
+            &other,
+            &[],
+            &risk,
+            &Plan::default(),
+        );
         assert_eq!(fake.asked().len(), 3);
 
         // Explicit drop clears state.
-        prefetch_risk(&mut state, Some(&decider), &cmd, None, risk.context, "", &[]);
+        prefetch_risk(
+            &mut state,
+            Some(&decider),
+            &cmd,
+            None,
+            risk.context,
+            "",
+            &[],
+        );
         drop_prefetched(&mut state);
         assert!(state.early.is_none());
     }
@@ -1638,6 +1693,11 @@ mod tests {
         assert_eq!(v1.outcome, "allow");
         assert_eq!(v2.outcome, "allow");
         assert_eq!(v3.outcome, "block");
-        assert!(v3.reason.starts_with("refused: cmd+control+q locks the screen"), "{}", v3.reason);
+        assert!(
+            v3.reason
+                .starts_with("refused: cmd+control+q locks the screen"),
+            "{}",
+            v3.reason
+        );
     }
 }

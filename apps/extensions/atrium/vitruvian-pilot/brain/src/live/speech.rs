@@ -211,11 +211,7 @@ fn drop_tag(text: &str) -> &str {
 /// request, whatever the group says. Only when there are spoken words outside
 /// the groups are the dictated groups kept beside them ("translate (hello)").
 pub fn clean_transcript(text: &str) -> String {
-    if !TAGS
-        .replace_all(text, " ")
-        .chars()
-        .any(is_letter_or_number)
-    {
+    if !TAGS.replace_all(text, " ").chars().any(is_letter_or_number) {
         return String::new();
     }
     let replaced = TAGS.replace_all(text, |caps: &fancy_regex::Captures<'_, str>| {

@@ -49,7 +49,9 @@ use freefall_gate::Rules;
 use freefall_gate::rules::{CHECK_VERBS, FOCUS_KEYS, LINE_BREAKS, MODIFIER_KEYS, has_line_break};
 use freefall_lines::Command;
 use freefall_lines::commands::{element_name, quote};
-use freefall_lines::elements::{LAYERS, MAX_ELEMENTS, SECURE_ROLES as TABLE_SECURE_ROLES, TEXT_KEYS, clean_text};
+use freefall_lines::elements::{
+    LAYERS, MAX_ELEMENTS, SECURE_ROLES as TABLE_SECURE_ROLES, TEXT_KEYS, clean_text,
+};
 use icu_casemap::CaseMapper;
 use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
@@ -96,8 +98,7 @@ pub const MULTILINE_REASON: &str = "multiline text presses Return";
 pub const TAB_UNREAD: &str =
     "the text moves focus with Tab or Escape and goes on typing into a field the gate cannot name";
 /// Reason when typed text presses Enter in a single-line or unknown field and continues typing.
-pub const BREAK_UNREAD: &str =
-    "the text presses Enter in a single-line or unknown field and goes on typing into a field the gate cannot name";
+pub const BREAK_UNREAD: &str = "the text presses Enter in a single-line or unknown field and goes on typing into a field the gate cannot name";
 /// Safari's name for its address bar as the Mac client's focus report gives it.
 pub const SAFARI_BAR_NAME: &str = "smart search field";
 /// Browsers where `press cmd+w` alone may skip the close rule if the task asks.
@@ -805,9 +806,7 @@ pub fn charge_signal(text: &str, dialog: bool) -> bool {
         if !dialog || found(&DIALOG_SETTINGS_RE, &r) {
             continue;
         }
-        if found(&CHARGE_WEAK_RE, &r)
-            || (found(&CHARGE_AMOUNT_RE, &r) && !found(&REFUND_RE, &r))
-        {
+        if found(&CHARGE_WEAK_RE, &r) || (found(&CHARGE_AMOUNT_RE, &r) && !found(&REFUND_RE, &r)) {
             return true;
         }
     }
@@ -898,9 +897,7 @@ fn named_for_kind(el: &Element, kind: &str) -> (Vec<String>, Vec<&'static Regex>
                 .filter(|v| !v.is_empty())
                 .map(String::from)
                 .collect();
-            if element_role(el) == "searchfield"
-                || own.iter().any(|n| found(&FREE_TEXT_RE, n))
-            {
+            if element_role(el) == "searchfield" || own.iter().any(|n| found(&FREE_TEXT_RE, n)) {
                 (Vec::new(), Vec::new())
             } else {
                 (own, vec![&*PRESS_ONLY_RE])
@@ -1052,7 +1049,8 @@ pub fn always_ask(
 ) -> String {
     let key = cmd.args.get("key").and_then(Value::as_str);
     let checks_verb = CHECK_VERBS.contains(&cmd.verb.as_str())
-        || (matches!(cmd.verb.as_str(), "hold" | "release") && matches!(key, Some("mouse" | "all")))
+        || (matches!(cmd.verb.as_str(), "hold" | "release")
+            && matches!(key, Some("mouse" | "all")))
         || (cmd.verb == "hold" && key.is_some_and(|k| FOCUS_KEYS.contains(&k)));
     if !checks_verb {
         return String::new();
@@ -1083,10 +1081,7 @@ pub fn always_ask(
     }
     let draws = cmd.verb == "drag"
         || (matches!(cmd.verb.as_str(), "hold" | "release") && key == Some("mouse"));
-    if draws
-        && !context.is_empty()
-        && readings(context).iter().any(|r| found(&SIGNATURE_RE, r))
-    {
+    if draws && !context.is_empty() && readings(context).iter().any(|r| found(&SIGNATURE_RE, r)) {
         return "signature: drawing in a task about a signature".into();
     }
     String::new()

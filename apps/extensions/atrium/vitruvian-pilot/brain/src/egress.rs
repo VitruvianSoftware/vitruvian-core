@@ -173,7 +173,9 @@ pub fn screen_stays_local(choices: &Choices) -> bool {
             .iter()
             .chain(deciders.iter())
             .any(|s| ollama_cloud(s))
-        && planners.iter().all(|s| is_local(Kind::Provider, s, choices))
+        && planners
+            .iter()
+            .all(|s| is_local(Kind::Provider, s, choices))
         && deciders.iter().all(|s| is_local(Kind::Decider, s, choices))
         && pointer_is_local(choices)
 }

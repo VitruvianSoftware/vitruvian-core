@@ -1177,7 +1177,10 @@ impl pilot_brain::live::Backend for FailingBackend {
             }
         })
     }
-    fn send_text<'a>(&'a self, _text: &'a str) -> pilot_brain::live::BoxFuture<'a, Result<(), String>> {
+    fn send_text<'a>(
+        &'a self,
+        _text: &'a str,
+    ) -> pilot_brain::live::BoxFuture<'a, Result<(), String>> {
         Box::pin(async { Ok(()) })
     }
     fn send_tool_result<'a>(
@@ -1198,7 +1201,8 @@ impl pilot_brain::live::Backend for FailingBackend {
     }
     fn close(&self) -> pilot_brain::live::BoxFuture<'_, ()> {
         Box::pin(async move {
-            self.closed.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.closed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
         })
     }
     fn as_any(&self) -> &dyn std::any::Any {
@@ -1231,13 +1235,7 @@ impl pilot_brain::live::agent::Host for MiniHost {
             let deadline = tokio::time::Instant::now() + timeout;
             loop {
                 let w = self.arrived.notified();
-                if let Some(f) = self
-                    .frames
-                    .lock()
-                    .unwrap()
-                    .last()
-                    .filter(|f| f.seq > after)
-                {
+                if let Some(f) = self.frames.lock().unwrap().last().filter(|f| f.seq > after) {
                     return Some(f.clone());
                 }
                 if tokio::time::timeout_at(deadline, w).await.is_err() {
@@ -1293,7 +1291,9 @@ impl pilot_brain::live::agent::Host for MiniHost {
 struct EmptyAx;
 
 impl pilot_brain::live::resolve::AxSource for EmptyAx {
-    fn query(&self) -> pilot_brain::live::BoxFuture<'_, Option<Vec<serde_json::Map<String, Value>>>> {
+    fn query(
+        &self,
+    ) -> pilot_brain::live::BoxFuture<'_, Option<Vec<serde_json::Map<String, Value>>>> {
         Box::pin(async { None })
     }
     fn table(&self) -> Option<pilot_brain::live::resolve::ElementTable> {
@@ -1335,10 +1335,7 @@ async fn pump_send_failures_end_live_with_a_reason_and_skip_does_not() {
     let a = LiveAgent::new(
         Arc::downgrade(&h),
         fb,
-        Resolver::new(
-            Arc::new(EmptyAx),
-            None,
-        ),
+        Resolver::new(Arc::new(EmptyAx), None),
         None,
         false,
         false,
@@ -1382,10 +1379,7 @@ async fn pump_send_failures_end_live_with_a_reason_and_skip_does_not() {
     let a = LiveAgent::new(
         Arc::downgrade(&h),
         fb,
-        Resolver::new(
-            Arc::new(EmptyAx),
-            None,
-        ),
+        Resolver::new(Arc::new(EmptyAx), None),
         None,
         false,
         false,
@@ -1429,10 +1423,7 @@ async fn pump_send_failures_end_live_with_a_reason_and_skip_does_not() {
     let a = LiveAgent::new(
         Arc::downgrade(&h),
         fb,
-        Resolver::new(
-            Arc::new(EmptyAx),
-            None,
-        ),
+        Resolver::new(Arc::new(EmptyAx), None),
         None,
         false,
         false,
@@ -1453,10 +1444,7 @@ async fn direct_act_refuses_oversized_and_non_string_batches() {
         .collect();
     let err = app
         .session
-        .call(
-            "act",
-            json!({"lines": too_many}).as_object().unwrap(),
-        )
+        .call("act", json!({"lines": too_many}).as_object().unwrap())
         .await
         .unwrap_err();
     assert!(

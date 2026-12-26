@@ -731,8 +731,8 @@ rust_test(
     name = "pilot_brain_parity_test",
     size = "medium",
     srcs = [
-        "brain/tests/turn_parity.rs",
         "brain/tests/support/brand.rs",
+        "brain/tests/turn_parity.rs",
     ],
     crate_root = "brain/tests/turn_parity.rs",
     data = glob(["brain/tests/fixtures/scenarios/*.json"]),

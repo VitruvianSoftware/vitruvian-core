@@ -400,11 +400,31 @@ GATE = [
         ["click 10 20"],
         CONTEXTS[1:],
     ),
-    ("openai", [(200, "text/html", "<html>502 Bad Gateway</html>")], ["click 10 20"], CONTEXTS[:1]),
-    ("openai", [(200, "application/json", '{"answers": 5}')], ["click 10 20"], CONTEXTS[:1]),
-    ("openai", [(200, "application/json", '{"ok": true}')], ["click 10 20"], CONTEXTS[:1]),
+    (
+        "openai",
+        [(200, "text/html", "<html>502 Bad Gateway</html>")],
+        ["click 10 20"],
+        CONTEXTS[:1],
+    ),
+    (
+        "openai",
+        [(200, "application/json", '{"answers": 5}')],
+        ["click 10 20"],
+        CONTEXTS[:1],
+    ),
+    (
+        "openai",
+        [(200, "application/json", '{"ok": true}')],
+        ["click 10 20"],
+        CONTEXTS[:1],
+    ),
     ("openai", [(200, "application/json", "")], ["click 10 20"], CONTEXTS[:1]),
-    ("structured", [(200, "text/event-stream", sse_chat('{"answers": 5}'))], ["click 10 20"], CONTEXTS[1:]),
+    (
+        "structured",
+        [(200, "text/event-stream", sse_chat('{"answers": 5}'))],
+        ["click 10 20"],
+        CONTEXTS[1:],
+    ),
     ("openai", [(401, "application/json", "{}")], ["click 10 20"], CONTEXTS[:1]),
 ]
 

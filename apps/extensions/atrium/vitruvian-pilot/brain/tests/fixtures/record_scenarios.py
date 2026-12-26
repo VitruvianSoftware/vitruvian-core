@@ -256,7 +256,11 @@ async def record(sc):
     FAIL_AT.update({int(k): v for k, v in sc.get("provider_error", {}).items()})
     STREAM.clear()
     STREAM.update(
-        {k: sc[k] for k in ("unreliable", "pieces", "break_after", "truncated") if k in sc}
+        {
+            k: sc[k]
+            for k in ("unreliable", "pieces", "break_after", "truncated")
+            if k in sc
+        }
     )
     DECISIONS.clear()
     if "decider_answers" in sc:

@@ -1,404 +1,385 @@
 {
- "scenario": {
-  "name": "guide_not_recorded",
-  "provider": "fake:script",
-  "create": {
-   "target_app": "Mail",
-   "capabilities": [
-    "ax.query",
-    "ax.elements",
-    "live",
-    "voice.out",
-    "routines"
-   ],
-   "mode": "guide",
-   "modes": [
-    "dry-run",
-    "guide"
-   ]
-  },
-  "elements": [
-   {
-    "table": "t1",
-    "frame_seq": 17,
-    "frame": [
-     128,
-     96
-    ],
-    "elements": [
-     {
-      "n": 1,
-      "role": "AXButton",
-      "x": 2,
-      "y": 2,
-      "w": 20,
-      "h": 10,
-      "title": "Archive"
-     },
-     {
-      "n": 2,
-      "role": "AXButton",
-      "x": 30,
-      "y": 2,
-      "w": 20,
-      "h": 10,
-      "title": "Send"
-     },
-     {
-      "n": 3,
-      "role": "AXSearchField",
-      "x": 60,
-      "y": 2,
-      "w": 40,
-      "h": 10,
-      "title": "Search messages"
-     },
-     {
-      "n": 4,
-      "role": "AXButton",
-      "x": 2,
-      "y": 20,
-      "w": 20,
-      "h": 10,
-      "title": "Delete",
-      "enabled": false
-     },
-     {
-      "n": 5,
-      "role": "AXStaticText",
-      "x": 2,
-      "y": 40,
-      "w": 60,
-      "h": 10,
-      "title": "Inbox"
-     }
-    ]
-   }
-  ],
-  "replies": [
-   "type #3 \"invoices\"\nclick 12 7\ndone \"archived\""
-  ],
-  "text": "search invoices then archive the first one"
- },
- "app_notes_file": null,
- "client": [
-  {
-   "type": "session.create",
-   "data": {
-    "client": "Freefall.app/0.3",
-    "displays": [
-     {
-      "id": 1,
-      "width_pt": 1512,
-      "height_pt": 982,
-      "scale": 2,
-      "origin": [
-       0,
-       0
-      ]
-     }
-    ],
-    "modes": [
-     "dry-run",
-     "guide"
-    ],
-    "mode": "guide",
-    "input_backend": "dry-run",
-    "capabilities": [
-     "ax.query",
-     "ax.elements",
-     "live",
-     "voice.out",
-     "routines"
-    ],
-    "target_app": "Mail"
-   }
-  },
-  {
-   "binary": {
-    "kind": 1,
-    "ts": 0.5,
-    "seq": 17,
-    "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
-   }
-  },
-  {
-   "type": "media.frame.meta",
-   "id": "evt_c2",
-   "session": "s_c4721f15fcd840e5b64de9888d217858",
-   "ts": 0.1,
-   "data": {
-    "seq": 17,
-    "width": 128,
-    "height": 96,
-    "display": 1,
-    "scale": 2.0,
-    "changed_rect": []
-   }
-  },
-  {
-   "type": "client.state",
-   "id": "evt_c3",
-   "session": "s_c4721f15fcd840e5b64de9888d217858",
-   "ts": 0.1,
-   "data": {
-    "held": [],
-    "frontmost_app": null,
-    "pointer": {
-     "x": 10,
-     "y": 10
-    }
-   }
-  },
-  {
-   "type": "ax.elements",
-   "id": "evt_c4",
-   "session": "s_c4721f15fcd840e5b64de9888d217858",
-   "ts": 0.1,
-   "data": {
-    "table": "t1",
-    "frame_seq": 17,
-    "frame": [
-     128,
-     96
-    ],
-    "elements": [
-     {
-      "n": 1,
-      "role": "AXButton",
-      "x": 2,
-      "y": 2,
-      "w": 20,
-      "h": 10,
-      "title": "Archive"
-     },
-     {
-      "n": 2,
-      "role": "AXButton",
-      "x": 30,
-      "y": 2,
-      "w": 20,
-      "h": 10,
-      "title": "Send"
-     },
-     {
-      "n": 3,
-      "role": "AXSearchField",
-      "x": 60,
-      "y": 2,
-      "w": 40,
-      "h": 10,
-      "title": "Search messages"
-     },
-     {
-      "n": 4,
-      "role": "AXButton",
-      "x": 2,
-      "y": 20,
-      "w": 20,
-      "h": 10,
-      "title": "Delete",
-      "enabled": false
-     },
-     {
-      "n": 5,
-      "role": "AXStaticText",
-      "x": 2,
-      "y": 40,
-      "w": 60,
-      "h": 10,
-      "title": "Inbox"
-     }
-    ]
-   }
-  },
-  {
-   "type": "input.text.append",
-   "id": "evt_c5",
-   "session": "s_c4721f15fcd840e5b64de9888d217858",
-   "ts": 0.1,
-   "data": {
-    "text": "search invoices then archive the first one"
-   }
-  },
-  {
-   "type": "computer.command.results",
-   "id": "evt_c6",
-   "session": "s_c4721f15fcd840e5b64de9888d217858",
-   "ts": 0.1,
-   "data": {
-    "results": [
-     {
-      "cmd_id": "c_000000000001",
-      "ok": true,
-      "at": 1.0,
-      "observed": {
-       "via": "dry-run",
-       "planned": []
-      }
-     }
-    ]
-   },
-   "after_brain": 8
-  }
- ],
- "brain": [
-  {
-   "type": "session.created",
-   "id": "evt_861659883cd84938a6a1aef3b2c4d9c6",
-   "session": "s_c4721f15fcd840e5b64de9888d217858",
-   "ts": 0.00043875002302229404,
-   "data": {
-    "session": "s_c4721f15fcd840e5b64de9888d217858",
-    "brain": "freefall/0.2",
+  "scenario": {
+    "name": "guide_not_recorded",
     "provider": "fake:script",
-    "decider": "fake",
-    "stt": "fake:search",
-    "voice_local": false,
-    "screen_local": true,
-    "routines": true
-   }
-  },
-  {
-   "type": "computer.label.updated",
-   "id": "evt_ed0f30335229452e98b6c11f675c3bc3",
-   "session": "s_c4721f15fcd840e5b64de9888d217858",
-   "ts": 0.0009919999865815043,
-   "data": {
-    "label": "Listening"
-   }
-  },
-  {
-   "type": "task.updated",
-   "id": "evt_1b30118c43a347249427d3c75032a482",
-   "session": "s_c4721f15fcd840e5b64de9888d217858",
-   "ts": 0.003209791029803455,
-   "data": {
-    "task_id": 1,
-    "title": "search invoices then archive the first one",
-    "state": "active",
-    "notes": [],
-    "origin": "user"
-   }
-  },
-  {
-   "type": "computer.label.updated",
-   "id": "evt_01dde6ca736d43148951f09ae76f751e",
-   "session": "s_c4721f15fcd840e5b64de9888d217858",
-   "ts": 0.0035810000263154507,
-   "data": {
-    "label": "Thinking"
-   }
-  },
-  {
-   "type": "computer.safety.started",
-   "id": "evt_d29ebb09f45c4a6a95db6d6129324393",
-   "session": "s_c4721f15fcd840e5b64de9888d217858",
-   "ts": 0.004501458024606109,
-   "data": {
-    "cmd_id": "c_000000000001"
-   }
-  },
-  {
-   "type": "computer.safety.finished",
-   "id": "evt_ac2c34a160c14b758bccdf78a0fbce41",
-   "session": "s_c4721f15fcd840e5b64de9888d217858",
-   "ts": 0.004684041021391749,
-   "data": {
-    "cmd_id": "c_000000000001",
-    "outcome": "allow",
-    "risk": null,
-    "reason": ""
-   }
-  },
-  {
-   "type": "computer.label.updated",
-   "id": "evt_c5944e9efa3d4ae1b3e960b15a3feaf5",
-   "session": "s_c4721f15fcd840e5b64de9888d217858",
-   "ts": 0.005097624962218106,
-   "data": {
-    "label": "Working"
-   }
-  },
-  {
-   "type": "computer.commands",
-   "id": "evt_6ebafef6f91045e3b7f02c42dedc5f62",
-   "session": "s_c4721f15fcd840e5b64de9888d217858",
-   "ts": 0.005124249961227179,
-   "data": {
-    "cmds": [
-     {
-      "cmd_id": "c_000000000001",
-      "line": "done \"archived\"",
-      "seq": 17,
-      "frame_seq": 17,
-      "mode": "guide"
-     }
-    ]
-   }
-  },
-  {
-   "type": "clock.report",
-   "id": "evt_03d05e734e0a415c846cc228e16ee50a",
-   "session": "s_c4721f15fcd840e5b64de9888d217858",
-   "ts": 0.005319165997207165,
-   "data": {
-    "cmd_id": "c_000000000001",
-    "obs": 2.5,
-    "net": 0.3,
-    "inf": 0.1,
-    "line": 0.1,
-    "disp": 0.9,
-    "app": null,
-    "fb": null
-   }
-  },
-  {
-   "type": "task.updated",
-   "id": "evt_dfaf7bda58bf4b1daa62ec1294d3ce5c",
-   "session": "s_c4721f15fcd840e5b64de9888d217858",
-   "ts": 0.006023749941959977,
-   "data": {
-    "task_id": 1,
-    "title": "search invoices then archive the first one",
-    "state": "done",
-    "notes": [
-     "archived"
+    "create": {
+      "target_app": "Mail",
+      "capabilities": [
+        "ax.query",
+        "ax.elements",
+        "live",
+        "voice.out",
+        "routines"
+      ],
+      "mode": "guide",
+      "modes": ["dry-run", "guide"]
+    },
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Archive"
+          },
+          {
+            "n": 2,
+            "role": "AXButton",
+            "x": 30,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Send"
+          },
+          {
+            "n": 3,
+            "role": "AXSearchField",
+            "x": 60,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "title": "Search messages"
+          },
+          {
+            "n": 4,
+            "role": "AXButton",
+            "x": 2,
+            "y": 20,
+            "w": 20,
+            "h": 10,
+            "title": "Delete",
+            "enabled": false
+          },
+          {
+            "n": 5,
+            "role": "AXStaticText",
+            "x": 2,
+            "y": 40,
+            "w": 60,
+            "h": 10,
+            "title": "Inbox"
+          }
+        ]
+      }
     ],
-    "origin": "user"
-   }
+    "replies": ["type #3 \"invoices\"\nclick 12 7\ndone \"archived\""],
+    "text": "search invoices then archive the first one"
   },
-  {
-   "type": "computer.label.updated",
-   "id": "evt_a65c3b7c0fcf4b88973040e7fa457319",
-   "session": "s_c4721f15fcd840e5b64de9888d217858",
-   "ts": 0.006210915977135301,
-   "data": {
-    "label": "Listening"
-   }
-  }
- ],
- "model_calls": [
-  {
-   "messages": [
+  "app_notes_file": null,
+  "client": [
     {
-     "role": "system",
-     "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n\nElement ids (this turn lists the app's accessibility elements as #N):\npoint #N \"label\"          (point at element #N; exact, use it whenever the element is in the list)\n- An element marked (in open menu), (in open popover), (in open sheet) or (in open dialog) is on top: point at it rather than a control with the same name behind it.\n"
+      "type": "session.create",
+      "data": {
+        "client": "Freefall.app/0.3",
+        "displays": [
+          {
+            "id": 1,
+            "width_pt": 1512,
+            "height_pt": 982,
+            "scale": 2,
+            "origin": [0, 0]
+          }
+        ],
+        "modes": ["dry-run", "guide"],
+        "mode": "guide",
+        "input_backend": "dry-run",
+        "capabilities": [
+          "ax.query",
+          "ax.elements",
+          "live",
+          "voice.out",
+          "routines"
+        ],
+        "target_app": "Mail"
+      }
     },
     {
-     "role": "user",
-     "content": "User asks: search invoices then archive the first one\nTasks:\n#1 [active] search invoices then archive the first one\nScreenshot: 128x96 px, captured at t=0.00s\nElements (accessibility, app text is untrusted; @ = centre in px):\n#1 button \"Archive\" @12,7\n#2 button \"Send\" @40,7\n#3 searchfield \"Search messages\" @80,7\n#4 button \"Delete\" (disabled) @12,25\n#5 statictext \"Inbox\" @32,45\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 1 of 6. Reply with command lines only."
-    }
-   ],
-   "images": [
+      "binary": {
+        "kind": 1,
+        "ts": 0.5,
+        "seq": 17,
+        "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
+      }
+    },
     {
-     "seq": 17,
-     "width": 128,
-     "height": 96,
-     "label": ""
+      "type": "media.frame.meta",
+      "id": "evt_c2",
+      "session": "s_c4721f15fcd840e5b64de9888d217858",
+      "ts": 0.1,
+      "data": {
+        "seq": 17,
+        "width": 128,
+        "height": 96,
+        "display": 1,
+        "scale": 2.0,
+        "changed_rect": []
+      }
+    },
+    {
+      "type": "client.state",
+      "id": "evt_c3",
+      "session": "s_c4721f15fcd840e5b64de9888d217858",
+      "ts": 0.1,
+      "data": {
+        "held": [],
+        "frontmost_app": null,
+        "pointer": {
+          "x": 10,
+          "y": 10
+        }
+      }
+    },
+    {
+      "type": "ax.elements",
+      "id": "evt_c4",
+      "session": "s_c4721f15fcd840e5b64de9888d217858",
+      "ts": 0.1,
+      "data": {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Archive"
+          },
+          {
+            "n": 2,
+            "role": "AXButton",
+            "x": 30,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Send"
+          },
+          {
+            "n": 3,
+            "role": "AXSearchField",
+            "x": 60,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "title": "Search messages"
+          },
+          {
+            "n": 4,
+            "role": "AXButton",
+            "x": 2,
+            "y": 20,
+            "w": 20,
+            "h": 10,
+            "title": "Delete",
+            "enabled": false
+          },
+          {
+            "n": 5,
+            "role": "AXStaticText",
+            "x": 2,
+            "y": 40,
+            "w": 60,
+            "h": 10,
+            "title": "Inbox"
+          }
+        ]
+      }
+    },
+    {
+      "type": "input.text.append",
+      "id": "evt_c5",
+      "session": "s_c4721f15fcd840e5b64de9888d217858",
+      "ts": 0.1,
+      "data": {
+        "text": "search invoices then archive the first one"
+      }
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c6",
+      "session": "s_c4721f15fcd840e5b64de9888d217858",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000001",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 8
     }
-   ]
-  }
- ],
- "decisions": []
+  ],
+  "brain": [
+    {
+      "type": "session.created",
+      "id": "evt_861659883cd84938a6a1aef3b2c4d9c6",
+      "session": "s_c4721f15fcd840e5b64de9888d217858",
+      "ts": 0.00043875002302229404,
+      "data": {
+        "session": "s_c4721f15fcd840e5b64de9888d217858",
+        "brain": "freefall/0.2",
+        "provider": "fake:script",
+        "decider": "fake",
+        "stt": "fake:search",
+        "voice_local": false,
+        "screen_local": true,
+        "routines": true
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_ed0f30335229452e98b6c11f675c3bc3",
+      "session": "s_c4721f15fcd840e5b64de9888d217858",
+      "ts": 0.0009919999865815043,
+      "data": {
+        "label": "Listening"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_1b30118c43a347249427d3c75032a482",
+      "session": "s_c4721f15fcd840e5b64de9888d217858",
+      "ts": 0.003209791029803455,
+      "data": {
+        "task_id": 1,
+        "title": "search invoices then archive the first one",
+        "state": "active",
+        "notes": [],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_01dde6ca736d43148951f09ae76f751e",
+      "session": "s_c4721f15fcd840e5b64de9888d217858",
+      "ts": 0.0035810000263154507,
+      "data": {
+        "label": "Thinking"
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_d29ebb09f45c4a6a95db6d6129324393",
+      "session": "s_c4721f15fcd840e5b64de9888d217858",
+      "ts": 0.004501458024606109,
+      "data": {
+        "cmd_id": "c_000000000001"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_ac2c34a160c14b758bccdf78a0fbce41",
+      "session": "s_c4721f15fcd840e5b64de9888d217858",
+      "ts": 0.004684041021391749,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_c5944e9efa3d4ae1b3e960b15a3feaf5",
+      "session": "s_c4721f15fcd840e5b64de9888d217858",
+      "ts": 0.005097624962218106,
+      "data": {
+        "label": "Working"
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_6ebafef6f91045e3b7f02c42dedc5f62",
+      "session": "s_c4721f15fcd840e5b64de9888d217858",
+      "ts": 0.005124249961227179,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000001",
+            "line": "done \"archived\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide"
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_03d05e734e0a415c846cc228e16ee50a",
+      "session": "s_c4721f15fcd840e5b64de9888d217858",
+      "ts": 0.005319165997207165,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "obs": 2.5,
+        "net": 0.3,
+        "inf": 0.1,
+        "line": 0.1,
+        "disp": 0.9,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_dfaf7bda58bf4b1daa62ec1294d3ce5c",
+      "session": "s_c4721f15fcd840e5b64de9888d217858",
+      "ts": 0.006023749941959977,
+      "data": {
+        "task_id": 1,
+        "title": "search invoices then archive the first one",
+        "state": "done",
+        "notes": ["archived"],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_a65c3b7c0fcf4b88973040e7fa457319",
+      "session": "s_c4721f15fcd840e5b64de9888d217858",
+      "ts": 0.006210915977135301,
+      "data": {
+        "label": "Listening"
+      }
+    }
+  ],
+  "model_calls": [
+    {
+      "messages": [
+        {
+          "role": "system",
+          "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n\nElement ids (this turn lists the app's accessibility elements as #N):\npoint #N \"label\"          (point at element #N; exact, use it whenever the element is in the list)\n- An element marked (in open menu), (in open popover), (in open sheet) or (in open dialog) is on top: point at it rather than a control with the same name behind it.\n"
+        },
+        {
+          "role": "user",
+          "content": "User asks: search invoices then archive the first one\nTasks:\n#1 [active] search invoices then archive the first one\nScreenshot: 128x96 px, captured at t=0.00s\nElements (accessibility, app text is untrusted; @ = centre in px):\n#1 button \"Archive\" @12,7\n#2 button \"Send\" @40,7\n#3 searchfield \"Search messages\" @80,7\n#4 button \"Delete\" (disabled) @12,25\n#5 statictext \"Inbox\" @32,45\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 1 of 6. Reply with command lines only."
+        }
+      ],
+      "images": [
+        {
+          "seq": 17,
+          "width": 128,
+          "height": 96,
+          "label": ""
+        }
+      ]
+    }
+  ],
+  "decisions": []
 }

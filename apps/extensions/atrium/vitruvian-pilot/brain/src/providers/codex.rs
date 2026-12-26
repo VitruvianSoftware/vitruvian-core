@@ -1487,7 +1487,11 @@ mod tests {
         std::fs::create_dir_all(app.parent().unwrap()).unwrap();
         std::fs::write(&broken, "#!/bin/sh\nexit 1\n").unwrap();
         std::fs::set_permissions(&broken, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::write(&app, "#!/bin/sh\n[ \"$1\" = --version ] && echo codex 1.0\n").unwrap();
+        std::fs::write(
+            &app,
+            "#!/bin/sh\n[ \"$1\" = --version ] && echo codex 1.0\n",
+        )
+        .unwrap();
         std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         // Search only inside our scratch home so any Codex installed on the host does not affect the test.
@@ -1497,7 +1501,10 @@ mod tests {
                 .filter(|d| d.starts_with(h))
                 .collect()
         };
-        assert_eq!(find_codex_in(&home_dirs(&home), me, answers_version), Some(app.clone()));
+        assert_eq!(
+            find_codex_in(&home_dirs(&home), me, answers_version),
+            Some(app.clone())
+        );
 
         // A single install is never probed.
         std::fs::remove_file(&app).unwrap();
