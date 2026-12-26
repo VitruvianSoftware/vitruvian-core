@@ -2603,14 +2603,17 @@ pub(crate) fn llvm_restore_branch_problems(content: &str) -> Vec<(String, String
     problems
 }
 
-/// The lines of `actions/cache` steps that cache something under the runner's
-/// temp folder. A cache is only found again under the same path, and that
-/// folder is another one on the merge queue's runner: what `main` saves there,
-/// the queue never restores.
+/// The `path:` lines of `actions/cache` steps that name the runner's temp
+/// folder. A cache is only found again under the same path, and that folder is
+/// another one on the merge queue's runner: what `main` saves there, the queue
+/// never restores. A path that reaches the step through an output or a variable
+/// is not seen.
 fn runner_temp_cache_lines(content: &str) -> Vec<usize> {
     let mut found = Vec::new();
     let mut in_cache_step = false;
-    let lines: Vec<&str> = content.lines().map(strip).collect();
+    let mut path_indent: Option<usize> = None;
+    let raw: Vec<&str> = content.lines().collect();
+    let lines: Vec<&str> = raw.iter().map(|l| strip(l)).collect();
     for (i, s) in lines.iter().enumerate() {
         if s.starts_with("- ") {
             // The step's `uses:` can come after its `name:`, `id:` and `if:`.
@@ -2623,7 +2626,17 @@ fn runner_temp_cache_lines(content: &str) -> Vec<usize> {
                         .starts_with("uses: actions/cache")
                 });
         }
-        let temp = s.contains("runner.temp") || s.contains("RUNNER_TEMP");
+        if s.is_empty() {
+            continue;
+        }
+        // The value is on the line of `path:` or on the deeper ones under it.
+        if s.starts_with("path:") {
+            path_indent = Some(indent(raw[i]));
+        } else if path_indent.is_some_and(|p| indent(raw[i]) <= p) {
+            path_indent = None;
+        }
+        let temp =
+            path_indent.is_some() && (s.contains("runner.temp") || s.contains("RUNNER_TEMP"));
         // Only the fallback for a map that is kept under a git ref.
         if in_cache_step && temp && !s.starts_with('#') && !s.contains("pipeline-rdeps-map.json") {
             found.push(i + 1);
@@ -4628,6 +4641,7 @@ jobs:
         let listed = "steps:\n  - uses: actions/cache@abc\n    with:\n      path: |\n        a\n        ${{ runner.temp }}/b\n";
         assert_eq!(runner_temp_cache_lines(listed), [6]);
         for good in [
+            "steps:\n  - uses: actions/cache@abc\n    with:\n      path: |\n        a\n\n        b\n      key: ${{ runner.temp }}\n    env:\n      T: ${{ runner.temp }}\n".to_string(),
             step("actions/cache@abc", ".charts"),
             step("actions/upload-artifact@abc", temp),
             step(
