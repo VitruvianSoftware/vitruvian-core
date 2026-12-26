@@ -22,7 +22,7 @@
 //! by line, and the one-line error a failed call is shown as.
 
 use std::io::{BufRead, BufReader, Read};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
@@ -32,6 +32,16 @@ use super::redact::redact_provider_text;
 const CONNECT: Duration = Duration::from_secs(10);
 const READ: Duration = Duration::from_secs(60);
 const WRITE: Duration = Duration::from_secs(30);
+/// `_http.DRAIN_S`: how long what follows a finished reply may keep coming.
+/// Past it the connection is closed instead of reused.
+const DRAIN: Duration = Duration::from_secs(1);
+
+/// Read `reader` to its end, or for `limit` where it never ends.
+fn read_out(reader: &mut impl Read, limit: Duration) {
+    let until = Instant::now() + limit;
+    let mut buf = [0u8; 4096];
+    while Instant::now() < until && matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
+}
 
 /// Why a POST got no stream to read.
 pub enum Failure {
@@ -69,12 +79,7 @@ impl Stream {
         let _ = std::thread::Builder::new()
             .name("pilot-http-drain".into())
             .spawn(move || {
-                let mut buf = [0u8; 4096];
-                while let Ok(n) = self.reader.read(&mut buf) {
-                    if n == 0 {
-                        break;
-                    }
-                }
+                read_out(&mut self.reader, DRAIN);
             });
     }
 }
@@ -352,4 +357,26 @@ pub fn sse_json(
         return Err(format!("sent no stream events (reply type {kind})"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reply_that_never_ends_is_dropped() {
+        struct Endless(usize);
+        impl Read for Endless {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.0 += 1;
+                assert!(self.0 < 1000, "still reading");
+                std::thread::sleep(Duration::from_millis(1));
+                Ok(buf.len())
+            }
+        }
+        read_out(&mut Endless(0), Duration::from_millis(20));
+        let mut short: &[u8] = b"data: [DONE]";
+        read_out(&mut short, DRAIN);
+        assert!(short.is_empty());
+    }
 }
