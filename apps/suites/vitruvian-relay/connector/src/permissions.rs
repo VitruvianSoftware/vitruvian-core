@@ -45,7 +45,9 @@
 //! latest report as one line of JSON at once, and `--ask <key>` ([`ask_one`])
 //! writes a request for one permission and waits until the agent has asked,
 //! withdrawing it if the agent doesn't take it in [`TAKE_SECS`] or if the
-//! command is stopped.
+//! command is stopped. If the agent took it and then lost it (it restarted,
+//! say), the command notices from its reports ([`LostWatch`]) and gives up at
+//! once.
 //!
 //! Only this command (its window, its hidden modes, and the offer after
 //! `vrelay login`) writes a request: no remote call and no `vrelay mcp` tool
@@ -89,6 +91,8 @@ const MAX_ID_LEN: usize = 64;
 const NOT_RUNNING: &str =
     "vrelay is not running on this Mac. Run the install again, then try once more.";
 const NOT_A_TERMINAL: &str = "Run this in a terminal on the Mac to set them up.";
+const LOST_IN_TERMINAL: &str =
+    "vrelay restarted or couldn't ask, so macOS won't show these questions. Run vrelay permissions again.";
 const TIMED_OUT: &str = "Some questions weren't answered. Run vrelay permissions again any time.";
 const NO_SYSTEM_EVENTS: &str =
     "Couldn't ask about AppleScript: System Events didn't start. Try again in a minute.";
@@ -157,8 +161,8 @@ pub enum CreateError {
 /// waiting: the file is made with a hard link, which fails if the name is
 /// taken, so two commands at the same instant cannot both succeed. A file
 /// there that the agent would drop (older than [`REQUEST_MAX_AGE_SECS`], or
-/// damaged) is removed and the write tried once more; otherwise
-/// [`CreateError::Busy`].
+/// damaged) is removed ([`clear_dead_request`]) and the write tried once
+/// more; otherwise [`CreateError::Busy`].
 pub fn create_request(
     dir: &Path,
     items: &[Service],
@@ -170,24 +174,72 @@ pub fn create_request(
         match create_new_private(&path, &body) {
             Ok(()) => return Ok(id),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if attempt == 1 || request_pending(dir, now) {
+                if attempt == 1 {
                     return Err(CreateError::Busy);
                 }
-                // Stale or damaged (or not a file at all): clear it.
-                let gone = match std::fs::symlink_metadata(&path) {
-                    Ok(m) if m.is_dir() => std::fs::remove_dir(&path),
-                    _ => std::fs::remove_file(&path),
-                };
-                if let Err(e) = gone {
-                    if e.kind() != std::io::ErrorKind::NotFound {
-                        return Err(CreateError::Failed(e.to_string()));
-                    }
-                }
+                clear_dead_request(dir, now)?;
             }
             Err(e) => return Err(CreateError::Failed(e.to_string())),
         }
     }
     Err(CreateError::Busy)
+}
+
+/// Removes a file the agent would drop unread: stale, damaged, or not a file
+/// at all. [`CreateError::Busy`] if what is there is a waiting request.
+fn clear_dead_request(dir: &Path, now: u64) -> std::result::Result<(), CreateError> {
+    let path = dir.join(REQUEST_FILE);
+    let _lock = lock_removal(dir);
+    if request_pending(dir, now) {
+        return Err(CreateError::Busy);
+    }
+    let gone = match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir(&path),
+        _ => std::fs::remove_file(&path),
+    };
+    match gone {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(CreateError::Failed(e.to_string()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The lock file for [`lock_removal`], in the state folder. Never removed: a
+/// lock on a deleted file would keep nobody out.
+const REMOVAL_LOCK_FILE: &str = ".permission-request.lock";
+/// How long [`lock_removal`] waits. The holder only reads and removes one
+/// small file, so this long means it was paused (Ctrl-Z) while holding it.
+pub(crate) const REMOVAL_LOCK_WAIT: Duration = Duration::from_secs(1);
+
+/// Held while the request file is looked at and then removed, so the file
+/// removed is the one looked at. Every removal takes it ([`take_request`],
+/// [`withdraw_request`], [`clear_dead_request`]). Writing one doesn't need
+/// to: [`create_new_private`] can't replace a file, so a new request can't
+/// appear between the look and the removal.
+///
+/// An advisory `flock`, released when dropped or when the process ends.
+/// `None` if it can't be had within [`REMOVAL_LOCK_WAIT`]: the caller goes
+/// ahead anyway, so a paused command can't stop the agent's reads.
+pub(crate) fn lock_removal(dir: &Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(dir.join(REMOVAL_LOCK_FILE))
+        .ok()?;
+    let started = std::time::Instant::now();
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Some(f),
+            Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < REMOVAL_LOCK_WAIT => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(_) => return None,
+        }
+    }
 }
 
 /// Writes `bytes` to a new file at `path` (0600) if nothing is there: to a
@@ -270,13 +322,19 @@ pub fn remove_stale_temporaries(dir: &Path, now: std::time::SystemTime) {
 /// Full Disk Access, are skipped.
 pub fn take_request(dir: &Path, now: u64) -> Option<Request> {
     let path = dir.join(REQUEST_FILE);
-    let meta = std::fs::symlink_metadata(&path).ok()?;
-    let bytes = meta
-        .file_type()
-        .is_file()
-        .then(|| std::fs::read(&path).ok())
-        .flatten();
-    let _ = std::fs::remove_file(&path);
+    // Nearly every read finds none: no lock for those.
+    std::fs::symlink_metadata(&path).ok()?;
+    let bytes = {
+        let _lock = lock_removal(dir);
+        let bytes = std::fs::symlink_metadata(&path)
+            .ok()?
+            .file_type()
+            .is_file()
+            .then(|| std::fs::read(&path).ok())
+            .flatten();
+        let _ = std::fs::remove_file(&path);
+        bytes
+    };
     let v: Value = serde_json::from_slice(&bytes?).ok()?;
     let created = v.get("created_at")?.as_u64()?;
     if now.saturating_sub(created) > REQUEST_MAX_AGE_SECS {
@@ -338,6 +396,7 @@ impl Asking {
                 return false;
             };
             st.now = Some(AskingNow {
+                id: Some(req.id.clone()),
                 items: req.items.clone(),
                 since: now,
             });
@@ -841,6 +900,9 @@ pub const ASKING_CAP_SECS: u64 = 600;
 pub const EXIT_NOT_RUNNING: i32 = 1;
 /// Exit code: not taken in time, or not answered in time.
 pub const EXIT_TIMED_OUT: i32 = 2;
+/// Exit code: the agent took the request and then lost it ([`LostWatch`]).
+/// Asking again is safe.
+pub const EXIT_LOST: i32 = 3;
 /// Exit code: not a key `--ask` takes (or a missing or extra argument).
 pub const EXIT_BAD_KEY: i32 = 64;
 /// Exit code: a missing or extra argument to one of `vrelay permissions`'
@@ -858,6 +920,7 @@ pub const EXIT_BUSY: i32 = 75;
 
 const NOT_TAKEN: &str = "vrelay didn't take the request in time";
 const NOT_ANSWERED: &str = "the macOS question wasn't answered";
+const LOST: &str = "vrelay took the request but isn't asking (it may have restarted)";
 const BUSY: &str = "another permission request is waiting";
 
 /// Why `--report` or `--ask` failed: what to print on stderr and the exit
@@ -1012,6 +1075,7 @@ fn request_pending(dir: &Path, now: u64) -> bool {
 /// Removes the request file if it still holds `id`. True if this call
 /// removed it (so the agent has not taken it, and now never will).
 pub(crate) fn withdraw_request(dir: &Path, id: &str) -> bool {
+    let _lock = lock_removal(dir);
     request_id_on_disk(dir).as_deref() == Some(id)
         && std::fs::remove_file(dir.join(REQUEST_FILE)).is_ok()
 }
@@ -1115,6 +1179,67 @@ impl Drop for Withdraw<'_> {
     }
 }
 
+/// Whether what the agent is asking about (`a`) is request `id`, for `items`,
+/// written at `created`. An older agent doesn't name the request; then it is
+/// ours if it is about one of our items and began no earlier than our request
+/// (or in the second before: the agent notes the time, then takes the file).
+pub(crate) fn is_asking(a: &AskingNow, id: &str, items: &[Service], created: u64) -> bool {
+    match &a.id {
+        Some(asking) => asking == id,
+        None => items.iter().any(|s| a.items.contains(s)) && a.since.saturating_add(1) >= created,
+    }
+}
+
+/// Notices a request the agent took and then lost: it restarted, it could not
+/// start its asking thread, or it is a version that knows none of the items.
+/// Nothing would ever answer such a request.
+///
+/// The agent removes the file and notes what it is asking under one lock,
+/// which every report takes too ([`Asking`]). So once the file is gone, a
+/// report read later names the request, as being asked about or as handled,
+/// for as long as the agent has it. A later report that names it as neither
+/// means it is lost.
+#[derive(Default)]
+pub(crate) struct LostWatch {
+    /// When the file was first seen gone, and when the report at hand then
+    /// was read (that one is never the later report, even if the clock was
+    /// set back in between).
+    gone: Option<(u64, Option<u64>)>,
+    nudged: bool,
+}
+
+impl LostWatch {
+    /// Looks once; the waits call it every second. `on_disk`: the file still
+    /// holds the request. `known`: `report` names it. Asks the agent for one
+    /// more read if none has come since the file went, so a loss shows within
+    /// seconds and not at the agent's next read (once a minute).
+    pub(crate) fn lost(
+        &mut self,
+        agent: &dyn AgentStatus,
+        report: Option<&Report>,
+        on_disk: bool,
+        known: bool,
+        now: u64,
+    ) -> bool {
+        if on_disk {
+            self.gone = None;
+            return false;
+        }
+        let read_at = report.map(|r| r.checked_at);
+        let Some((gone_at, read_then)) = self.gone else {
+            self.gone = Some((now, read_at));
+            return false;
+        };
+        if read_at != read_then && read_at.is_some_and(|t| t > gone_at) {
+            return !known;
+        }
+        if !known && !self.nudged {
+            self.nudged = agent.nudge(now);
+        }
+        false
+    }
+}
+
 /// `vrelay permissions --ask <key>` (for the setup window): has the agent
 /// make macOS ask for one permission. Writes a one-item request, nudges, and
 /// waits until a report names the request as handled. `key` is a
@@ -1133,9 +1258,10 @@ impl Drop for Withdraw<'_> {
 /// now, so the wait goes on as below (unless the report shows it asking about
 /// something else, in which case ours was dropped, not taken). Once the agent
 /// has taken the request and is asking about it (the report's `asking` names
-/// this service, from at or after this request), the person may be reading the
-/// dialog, so it waits on, up to [`ASKING_CAP_SECS`]. It also fails with
-/// [`EXIT_NOT_RUNNING`] as soon as the agent is gone.
+/// it), the person may be reading the dialog, so it waits on, up to
+/// [`ASKING_CAP_SECS`]. It fails with [`EXIT_NOT_RUNNING`] as soon as the
+/// agent is gone, and with [`EXIT_LOST`] as soon as a report shows that the
+/// agent no longer has the request it took ([`LostWatch`]).
 ///
 /// `interrupted` says the command was stopped (its exit code, see
 /// [`stop_exit_code`]): the request is withdrawn the same way and that code
@@ -1179,12 +1305,11 @@ pub fn ask_one(
         withdraw_request(dir, &id);
         return Err(Failure::new(EXIT_NOT_RUNNING, NOT_RUNNING));
     }
-    // Is this what the agent is asking about for this request: our service,
-    // started at or after we wrote it?
-    let ours = |a: &AskingNow| a.items.contains(&service) && a.since >= created;
+    let ours = |a: &AskingNow| is_asking(a, &id, &[service], created);
     let started = mono();
     // Whether the agent was seen asking about this request.
     let mut asked = false;
+    let mut watch = LostWatch::default();
     loop {
         if let Some(code) = interrupted() {
             withdraw_request(dir, &id);
@@ -1202,7 +1327,11 @@ pub fn ask_one(
         let waited = mono().saturating_sub(started);
         let on_disk = request_id_on_disk(dir).as_deref() == Some(id.as_str());
         let asking = report.as_ref().and_then(|r| r.asking.as_ref());
-        if !on_disk && asking.is_some_and(ours) {
+        let asking_ours = asking.is_some_and(ours);
+        if watch.lost(agent, report.as_ref(), on_disk, asking_ours, now()) {
+            return Err(Failure::new(EXIT_LOST, LOST));
+        }
+        if !on_disk && asking_ours {
             asked = true;
         }
         if asked {
@@ -1385,6 +1514,8 @@ pub fn run_with(
     // finished asking. (A report from the same second may predate that.)
     let mut last = None;
     let mut answered = false;
+    let mut watch = LostWatch::default();
+    let mut lost = false;
     let waiting_since = mono();
     while mono().saturating_sub(waiting_since) < Duration::from_secs(WAIT_SECS) {
         if (stop.code)().is_some() {
@@ -1395,8 +1526,14 @@ pub fn run_with(
             continue;
         };
         answered = r.was_handled(&id);
+        let on_disk = request_id_on_disk(&cfg.dir).as_deref() == Some(id.as_str());
+        let asking = r
+            .asking
+            .as_ref()
+            .is_some_and(|a| is_asking(a, &id, &chosen, asked_at));
+        lost = watch.lost(agent, Some(&r), on_disk, answered || asking, now());
         last = Some(r);
-        if answered {
+        if answered || lost {
             break;
         }
     }
@@ -1415,7 +1552,8 @@ pub fn run_with(
         w(out, &format!("{line}\n"))?;
     }
     if !answered {
-        w(out, &format!("{TIMED_OUT}\n"))?;
+        let line = if lost { LOST_IN_TERMINAL } else { TIMED_OUT };
+        w(out, &format!("{line}\n"))?;
     }
     walk(
         &settings,

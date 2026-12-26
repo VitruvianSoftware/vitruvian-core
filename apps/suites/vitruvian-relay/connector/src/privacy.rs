@@ -567,6 +567,8 @@ impl Probe for RememberingProbe<'_> {
 /// `vrelay permissions`, and since when (seconds since the epoch).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskingNow {
+    /// The request's id. None from an older agent, which doesn't write it.
+    pub id: Option<String>,
     pub items: Vec<Service>,
     pub since: u64,
 }
@@ -607,8 +609,8 @@ impl Report {
     }
 
     /// `{"checked_at": N, "responsible": "…" | null, "items": {"desktop": "allowed", …}}`,
-    /// the shared crate's report format, plus `"asking": {"items": ["applescript", …],
-    /// "since": N}` while a request is being asked about, `"handled": "<id>"`
+    /// the shared crate's report format, plus `"asking": {"id": "<id>",
+    /// "items": ["applescript", …], "since": N}` while a request is being asked about, `"handled": "<id>"`
     /// once one has been, and `"applescript_remembered": true` while the
     /// AppleScript state is a remembered one (the key is absent otherwise).
     pub fn to_json(&self) -> serde_json::Value {
@@ -625,10 +627,11 @@ impl Report {
         if let Some(o) = v.as_object_mut() {
             if let Some(a) = &self.asking {
                 let keys: Vec<&str> = a.items.iter().map(|s| s.key()).collect();
-                o.insert(
-                    "asking".into(),
-                    serde_json::json!({"items": keys, "since": a.since}),
-                );
+                let mut asking = serde_json::json!({"items": keys, "since": a.since});
+                if let Some(id) = &a.id {
+                    asking["id"] = serde_json::json!(id);
+                }
+                o.insert("asking".into(), asking);
             }
             if let Some(id) = &self.handled {
                 o.insert("handled".into(), serde_json::json!(id));
@@ -658,6 +661,10 @@ impl Report {
                 .filter_map(serde_json::Value::as_str)
                 .collect();
             Some(AskingNow {
+                id: a
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string),
                 items: ALL
                     .into_iter()
                     .filter(|s| keys.contains(&s.key()))
