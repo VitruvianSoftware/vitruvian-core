@@ -260,8 +260,16 @@ pub fn rendered_kinds(manifests: &str) -> Result<Vec<Rendered>, String> {
                 ));
             }
             content |= !line.trim().is_empty() && !line.trim_start().starts_with('#');
-            api = api.or_else(|| top_level(line, "apiVersion"));
-            kind = kind.or_else(|| top_level(line, "kind"));
+            for (value, key) in [(&mut api, "apiVersion"), (&mut kind, "kind")] {
+                let Some(v) = top_level(line, key) else {
+                    continue;
+                };
+                if value.replace(v).is_some() {
+                    return Err(format!(
+                        "{template} renders two objects with no --- between them"
+                    ));
+                }
+            }
             continue;
         };
         match (api.take(), kind.take()) {
@@ -469,6 +477,7 @@ data:
             "\"apiVersion\": v1\n\"kind\": Pod\n",
             "{apiVersion: v1, kind: Pod}\n",
             "--- {apiVersion: v1, kind: Pod}\n",
+            "apiVersion: v1\nkind: Service\napiVersion: v1\nkind: Node\n",
             "apiVersion: scheduling.k8s.io/v1\nkind: PriorityClassList\nitems:\n- kind: PriorityClass\n",
         ] {
             let after_a_good_one = format!("apiVersion: v1\nkind: Pod\n---\n{bad}");

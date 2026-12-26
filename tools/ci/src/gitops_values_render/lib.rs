@@ -93,15 +93,24 @@ def project_lines(path, doc):
             yield ("entry", name, key, group, kind)
 
 
-def expanded(where, text):
+def expanded(where, go_template, text):
     """What an ApplicationSet makes of `text`, if it only quotes in it."""
     quoted = re.compile(r"\{\{\s*(?:`([^`]*)`|\"([^\"\\]*)\")\s*\}\}")
-    if "{{" in quoted.sub("", text):
+    if "{{" in (quoted.sub("", text) if go_template else text):
         stop(where, "its values have a template expression, which this can't expand yet")
     return quoted.sub(lambda m: m[1] if m[1] is not None else m[2], text)
 
 
-def helm_args(where, helm, name, namespace, chart_dir, templated):
+def templates_in(generators):
+    """Whether a generator (or one nested in it) overrides the template."""
+    if isinstance(generators, list):
+        return any(templates_in(g) for g in generators)
+    if not isinstance(generators, dict):
+        return False
+    return bool(generators.get("template")) or any(map(templates_in, generators.values()))
+
+
+def helm_args(where, helm, name, namespace, chart_dir, appset):
     for key in set(helm) - HELM:
         stop(where, "helm.%s is not something this can render yet" % key)
     args = [
@@ -127,13 +136,15 @@ def helm_args(where, helm, name, namespace, chart_dir, templated):
     inline = helm.get("valuesObject")
     inline = helm.get("values") if inline is None else json.dumps(inline)
     if inline:
-        if templated:
-            inline = expanded(where, inline)
+        if appset is not None:
+            inline = expanded(where, appset.get("goTemplate") is True, inline)
         args += ["--values", "%s/values-%d.yaml" % (WORK, len(apps))]
         with open(args[-1], "w") as fh:
             fh.write(inline)
     for p in helm.get("parameters") or []:
-        value = str(p.get("value", "")).replace(",", "\\,")
+        value = str(p.get("value", ""))
+        if not (value.startswith("{") and value.endswith("}")):  # a list
+            value = re.sub(r"(?<!\\),", r"\\,", value)
         args += [
             "--set-string" if p.get("forceString") else "--set",
             known(where, "helm.parameters", "%s=%s" % (p["name"], value)),
@@ -142,11 +153,14 @@ def helm_args(where, helm, name, namespace, chart_dir, templated):
 
 
 def charts_of(path, doc):
-    app = doc
+    app, appset = doc, None
     if doc["kind"] == "ApplicationSet":
-        app = doc["spec"]["template"]
-        if doc["spec"].get("templatePatch"):
+        appset = doc["spec"]
+        app = appset["template"]
+        if appset.get("templatePatch"):
             stop(path, "templatePatch is not something this can render yet")
+        if templates_in(appset.get("generators")):
+            stop(path, "a generator's own template is not something this can render yet")
     name = known(path, "the Application's name", app["metadata"].get("name"))
     where, spec = "%s: %s" % (path, name), app["spec"]
     project = known(where, "the project", spec.get("project") or "default")
@@ -166,27 +180,38 @@ def charts_of(path, doc):
             chart_dir = known(where, "the path", chart_dir)
             if OURS not in src.get("repoURL", ""):
                 stop(where, "%s is in another repository" % chart_dir)
+            if not os.path.isdir(chart_dir):
+                stop(where, "there is no folder %s" % chart_dir)
             if not os.path.isfile(os.path.join(chart_dir, "Chart.yaml")):
+                if src.get("helm"):
+                    stop(where, "%s has no Chart.yaml, but helm settings" % chart_dir)
                 continue  # plain manifests
             at = ["-", chart_dir, "-"]
         else:
             continue  # only a `ref`, for the values files
-        args = helm_args(where, src.get("helm") or {}, name, namespace, chart_dir, app is not doc)
+        args = helm_args(where, src.get("helm") or {}, name, namespace, chart_dir, appset)
         apps.append([name] + at + [project] + args)
 
 
-for path in sorted(
-    glob.glob("gitops/**/*.yaml", recursive=True) + glob.glob("gitops/**/*.yml", recursive=True)
-):
+def objects(doc):
+    """The objects in a document: itself, or a list's items."""
+    if isinstance(doc, dict) and isinstance(doc.get("items"), list):
+        return [o for item in doc["items"] for o in objects(item)]
+    return [doc] if isinstance(doc, dict) else []
+
+
+# Every file ArgoCD would read. One that names such a kind anywhere has to parse.
+paths = [os.path.join(d, f) for d, _, files in os.walk("gitops") for f in files]
+for path in sorted(p for p in paths if p.endswith((".yaml", ".yml", ".json"))):
     with open(path) as fh:
         text = fh.read()
-    if not re.search(r"^kind:\s*[\"']?App(lication(Set)?|Project)\b", text, re.M):
+    if not re.search(r"\bkind[\"']?\s*:\s*[\"']?App(lication(Set)?|Project)\b", text):
         continue
     try:
-        docs = [d for d in yaml.safe_load_all(text) if isinstance(d, dict)]
+        docs = list(yaml.safe_load_all(text))
     except yaml.YAMLError as e:
         stop(path, "does not parse: %s" % e)
-    for doc in docs:
+    for doc in (o for d in docs for o in objects(d)):
         if doc.get("kind") == "AppProject":
             projects.extend(project_lines(path, doc))
         elif doc.get("kind") in ("Application", "ApplicationSet"):
@@ -294,19 +319,35 @@ fn oci_login(host: &[u8], work: &[u8]) -> bool {
     false
 }
 
-/// The file a chart is kept in, in the folder of pulled charts.
+/// The file a chart is kept in, in the folder of pulled charts: another name
+/// for every other chart, since nothing in the three parts reads as `@`.
 fn chart_file(repo: &str, chart: &str, rev: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || ".-_+".contains(c);
-    format!("{repo}_{chart}_{rev}.tgz").replace(|c| !plain(c), "_")
+    let safe = |part: &str| -> String {
+        part.bytes()
+            .map(|b| match b {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b'_' | b'+' => {
+                    char::from(b).to_string()
+                }
+                _ => format!("%{b:02X}"),
+            })
+            .collect()
+    };
+    format!("{}@{}@{}.tgz", safe(repo), safe(chart), safe(rev))
 }
 
-/// Pulls a chart into `dir` (three attempts) unless it is there already, and
-/// returns its file, which helm renders as it is. A version is never published
+/// Whether `file` is a whole archive. A registry can answer with a web page,
+/// or stop halfway.
+fn is_whole(file: &Path) -> bool {
+    capture(0, Command::new("gzip").arg("-t").arg(file)).ok()
+}
+
+/// Pulls a chart into `dir` (three attempts) unless it is there already and
+/// whole, and returns its file, which helm renders as it is. A version is never published
 /// twice with other contents, so a chart pulled once stays good.
 fn pull_chart(dir: &Path, work: &Path, repo: &str, chart: &str, rev: &str) -> Option<PathBuf> {
     let name = chart_file(repo, chart, rev);
     let kept = dir.join(&name);
-    if kept.is_file() {
+    if is_whole(&kept) {
         return Some(kept);
     }
     // Pulled elsewhere and moved in whole: a file in `dir` is a whole chart.
@@ -327,7 +368,7 @@ fn pull_chart(dir: &Path, work: &Path, repo: &str, chart: &str, rev: &str) -> Op
             .ok()
             .and_then(|mut d| d.next()?.ok())
             .map(|f| f.path());
-        if let (true, Some(file)) = (pulled.ok(), file) {
+        if let (true, Some(file)) = (pulled.ok(), file.filter(|f| is_whole(f))) {
             let part = kept.with_extension("part");
             std::fs::copy(file, &part).ok()?;
             std::fs::rename(part, &kept).ok()?;
@@ -554,7 +595,7 @@ fn check(work: &[u8]) -> i32 {
     let from_ghcr = |(repo, chart, rev): &(&str, &str, &str)| {
         !is_http(repo.as_bytes())
             && host_of(repo.as_bytes()) == b"ghcr.io"
-            && !dir.join(chart_file(repo, chart, rev)).is_file()
+            && !is_whole(&dir.join(chart_file(repo, chart, rev)))
     };
     if charts.iter().any(from_ghcr) && !oci_login(b"ghcr.io", work) {
         return fail(b"could not sign in to ghcr.io");
@@ -684,13 +725,42 @@ mod tests {
         let dir = shell_compat::path(&mktemp_dir().unwrap());
         let (repo, chart, rev) = ("https://none.invalid/a b", "c", "v1.0.0+x");
         let file = dir.join(chart_file(repo, chart, rev));
-        assert_eq!(
-            file.file_name().unwrap(),
-            "https___none.invalid_a_b_c_v1.0.0+x.tgz"
-        );
-        std::fs::write(&file, "a chart").unwrap();
-        assert_eq!(pull_chart(&dir, &dir, repo, chart, rev), Some(file));
+        let plain = dir.join("plain");
+        std::fs::write(&plain, "a chart ".repeat(1000)).unwrap();
+        assert!(capture(0, Command::new("gzip").arg(&plain)).ok());
+        std::fs::rename(dir.join("plain.gz"), &file).unwrap();
+        assert_eq!(pull_chart(&dir, &dir, repo, chart, rev), Some(file.clone()));
+
+        // One that isn't whole is not taken for a chart.
+        let whole = std::fs::read(&file).unwrap();
+        for bad in [&whole[..whole.len() / 2], b"<html>Sorry</html>", b""] {
+            std::fs::write(&file, bad).unwrap();
+            assert!(!is_whole(&file), "{} bytes", bad.len());
+        }
+        assert!(!is_whole(&dir.join("missing")));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn every_chart_has_a_file_of_its_own() {
+        assert_eq!(
+            chart_file("https://a.b/c", "d", "v1.0.0+x"),
+            "https%3A%2F%2Fa.b%2Fc@d@v1.0.0+x.tgz"
+        );
+        let names: BTreeSet<String> = [
+            ("a/b", "c", "1"),
+            ("a_b", "c", "1"),
+            ("a:b", "c", "1"),
+            ("a%2Fb", "c", "1"),
+            ("a", "b_c", "1"),
+            ("a", "b", "c_1"),
+            ("a@b", "c", "1"),
+            ("a", "b@c", "1"),
+        ]
+        .iter()
+        .map(|(repo, chart, rev)| chart_file(repo, chart, rev))
+        .collect();
+        assert_eq!(names.len(), 8, "{names:?}");
     }
 
     #[test]
@@ -760,6 +830,7 @@ mod tests {
 
     const OURS: &str = "repoURL: 'https://github.com/VitruvianSoftware/vitruvian-core.git'";
     const CHART: (&str, &str) = ("apps/relay/Chart.yaml", "name: relay\n");
+    const PLAIN: (&str, &str) = ("gitops/plain/x.yaml", "kind: ConfigMap\n");
 
     #[test]
     fn an_in_repo_chart_is_rendered_with_everything_argocd_gives_it() {
@@ -770,7 +841,7 @@ mod tests {
                  releaseName: gateway, apiVersions: [a/v1], skipCrds: true,
                  valueFiles: [$values/gitops/one.yaml, ../two.yaml],
                  values: 'text: 1', valuesObject: {{a: {{b: 1}}}},
-                 parameters: [{{name: c, value: 'x,y'}}, {{name: d, value: '1', forceString: true}}]}}}}]}}"
+                 parameters: [{{name: c, value: 'x,y\\,z'}}, {{name: l, value: '{{p,q}}'}}, {{name: d, value: '1', forceString: true}}]}}}}]}}"
         ));
         let (apps, _, values) = discover(&[CHART, ("gitops/a.yaml", &app)]).unwrap();
         assert_eq!(
@@ -780,7 +851,7 @@ mod tests {
                 "--name-template\tgateway\t--namespace\trelay-ns\t--kube-version\t1.35.3",
                 "--skip-tests\t--api-versions\ta/v1",
                 "--values\tgitops/one.yaml\t--values\tapps/two.yaml\t--values\tFILES/values-0.yaml",
-                "--set\tc=x\\,y\t--set-string\td=1",
+                "--set\tc=x\\,y\\,z\t--set\tl={p,q}\t--set-string\td=1",
             ]
             .join("\t")]
         );
@@ -818,6 +889,27 @@ spec:
     }
 
     #[test]
+    fn an_application_is_found_however_it_is_written() {
+        let spec = r#""spec": {"source": {"repoURL": "https://c.example.com", "chart": "c", "targetRevision": "1.0.0"}}"#;
+        let one = |name: &str| {
+            format!(r#"{{"metadata": {{"name": "{name}"}}, {spec}, "kind": "Application"}}"#)
+        };
+        let list = format!("kind: List\nitems:\n  - {}\n  - {}\n", one("l1"), one("l2"));
+        let quoted = format!("'kind': Application\nmetadata: {{name: q}}\n{spec}\n");
+        let (apps, _, _) = discover(&[
+            ("gitops/flow.yaml", &one("flow")),
+            ("gitops/x.json", &one("json")),
+            ("gitops/.hidden/.a.yaml", &one("hidden")),
+            ("gitops/list.yaml", &list),
+            ("gitops/quoted.yml", &quoted),
+        ])
+        .unwrap();
+        let mut names: Vec<_> = apps.iter().map(|a| a.split('\t').next().unwrap()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["flow", "hidden", "json", "l1", "l2", "q"]);
+    }
+
+    #[test]
     fn projects_and_plain_manifests() {
         let project = "kind: AppProject
 metadata: {name: p}
@@ -827,7 +919,7 @@ spec:
 ";
         let plain = application(&format!("{{source: {{{OURS}, path: gitops/plain}}}}"));
         let (apps, projects, _) =
-            discover(&[("gitops/p.yaml", project), ("gitops/a.yaml", &plain)]).unwrap();
+            discover(&[("gitops/p.yaml", project), ("gitops/a.yaml", &plain), PLAIN]).unwrap();
         assert_eq!(apps, Vec::<String>::new(), "no chart in gitops/plain");
         assert_eq!(
             projects,
@@ -880,6 +972,32 @@ spec:
                 "inside the remote chart",
             ),
             (
+                application(&format!("{{source: {{{OURS}, path: gitops/plian}}}}")),
+                "no folder gitops/plian",
+            ),
+            (
+                application(&format!(
+                    "{{source: {{{OURS}, path: gitops/plain, helm: {{values: 'a: 1'}}}}}}"
+                )),
+                "no Chart.yaml",
+            ),
+            (
+                set(
+                    "s",
+                    "generators: [{matrix: {generators: [{clusters: {template: {spec: {}}}}]}}]",
+                    remote,
+                ),
+                "a generator's own template",
+            ),
+            (
+                set(
+                    "s",
+                    "",
+                    &format!("{remote}, helm: {{values: 'a: \"{{{{ `x` }}}}\"'}}"),
+                ),
+                "template expression",
+            ),
+            (
                 application("{source: {repoURL: https://github.com/x/y, path: chart}}"),
                 "another repository",
             ),
@@ -906,7 +1024,7 @@ spec:
             ),
             (project("{group: '', kind: 'N[ao]*'}"), "can't check"),
         ] {
-            let e = discover(&[("gitops/a.yaml", &doc)]).expect_err(&doc);
+            let e = discover(&[("gitops/a.yaml", &doc), PLAIN]).expect_err(&doc);
             assert!(e.contains(why) && e.contains("gitops/a.yaml"), "{why}: {e}");
             assert!(!e.contains("Traceback"), "{e}");
         }
