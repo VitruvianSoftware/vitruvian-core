@@ -197,10 +197,13 @@ fn workspace(tools: &BTreeSet<String>) -> PathBuf {
     for t in tools {
         copy(&format!("tools/ci/src/{t}/lib.rs"));
         copy(&format!("tools/ci/src/{t}/main.rs"));
-        // go_test_lanes compiles its allowlist in with include_str!.
-        let allowlist = format!("tools/ci/src/{t}/allowlist.txt");
-        if Path::new(&allowlist).exists() {
-            copy(&allowlist);
+        // What else it compiles in: a module, or a file it takes in with
+        // include_str!. Only what this test's data in BUILD names is here.
+        for e in fs::read_dir(format!("tools/ci/src/{t}")).unwrap() {
+            let extra = e.unwrap().path();
+            if !extra.ends_with("lib.rs") && !extra.ends_with("main.rs") {
+                copy(&extra.display().to_string());
+            }
         }
     }
     ws
