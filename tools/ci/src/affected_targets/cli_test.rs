@@ -862,6 +862,39 @@ fn an_allowlisted_tools_directory_is_not_global_impact() {
 }
 
 #[test]
+fn a_txt_is_docs_only_under_docs_or_as_a_license() {
+    // The tests of the other docs-only gates have the same lists, so the three
+    // cannot drift: tools/ci/src/relevant_paths/tests.rs and
+    // tools/pipeline/plan/src/tests.rs.
+    for (path, docs) in [
+        ("tools/agent-app/workflow-allowlist.txt", false),
+        ("tools/dupcheck/allow.txt", false),
+        ("catalog/public-key.txt", false),
+        ("apps/mcp/vitruvian-slack-mcp/version.txt", false),
+        ("tools/license/ignore-globs.txt", false),
+        ("apps/x/kt_license_header.txt", false),
+        ("notes.txt", false),
+        ("docs/notes.txt", true),
+        ("LICENSE.txt", true),
+        ("apps/x/font/OFL.txt", true),
+        ("apps/x/fonts/OFL-IBMPlexSans.txt", true),
+        ("apps/x/osd_fonts/LICENSE-GPL3.txt", true),
+    ] {
+        let c = Case::new();
+        let before = c.head();
+        c.commit(path, "x");
+        let r = c.run(LIVE_PLAN, &[("BEFORE_REV", &before)], &[]);
+        assert_eq!(
+            r.out.contains("nothing to build or test"),
+            docs,
+            "{path}: {}",
+            r.out
+        );
+        assert_eq!(r.called("pipeline:plan"), !docs, "{path}: {}", r.calls);
+    }
+}
+
+#[test]
 fn a_pip_lock_is_not_docs() {
     // requirements/all.txt ends in .txt, but it is the lock pip.parse reads.
     for path in ["requirements/all.txt", "apps/py/requirements.txt"] {

@@ -451,11 +451,13 @@ fn run_inner(_args: &[Vec<u8>]) -> i32 {
     out(b"\n");
 
     // --- docs/metadata-only fast path ---
+    // A .txt is docs only under docs/ or as a license text; any other may be
+    // data a build, test or tool reads (#7190). Same set as relevant_paths.
     GREP_FAILED.store(false, std::sync::atomic::Ordering::SeqCst);
     let non_doc = grep_evc(
         &changed_files,
         b"^(gitops/|docs/|\\.agents/(agents|skills|rules)/|apps/web/vitruviansoftware-dev/)|\\.(\
-md|png|jpg|jpeg|svg|txt)$|(^|/)(catalog-info\\.yaml|OWNERS|CODEOWNERS)$",
+md|png|jpg|jpeg|svg)$|(^|/)((OFL|LICENSE)[^/]*\\.txt|catalog-info\\.yaml|OWNERS|CODEOWNERS)$",
     );
     // Docs-only needs a positive, parsed count of zero. A grep that failed or
     // printed something else is "don't know", never "nothing to test".
