@@ -626,15 +626,13 @@ impl Host for Session {
     /// only where a scripted planner may.
     fn live_act(&self, lines: Vec<String>) -> BoxFuture<'_, Vec<String>> {
         Box::pin(async move {
-            let scripted_model = self
-                .live_agent()
-                .is_some_and(|a| scripted(&a.backend().name()));
+            let model = self.live_agent().map(|a| a.backend().name());
             {
                 let s = self.inner.lock().unwrap();
                 if let Err(e) = s.validate_mode(&s.mode) {
                     return vec![format!("refused: {e}")];
                 }
-                if scripted_model && !s.scripted_ok(&s.mode) {
+                if model.is_some_and(|m| scripted(&m) && !s.scripted_ok(&s.mode, &m)) {
                     return vec![format!("denied: {DRY_RUN_ONLY}")];
                 }
                 // The last frame may be stale: nothing acts on it.

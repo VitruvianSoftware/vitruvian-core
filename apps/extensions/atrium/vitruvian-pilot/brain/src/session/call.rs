@@ -380,7 +380,7 @@ impl Session {
         };
         let mut st = self.run_state(platform);
         st.table_for = Some(frame.seq);
-        st.plan_app = self.front_bundle();
+        st.one_by_one();
         let now = self.now();
         let times = LineTimes {
             request_t: now,

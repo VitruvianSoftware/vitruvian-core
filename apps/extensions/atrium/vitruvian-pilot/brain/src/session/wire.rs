@@ -175,7 +175,7 @@ impl Session {
             let mut s = self.inner.lock().unwrap();
             (
                 std::mem::take(&mut s.typed),
-                s.held.clone(),
+                s.held_now(),
                 s.confirmations,
                 s.ask_every_action,
             )

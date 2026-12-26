@@ -54,6 +54,10 @@ scenarios.json: [{"name": ..., "provider": "fake:demo" | "fake:script", "replies
                       sends a new frame, its pixels changed or the same, and its metadata; with
                       "later": true, once the brain has reported that command's clock, so the
                       frame arrives after the command was sent),
+                  "truncated": [N, ...] (optional: the N-th model call's "pieces" stop at the token
+                      limit),
+                  "acts": true (optional: the scripted model may act in Drive, which Freefall
+                      keeps to real models),
                   "observed": {"N": {...}} (optional: merged into the N-th command's results'
                       observed, as a client reports what an open opened: {"open": "app"})}]
 
@@ -149,7 +153,7 @@ async def streamed(chunks, call, brk):
         raise ProviderError(brk[1])
 
 
-async def listed(provider, chunks):
+async def listed(provider, chunks, truncated=False):
     """Set chunks, with the clocks the fake provider keeps for its own."""
     from freefall.providers.base import StreamTiming
 
@@ -158,6 +162,7 @@ async def listed(provider, chunks):
     for c in chunks:
         provider.timing.mark_token()
         yield c
+    provider.timing.truncated = truncated
     provider.timing.mark_done()
 
 
@@ -189,7 +194,11 @@ def recording_stream(self, messages, *, images=(), **kw):
     brk = STREAM.get("break_after", {}).get(n)
     if n in STREAM.get("pieces", {}):
         self.calls.append({"messages": messages, "images": len(images)})
-        chunks = listed(self, [as_chunk(c) for c in STREAM["pieces"][n]])
+        chunks = listed(
+            self,
+            [as_chunk(c) for c in STREAM["pieces"][n]],
+            len(CALLS) in STREAM.get("truncated", []),
+        )
         return streamed(chunks, CALLS[-1], brk)
     if "unreliable" in STREAM:
         self.unreliable_seed = STREAM["unreliable"]["seed"]
@@ -247,7 +256,7 @@ async def record(sc):
     FAIL_AT.update({int(k): v for k, v in sc.get("provider_error", {}).items()})
     STREAM.clear()
     STREAM.update(
-        {k: sc[k] for k in ("unreliable", "pieces", "break_after") if k in sc}
+        {k: sc[k] for k in ("unreliable", "pieces", "break_after", "truncated") if k in sc}
     )
     DECISIONS.clear()
     if "decider_answers" in sc:
@@ -289,6 +298,8 @@ async def record(sc):
         ),
         ws,
     )
+    if sc.get("acts"):
+        s.scripted_ok = lambda *_: True
     if "owner_proof" in sc:
         # The client proved the owner token of the app that started the
         # brain; this is the brain's answer (Hub.websocket sets both).

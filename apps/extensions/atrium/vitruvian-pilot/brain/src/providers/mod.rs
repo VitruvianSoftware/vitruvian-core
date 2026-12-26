@@ -487,6 +487,8 @@ pub struct Model {
     usage: Mutex<crate::telemetry::TokenUsage>,
     /// Provider-reported USD cost for the last call (`usage.cost`), if reported.
     cost_usd: Mutex<Option<f64>>,
+    /// The last reply stopped at the token limit (`timing.truncated`).
+    truncated: std::sync::atomic::AtomicBool,
 }
 
 /// `split_spec`: "openrouter:google/gemini" -> ("openrouter", "google/gemini").
@@ -534,6 +536,7 @@ impl Model {
                 http: Http::new(crate::session::BRAIN),
                 usage: Mutex::default(),
                 cost_usd: Mutex::new(None),
+                truncated: Default::default(),
             });
         }
         if let Some(problem) = spec_problem(spec) {
@@ -552,6 +555,7 @@ impl Model {
             http: Http::new(crate::session::BRAIN),
             usage: Mutex::default(),
             cost_usd: Mutex::new(None),
+            truncated: Default::default(),
         };
         Ok(match vendor.as_str() {
             "openai" | "openai-responses" => {
@@ -992,6 +996,7 @@ impl Model {
                     }
                 }
                 Some("message_delta") => {
+                    self.note_end(ev.get("delta").and_then(|d| d.get("stop_reason")), "max_tokens");
                     if let Some(u) = ev.get("usage") {
                         let inp = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
                         let out = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
@@ -1130,6 +1135,7 @@ impl Model {
                                     return Ok(false);
                                 }
                             }
+                            self.note_end(cand.get("finishReason"), "MAX_TOKENS");
                         }
                         Ok(true)
                     })
@@ -1278,10 +1284,20 @@ impl Model {
                 {
                     return Ok(false);
                 }
+                self.note_end(choice.get("finish_reason"), "length");
             }
             Ok(true)
         })
     }
+
+    /// Notes a reply that stopped at the token limit.
+    fn note_end(&self, reason: Option<&Value>, limit: &str) {
+        if reason.and_then(Value::as_str) == Some(limit) {
+            self.truncated
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
     fn record_usage(&self, input: u64, output: u64) {
         let mut u = self.usage.lock().unwrap();
         u.input_tokens = u.input_tokens.saturating_add(input);
@@ -1316,7 +1332,13 @@ impl Planner for Model {
     }
 
     fn stream(&self, call: &ModelCall, sink: &mut dyn FnMut(Chunk) -> bool) -> Result<(), String> {
+        self.take_truncated();
         self.stream_with(call, MAX_TOKENS, &mut |t| sink(Chunk::Plain(t.into())))
+    }
+
+    fn take_truncated(&self) -> bool {
+        self.truncated
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 
     fn take_usage(&self) -> Option<crate::telemetry::TokenUsage> {

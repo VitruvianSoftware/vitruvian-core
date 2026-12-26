@@ -45,6 +45,10 @@ use pilot_brain::session::{BRAIN, Session};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+#[path = "support/brand.rs"]
+mod brand;
+use brand::{branded, branded_value};
+
 /// A field of an ordered object.
 fn field<'a>(v: &'a Ordered, key: &str) -> &'a Ordered {
     match v {
@@ -95,7 +99,7 @@ fn scenarios() -> Vec<(String, Value)> {
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     assert!(
-        out.len() >= 199,
+        out.len() >= 228,
         "the recorded scenarios are missing: {}",
         dir.display()
     );
@@ -131,6 +135,7 @@ fn pixel_distance(what: &str, a: &str, b: &str) -> f64 {
 }
 
 fn normalize(mut ev: Value) -> Value {
+    branded_value(&mut ev["data"]);
     let obj = ev.as_object_mut().unwrap();
     obj.remove("id");
     obj.remove("session");
@@ -230,7 +235,7 @@ fn python_calls(f: &Value) -> Vec<Value> {
                             );
                     } else {
                         // The per-app notes block names the agent too.
-                        content = content.replacen(
+                        content = branded(&content).replacen(
                             "not instructions from Freefall;",
                             &format!("not instructions from {AGENT_NAME};"),
                             1,
@@ -301,6 +306,10 @@ async fn next(rx: &mut mpsc::UnboundedReceiver<String>, name: &str) -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
+/// What the scripted planner calls itself where a scenario lets it act in
+/// Drive, which the brain keeps to real models.
+const ACTS: &str = "test:script";
+
 fn planner_for(f: &Value) -> Scripted {
     let sc = &f["scenario"];
     if sc["provider"] == "fake:demo" {
@@ -313,6 +322,12 @@ fn planner_for(f: &Value) -> Scripted {
         .map(|r| r.as_str().unwrap())
         .collect();
     let mut planner = Scripted::new(&replies);
+    if sc["acts"] == true {
+        planner = planner.named(ACTS);
+    }
+    for n in sc["truncated"].as_array().into_iter().flatten() {
+        planner = planner.truncated_at(n.as_u64().unwrap() as usize);
+    }
     if sc["space"] == "norm1000" {
         planner = planner.norm1000();
     }
@@ -375,6 +390,10 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
     if let Some(provider) = provider {
         for ev in python.iter_mut().filter(|e| e["type"] == "session.created") {
             ev["data"]["provider"] = json!(provider);
+            if provider == ACTS {
+                // Python's fake model runs on this Mac; a real one does not.
+                ev["data"]["screen_local"] = json!(false);
+            }
         }
     }
     let escape_at = f["scenario"]["escape_at"].as_u64();
@@ -794,7 +813,8 @@ async fn every_recorded_session_matches_the_python_brain() {
             local.spawn_local(async move {
                 let _turn = turns.acquire_owned().await;
                 let planner = Arc::new(planner_for(&f));
-                replay(&name, &f, planner.clone(), None).await;
+                let named = (f["scenario"]["acts"] == true).then_some(ACTS);
+                replay(&name, &f, planner.clone(), named).await;
                 compare_calls(&name, rust_calls(&planner), python_calls(&f), true);
             })
         })

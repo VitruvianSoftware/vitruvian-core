@@ -481,7 +481,11 @@ rust_binary(
 rust_test(
     name = "pilot_brain_gate_parity_test",
     size = "small",
-    srcs = ["brain/tests/gate_parity.rs"],
+    srcs = [
+        "brain/tests/gate_parity.rs",
+        "brain/tests/support/brand.rs",
+    ],
+    crate_root = "brain/tests/gate_parity.rs",
     data = ["brain/tests/fixtures/gate.json"],
     edition = FREEFALL_RUST_EDITION,
     env = {"GATE": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/gate.json"},
@@ -586,7 +590,11 @@ rust_test(
 rust_test(
     name = "pilot_brain_instant_parity_test",
     size = "small",
-    srcs = ["brain/tests/instant_parity.rs"],
+    srcs = [
+        "brain/tests/instant_parity.rs",
+        "brain/tests/support/brand.rs",
+    ],
+    crate_root = "brain/tests/instant_parity.rs",
     data = ["brain/tests/fixtures/instant.json"],
     edition = FREEFALL_RUST_EDITION,
     env = {"INSTANT": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/instant.json"},
@@ -685,7 +693,11 @@ rust_test(
 rust_test(
     name = "pilot_brain_element_gate_parity_test",
     size = "small",
-    srcs = ["brain/tests/element_gate_parity.rs"],
+    srcs = [
+        "brain/tests/element_gate_parity.rs",
+        "brain/tests/support/brand.rs",
+    ],
+    crate_root = "brain/tests/element_gate_parity.rs",
     data = ["brain/tests/fixtures/element_gate.json"],
     edition = FREEFALL_RUST_EDITION,
     env = {"ELEMENT_GATE": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/element_gate.json"},
@@ -718,7 +730,11 @@ rust_test(
 rust_test(
     name = "pilot_brain_parity_test",
     size = "medium",
-    srcs = ["brain/tests/turn_parity.rs"],
+    srcs = [
+        "brain/tests/turn_parity.rs",
+        "brain/tests/support/brand.rs",
+    ],
+    crate_root = "brain/tests/turn_parity.rs",
     data = glob(["brain/tests/fixtures/scenarios/*.json"]),
     edition = FREEFALL_RUST_EDITION,
     env = {"SCENARIOS": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/scenarios"},

@@ -164,6 +164,22 @@ pub fn prefetch_risk(
     });
 }
 
+/// Whether the gate would ask the decider about this element line, so its
+/// question can be asked ahead (`Brain._prefetch_first_press`).
+pub fn asks_risk(
+    rules: &Rules,
+    cmd: &Command,
+    held: &[String],
+    context: &str,
+    screen: &[&Element],
+) -> bool {
+    let g = gate_command(cmd);
+    rules.rule_check(&g, held).is_none()
+        && element_gate::always_ask(cmd, "", &[], context, screen).is_empty()
+        && rules.needs_risk_check(&g, held)
+        && element_gate::fast_allow(rules, cmd, held).is_none()
+}
+
 /// Forget any risk question asked ahead of time (`SafetyGate.drop_prefetched`).
 pub fn drop_prefetched(state: &mut GateState) {
     state.early = None;
@@ -544,7 +560,7 @@ pub fn system_check(
             "block",
             format!(
                 "refused: {what} {effect}, and the user's request does not ask for that. \
-                 Freefall runs {SYSTEM_NAMES} only when the user's own request names it; do not try another way"
+                 Vitruvian Pilot runs {SYSTEM_NAMES} only when the user's own request names it; do not try another way"
             ),
         ))
     }
@@ -907,7 +923,6 @@ pub fn assess_with(
     }
     let mut allow_fast = state.fast_path && !plan.no_fast && unread.is_empty();
     let untasked = state.untasked || plan.untasked;
-    let early = state.early.take();
     let v = if rule_v.is_none() && rules.needs_risk_check(&g, held) {
         let reported: Vec<&Element> = plan
             .targets
@@ -933,6 +948,10 @@ pub fn assess_with(
             }
         } else {
             let what = element_gate::describe_target_with_under(cmd, &plan.under, &plan.targets);
+            // Only for this very question: a line before the guessed one
+            // leaves the answer for it.
+            let (_, _, asked) = risk_text(cmd, risk.context, &plan.under, &plan.targets);
+            let early = state.early.take_if(|e| e.text == asked);
             let (score, prompt_injection, backend) =
                 risk.score_and_injection_inner(&cmd.raw, &what, is_focus_key(&g), early);
             let mut floor = element_gate::floor_with_under(cmd, &plan.under, &plan.targets);
@@ -1037,9 +1056,6 @@ pub fn assess_with(
         }
     } else {
         // Put unused prefetched result back if this line didn't need risk scoring.
-        if early.is_some() {
-            state.early = early;
-        }
         rule_v.unwrap_or_else(|| Assessment::simple("allow", ""))
     };
     if !unread.is_empty() && !v.denies() {

@@ -34,6 +34,10 @@ use pilot_brain::safety::{
 use pilot_brain::textrules::text_rules;
 use serde_json::{Value, json};
 
+#[path = "support/brand.rs"]
+mod brand;
+use brand::branded_value;
+
 fn fixture() -> Value {
     let path = PathBuf::from(std::env::var("GATE").expect("GATE points at the fixture"));
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
@@ -111,11 +115,12 @@ fn line_sequences_get_pythons_verdicts() {
                     continue;
                 };
                 let got = finalize(&mut rules, &mut line, &mut state, cmd, av, confirmations);
-                let want = json!([
+                let mut want = json!([
                     outcome(v["action"].as_str().unwrap()),
                     v["reason"],
                     v["risk"]
                 ]);
+                branded_value(&mut want);
                 assert_eq!(
                     json!([got.outcome, got.reason, got.risk]),
                     want,
@@ -143,11 +148,12 @@ fn line_sequences_get_pythons_verdicts() {
                     &plan,
                     confirmations,
                 );
-                let want = json!([
+                let mut want = json!([
                     outcome(v["action"].as_str().unwrap()),
                     v["reason"],
                     v["risk"]
                 ]);
+                branded_value(&mut want);
                 assert_eq!(
                     json!([got.outcome, got.reason, got.risk]),
                     want,

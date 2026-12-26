@@ -416,7 +416,7 @@ impl Session {
                     .map(|(_, (_, els))| els.clone())
                     .unwrap_or_default(),
                 client,
-                held: st.rules.held_keys(&s.held),
+                held: st.rules.held_keys(&s.held_now()),
                 table_blind,
                 // Keys go to the target's process whatever a click hits:
                 // Background with a target app, or Private capture. In Drive

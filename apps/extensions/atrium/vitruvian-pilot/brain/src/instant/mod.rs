@@ -743,7 +743,7 @@ pub fn plan(
         "click" => {
             if pointer.is_none() {
                 return Err(
-                    "Point at what to click, then hold the talk keys and say “click”: the pointer is not over the screen Freefall sees."
+                    "Point at what to click, then hold the talk keys and say “click”: the pointer is not over the screen Vitruvian Pilot sees."
                         .into(),
                 );
             }

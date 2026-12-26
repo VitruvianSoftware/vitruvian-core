@@ -209,6 +209,27 @@ impl RunState {
         self.not_found = None;
     }
 
+    /// Lines a caller wrote, not a model's turn (`raw`): nothing read the app
+    /// when a turn started, so it stays unknown, and each line reads the
+    /// newest element table.
+    pub(super) fn one_by_one(&mut self) {
+        self.direct = true;
+        self.plan_app = None;
+        self.plan_app_lost = true;
+    }
+
+    /// What this replay leaves for the planner (`carry_sends`,
+    /// `carry_not_found`), after `completed` of its steps ran.
+    pub(super) fn hand_off(&mut self, completed: usize) -> super::Handoff {
+        super::Handoff {
+            completed,
+            carried: super::Carried {
+                sends: std::mem::take(&mut self.sends),
+                not_found: self.not_found.take(),
+            },
+        }
+    }
+
     /// `_repeats_typing`: this turn typed exactly what the last turn that
     /// acted typed, with the same actions around it, and did not leave the
     /// field. No progress, whatever the screen shows (public #1313).

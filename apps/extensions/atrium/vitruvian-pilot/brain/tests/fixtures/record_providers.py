@@ -43,7 +43,6 @@ from pathlib import Path
 
 from PIL import Image
 
-from freefall import activity
 from freefall.config import Config, check_base_url
 from freefall.providers import get_provider
 from freefall.redact import describe_error, error_text, redact_provider_text, redact_value
@@ -939,42 +938,6 @@ async def main():
             "out": redact_value({"error": f"echoed {key_plain}", "nested": {"why": [key_plain, 42]}}),
         }
     ]
-    from types import SimpleNamespace
-    activity_cases = []
-    for source, name, inp, outp, cost_val, images, tid, turn, cmds in [
-        ("planner", "openrouter:google/gemini-3.1-flash-lite", 10, 2, 0.0021, 1, "7", 1, ["c_1"]),
-        ("planner", "openrouter:google/gemini-3.1-flash-lite", 10, 2, 0, 1, None, None, []),
-        ("planner", "ollama:qwen2.5vl:7b", 10, 2, None, 1, None, 2, []),
-        ("decider", "lmstudio:qwen2.5-vl-7b", 10, 2, None, 0, None, None, []),
-        ("helper", "fake:scripted", 0, 0, None, 0, None, None, []),
-        ("planner", "chatgpt:default", 5, 1, None, 1, "t", 1, []),
-        ("planner", "anthropic:claude-sonnet-5-6", 10, 2, None, 1, None, None, []),
-        ("planner", "openai:gpt-5.5", 10, 2, -1, 1, None, None, []),
-        ("planner", "openrouter:" + "x" * 300, None, None, None, 2, "7", 3, ["c" * 100]),
-    ]:
-        t = SimpleNamespace(input_tokens=inp, output_tokens=outp, cost_usd=cost_val)
-        activity_cases.append(
-            {
-                "source": source,
-                "provider_name": name,
-                "input_tokens": inp,
-                "output_tokens": outp,
-                "cost_usd": cost_val,
-                "images": images,
-                "task_id": tid,
-                "turn": turn,
-                "cmd_ids": cmds,
-                "out": activity.model_call(
-                    source=source,
-                    provider_name=name,
-                    timing=t,
-                    images=images,
-                    task_id=tid,
-                    turn=turn,
-                    cmd_ids=cmds,
-                ),
-            }
-        )
     OUT.write_text(
         json.dumps(
             {
@@ -986,7 +949,6 @@ async def main():
                 "redact": redact,
                 "describe_error": describe_cases,
                 "redact_value": redact_value_cases,
-                "activity": activity_cases,
             },
             indent=1,
             ensure_ascii=False,

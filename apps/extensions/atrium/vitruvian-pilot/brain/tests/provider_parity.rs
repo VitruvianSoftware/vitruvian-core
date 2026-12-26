@@ -33,7 +33,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use base64::Engine as _;
-use pilot_brain::activity::{self, CallTiming};
 use pilot_brain::frame::Frame;
 use pilot_brain::planner::{Message, ModelCall, Planner};
 use pilot_brain::providers::redact::{
@@ -288,39 +287,6 @@ fn errors_are_scrubbed_as_in_python() {
                 "redact_value({case})"
             );
         }
-    }
-}
-
-#[test]
-fn activity_records_match_python() {
-    let f = fixture();
-    let Some(cases) = f.get("activity").and_then(Value::as_array) else {
-        return;
-    };
-    assert!(cases.len() >= 8, "{} activity cases", cases.len());
-    for case in cases {
-        let timing = CallTiming {
-            input_tokens: case["input_tokens"].as_u64(),
-            output_tokens: case["output_tokens"].as_u64(),
-            cost_usd: case["cost_usd"].as_f64(),
-        };
-        let cmd_ids: Vec<&str> = case["cmd_ids"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| c.as_str().unwrap())
-            .collect();
-        let got = activity::model_call(
-            case["source"].as_str().unwrap(),
-            case["provider_name"].as_str().unwrap(),
-            Some(&timing),
-            case["images"].as_u64().unwrap() as usize,
-            case["task_id"].as_str(),
-            case["turn"].as_u64().map(|t| t as u32),
-            &cmd_ids,
-        )
-        .unwrap();
-        assert_eq!(got, case["out"], "activity({case})");
     }
 }
 

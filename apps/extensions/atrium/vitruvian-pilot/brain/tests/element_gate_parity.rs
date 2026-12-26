@@ -34,6 +34,10 @@ use pilot_brain::safety::{
 };
 use serde_json::{Value, json};
 
+#[path = "support/brand.rs"]
+mod brand;
+use brand::branded_value;
+
 fn fixture() -> Value {
     let path =
         PathBuf::from(std::env::var("ELEMENT_GATE").expect("ELEMENT_GATE points at the fixture"));
@@ -104,12 +108,13 @@ fn element_lines_get_pythons_verdicts() {
             .collect();
         let got = check(&mut rules, &mut typed, &cmd, &held, &risk, &plan, true);
         let action = case["action"].as_str().unwrap();
-        let want = json!([
+        let mut want = json!([
             if action == "deny" { "block" } else { action },
             case["reason"],
             case["risk"],
             case["fast"]
         ]);
+        branded_value(&mut want);
         assert_eq!(
             json!([got.outcome, got.reason, got.risk, got.fast]),
             want,
@@ -214,13 +219,14 @@ fn extra_element_gate_rules_match_pythons() {
             confirmations,
         );
         let action = case["action"].as_str().unwrap();
-        let want = json!([
+        let mut want = json!([
             if action == "deny" { "block" } else { action },
             case["reason"],
             case["risk"],
             case["fast"],
             case["force"]
         ]);
+        branded_value(&mut want);
         assert_eq!(
             json!([got.outcome, got.reason, got.risk, got.fast, got.force]),
             want,
