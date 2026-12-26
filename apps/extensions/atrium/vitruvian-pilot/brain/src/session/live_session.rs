@@ -38,7 +38,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
 
-use super::{DRY_RUN_ONLY, Inner, Refused, Session, random_hex, scripted};
+use super::{DRY_RUN_ONLY, Inner, Refused, Session, scripted};
 use crate::egress;
 use crate::frame::Frame;
 use crate::live::agent::{Host, LiveAgent, Turn};
@@ -439,34 +439,23 @@ impl Session {
     /// frontmost app without one), in frame pixels; None when the client
     /// cannot answer or does not in time.
     async fn ax_query(&self) -> Option<Vec<Map<String, Value>>> {
-        let key = format!("ax_{}", random_hex());
-        let (tx, rx) = oneshot::channel();
-        {
-            let mut s = self.inner.lock().unwrap();
-            if !s.capabilities.iter().any(|c| c == "ax.query") {
-                return None;
-            }
-            s.ax_pending.insert(key.clone(), tx);
-        }
-        self.emit("ax.query", json!({"query_id": key}));
-        let got = tokio::time::timeout(AX_TIMEOUT, rx).await;
-        self.inner.lock().unwrap().ax_pending.remove(&key);
-        got.ok()?.ok()
+        let r = self.query_client(false, AX_TIMEOUT).await?;
+        Some(
+            r.elements
+                .iter()
+                .filter_map(|e| match serde_json::to_value(e) {
+                    Ok(Value::Object(m)) => Some(m),
+                    _ => None,
+                })
+                .collect(),
+        )
     }
 
     /// The client's `ax.result`.
     pub(super) fn ax_result(&self, r: freefall_protocol::brain::AxResult) {
         let tx = self.inner.lock().unwrap().ax_pending.remove(&r.query_id);
         if let Some(tx) = tx {
-            let elements = r
-                .elements
-                .iter()
-                .filter_map(|e| match serde_json::to_value(e) {
-                    Ok(Value::Object(m)) => Some(m),
-                    _ => None,
-                })
-                .collect();
-            let _ = tx.send(elements);
+            let _ = tx.send(r);
         }
     }
 }

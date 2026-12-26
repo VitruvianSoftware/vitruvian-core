@@ -334,8 +334,8 @@ struct Inner {
     /// per session and per brain process, so an id from an earlier session
     /// or brain never names a newer task.
     mcp_task_base: i64,
-    /// Live's `ax.query` requests the client has not answered, by query id.
-    ax_pending: HashMap<String, oneshot::Sender<Vec<Map<String, Value>>>>,
+    /// `ax.query` requests the client has not answered, by query id.
+    ax_pending: HashMap<String, oneshot::Sender<freefall_protocol::brain::AxResult>>,
     /// When the client last stopped holding frames (session clock): a frame
     /// from before then never reaches a live model.
     hold_ended: Option<f64>,
@@ -466,12 +466,43 @@ const META_GRACE: Duration = Duration::from_millis(50);
 
 /// `shows_after`: the frame shows the screen after an action at session
 /// time `t`, or, when both say when on the client's clock, captured after
-/// the client posted it.
-fn shows_after(f_t: f64, captured: Option<f64>, t: f64, client_t: Option<f64>) -> bool {
-    match (client_t, captured) {
+/// the client posted it. A frame the client stamped before it posted the
+/// action never does, however late it arrived.
+fn shows_after(f_t: f64, info: &FrameInfo, t: f64, client_t: Option<f64>) -> bool {
+    match (client_t, info.captured.filter(|c| c.is_finite())) {
         (Some(c), Some(cap)) => cap > c,
+        (Some(c), None) if info.client_ts < c => false,
         _ => f_t > t,
     }
+}
+
+/// `_outside_target`: the changed area lies wholly outside the target app's
+/// windows `wins`. False whenever that is not known for sure: no windows, no
+/// changed area, or, compared with `base`, a window appeared or closed or
+/// the captured area changed size.
+fn outside_target(
+    f: &Frame,
+    info: &FrameInfo,
+    base: Option<&(Frame, FrameInfo)>,
+    wins: &[[i64; 4]],
+) -> bool {
+    if wins.is_empty()
+        || base.is_some_and(|(b, binfo)| {
+            info.windows != binfo.windows || (f.width, f.height) != (b.width, b.height)
+        })
+    {
+        return false;
+    }
+    let Some([x, y, w, h]) = info
+        .changed_rect
+        .as_deref()
+        .and_then(|r| <[i64; 4]>::try_from(r).ok())
+    else {
+        return false;
+    };
+    !wins
+        .iter()
+        .any(|[wx, wy, ww, wh]| x < wx + ww && *wx < x + w && y < wy + wh && *wy < y + h)
 }
 
 impl Inner {
@@ -480,6 +511,15 @@ impl Inner {
     /// only when the brain's own config allows it; every client can withhold it.
     fn drive_consent(s: &Inner, asked: Option<bool>) -> bool {
         asked == Some(true) && (s.owner || s.drive_allowed)
+    }
+
+    /// `frontmost_app`: the client's last report of the app in front; None in
+    /// Private mode when another app is there, or before the first report.
+    fn frontmost_app(&self) -> Option<String> {
+        self.state
+            .get("frontmost_app")
+            .and_then(Ordered::as_str)
+            .map(String::from)
     }
 
     /// `validate_mode`: a mode this client offers, and Drive only with consent.
@@ -705,6 +745,9 @@ pub fn failure_message(r: &RunResult) -> String {
 /// What carries from one turn to the next.
 struct RunState {
     confirmed: Vec<String>,
+    /// `_confirmed_named`: a confirmed line with the element it acted on,
+    /// by its index in `confirmed`. For the planner only.
+    named: HashMap<usize, String>,
     feedback: Vec<String>,
     said: Vec<String>,
     prev_actions: Vec<String>,
@@ -834,6 +877,7 @@ impl RunState {
     fn new(platform: Platform) -> RunState {
         RunState {
             confirmed: vec![],
+            named: HashMap::new(),
             feedback: vec![],
             said: vec![],
             prev_actions: vec![],
@@ -870,6 +914,34 @@ impl RunState {
                 Platform::Linux => GatePlatform::Linux,
             }),
         }
+    }
+
+    /// `_note_element`: adds a line to `confirmed` as written, with its
+    /// status. An element line also gets a planner copy that names its
+    /// element: the numbers belong to one turn's table and can name other
+    /// elements in the next. The name is untrusted app text, so the safety
+    /// check never sees that copy.
+    fn note_element(&mut self, cmd: &Command, status: &str) {
+        let written = cmd.as_written();
+        if let Some(el) = command_element(cmd) {
+            let what = crate::element_gate::element_describe(el);
+            self.named.insert(
+                self.confirmed.len(),
+                format!("{written} on {what} ({status})"),
+            );
+        }
+        self.confirmed.push(format!("{written} ({status})"));
+    }
+
+    /// `_planner_history` and `_names_in_history`: the last 12 confirmed
+    /// lines as the planner sees them, and whether any names an element.
+    fn planner_history(&self) -> (Vec<String>, bool) {
+        let shown = self.confirmed.len().saturating_sub(12)..self.confirmed.len();
+        let lines = shown
+            .clone()
+            .map(|i| self.named.get(&i).unwrap_or(&self.confirmed[i]).clone())
+            .collect();
+        (lines, shown.into_iter().any(|i| self.named.contains_key(&i)))
     }
 }
 
@@ -1409,7 +1481,12 @@ impl Session {
                         .map(|why| (why, s.frames_held.as_ref().map_or(now, |(_, since)| *since)));
                     s.held = state.held;
                     s.last_pointer = Some((state.pointer.x, state.pointer.y));
-                    s.state = s.state.without(&["ax_focus", "frontmost_bundle"]);
+                    s.state = s.state.without(&[
+                        "ax_focus",
+                        "frontmost_bundle",
+                        "frames_held",
+                        "frames_held_since",
+                    ]);
                     s.state.update(&data);
                     s.state_t = Some(Instant::now());
                     match data.get("drive_consent") {
@@ -1702,6 +1779,7 @@ impl Session {
             "decider": self.decider_spec,
             "stt": stt,
             "voice_local": false,
+            "screen_local": false,
         });
         if routines_on {
             created["routines"] = json!(true);
@@ -2718,14 +2796,27 @@ impl Session {
         hit: Arc<AtomicBool>,
     ) {
         let mut checked = 0;
-        let base = {
+        let (base, front0, background, app) = {
             let s = self.inner.lock().unwrap();
-            s.frames.last().map(|f| {
+            let base = s.frames.last().map(|f| {
                 (
                     f.clone(),
                     s.frame_info.get(&f.seq).cloned().unwrap_or_default(),
                 )
-            })
+            });
+            (
+                base,
+                s.frontmost_app(),
+                s.mode == "background",
+                s.target_app.clone(),
+            )
+        };
+        let wins0 = match &base {
+            Some((f, _)) => self.target_windows(f).await.map(|mut w| {
+                w.sort_unstable();
+                w
+            }),
+            None => None,
         };
         loop {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2750,6 +2841,21 @@ impl Session {
             if small_change(&f, &info, base.as_ref()) {
                 continue; // a caret, a counter, the pointer: not a stale plan
             }
+            // Another app coming to the front always counts (not in
+            // Background). Else a change outside the target app's windows
+            // (a notification, the clock) does not, by a fresh answer from
+            // the client that shows the same windows as at the start.
+            let front = self.inner.lock().unwrap().frontmost_app();
+            let front_moved = !background && front != front0;
+            if !front_moved
+                && let Some(before) = &wins0
+                && let Some(mut now) = self.target_windows(&f).await
+            {
+                now.sort_unstable();
+                if now == *before && outside_target(&f, &info, base.as_ref(), &now) {
+                    continue;
+                }
+            }
             if already_changing(&info, &mut view.lock().unwrap().areas)
                 && self
                     .same_elements(&f, &info, base.as_ref(), planned.as_ref())
@@ -2766,7 +2872,14 @@ impl Session {
                 }
             };
             let decider = self.decider.clone();
-            let text = format!("Task: {title}\nPlan so far: {plan}");
+            let mut text = format!("Task: {title}\nPlan so far: {plan}");
+            if !front_moved && let Some(app) = app.clone().or(front) {
+                text += &format!(
+                    "\nThe task works in \"{app}\". Only a change in its windows can make the plan \
+                     stale; ignore notifications, the menu bar and the clock; a dialog, alert or \
+                     permission prompt over this app still counts."
+                );
+            }
             let ask = tokio::task::spawn_blocking(move || {
                 decider.answer(&crate::decide::NEEDS_REPLAN, &text, &[f])
             });
@@ -2779,6 +2892,47 @@ impl Session {
                 return;
             }
         }
+    }
+
+    /// `window_query`: the client's answer about the target app's windows
+    /// alone; None when it cannot answer or does not within half a second.
+    async fn window_query(&self) -> Option<freefall_protocol::brain::AxResult> {
+        self.query_client(true, Duration::from_millis(500)).await
+    }
+
+    /// Asks the client `ax.query` and waits for its `ax.result`.
+    async fn query_client(
+        &self,
+        windows_only: bool,
+        limit: Duration,
+    ) -> Option<freefall_protocol::brain::AxResult> {
+        let key = format!("ax_{}", random_hex());
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut s = self.inner.lock().unwrap();
+            if !s.capabilities.iter().any(|c| c == "ax.query") {
+                return None;
+            }
+            s.ax_pending.insert(key.clone(), tx);
+        }
+        let mut data = json!({ "query_id": key });
+        if windows_only {
+            data["windows_only"] = json!(true);
+        }
+        self.emit("ax.query", data);
+        let got = tokio::time::timeout(limit, rx).await;
+        self.inner.lock().unwrap().ax_pending.remove(&key);
+        got.ok()?.ok()
+    }
+
+    /// `target_windows`: every window that can put something in front of the
+    /// target app, in `f`'s pixels. None: unknown, or the client reported
+    /// only normal windows.
+    async fn target_windows(&self, f: &Frame) -> Option<Vec<[i64; 4]>> {
+        let reply = self.window_query().await?;
+        let covers = reply.covers?;
+        (reply.frame == Some([f.width, f.height]))
+            .then(|| covers.into_iter().filter(|r| r[2] > 0 && r[3] > 0).collect())
     }
 
     /// `_same_elements`: the accessibility table read for frame `f` is the
@@ -2844,7 +2998,7 @@ impl Session {
                     let Some(info) = s.frame_info.get(&f.seq) else {
                         continue;
                     };
-                    if !info.changed || !shows_after(f.t, info.captured, t, client_t) {
+                    if !info.changed || !shows_after(f.t, info, t, client_t) {
                         continue;
                     }
                     if client_t.is_none() || info.captured.is_some() || info.meta_received {
@@ -2974,12 +3128,7 @@ impl Session {
         // target app, else the app the client reports in front), read now.
         let app_notes = {
             let s = self.inner.lock().unwrap();
-            let app = s.target_app.clone().or_else(|| {
-                s.state
-                    .get("frontmost_app")
-                    .and_then(Ordered::as_str)
-                    .map(str::to_string)
-            });
+            let app = s.target_app.clone().or_else(|| s.frontmost_app());
             s.app_notes.clone().map(|store| (store, app))
         }
         .and_then(|(store, app)| store.for_app(app.as_deref()));
@@ -3029,6 +3178,7 @@ impl Session {
         } else {
             system
         };
+        let (history, confirmed_names) = st.planner_history();
         let user = Context {
             task: title,
             tasks_summary: &tasks_summary,
@@ -3038,7 +3188,8 @@ impl Session {
             frame_t: frame.t,
             norm1000,
             held: &held,
-            confirmed: &st.confirmed,
+            confirmed: &history,
+            confirmed_names,
             feedback: &st.feedback,
             hints,
             elements: &element_lines,
@@ -3703,16 +3854,16 @@ impl Session {
                         );
                     }
                     self.emit("clock.report", clock(self.now()));
-                    st.confirmed.push(format!(
-                        "{written} (skipped: the same action already ran in the last two turns)"
-                    ));
+                    st.note_element(
+                        cmd,
+                        "skipped: the same action already ran in the last two turns",
+                    );
                     out.blocked.push(written);
                     continue;
                 }
                 // A denied line stops the task; the lines after it never run.
                 st.refused_turn = true;
-                st.confirmed
-                    .push(format!("{written} (denied: {})", verdict.reason));
+                st.note_element(cmd, &format!("denied: {}", verdict.reason));
                 // A refused release leaves the button down, and letting go
                 // where the pointer is would fire the control under it: move
                 // back to where it went down and let go there first.
@@ -3930,7 +4081,7 @@ impl Session {
                     } else {
                         "ok"
                     };
-                    st.confirmed.push(format!("{written} ({status})"));
+                    st.note_element(cmd, status);
                     if cmd.verb == "scroll" {
                         // "again" / "a little more" repeat it (instant.py).
                         let now = self.now();
@@ -3977,7 +4128,7 @@ impl Session {
                     }
                     // The line did not run: the model hears why.
                     out.failure.get_or_insert_with(|| error.clone());
-                    st.confirmed.push(format!("{written} (error: {error})"));
+                    st.note_element(cmd, &format!("error: {error}"));
                     st.feedback.push(format!("{written} failed: {error}"));
                     if drawing {
                         self.inner
@@ -5385,12 +5536,7 @@ impl Session {
     fn instant_intent(&self, text: &str) -> Option<Intent> {
         let now = self.now();
         let s = self.inner.lock().unwrap();
-        let front = s
-            .state
-            .get("frontmost_app")
-            .and_then(Ordered::as_str)
-            .map(str::to_string);
-        let app = s.target_app.clone().or(front);
+        let app = s.target_app.clone().or_else(|| s.frontmost_app());
         if s.numbers
             && let Some(ask) = crate::numbers::match_ask(text)
         {

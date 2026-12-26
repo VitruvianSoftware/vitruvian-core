@@ -352,7 +352,24 @@ fn chunk(v: &Value) -> Chunk {
 /// against Python's. `provider` is what the planner calls itself when it is
 /// not the scripted one Python used.
 async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Option<&str>) {
-    let client = f["client"].as_array().unwrap();
+    // The client's answers to `ax.query`, in order: sent when this brain
+    // asks, not at a recorded point.
+    let mut windows: std::collections::VecDeque<Value> = std::collections::VecDeque::new();
+    let (client, data): (Vec<Value>, Vec<Value>) = f["client"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(f["client_data"].as_array().unwrap())
+        .filter(|(c, d)| {
+            let answer = c["type"] == "ax.result";
+            if answer {
+                windows.push_back(serde_json::from_str(d.as_str().unwrap()).unwrap());
+            }
+            !answer
+        })
+        .map(|(c, d)| (c.clone(), d.clone()))
+        .unzip();
+    let (client, data) = (&client, &data);
     let python_raw = f["brain"].as_array().unwrap();
     let mut python: Vec<Value> = python_raw.iter().cloned().map(normalize).collect();
     if let Some(provider) = provider {
@@ -367,12 +384,21 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
     // an app response), not in the event stream; `dropped[n]` counts them
     // among Python's first n events, for the recorded `after_brain` counts.
     let mut dropped = vec![0u64; python.len() + 1];
+    // The replan watch asks about the target's windows (`ax.query`) beside
+    // the turn, so where that falls among the turn's events is chance too:
+    // only how often it asks is compared.
+    let mut python_queries = 0;
     let mut python_updates = std::collections::BTreeSet::new();
     {
         let mut reported = std::collections::HashSet::new();
         let mut kept = vec![];
         for (i, ev) in python.iter().enumerate() {
             dropped[i + 1] = dropped[i];
+            if ev["type"] == "ax.query" {
+                dropped[i + 1] += 1;
+                python_queries += 1;
+                continue;
+            }
             if ev["type"] == "clock.report" {
                 let id = ev["data"]["cmd_id"].as_str().unwrap_or("").to_string();
                 if !reported.insert(id.clone()) {
@@ -454,7 +480,6 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
     let id = s.id();
     let reactive =
         |c: &Value| c["type"] == "computer.command.results" || c["type"] == "computer.input.nack";
-    let data = f["client_data"].as_array().unwrap();
     // What the client sent before the task, then, for each command result,
     // the events it sent just before it (draw reports while a line ran).
     let task_at = client
@@ -547,10 +572,28 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
     };
     send_timed(0).await;
 
+    // Answers one `ax.query` of this brain with the recorded answer.
+    let mut rust_queries = 0;
+    let mut answer_query = |ev: &Value| {
+        assert_eq!(
+            ev["data"]["windows_only"],
+            json!(true),
+            "{name}: a turn asks about windows only: {ev}"
+        );
+        rust_queries += 1;
+        if let Some(mut reply) = windows.pop_front() {
+            reply["query_id"] = ev["data"]["query_id"].clone();
+            s.receive_text(&envelope("ax.result", &reply, &id)).unwrap();
+        }
+    };
     let mut commands = 0;
     for (i, expected) in python.iter().enumerate() {
         let ev = loop {
             let ev = next(&mut rx, name).await;
+            if ev["type"] == "ax.query" {
+                answer_query(&ev);
+                continue;
+            }
             if ev["type"] == "clock.report" {
                 let id = ev["data"]["cmd_id"].as_str().unwrap_or("").to_string();
                 if !rust_reported.insert(id.clone()) {
@@ -626,6 +669,10 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
     let deadline = tokio::time::Instant::now() + Duration::from_millis(wait);
     while let Ok(Some(text)) = tokio::time::timeout_at(deadline, rx.recv()).await {
         let ev: Value = serde_json::from_str(&text).unwrap();
+        if ev["type"] == "ax.query" {
+            answer_query(&ev);
+            continue;
+        }
         let id = ev["data"]["cmd_id"].as_str().unwrap_or("").to_string();
         assert!(
             ev["type"] == "clock.report" && rust_reported.contains(&id),
@@ -635,6 +682,10 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
             rust_updates.insert(id);
         }
     }
+    assert_eq!(
+        rust_queries, python_queries,
+        "{name}: how often the target's windows were asked for"
+    );
     assert_eq!(
         rust_updates, python_updates,
         "{name}: the lines whose app response was reported"
