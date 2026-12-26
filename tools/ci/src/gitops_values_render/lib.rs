@@ -19,17 +19,39 @@
 // SOFTWARE.
 
 //! //tools/ci:gitops_values_render — `helm template` over every remote chart that an
-//! ArgoCD Application pairs with a values file kept in this repo, with the
-//! chart's own values.schema.json enforced.
+//! ArgoCD Application pairs with a values file kept in this repo, and every
+//! chart in this repo that one deploys, with the values it deploys and the
+//! chart's own values.schema.json enforced. Then checks that the Application's
+//! AppProject allows every kind the chart rendered (kinds.rs).
+
+mod kinds;
 
 use shell_compat::{
     capture, cat, env, err, is_file, mktemp_dir, os, out, status, status_with_input, subst,
 };
 use std::process::Command;
 
-const DISCOVER_PY: &[u8] = br#"import glob, sys, yaml
+const DISCOVER_PY: &[u8] = br#"import glob, os, sys, yaml
 
 out = []
+projects = []
+LISTS = [
+    "%sResource%slist" % (scope, colour)
+    for scope in ("namespace", "cluster")
+    for colour in ("White", "Black")
+]
+
+
+def project_lines(path, doc):
+    name = doc.get("metadata", {}).get("name", "?")
+    spec = doc.get("spec") or {}
+    yield ("project", name, path)
+    for key in LISTS:
+        if spec.get(key) is None:
+            continue
+        yield ("list", name, key)
+        for e in spec[key]:
+            yield ("entry", name, key, e.get("group", ""), e.get("kind", ""))
 
 
 def specs_of(doc):
@@ -49,12 +71,16 @@ for path in glob.glob("gitops/**/*.yaml", recursive=True):
     for doc in docs:
         if not isinstance(doc, dict):
             continue
+        if doc.get("kind") == "AppProject":
+            projects.extend("\t".join(l) for l in project_lines(path, doc))
         for spec in specs_of(doc):
             if not isinstance(spec, dict):
                 continue
             sources = spec.get("sources") or (
                 [spec["source"]] if spec.get("source") else []
             )
+            name = doc.get("metadata", {}).get("name", "?")
+            project = spec.get("project") or "default"
             chart = repo = rev = None
             value_files = []
             for src in sources:
@@ -64,15 +90,25 @@ for path in glob.glob("gitops/**/*.yaml", recursive=True):
                     chart = src["chart"]
                     repo = src.get("repoURL")
                     rev = src.get("targetRevision")
-                for vf in (src.get("helm") or {}).get("valueFiles") or []:
-                    value_files.append(vf.split("/", 1)[1] if vf.startswith("$values/") else vf)
+                own = [
+                    vf.split("/", 1)[1] if vf.startswith("$values/") else vf
+                    for vf in (src.get("helm") or {}).get("valueFiles") or []
+                ]
+                local = src.get("path") or ""
+                if os.path.isfile(os.path.join(local, "Chart.yaml")):
+                    # A chart in this repo: "-" for what it doesn't have.
+                    for vf in own or ["-"]:
+                        out.append("\t".join([name, "-", local, "-", vf, project]))
+                else:
+                    value_files.extend(own)
             if chart and repo and rev and value_files:
-                name = doc.get("metadata", {}).get("name", "?")
                 for vf in value_files:
-                    out.append("\t".join([name, repo, chart, str(rev), vf]))
+                    out.append("\t".join([name, repo, chart, str(rev), vf, project]))
 
 with open(sys.argv[1], "w") as fh:
     fh.write("\n".join(sorted(set(out))) + ("\n" if out else ""))
+with open(sys.argv[2], "w") as fh:
+    fh.write("".join(l + "\n" for l in projects))
 "#;
 
 fn fail(msg: &[u8]) -> i32 {
@@ -306,10 +342,14 @@ parses the gitops tree; without it this gate would find no pairs and pass vacuou
     };
 
     let pairs_file = cat(&[&work, b"/pairs.tsv"]);
+    let projects_file = cat(&[&work, b"/projects.tsv"]);
 
     let rc = status_with_input(
         0,
-        Command::new("python3").arg("-").arg(os(&pairs_file)),
+        Command::new("python3")
+            .arg("-")
+            .arg(os(&pairs_file))
+            .arg(os(&projects_file)),
         DISCOVER_PY,
         false,
     );
@@ -331,10 +371,32 @@ matched nothing, which means this gate is inert. Fix the query, do not delete it
         );
     }
 
-    let pair_count = pairs_data
+    // Each half of the discovery has to find something, or its half of the
+    // gate is inert.
+    let in_repo = |l: &&[u8]| l.split(|&c| c == b'\t').nth(1) == Some(&b"-"[..]);
+    let pairs: Vec<&[u8]> = pairs_data
         .split(|&c| c == b'\n')
         .filter(|l| !l.is_empty())
-        .count();
+        .collect();
+    let pair_count = pairs.len();
+    let local_count = pairs.iter().filter(|l| in_repo(l)).count();
+    if local_count == 0 || local_count == pair_count {
+        let _ = std::fs::remove_dir_all(shell_compat::path(&work));
+        return fail(
+            b"discovered charts only from this repo, or none from it -- the discovery \
+query misses half of them. Fix the query, do not delete it.",
+        );
+    }
+    let projects = std::fs::read_to_string(shell_compat::path(&projects_file))
+        .map_err(|e| format!("could not read the AppProjects: {e}"))
+        .and_then(|t| kinds::read_projects(&t));
+    let projects = match projects {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(shell_compat::path(&work));
+            return fail(e.as_bytes());
+        }
+    };
     out(&cat(&[
         b"gitops-values-render: ",
         format!("{}", pair_count).as_bytes(),
@@ -342,13 +404,14 @@ matched nothing, which means this gate is inert. Fix the query, do not delete it
     ]));
 
     let mut rc = 0i32;
+    let mut kinds_refused = false;
 
     for line in shell_compat::lines(&pairs_data) {
         if line.is_empty() {
             continue;
         }
-        let fields = shell_compat::read_fields(&line, b"\t", 5);
-        if fields.len() < 5 {
+        let fields = shell_compat::read_fields(&line, b"\t", 6);
+        if fields.len() < 6 {
             continue;
         }
         let app = &fields[0];
@@ -356,95 +419,101 @@ matched nothing, which means this gate is inert. Fix the query, do not delete it
         let chart = &fields[2];
         let rev = &fields[3];
         let values = &fields[4];
+        let project = String::from_utf8_lossy(&fields[5]).into_owned();
+        let local = repo == b"-";
+        let has_values = values != b"-";
 
         if app.is_empty() {
             continue;
         }
 
-        if !is_file(values) {
+        if has_values && !is_file(values) {
             let _ = std::fs::remove_dir_all(shell_compat::path(&work));
             return fail(&cat(&[app, b": values file ", values, b" does not exist"]));
         }
 
-        let dest = cat(&[&work, b"/", app]);
-        if !pull_chart(repo, chart, rev, &dest, &work) {
-            let _ = std::fs::remove_dir_all(shell_compat::path(&work));
-            return fail(&cat(&[
-                app,
-                b": could not pull ",
-                chart,
-                b" ",
-                rev,
-                b" from ",
-                repo,
-                b" after 3 attempts",
-            ]));
-        }
-
-        let chartdir = match find_chartdir(&dest, chart) {
-            Some(d) => d,
-            None => {
+        // A chart in this repo is where it is; a remote one is pulled.
+        let chartdir = if local {
+            chart.clone()
+        } else {
+            let dest = cat(&[&work, b"/", app]);
+            if !pull_chart(repo, chart, rev, &dest, &work) {
                 let _ = std::fs::remove_dir_all(shell_compat::path(&work));
                 return fail(&cat(&[
                     app,
-                    b": could not locate the unpacked chart under ",
-                    &dest,
+                    b": could not pull ",
+                    chart,
+                    b" ",
+                    rev,
+                    b" from ",
+                    repo,
+                    b" after 3 attempts",
                 ]));
             }
-        };
 
-        let err_file = cat(&[&work, b"/", app, b".err"]);
-        let err_f = match std::fs::File::create(shell_compat::path(&err_file)) {
-            Ok(f) => f,
-            Err(_) => {
-                let _ = std::fs::remove_dir_all(shell_compat::path(&work));
-                return fail(b"could not create error capture file");
-            }
-        };
-
-        let helm_rc = status(
-            0,
-            Command::new("helm")
-                .arg("template")
-                .arg(os(&chartdir))
-                .arg("--name-template")
-                .arg(os(app))
-                .arg("--namespace")
-                .arg(os(app))
-                .arg("--kube-version")
-                .arg("1.35.3")
-                .arg("--values")
-                .arg(os(values))
-                .arg("--include-crds")
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::from(err_f)),
-            false,
-        );
-
-        if helm_rc == 0 {
-            out(&cat(&[b"  ok   ", app, b"  (", chart, b"@", rev, b")\n"]));
-        } else {
-            err(&cat(&[
-                b"  FAIL ",
-                app,
-                b"  (",
-                chart,
-                b"@",
-                rev,
-                b") values=",
-                values,
-                b"\n",
-            ]));
-            if let Ok(errtxt) = std::fs::read(shell_compat::path(&err_file)) {
-                let indented = shell_compat::indent(&errtxt);
-                let prefixed: Vec<u8> = indented.iter().map(|&c| c).collect();
-                let _ = prefixed;
-                for eline in shell_compat::lines(&errtxt) {
-                    err(&cat(&[b"       ", &eline, b"\n"]));
+            match find_chartdir(&dest, chart) {
+                Some(d) => d,
+                None => {
+                    let _ = std::fs::remove_dir_all(shell_compat::path(&work));
+                    return fail(&cat(&[
+                        app,
+                        b": could not locate the unpacked chart under ",
+                        &dest,
+                    ]));
                 }
             }
-            rc = 1;
+        };
+
+        let mut helm = Command::new("helm");
+        helm.arg("template")
+            .arg(os(&chartdir))
+            .arg("--name-template")
+            .arg(os(app))
+            .arg("--namespace")
+            .arg(os(app))
+            .arg("--kube-version")
+            .arg("1.35.3")
+            .arg("--include-crds")
+            // Argo CD never applies a chart's test hooks.
+            .arg("--skip-tests");
+        if has_values {
+            helm.arg("--values").arg(os(values));
         }
+        let rendered = capture(0, &mut helm);
+        let label = if local {
+            cat(&[app, b"  (", chart, b")"])
+        } else {
+            cat(&[app, b"  (", chart, b"@", rev, b")"])
+        };
+
+        if !rendered.ok() {
+            err(&cat(&[b"  FAIL ", &label, b" values=", values, b"\n"]));
+            for eline in shell_compat::lines(&rendered.stderr) {
+                err(&cat(&[b"       ", &eline, b"\n"]));
+            }
+            rc = 1;
+            continue;
+        }
+
+        let refused = match projects.get(&project) {
+            None => vec![format!(
+                "its project {project:?} is not defined under gitops/"
+            )],
+            Some(p) => match kinds::rendered_kinds(&String::from_utf8_lossy(&rendered.stdout)) {
+                Err(e) => vec![e],
+                Ok(k) if k.is_empty() => vec!["it renders nothing".to_string()],
+                Ok(k) => kinds::refused(&project, p, &k).into_iter().collect(),
+            },
+        };
+        if refused.is_empty() {
+            out(&cat(&[b"  ok   ", &label, b"\n"]));
+            continue;
+        }
+        err(&cat(&[b"  FAIL ", &label, b"\n"]));
+        for r in &refused {
+            err(&cat(&[b"       ", r.as_bytes(), b"\n"]));
+        }
+        kinds_refused = true;
     }
 
     if rc != 0 {
@@ -456,7 +525,15 @@ including unrelated changes queued behind it.",
         );
     }
 
-    out(b"gitops-values-render: all pairs render\n");
+    if kinds_refused {
+        let _ = std::fs::remove_dir_all(shell_compat::path(&work));
+        return fail(
+            b"at least one Application renders a kind its AppProject does not allow. \
+ArgoCD refuses the whole sync, so nothing in that app deploys.",
+        );
+    }
+
+    out(b"gitops-values-render: all pairs render, and their AppProjects allow every kind\n");
     let _ = std::fs::remove_dir_all(shell_compat::path(&work));
     0
 }

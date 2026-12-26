@@ -108,6 +108,8 @@ rust_test(
         "src/transient_lib/lib.rs",
         # go_test_lanes compiles it in with include_str!.
         "src/go_test_lanes/allowlist.txt",
+        # A module of gitops_values_render, next to its lib.rs.
+        "src/gitops_values_render/kinds.rs",
         "//packages/pycompat/vitruvian-pycompat:srcs",
         "//tools/gitops/appset-render:srcs",
         "@rules_rust//rust/toolchain:current_rust_stdlib_files",
@@ -1154,7 +1156,10 @@ rust_test(
 # gitops-values-render
 rust_library(
     name = "gitops_values_render_lib",
-    srcs = ["src/gitops_values_render/lib.rs"],
+    srcs = [
+        "src/gitops_values_render/kinds.rs",
+        "src/gitops_values_render/lib.rs",
+    ],
     crate_name = "gitops_values_render",
     crate_root = "src/gitops_values_render/lib.rs",
     edition = "2021",
