@@ -2635,8 +2635,15 @@ fn runner_temp_cache_lines(content: &str) -> Vec<usize> {
         } else if path_indent.is_some_and(|p| indent(raw[i]) <= p) {
             path_indent = None;
         }
-        let temp =
-            path_indent.is_some() && (s.contains("runner.temp") || s.contains("RUNNER_TEMP"));
+        let value = match s
+            .strip_prefix("with: {")
+            .and_then(|w| w.split_once("path:"))
+        {
+            Some((_, rest)) => rest.split(',').next().unwrap_or(""),
+            None if path_indent.is_some() => s,
+            None => "",
+        };
+        let temp = value.contains("runner.temp") || value.contains("RUNNER_TEMP");
         // Only the fallback for a map that is kept under a git ref.
         if in_cache_step && temp && !s.starts_with('#') && !s.contains("pipeline-rdeps-map.json") {
             found.push(i + 1);
@@ -4640,10 +4647,15 @@ jobs:
         }
         let listed = "steps:\n  - uses: actions/cache@abc\n    with:\n      path: |\n        a\n        ${{ runner.temp }}/b\n";
         assert_eq!(runner_temp_cache_lines(listed), [6]);
+        let one_line = |path: &str, key: &str| {
+            format!("steps:\n  - uses: actions/cache@abc\n    with: {{ path: \"{path}\", key: {key} }}\n")
+        };
+        assert_eq!(runner_temp_cache_lines(&one_line(temp, "k")), [3]);
         for good in [
             "steps:\n  - uses: actions/cache@abc\n    with:\n      path: |\n        a\n\n        b\n      key: ${{ runner.temp }}\n    env:\n      T: ${{ runner.temp }}\n".to_string(),
             step("actions/cache@abc", ".charts"),
             step("actions/upload-artifact@abc", temp),
+            one_line(".charts", temp),
             step(
                 "actions/cache@abc",
                 "${{ runner.temp }}/pipeline-rdeps-map.json",
