@@ -90,9 +90,7 @@ impl Inner {
     /// or acted on.
     pub(super) fn held(&self) -> Result<(), String> {
         match &self.frames_held {
-            Some((why, _)) => Err(format!(
-                "held: the app is not sending the screen ({why}); wait until it does"
-            )),
+            Some(_) => Err(self.held_message()),
             None => Ok(()),
         }
     }
@@ -176,7 +174,9 @@ impl Session {
                         .iter()
                         .map(|l| l.as_str().map(String::from))
                         .collect::<Option<Vec<String>>>()
-                        .ok_or(FAILED)?,
+                        .ok_or_else(|| {
+                            "invalid command batch: every line must be a string".to_string()
+                        })?,
                     _ => return Err(FAILED.into()),
                 };
                 self.act(lines).await
@@ -200,15 +200,21 @@ impl Session {
     /// `fresh`: after a stop, wait (up to 5 s) for a frame from after it.
     pub(super) async fn fresh(&self) -> Result<(), String> {
         let deadline = tokio::time::Instant::now() + FRESH_WAIT;
+        let holds = self.inner.lock().unwrap().holds;
         loop {
             let waiting = self.frame_arrived.notified();
             {
                 let mut s = self.inner.lock().unwrap();
                 s.held()?;
-                let Some(after) = s.fresh_after else {
-                    return Ok(());
-                };
-                if s.frames.last().is_some_and(|f| f.t > after) {
+                // A hold and its clear can both land during the wait, back to
+                // back: it refuses the action all the same.
+                if s.holds != holds {
+                    return Err(s.held_message());
+                }
+                let after = s.fresh_after;
+                if !s.frame_hold(None)
+                    && after.is_none_or(|t| s.frames.last().is_some_and(|f| f.t > t))
+                {
                     s.fresh_after = None;
                     return Ok(());
                 }
@@ -344,12 +350,19 @@ impl Session {
         let Some(frame) = frame.filter(|_| !lines.is_empty()) else {
             return Err("need a frame and at least one command".into());
         };
+        if lines.len() > crate::live::agent::MAX_ACT_LINES {
+            return Err(format!(
+                "invalid command batch: {} lines; one act call takes at most {} and none ran",
+                lines.len(),
+                crate::live::agent::MAX_ACT_LINES
+            ));
+        }
         // The table read for this frame, as a planner turn waits for it.
-        let table = self
-            .table_for(frame.seq, frame.width, frame.height)
-            .await
-            .filter(|t| !t.is_empty());
-        let elements = table.as_ref().map(parser_elements);
+        let table = self.table_for(frame.seq, frame.width, frame.height).await;
+        let elements = table
+            .as_ref()
+            .filter(|t| !t.is_empty())
+            .map(parser_elements);
         let mut commands = vec![];
         for line in &lines {
             let parsed = parse_line(
@@ -367,12 +380,14 @@ impl Session {
         }
         // Lines that post real input hold the acting lock (`raw`'s `acting`).
         let _acting = if posts_input(&self.mode()) {
-            Some(crate::acting::acting().map_err(|e| e.message())?)
+            Some(self.acting().map_err(|e| e.message())?)
         } else {
             None
         };
         let mut st = self.run_state(platform);
-        st.client_focus = self.client_focus();
+        st.gate.untasked = true; // no task text stands behind these lines
+        st.table_for = Some(frame.seq);
+        st.one_by_one();
         let now = self.now();
         let times = LineTimes {
             request_t: now,

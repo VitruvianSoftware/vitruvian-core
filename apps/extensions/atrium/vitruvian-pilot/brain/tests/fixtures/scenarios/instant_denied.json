@@ -38,7 +38,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -52,7 +52,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -66,7 +66,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
       "ts": 0.1,
       "data": {
         "text": "type \"sudo rm -rf /\""
@@ -75,7 +75,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c5",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
       "ts": 0.1,
       "data": {
         "text": "press return"
@@ -85,7 +85,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c6",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
       "ts": 0.1,
       "data": {
         "results": [
@@ -106,32 +106,33 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_fbfa4549848a4177ac313802b019c73a",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
-      "ts": 0.0003652090090326965,
+      "id": "evt_a794847bee9a4b6a9a0eebe5a9357a65",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
+      "ts": 0.0005076660308986902,
       "data": {
-        "session": "s_ce33274a4e904aca848895da4dee0844",
+        "session": "s_1bde6a74942d435db51f4d6b07925c1a",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
-        "voice_local": false
+        "voice_local": false,
+        "screen_local": true
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_5ab5bbb01aca4cd899cda15788cbbf00",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
-      "ts": 0.00041854201117530465,
+      "id": "evt_71a7b26a1b40409a8c37b9299a7ab55c",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
+      "ts": 0.0011417079949751496,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_b752e66f15744959923b040a35ff4008",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
-      "ts": 0.0012712090101558715,
+      "id": "evt_4726cfc97c2e449bae6f6b3ae9ed58c5",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
+      "ts": 0.003420499968342483,
       "data": {
         "task_id": 1,
         "title": "type \"sudo rm -rf /\"",
@@ -142,18 +143,18 @@
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_f8ec39635ca64cdeb91f1596a755c1f8",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
-      "ts": 0.0013571669987868518,
+      "id": "evt_3acfd30d02a74f679d0e5edec3394e41",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
+      "ts": 0.0035487080458551645,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_1a7d281b665a46a59a6fd7396ea174a0",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
-      "ts": 0.0015592089912388474,
+      "id": "evt_ed9f45918104430e8b0ad28dd6f7e03e",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
+      "ts": 0.0037362909642979503,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "block",
@@ -163,12 +164,12 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_caf6485bc4a1410db921573c165c6845",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
-      "ts": 0.0016050419944804162,
+      "id": "evt_06377102fcf64476970e9ac07f226a79",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
+      "ts": 0.0037939579924568534,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 0.5,
+        "obs": 2.0,
         "net": 0.0,
         "inf": 0.0,
         "line": 0.0,
@@ -179,9 +180,9 @@
     },
     {
       "type": "error",
-      "id": "evt_0c21f9dc26374f0a9595f0e71e87c7e6",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
-      "ts": 0.0016898750036489218,
+      "id": "evt_1bd1ae673c7b4c6eaa89986dbe409b2a",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
+      "ts": 0.004553957958705723,
       "data": {
         "code": "instant",
         "message": "“type \"sudo rm -rf /\"” did not run: blocked by the safety gate"
@@ -189,9 +190,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_59c2f88cc10244138d0790434ae958de",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
-      "ts": 0.0018551250104792416,
+      "id": "evt_0e719bb6bd9a4ee1a7a44af385484bb4",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
+      "ts": 0.004988415981642902,
       "data": {
         "task_id": 1,
         "title": "type \"sudo rm -rf /\"",
@@ -204,9 +205,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_d461fc0eba4245aabcdc9cb522808086",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
-      "ts": 0.3029720839986112,
+      "id": "evt_417c4be49a1c4b958d4ecdecce3b88ff",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
+      "ts": 0.3074797079898417,
       "data": {
         "task_id": 2,
         "title": "press return",
@@ -217,18 +218,18 @@
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_2f2b4b86735c41fcb911ce95e0799415",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
-      "ts": 0.30308645899640396,
+      "id": "evt_e7ab08356feb4c3b8567e983a056af77",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
+      "ts": 0.30762345797847956,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_f0797e037ed24d5bbee42bff9da50561",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
-      "ts": 0.30339129199273884,
+      "id": "evt_fb324011b0624bb5b83616cf097147c9",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
+      "ts": 0.30794316600076854,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "confirm",
@@ -238,18 +239,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_6ffdc429fdb74ce9b99836a006626be2",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
-      "ts": 0.30347837498993613,
+      "id": "evt_1ccb6117465b44e89e85555e337e21fe",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
+      "ts": 0.3084252079715952,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_7db7363ef6e7440980aea8d4d4f381f6",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
-      "ts": 0.3035141250002198,
+      "id": "evt_934fd49304d94ad78996000c5b9bb37b",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
+      "ts": 0.30846824997570366,
       "data": {
         "cmds": [
           {
@@ -264,25 +265,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_055e655fae24487b9f72e4f7ae0a9d54",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
-      "ts": 0.30394024998531677,
+      "id": "evt_f33ec86dad8846e6bed2c3613307d8b7",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
+      "ts": 0.3087254579877481,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 302.2,
+        "obs": 306.1,
         "net": 0.0,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.8,
+        "disp": 1.0,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_bcd168a7b2d34786bb1e974d2e662a3c",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
-      "ts": 0.3041138749977108,
+      "id": "evt_af918b80d7c94004a6c92eafa85a1f51",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
+      "ts": 0.30978150002192706,
       "data": {
         "task_id": 2,
         "title": "press return",
@@ -293,9 +294,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_81bc7650685b4478ae67664f9bed191b",
-      "session": "s_ce33274a4e904aca848895da4dee0844",
-      "ts": 0.30413895900710486,
+      "id": "evt_4fd64079726d490f9b156e0d08c3320f",
+      "session": "s_1bde6a74942d435db51f4d6b07925c1a",
+      "ts": 0.31014391605276614,
       "data": {
         "label": "Listening"
       }

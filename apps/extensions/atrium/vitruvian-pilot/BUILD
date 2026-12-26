@@ -140,6 +140,7 @@ swift_binary(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":FreefallClient",
+        ":FreefallCore",
         ":PilotToolCore",
         # Push-to-talk: Vitruvian Scribe's offline dictation (Sources/PilotTool/Voice.swift).
         "//apps/extensions/atrium/vitruvian-scribe:ScribeToolCore",
@@ -481,7 +482,11 @@ rust_binary(
 rust_test(
     name = "pilot_brain_gate_parity_test",
     size = "small",
-    srcs = ["brain/tests/gate_parity.rs"],
+    srcs = [
+        "brain/tests/gate_parity.rs",
+        "brain/tests/support/brand.rs",
+    ],
+    crate_root = "brain/tests/gate_parity.rs",
     data = ["brain/tests/fixtures/gate.json"],
     edition = FREEFALL_RUST_EDITION,
     env = {"GATE": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/gate.json"},
@@ -523,6 +528,21 @@ rust_test(
 )
 
 rust_test(
+    name = "pilot_brain_loop_pieces_parity_test",
+    size = "small",
+    srcs = ["brain/tests/loop_pieces_parity.rs"],
+    crate_root = "brain/tests/loop_pieces_parity.rs",
+    data = ["brain/tests/fixtures/loop_pieces.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"LOOP_PIECES": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/loop_pieces.json"},
+    deps = [
+        ":freefall_lines",
+        ":pilot_brain",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_test(
     name = "pilot_brain_risk_parity_test",
     size = "small",
     srcs = [
@@ -556,9 +576,26 @@ rust_test(
 )
 
 rust_test(
+    name = "pilot_brain_typed_text_parity_test",
+    size = "small",
+    srcs = ["brain/tests/typed_text_parity.rs"],
+    data = ["brain/tests/fixtures/typed_text.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"TYPED_TEXT": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/typed_text.json"},
+    deps = [
+        ":pilot_brain",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_test(
     name = "pilot_brain_instant_parity_test",
     size = "small",
-    srcs = ["brain/tests/instant_parity.rs"],
+    srcs = [
+        "brain/tests/instant_parity.rs",
+        "brain/tests/support/brand.rs",
+    ],
+    crate_root = "brain/tests/instant_parity.rs",
     data = ["brain/tests/fixtures/instant.json"],
     edition = FREEFALL_RUST_EDITION,
     env = {"INSTANT": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/instant.json"},
@@ -657,7 +694,11 @@ rust_test(
 rust_test(
     name = "pilot_brain_element_gate_parity_test",
     size = "small",
-    srcs = ["brain/tests/element_gate_parity.rs"],
+    srcs = [
+        "brain/tests/element_gate_parity.rs",
+        "brain/tests/support/brand.rs",
+    ],
+    crate_root = "brain/tests/element_gate_parity.rs",
     data = ["brain/tests/fixtures/element_gate.json"],
     edition = FREEFALL_RUST_EDITION,
     env = {"ELEMENT_GATE": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/element_gate.json"},
@@ -690,7 +731,11 @@ rust_test(
 rust_test(
     name = "pilot_brain_parity_test",
     size = "medium",
-    srcs = ["brain/tests/turn_parity.rs"],
+    srcs = [
+        "brain/tests/support/brand.rs",
+        "brain/tests/turn_parity.rs",
+    ],
+    crate_root = "brain/tests/turn_parity.rs",
     data = glob(["brain/tests/fixtures/scenarios/*.json"]),
     edition = FREEFALL_RUST_EDITION,
     env = {"SCENARIOS": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/scenarios"},
@@ -735,6 +780,21 @@ rust_test(
         "@crates//:serde_json",
         "@crates//:tokio",
         "@crates//:tokio-tungstenite",
+    ],
+)
+
+rust_test(
+    name = "pilot_brain_live_echo_parity_test",
+    size = "small",
+    srcs = ["brain/tests/live_echo_parity.rs"],
+    data = ["brain/tests/fixtures/live_echo.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"LIVE_ECHO": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/live_echo.json"},
+    deps = [
+        ":pilot_brain",
+        "@crates//:base64",
+        "@crates//:serde_json",
+        "@crates//:sha2",
     ],
 )
 

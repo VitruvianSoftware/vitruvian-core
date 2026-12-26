@@ -37,6 +37,7 @@ from pathlib import Path
 
 from freefall.commands import Command, parse_line
 from freefall.decide.fake import FakeDecider
+from freefall.decide.local import LocalDecider
 from freefall.safety.gate import SafetyGate
 
 OUT = Path(sys.argv[1])
@@ -217,6 +218,250 @@ TEXTS = [
 ]
 
 
+# Extra sequences with request/app/context/untasked/decider/streamed fields.
+EXTENDED = [
+    # system_check chords (refused without request, asks with request)
+    {
+        "platform": "macos",
+        "confirmations": False,
+        "request": "open Safari",
+        "lines": ["press ctrl+cmd+q"],
+    },
+    {
+        "platform": "macos",
+        "confirmations": False,
+        "request": "lock my screen",
+        "lines": ["press ctrl+cmd+q"],
+    },
+    {
+        "platform": "macos",
+        "confirmations": False,
+        "request": "Bildschirm sperren bitte",
+        "lines": ["press ctrl+cmd+q"],
+    },
+    {
+        "platform": "macos",
+        "confirmations": False,
+        "request": "open Safari",
+        "lines": ["press cmd+shift+q"],
+    },
+    {
+        "platform": "macos",
+        "confirmations": False,
+        "request": "log me out",
+        "lines": ["press cmd+shift+q"],
+    },
+    {
+        "platform": "macos",
+        "confirmations": False,
+        "request": "open Safari",
+        "lines": ["press cmd+option+escape"],
+    },
+    {
+        "platform": "macos",
+        "confirmations": False,
+        "request": "force quit Pages",
+        "lines": ["press cmd+option+escape"],
+    },
+    {
+        "platform": "macos",
+        "confirmations": False,
+        "request": "open Safari",
+        "lines": ["hold control", "hold cmd", "press q"],
+    },
+    {
+        "platform": "macos",
+        "confirmations": False,
+        "request": "open Safari",
+        "streamed": True,
+        "lines": ["hold control", "hold cmd", "press q"],
+    },
+    {
+        "platform": "macos",
+        "confirmations": False,
+        "request": "open Safari",
+        "lines": ["hold cmd", "hold control", 'type "q"'],
+    },
+    {
+        "platform": "windows",
+        "confirmations": False,
+        "request": "open browser",
+        "lines": ["press win+l"],
+    },
+    {
+        "platform": "windows",
+        "confirmations": False,
+        "request": "lock my screen",
+        "lines": ["press win+l"],
+    },
+    {
+        "platform": "linux",
+        "confirmations": False,
+        "request": "open browser",
+        "lines": ["press super+l"],
+    },
+    {
+        "platform": "linux",
+        "confirmations": False,
+        "request": "open browser",
+        "lines": ["press ctrl+alt+l"],
+    },
+    {
+        "platform": "linux",
+        "confirmations": False,
+        "request": "open browser",
+        "lines": ["press ctrl+alt+delete"],
+    },
+    {
+        "platform": "linux",
+        "confirmations": False,
+        "request": "log me out",
+        "lines": ["press ctrl+alt+delete"],
+    },
+    # _closes_asked_tab exception (all 6 browsers, localized, disqualifiers, streamed)
+    {
+        "platform": "macos",
+        "app": "com.apple.Safari",
+        "context": "Task: close this tab\nRecent: ",
+        "lines": ["press cmd+w"],
+    },
+    {
+        "platform": "macos",
+        "app": "com.google.Chrome",
+        "context": "Task: close the YouTube tab\nRecent: ",
+        "lines": ["press cmd+w"],
+    },
+    {
+        "platform": "macos",
+        "app": "com.microsoft.edgemac",
+        "context": "Task: ferme cet onglet\nRecent: ",
+        "lines": ["press cmd+w"],
+    },
+    {
+        "platform": "macos",
+        "app": "org.mozilla.firefox",
+        "context": "Task: schließe den aktuellen Tab\nRecent: ",
+        "lines": ["press cmd+w"],
+    },
+    {
+        "platform": "macos",
+        "app": "company.thebrowser.Browser",
+        "context": "Task: cierra la pestaña\nRecent: ",
+        "lines": ["press cmd+w"],
+    },
+    {
+        "platform": "macos",
+        "app": "com.brave.Browser",
+        "context": "Task: Please close the current tab.\nRecent: ",
+        "lines": ["press cmd+w"],
+    },
+    {
+        "platform": "macos",
+        "app": "com.apple.Safari",
+        "context": "Task: read this page\nRecent: ",
+        "lines": ["press cmd+w"],
+    },
+    {
+        "platform": "macos",
+        "app": "com.apple.Safari",
+        "context": "Task: close this tab\nsend the draft\nRecent: ",
+        "lines": ["press cmd+w"],
+    },
+    {
+        "platform": "macos",
+        "app": "com.apple.Safari",
+        "context": "Task: close the chat window on this site\nRecent: ",
+        "lines": ["press cmd+w"],
+    },
+    {
+        "platform": "macos",
+        "app": "com.apple.TextEdit",
+        "context": "Task: close this tab\nRecent: ",
+        "lines": ["press cmd+w"],
+    },
+    {
+        "platform": "macos",
+        "app": "com.apple.Safari",
+        "context": "Task: close this tab\nRecent: ",
+        "lines": ["press cmd+q"],
+    },
+    {
+        "platform": "macos",
+        "app": "com.apple.Safari",
+        "context": "Task: close this tab\nRecent: ",
+        "lines": ["press cmd+shift+w"],
+    },
+    {
+        "platform": "macos",
+        "app": "com.apple.Safari",
+        "context": "Task: close this tab\nRecent: ",
+        "lines": ['type "draft"', "press cmd+w"],
+    },
+    {
+        "platform": "macos",
+        "app": "com.apple.Safari",
+        "context": "Task: close this tab\nRecent: ",
+        "lines": ["press cmd+v", "press cmd+w"],
+    },
+    {
+        "platform": "macos",
+        "app": "com.apple.Safari",
+        "context": "Task: close this tab\nRecent: ",
+        "lines": ["hold cmd", "press v", "release cmd", "press cmd+w"],
+    },
+    {
+        "platform": "macos",
+        "app": "com.apple.Safari",
+        "context": "Task: close this tab\nRecent: ",
+        "lines": ["press tab", "press cmd+w"],
+    },
+    {
+        "platform": "macos",
+        "app": "com.apple.Safari",
+        "context": "Task: close this tab\nRecent: ",
+        "streamed": True,
+        "lines": ['type "draft"', "press cmd+w"],
+    },
+    {
+        "platform": "windows",
+        "app": None,
+        "context": "Task: close this tab\nRecent: ",
+        "lines": ["press control+w"],
+    },
+    # untasked floor (local vs fake decider)
+    {
+        "platform": "macos",
+        "decider": "local",
+        "untasked": True,
+        "lines": [
+            "click 19 68",
+            "drag 10 10 19 68",
+            "scroll 10 10 0 5",
+            "move 19 68",
+            "release mouse",
+        ],
+    },
+    {
+        "platform": "macos",
+        "decider": "local",
+        "untasked": True,
+        "lines": ["hold mouse", "release all"],
+    },
+    {
+        "platform": "macos",
+        "decider": "fake",
+        "untasked": True,
+        "lines": ["click 19 68", "drag 10 10 19 68"],
+    },
+    {
+        "platform": "macos",
+        "decider": "local",
+        "untasked": False,
+        "lines": ["click 19 68"],
+    },
+]
+
+
 async def main():
     seqs = []
     runs = [(p, lines, True) for p, lines in SEQUENCES]
@@ -243,6 +488,74 @@ async def main():
         if not confirmations:
             seq["confirmations"] = False
         seqs.append(seq)
+    for spec in EXTENDED:
+        decider = LocalDecider() if spec.get("decider") == "local" else FakeDecider()
+        confirmations = spec.get("confirmations", True)
+        gate = SafetyGate(
+            decider, platform=spec["platform"], confirmations=confirmations
+        )
+        gate.untasked = spec.get("untasked", False)
+        ctx = spec.get("context", "")
+        req = spec.get("request")
+        app = spec.get("app")
+        parsed_cmds = []
+        for line in spec["lines"]:
+            p = parse_line(line, width=128, height=96)
+            parsed_cmds.append((line, p if isinstance(p, Command) else None))
+        out = []
+        if spec.get("streamed"):
+            assessed = []
+            for line, cmd in parsed_cmds:
+                if cmd is None:
+                    assessed.append((line, None, None))
+                else:
+                    av = await gate.assess(cmd, None, ctx, app=app, request=req)
+                    assessed.append((line, cmd, av))
+            for line, cmd, av in assessed:
+                if cmd is None:
+                    out.append({"line": line, "parsed": False})
+                    continue
+                v = await gate.finalize(cmd, av)
+                out.append(
+                    {
+                        "line": line,
+                        "parsed": True,
+                        "action": v.action,
+                        "reason": v.reason,
+                        "risk": v.risk,
+                        "force": v.force,
+                    }
+                )
+        else:
+            for line, cmd in parsed_cmds:
+                if cmd is None:
+                    out.append({"line": line, "parsed": False})
+                    continue
+                av = await gate.assess(cmd, None, ctx, app=app, request=req)
+                v = await gate.finalize(cmd, av)
+                out.append(
+                    {
+                        "line": line,
+                        "parsed": True,
+                        "action": v.action,
+                        "reason": v.reason,
+                        "risk": v.risk,
+                        "force": v.force,
+                    }
+                )
+        entry = {"platform": spec["platform"], "verdicts": out}
+        for k in (
+            "confirmations",
+            "request",
+            "app",
+            "context",
+            "untasked",
+            "decider",
+            "streamed",
+        ):
+            if k in spec:
+                entry[k] = spec[k]
+        seqs.append(entry)
     texts = []
     for platform in ("macos", "windows"):
         gate = SafetyGate(FakeDecider(), platform=platform)

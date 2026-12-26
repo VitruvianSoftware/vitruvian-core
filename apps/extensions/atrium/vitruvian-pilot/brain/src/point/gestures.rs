@@ -40,6 +40,8 @@ pub const MOVE_MIN_PX: i64 = 3;
 pub const DRAG_MIN_PX: i64 = 4;
 /// One wheel line in Freefall's scroll grammar.
 pub const SCROLL_PX: i64 = 40;
+/// One step's scroll limit: past this it is not a gesture, and the client posts Int32.
+pub const MAX_SCROLL_TICKS: i64 = 500;
 
 pub type Row = [f64; ROW_WIDTH];
 
@@ -79,13 +81,14 @@ pub fn classify(
     if scroll != 0.0 {
         // int(): toward zero; a fraction still scrolls one line.
         let t = scroll.trunc() as i64;
-        let ticks = if t != 0 {
+        let ticks = (if t != 0 {
             t
         } else if scroll > 0.0 {
             1
         } else {
             -1
-        };
+        })
+        .clamp(-MAX_SCROLL_TICKS, MAX_SCROLL_TICKS);
         return g("scroll", ticks);
     }
     let presses = std::iter::once(held)
@@ -143,7 +146,7 @@ impl Lane {
     }
 
     pub fn lines(&mut self, g: &Gesture) -> Vec<String> {
-        let (x, y) = to_px(g.x, g.y, self.capture);
+        let (mut x, mut y) = to_px(g.x, g.y, self.capture);
         let mut out = vec![];
         if g.kind == "hold" {
             if self.hold_from.is_none() {
@@ -152,7 +155,9 @@ impl Lane {
         } else if g.kind == "release" {
             let (sx, sy) = self.hold_from.take().unwrap_or((x, y));
             if (sx - x).abs() + (sy - y).abs() < DRAG_MIN_PX {
-                out.push(format!("click {sx} {sy}"));
+                x = sx;
+                y = sy;
+                out.push(format!("click {x} {y}"));
             } else {
                 out.push(format!("drag {sx} {sy} {x} {y}"));
             }
@@ -171,11 +176,13 @@ impl Lane {
                     .is_none_or(|(lx, ly)| (lx - x).abs() + (ly - y).abs() >= MOVE_MIN_PX);
                 if far {
                     out.push(format!("move {x} {y}"));
-                    // Only a sent move changes where the pointer really is.
-                    self.cursor = Some((x, y));
                 }
             }
-            _ => self.cursor = Some((x, y)),
+            _ => {}
+        }
+        // Pending holds and small moves leave the last commanded point alone.
+        if !out.is_empty() {
+            self.cursor = Some((x, y));
         }
         self.sent.extend(out.iter().cloned());
         out

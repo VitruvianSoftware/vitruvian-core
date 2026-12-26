@@ -1,13 +1,10 @@
 diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/FreefallClient/ClientSession.swift
-index 0000000..0000000 100644
 --- a/app/Sources/FreefallClient/ClientSession.swift
 +++ b/app/Sources/FreefallClient/ClientSession.swift
-@@ -521,6 +521,40 @@ public final class ClientSession {
-     public func sendText(_ text: String, replay: Bool = false) {
-         resumeInput()
+@@ -754,6 +754,41 @@
          send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
      }
-+
+ 
 +    /// Patch 009 (`FREEFALL_SPOKEN_POINTER=1`): sends on-device push-to-talk
 +    /// text with `spoken: true` and the pointer captured when Talk started, so
 +    /// instant commands ("click", "scroll down") land where the user pointed.
@@ -42,5 +39,7 @@ index 0000000..0000000 100644
 +        }
 +        send(EventType.inputTextAppend, InputTextAppend(text: text, spoken: true))
 +    }
- 
++
      public func sendAudio(_ chunk: Data, seq: UInt32) {
+         guard mayTalk else { return }
+         talk.keep(chunk)

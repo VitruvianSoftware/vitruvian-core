@@ -428,6 +428,9 @@ pub fn instant_link(name: &str) -> Option<String> {
     local |= [".app", ".exe", ".txt", ".md", ".pdf", ".docx", ".xlsx"]
         .iter()
         .any(|s| low.ends_with(s));
+    // Apps whose own name is a host (`APP_NAMES_LIKE_HOSTS`): zoom.us.app is
+    // the Zoom app.
+    local |= ["zoom.us", "draw.io", "battle.net"].contains(&low.as_str());
     let tld = lower(domain.rsplit('.').next().unwrap_or(""));
     let real = tlds::TLDS.binary_search(&tld.as_str()).is_ok();
     if !local && real && is_domain(domain) && (port.is_empty() || is_decimal(port)) {
@@ -740,7 +743,7 @@ pub fn plan(
         "click" => {
             if pointer.is_none() {
                 return Err(
-                    "Point at what to click, then hold the talk keys and say “click”: the pointer is not over the screen Freefall sees."
+                    "Point at what to click, then hold the talk keys and say “click”: the pointer is not over the screen Vitruvian Pilot sees."
                         .into(),
                 );
             }

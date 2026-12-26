@@ -405,8 +405,8 @@
     {
       "line": "press cmd+q",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+q",
@@ -441,14 +441,14 @@
     {
       "line": "press cmd+d",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+d",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+f5",
@@ -531,8 +531,8 @@
     {
       "line": "press cmd+3",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+3",
@@ -549,8 +549,8 @@
     {
       "line": "press cmd+4",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+4",
@@ -567,8 +567,8 @@
     {
       "line": "press cmd+5",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+5",
@@ -639,8 +639,8 @@
     {
       "line": "press cmd+v",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+v",
@@ -1143,14 +1143,14 @@
     {
       "line": "press alt+escape",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press alt+escape",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press alt+d",
@@ -1815,8 +1815,8 @@
     {
       "line": "press cmd+shift+space",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+tab",
@@ -1827,14 +1827,14 @@
     {
       "line": "press cmd+shift+tab",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+tab",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+q",
@@ -1845,8 +1845,8 @@
     {
       "line": "press cmd+shift+q",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+q",
@@ -1881,20 +1881,20 @@
     {
       "line": "press cmd+shift+d",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+d",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+f5",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+f5",
@@ -1971,8 +1971,8 @@
     {
       "line": "press cmd+shift+3",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+3",
@@ -1989,8 +1989,8 @@
     {
       "line": "press cmd+shift+4",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+4",
@@ -2007,8 +2007,8 @@
     {
       "line": "press cmd+shift+5",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+5",
@@ -2025,8 +2025,8 @@
     {
       "line": "press cmd+shift+s",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+s",
@@ -2043,8 +2043,8 @@
     {
       "line": "press cmd+shift+r",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+r",
@@ -2079,8 +2079,8 @@
     {
       "line": "press cmd+shift+v",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+v",
@@ -2175,26 +2175,26 @@
     {
       "line": "press cmd+alt+space",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+tab",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+tab",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+tab",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+q",
@@ -2205,8 +2205,8 @@
     {
       "line": "press cmd+alt+q",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+q",
@@ -2223,14 +2223,14 @@
     {
       "line": "press cmd+alt+escape",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+escape",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+d",
@@ -2241,14 +2241,14 @@
     {
       "line": "press cmd+alt+d",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+d",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+f5",
@@ -2283,8 +2283,8 @@
     {
       "line": "press cmd+alt+f2",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+f3",
@@ -2331,8 +2331,8 @@
     {
       "line": "press cmd+alt+3",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+3",
@@ -2349,8 +2349,8 @@
     {
       "line": "press cmd+alt+4",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+4",
@@ -2367,8 +2367,8 @@
     {
       "line": "press cmd+alt+5",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+5",
@@ -2385,8 +2385,8 @@
     {
       "line": "press cmd+alt+s",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+s",
@@ -2403,8 +2403,8 @@
     {
       "line": "press cmd+alt+r",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+r",
@@ -2439,8 +2439,8 @@
     {
       "line": "press cmd+alt+v",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+v",
@@ -2535,26 +2535,26 @@
     {
       "line": "press ctrl+cmd+space",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+tab",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+tab",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+tab",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+q",
@@ -2565,8 +2565,8 @@
     {
       "line": "press ctrl+cmd+q",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+q",
@@ -2583,8 +2583,8 @@
     {
       "line": "press ctrl+cmd+escape",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+escape",
@@ -2601,20 +2601,20 @@
     {
       "line": "press ctrl+cmd+d",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+d",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+f5",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+f5",
@@ -2631,8 +2631,8 @@
     {
       "line": "press ctrl+cmd+f2",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+f2",
@@ -2649,8 +2649,8 @@
     {
       "line": "press ctrl+cmd+f3",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+f3",
@@ -2667,8 +2667,8 @@
     {
       "line": "press ctrl+cmd+f8",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+f8",
@@ -2691,8 +2691,8 @@
     {
       "line": "press ctrl+cmd+3",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+3",
@@ -2709,8 +2709,8 @@
     {
       "line": "press ctrl+cmd+4",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+4",
@@ -2727,8 +2727,8 @@
     {
       "line": "press ctrl+cmd+5",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+5",
@@ -2745,8 +2745,8 @@
     {
       "line": "press ctrl+cmd+s",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+s",
@@ -2763,8 +2763,8 @@
     {
       "line": "press ctrl+cmd+r",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+r",
@@ -2799,8 +2799,8 @@
     {
       "line": "press ctrl+cmd+v",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+cmd+v",
@@ -2895,26 +2895,26 @@
     {
       "line": "press cmd+alt+shift+space",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+tab",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+tab",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+tab",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+q",
@@ -2925,8 +2925,8 @@
     {
       "line": "press cmd+alt+shift+q",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+q",
@@ -2943,38 +2943,38 @@
     {
       "line": "press cmd+alt+shift+escape",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+escape",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+d",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+d",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+d",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+f5",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+f5",
@@ -3003,8 +3003,8 @@
     {
       "line": "press cmd+alt+shift+f2",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+f3",
@@ -3046,13 +3046,13 @@
       "line": "press cmd+alt+shift+3",
       "platform": "macos",
       "global": false,
-      "private_drive": false
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+3",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+3",
@@ -3064,13 +3064,13 @@
       "line": "press cmd+alt+shift+4",
       "platform": "macos",
       "global": false,
-      "private_drive": false
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+4",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+4",
@@ -3082,13 +3082,13 @@
       "line": "press cmd+alt+shift+5",
       "platform": "macos",
       "global": false,
-      "private_drive": false
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+5",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+5",
@@ -3105,8 +3105,8 @@
     {
       "line": "press cmd+alt+shift+s",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+s",
@@ -3123,8 +3123,8 @@
     {
       "line": "press cmd+alt+shift+r",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+r",
@@ -3159,8 +3159,8 @@
     {
       "line": "press cmd+alt+shift+v",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+alt+shift+v",
@@ -3303,8 +3303,8 @@
     {
       "line": "press ctrl+shift+escape",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+shift+escape",
@@ -3351,8 +3351,8 @@
     {
       "line": "press ctrl+shift+f2",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+shift+f2",
@@ -3369,8 +3369,8 @@
     {
       "line": "press ctrl+shift+f3",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+shift+f3",
@@ -3387,8 +3387,8 @@
     {
       "line": "press ctrl+shift+f8",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+shift+f8",
@@ -3663,14 +3663,14 @@
     {
       "line": "press alt+shift+escape",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press alt+shift+escape",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press alt+shift+d",
@@ -3723,8 +3723,8 @@
     {
       "line": "press alt+shift+f2",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press alt+shift+f3",
@@ -4005,8 +4005,8 @@
     {
       "line": "press rightcmd+q",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press rightcmd+q",
@@ -4041,14 +4041,14 @@
     {
       "line": "press rightcmd+d",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press rightcmd+d",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press rightcmd+f5",
@@ -4131,8 +4131,8 @@
     {
       "line": "press rightcmd+3",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press rightcmd+3",
@@ -4149,8 +4149,8 @@
     {
       "line": "press rightcmd+4",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press rightcmd+4",
@@ -4167,8 +4167,8 @@
     {
       "line": "press rightcmd+5",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press rightcmd+5",
@@ -4239,8 +4239,8 @@
     {
       "line": "press rightcmd+v",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press rightcmd+v",
@@ -4365,8 +4365,8 @@
     {
       "line": "press fn+cmd+q",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press fn+cmd+q",
@@ -4401,14 +4401,14 @@
     {
       "line": "press fn+cmd+d",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press fn+cmd+d",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press fn+cmd+f5",
@@ -4491,8 +4491,8 @@
     {
       "line": "press fn+cmd+3",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press fn+cmd+3",
@@ -4509,8 +4509,8 @@
     {
       "line": "press fn+cmd+4",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press fn+cmd+4",
@@ -4527,8 +4527,8 @@
     {
       "line": "press fn+cmd+5",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press fn+cmd+5",
@@ -4599,8 +4599,8 @@
     {
       "line": "press fn+cmd+v",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press fn+cmd+v",
@@ -4725,8 +4725,8 @@
     {
       "line": "press win+q",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press win+q",
@@ -4761,14 +4761,14 @@
     {
       "line": "press win+d",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press win+d",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press win+f5",
@@ -4851,8 +4851,8 @@
     {
       "line": "press win+3",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press win+3",
@@ -4869,8 +4869,8 @@
     {
       "line": "press win+4",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press win+4",
@@ -4887,8 +4887,8 @@
     {
       "line": "press win+5",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press win+5",
@@ -4959,8 +4959,8 @@
     {
       "line": "press win+v",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press win+v",
@@ -5085,8 +5085,8 @@
     {
       "line": "press super+q",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press super+q",
@@ -5121,14 +5121,14 @@
     {
       "line": "press super+d",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press super+d",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press super+f5",
@@ -5211,8 +5211,8 @@
     {
       "line": "press super+3",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press super+3",
@@ -5229,8 +5229,8 @@
     {
       "line": "press super+4",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press super+4",
@@ -5247,8 +5247,8 @@
     {
       "line": "press super+5",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press super+5",
@@ -5319,8 +5319,8 @@
     {
       "line": "press super+v",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press super+v",
@@ -5463,14 +5463,14 @@
     {
       "line": "press option+escape",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press option+escape",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press option+d",
@@ -5787,14 +5787,14 @@
     {
       "line": "press ctrl+alt+tab",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+alt+tab",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+alt+q",
@@ -5823,14 +5823,14 @@
     {
       "line": "press ctrl+alt+escape",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+alt+escape",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+alt+d",
@@ -5871,8 +5871,8 @@
     {
       "line": "press ctrl+alt+f2",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+alt+f2",
@@ -5883,14 +5883,14 @@
     {
       "line": "press ctrl+alt+f2",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+alt+f3",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+alt+f3",
@@ -5907,8 +5907,8 @@
     {
       "line": "press ctrl+alt+f8",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press ctrl+alt+f8",
@@ -6135,38 +6135,38 @@
     {
       "line": "press cmd+shift+ctrl+space",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+tab",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+tab",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+tab",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+q",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+q",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+q",
@@ -6183,8 +6183,8 @@
     {
       "line": "press cmd+shift+ctrl+escape",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+escape",
@@ -6201,20 +6201,20 @@
     {
       "line": "press cmd+shift+ctrl+d",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+d",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+f5",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+f5",
@@ -6231,8 +6231,8 @@
     {
       "line": "press cmd+shift+ctrl+f2",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+f2",
@@ -6249,8 +6249,8 @@
     {
       "line": "press cmd+shift+ctrl+f3",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+f3",
@@ -6267,8 +6267,8 @@
     {
       "line": "press cmd+shift+ctrl+f8",
       "platform": "macos",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+f8",
@@ -6291,8 +6291,8 @@
     {
       "line": "press cmd+shift+ctrl+3",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+3",
@@ -6309,8 +6309,8 @@
     {
       "line": "press cmd+shift+ctrl+4",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+4",
@@ -6327,8 +6327,8 @@
     {
       "line": "press cmd+shift+ctrl+5",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+5",
@@ -6345,8 +6345,8 @@
     {
       "line": "press cmd+shift+ctrl+s",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+s",
@@ -6363,8 +6363,8 @@
     {
       "line": "press cmd+shift+ctrl+r",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+r",
@@ -6399,8 +6399,8 @@
     {
       "line": "press cmd+shift+ctrl+v",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press cmd+shift+ctrl+v",
@@ -6597,14 +6597,14 @@
     {
       "line": "press rightshift+cmd+tab",
       "platform": "windows",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press rightshift+cmd+tab",
       "platform": "linux",
-      "global": false,
-      "private_drive": false
+      "global": true,
+      "private_drive": true
     },
     {
       "line": "press fn+ctrl+f2",
@@ -7465,7 +7465,7 @@
     {
       "error": "open_not_found",
       "mode": "drive",
-      "recoverable": false
+      "recoverable": true
     },
     {
       "error": "open_not_found",
@@ -7493,6 +7493,26 @@
       "recoverable": false
     },
     {
+      "error": "background_web_click",
+      "mode": "dry-run",
+      "recoverable": true
+    },
+    {
+      "error": "background_web_click",
+      "mode": "background",
+      "recoverable": true
+    },
+    {
+      "error": "background_web_click",
+      "mode": "drive",
+      "recoverable": false
+    },
+    {
+      "error": "background_web_click",
+      "mode": "guide",
+      "recoverable": false
+    },
+    {
       "error": "element_disabled",
       "mode": "dry-run",
       "recoverable": true
@@ -7553,6 +7573,66 @@
       "recoverable": false
     },
     {
+      "error": "element_no_press",
+      "mode": "dry-run",
+      "recoverable": true
+    },
+    {
+      "error": "element_no_press",
+      "mode": "background",
+      "recoverable": true
+    },
+    {
+      "error": "element_no_press",
+      "mode": "drive",
+      "recoverable": false
+    },
+    {
+      "error": "element_no_press",
+      "mode": "guide",
+      "recoverable": false
+    },
+    {
+      "error": "element_read_only",
+      "mode": "dry-run",
+      "recoverable": true
+    },
+    {
+      "error": "element_read_only",
+      "mode": "background",
+      "recoverable": true
+    },
+    {
+      "error": "element_read_only",
+      "mode": "drive",
+      "recoverable": false
+    },
+    {
+      "error": "element_read_only",
+      "mode": "guide",
+      "recoverable": false
+    },
+    {
+      "error": "background_drag",
+      "mode": "dry-run",
+      "recoverable": true
+    },
+    {
+      "error": "background_drag",
+      "mode": "background",
+      "recoverable": true
+    },
+    {
+      "error": "background_drag",
+      "mode": "drive",
+      "recoverable": false
+    },
+    {
+      "error": "background_drag",
+      "mode": "guide",
+      "recoverable": false
+    },
+    {
       "error": "no_target_app: some detail",
       "mode": "dry-run",
       "recoverable": true
@@ -7585,7 +7665,7 @@
     {
       "error": "open_not_found: some detail",
       "mode": "drive",
-      "recoverable": false
+      "recoverable": true
     },
     {
       "error": "open_not_found: some detail",
@@ -7609,6 +7689,26 @@
     },
     {
       "error": "off_target_app: some detail",
+      "mode": "guide",
+      "recoverable": false
+    },
+    {
+      "error": "background_web_click: some detail",
+      "mode": "dry-run",
+      "recoverable": true
+    },
+    {
+      "error": "background_web_click: some detail",
+      "mode": "background",
+      "recoverable": true
+    },
+    {
+      "error": "background_web_click: some detail",
+      "mode": "drive",
+      "recoverable": false
+    },
+    {
+      "error": "background_web_click: some detail",
       "mode": "guide",
       "recoverable": false
     },
@@ -7669,6 +7769,66 @@
     },
     {
       "error": "background_focus: some detail",
+      "mode": "guide",
+      "recoverable": false
+    },
+    {
+      "error": "element_no_press: some detail",
+      "mode": "dry-run",
+      "recoverable": true
+    },
+    {
+      "error": "element_no_press: some detail",
+      "mode": "background",
+      "recoverable": true
+    },
+    {
+      "error": "element_no_press: some detail",
+      "mode": "drive",
+      "recoverable": false
+    },
+    {
+      "error": "element_no_press: some detail",
+      "mode": "guide",
+      "recoverable": false
+    },
+    {
+      "error": "element_read_only: some detail",
+      "mode": "dry-run",
+      "recoverable": true
+    },
+    {
+      "error": "element_read_only: some detail",
+      "mode": "background",
+      "recoverable": true
+    },
+    {
+      "error": "element_read_only: some detail",
+      "mode": "drive",
+      "recoverable": false
+    },
+    {
+      "error": "element_read_only: some detail",
+      "mode": "guide",
+      "recoverable": false
+    },
+    {
+      "error": "background_drag: some detail",
+      "mode": "dry-run",
+      "recoverable": true
+    },
+    {
+      "error": "background_drag: some detail",
+      "mode": "background",
+      "recoverable": true
+    },
+    {
+      "error": "background_drag: some detail",
+      "mode": "drive",
+      "recoverable": false
+    },
+    {
+      "error": "background_drag: some detail",
       "mode": "guide",
       "recoverable": false
     },
@@ -7745,12 +7905,866 @@
     {
       "error": "open_not_found:x",
       "mode": "drive",
-      "recoverable": false
+      "recoverable": true
     },
     {
       "error": "open_not_found:x",
       "mode": "guide",
       "recoverable": false
+    }
+  ],
+  "held_shortcuts": [
+    {
+      "platform": "macos",
+      "line": "press 3",
+      "held": ["cmd", "shift"],
+      "global": false,
+      "private_drive": true
+    },
+    {
+      "platform": "macos",
+      "line": "press 4",
+      "held": ["rightcmd", "rightshift"],
+      "global": false,
+      "private_drive": true
+    },
+    {
+      "platform": "macos",
+      "line": "press shift+5",
+      "held": ["cmd"],
+      "global": false,
+      "private_drive": true
+    },
+    {
+      "platform": "macos",
+      "line": "hold 3",
+      "held": ["cmd", "shift"],
+      "global": false,
+      "private_drive": true
+    },
+    {
+      "platform": "macos",
+      "line": "hold cmd",
+      "held": ["shift", "3"],
+      "global": false,
+      "private_drive": true
+    },
+    {
+      "platform": "macos",
+      "line": "type \"3\"",
+      "held": ["cmd", "shift"],
+      "global": false,
+      "private_drive": true
+    },
+    {
+      "platform": "macos",
+      "line": "type \"a4b\"",
+      "held": ["cmd", "shift", "control"],
+      "global": false,
+      "private_drive": true
+    },
+    {
+      "platform": "macos",
+      "line": "press space",
+      "held": ["cmd"],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "macos",
+      "line": "hold space",
+      "held": ["rightcmd"],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "macos",
+      "line": "type \" \"",
+      "held": ["cmd"],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "macos",
+      "line": "press cmd+fn+space",
+      "held": [],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "macos",
+      "line": "press tab",
+      "held": ["cmd"],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "macos",
+      "line": "type \"\t\"",
+      "held": ["cmd"],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "macos",
+      "line": "press cmd+option+escape",
+      "held": [],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "macos",
+      "line": "press escape",
+      "held": ["cmd", "option"],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "macos",
+      "line": "hold cmd",
+      "held": [],
+      "global": false,
+      "private_drive": false
+    },
+    {
+      "platform": "macos",
+      "line": "hold shift",
+      "held": ["cmd"],
+      "global": false,
+      "private_drive": false
+    },
+    {
+      "platform": "macos",
+      "line": "press cmd+shift+space",
+      "held": [],
+      "global": false,
+      "private_drive": false
+    },
+    {
+      "platform": "macos",
+      "line": "press c",
+      "held": ["cmd"],
+      "global": false,
+      "private_drive": false
+    },
+    {
+      "platform": "macos",
+      "line": "type \"3\"",
+      "held": ["shift"],
+      "global": false,
+      "private_drive": false
+    },
+    {
+      "platform": "macos",
+      "line": "type \"cmd+shift+3\"",
+      "held": [],
+      "global": false,
+      "private_drive": false
+    },
+    {
+      "platform": "macos",
+      "line": "click 10 10",
+      "held": ["cmd"],
+      "global": false,
+      "private_drive": false
+    },
+    {
+      "platform": "windows",
+      "line": "hold win",
+      "held": [],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "windows",
+      "line": "hold rightwin",
+      "held": [],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "windows",
+      "line": "press win+shift+s",
+      "held": [],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "windows",
+      "line": "press win+g",
+      "held": [],
+      "global": false,
+      "private_drive": true
+    },
+    {
+      "platform": "windows",
+      "line": "press win+alt+r",
+      "held": [],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "windows",
+      "line": "press ctrl+shift+esc",
+      "held": [],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "windows",
+      "line": "press alt+esc",
+      "held": [],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "windows",
+      "line": "press tab",
+      "held": ["option"],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "windows",
+      "line": "hold tab",
+      "held": ["rightoption"],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "windows",
+      "line": "type \"\t\"",
+      "held": ["option"],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "windows",
+      "line": "press escape",
+      "held": ["control"],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "windows",
+      "line": "press s",
+      "held": ["cmd", "shift"],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "windows",
+      "line": "type \"r\"",
+      "held": ["cmd"],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "windows",
+      "line": "press s",
+      "held": ["control", "shift"],
+      "global": false,
+      "private_drive": false
+    },
+    {
+      "platform": "windows",
+      "line": "type \"r\"",
+      "held": ["shift"],
+      "global": false,
+      "private_drive": false
+    },
+    {
+      "platform": "linux",
+      "line": "hold super",
+      "held": [],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "linux",
+      "line": "press super+l",
+      "held": [],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "linux",
+      "line": "press super+d",
+      "held": [],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "linux",
+      "line": "press tab",
+      "held": ["option"],
+      "global": true,
+      "private_drive": true
+    },
+    {
+      "platform": "linux",
+      "line": "press f2",
+      "held": ["option"],
+      "global": true,
+      "private_drive": true
+    }
+  ],
+  "recovery_hints": [
+    {
+      "error": "no_target_app",
+      "mode": "dry-run",
+      "hint": "no app is receiving input yet. Write open \"App name\" for the app you need, or click inside one of its windows first; system-wide shortcuts such as Spotlight do not work here."
+    },
+    {
+      "error": "no_target_app",
+      "mode": "background",
+      "hint": "no app is receiving input yet. Write open \"App name\" for the app you need, or click inside one of its windows first; system-wide shortcuts such as Spotlight do not work here."
+    },
+    {
+      "error": "no_target_app",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "no_target_app",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "open_not_found",
+      "mode": "dry-run",
+      "hint": "no app or folder has that name on this computer. Use the exact app name, or do the job in an app that is already open."
+    },
+    {
+      "error": "open_not_found",
+      "mode": "background",
+      "hint": "no app or folder has that name on this computer. Use the exact app name, or do the job in an app that is already open."
+    },
+    {
+      "error": "open_not_found",
+      "mode": "drive",
+      "hint": "no app or folder has that name on this computer. You get one more try: write open with the app's exact name if you know it (a spelling fix or its full name). Do not search the web, open a link or download anything instead. If it is not installed, tell the user with say and end with done."
+    },
+    {
+      "error": "open_not_found",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "off_target_app",
+      "mode": "dry-run",
+      "hint": "this session is limited to one app, so another app or a folder cannot be opened. Do the task inside the shared app, or tell the user with say what you need them to share."
+    },
+    {
+      "error": "off_target_app",
+      "mode": "background",
+      "hint": "this session is limited to one app, so another app or a folder cannot be opened. Do the task inside the shared app, or tell the user with say what you need them to share."
+    },
+    {
+      "error": "off_target_app",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "off_target_app",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "background_web_click",
+      "mode": "dry-run",
+      "hint": "the page did not take that click: in this browser a Background click works only on a link, button, field or other element with a press action. Click one of those, use press #N or keys such as Tab and Return, or ask the user with say to switch to Drive mode."
+    },
+    {
+      "error": "background_web_click",
+      "mode": "background",
+      "hint": "the page did not take that click: in this browser a Background click works only on a link, button, field or other element with a press action. Click one of those, use press #N or keys such as Tab and Return, or ask the user with say to switch to Drive mode."
+    },
+    {
+      "error": "background_web_click",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "background_web_click",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "element_disabled",
+      "mode": "dry-run",
+      "hint": "that element is disabled right now. Look at the screenshot for what must happen first."
+    },
+    {
+      "error": "element_disabled",
+      "mode": "background",
+      "hint": "that element is disabled right now. Look at the screenshot for what must happen first."
+    },
+    {
+      "error": "element_disabled",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "element_disabled",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "off_target_element",
+      "mode": "dry-run",
+      "hint": "that element is not in the app you are working in. Use the elements listed this turn."
+    },
+    {
+      "error": "off_target_element",
+      "mode": "background",
+      "hint": "that element is not in the app you are working in. Use the elements listed this turn."
+    },
+    {
+      "error": "off_target_element",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "off_target_element",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "background_focus",
+      "mode": "dry-run",
+      "hint": "focusing that element would bring its app to the front, which Background mode never does. Click it by its position, or type into it with type #N; for a password field, click it, then type (type \"text\", not type #N); if it really needs focus, say so with say and ask the user to switch to Drive mode."
+    },
+    {
+      "error": "background_focus",
+      "mode": "background",
+      "hint": "focusing that element would bring its app to the front, which Background mode never does. Click it by its position, or type into it with type #N; for a password field, click it, then type (type \"text\", not type #N); if it really needs focus, say so with say and ask the user to switch to Drive mode."
+    },
+    {
+      "error": "background_focus",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "background_focus",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "element_no_press",
+      "mode": "dry-run",
+      "hint": "that control has no press action, so nothing was pressed. Click it by its position, use another listed element that leads to the same place, or say so with say."
+    },
+    {
+      "error": "element_no_press",
+      "mode": "background",
+      "hint": "that control has no press action, so nothing was pressed. Click it by its position, use another listed element that leads to the same place, or say so with say."
+    },
+    {
+      "error": "element_no_press",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "element_no_press",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "element_read_only",
+      "mode": "dry-run",
+      "hint": "that field cannot be written to, so nothing was typed. Look for another way to change it, or say so with say."
+    },
+    {
+      "error": "element_read_only",
+      "mode": "background",
+      "hint": "that field cannot be written to, so nothing was typed. Look for another way to change it, or say so with say."
+    },
+    {
+      "error": "element_read_only",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "element_read_only",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "background_drag",
+      "mode": "dry-run",
+      "hint": "the mouse button cannot be held down in Background mode on Windows, so nothing was drawn, selected or moved. Use the listed elements, menus or single keys instead, or say so with say."
+    },
+    {
+      "error": "background_drag",
+      "mode": "background",
+      "hint": "the mouse button cannot be held down in Background mode on Windows, so nothing was drawn, selected or moved. Use the listed elements, menus or single keys instead, or say so with say."
+    },
+    {
+      "error": "background_drag",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "background_drag",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "bad_command: element has no press action",
+      "mode": "dry-run",
+      "hint": "that control has no press action, so nothing was pressed. Click it by its position, use another listed element that leads to the same place, or say so with say."
+    },
+    {
+      "error": "bad_command: element has no press action",
+      "mode": "background",
+      "hint": "that control has no press action, so nothing was pressed. Click it by its position, use another listed element that leads to the same place, or say so with say."
+    },
+    {
+      "error": "bad_command: element has no press action",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "bad_command: element has no press action",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "bad_command: the field is read-only",
+      "mode": "dry-run",
+      "hint": "that field cannot be written to, so nothing was typed. Look for another way to change it, or say so with say."
+    },
+    {
+      "error": "bad_command: the field is read-only",
+      "mode": "background",
+      "hint": "that field cannot be written to, so nothing was typed. Look for another way to change it, or say so with say."
+    },
+    {
+      "error": "bad_command: the field is read-only",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "bad_command: the field is read-only",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "bad_command: could not read the current field value",
+      "mode": "dry-run",
+      "hint": "that field cannot be written to, so nothing was typed. Look for another way to change it, or say so with say."
+    },
+    {
+      "error": "bad_command: could not read the current field value",
+      "mode": "background",
+      "hint": "that field cannot be written to, so nothing was typed. Look for another way to change it, or say so with say."
+    },
+    {
+      "error": "bad_command: could not read the current field value",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "bad_command: could not read the current field value",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "bad_command: no point for the click",
+      "mode": "dry-run",
+      "hint": "the mouse button cannot be held down in Background mode on Windows, so nothing was drawn, selected or moved. Use the listed elements, menus or single keys instead, or say so with say."
+    },
+    {
+      "error": "bad_command: no point for the click",
+      "mode": "background",
+      "hint": "the mouse button cannot be held down in Background mode on Windows, so nothing was drawn, selected or moved. Use the listed elements, menus or single keys instead, or say so with say."
+    },
+    {
+      "error": "bad_command: no point for the click",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "bad_command: no point for the click",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "bad_command: element has no press action: extra",
+      "mode": "dry-run",
+      "hint": "that control has no press action, so nothing was pressed. Click it by its position, use another listed element that leads to the same place, or say so with say."
+    },
+    {
+      "error": "bad_command: element has no press action: extra",
+      "mode": "background",
+      "hint": "that control has no press action, so nothing was pressed. Click it by its position, use another listed element that leads to the same place, or say so with say."
+    },
+    {
+      "error": "bad_command: element has no press action: extra",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "bad_command: element has no press action: extra",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "bad_command: the field is read-only: extra",
+      "mode": "dry-run",
+      "hint": "that field cannot be written to, so nothing was typed. Look for another way to change it, or say so with say."
+    },
+    {
+      "error": "bad_command: the field is read-only: extra",
+      "mode": "background",
+      "hint": "that field cannot be written to, so nothing was typed. Look for another way to change it, or say so with say."
+    },
+    {
+      "error": "bad_command: the field is read-only: extra",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "bad_command: the field is read-only: extra",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "bad_command: could not read the current field value: extra",
+      "mode": "dry-run",
+      "hint": "that field cannot be written to, so nothing was typed. Look for another way to change it, or say so with say."
+    },
+    {
+      "error": "bad_command: could not read the current field value: extra",
+      "mode": "background",
+      "hint": "that field cannot be written to, so nothing was typed. Look for another way to change it, or say so with say."
+    },
+    {
+      "error": "bad_command: could not read the current field value: extra",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "bad_command: could not read the current field value: extra",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "bad_command: no point for the click: extra",
+      "mode": "dry-run",
+      "hint": "the mouse button cannot be held down in Background mode on Windows, so nothing was drawn, selected or moved. Use the listed elements, menus or single keys instead, or say so with say."
+    },
+    {
+      "error": "bad_command: no point for the click: extra",
+      "mode": "background",
+      "hint": "the mouse button cannot be held down in Background mode on Windows, so nothing was drawn, selected or moved. Use the listed elements, menus or single keys instead, or say so with say."
+    },
+    {
+      "error": "bad_command: no point for the click: extra",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "bad_command: no point for the click: extra",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "open_not_found: no such app",
+      "mode": "dry-run",
+      "hint": "no app or folder has that name on this computer. Use the exact app name, or do the job in an app that is already open."
+    },
+    {
+      "error": "open_not_found: no such app",
+      "mode": "background",
+      "hint": "no app or folder has that name on this computer. Use the exact app name, or do the job in an app that is already open."
+    },
+    {
+      "error": "open_not_found: no such app",
+      "mode": "drive",
+      "hint": "no app or folder has that name on this computer. You get one more try: write open with the app's exact name if you know it (a spelling fix or its full name). Do not search the web, open a link or download anything instead. If it is not installed, tell the user with say and end with done."
+    },
+    {
+      "error": "open_not_found: no such app",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "stale_target",
+      "mode": "dry-run",
+      "hint": null
+    },
+    {
+      "error": "stale_target",
+      "mode": "background",
+      "hint": null
+    },
+    {
+      "error": "stale_target",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "stale_target",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "denied",
+      "mode": "dry-run",
+      "hint": null
+    },
+    {
+      "error": "denied",
+      "mode": "background",
+      "hint": null
+    },
+    {
+      "error": "denied",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "denied",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "",
+      "mode": "dry-run",
+      "hint": null
+    },
+    {
+      "error": "",
+      "mode": "background",
+      "hint": null
+    },
+    {
+      "error": "",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "",
+      "mode": "guide",
+      "hint": null
+    }
+  ],
+  "error_codes": [
+    {
+      "error": "no_target_app",
+      "code": "no_target_app"
+    },
+    {
+      "error": "open_not_found",
+      "code": "open_not_found"
+    },
+    {
+      "error": "off_target_app",
+      "code": "off_target_app"
+    },
+    {
+      "error": "background_web_click",
+      "code": "background_web_click"
+    },
+    {
+      "error": "element_disabled",
+      "code": "element_disabled"
+    },
+    {
+      "error": "off_target_element",
+      "code": "off_target_element"
+    },
+    {
+      "error": "background_focus",
+      "code": "background_focus"
+    },
+    {
+      "error": "element_no_press",
+      "code": "element_no_press"
+    },
+    {
+      "error": "element_read_only",
+      "code": "element_read_only"
+    },
+    {
+      "error": "background_drag",
+      "code": "background_drag"
+    },
+    {
+      "error": "bad_command: element has no press action",
+      "code": "element_no_press"
+    },
+    {
+      "error": "bad_command: the field is read-only",
+      "code": "element_read_only"
+    },
+    {
+      "error": "bad_command: could not read the current field value",
+      "code": "element_read_only"
+    },
+    {
+      "error": "bad_command: no point for the click",
+      "code": "background_drag"
+    },
+    {
+      "error": "bad_command: element has no press action: extra",
+      "code": "element_no_press"
+    },
+    {
+      "error": "bad_command: the field is read-only: extra",
+      "code": "element_read_only"
+    },
+    {
+      "error": "bad_command: could not read the current field value: extra",
+      "code": "element_read_only"
+    },
+    {
+      "error": "bad_command: no point for the click: extra",
+      "code": "background_drag"
+    },
+    {
+      "error": "open_not_found: no such app",
+      "code": "open_not_found"
+    },
+    {
+      "error": "stale_target",
+      "code": "stale_target"
+    },
+    {
+      "error": "denied",
+      "code": "denied"
+    },
+    {
+      "error": "",
+      "code": ""
+    }
+  ],
+  "drive_recoverable": ["open_not_found"],
+  "drive_hints": {
+    "open_not_found": "no app or folder has that name on this computer. You get one more try: write open with the app's exact name if you know it (a spelling fix or its full name). Do not search the web, open a link or download anything instead. If it is not installed, tell the user with say and end with done."
+  },
+  "not_installed": [
+    {
+      "name": "Nonexistent",
+      "out": "No app named “Nonexistent” is on this Mac. Freefall does not search the web or download apps for it."
+    },
+    {
+      "name": "  Slack  ",
+      "out": "No app named “Slack” is on this Mac. Freefall does not search the web or download apps for it."
+    },
+    {
+      "name": "",
+      "out": "No app named “that app” is on this Mac. Freefall does not search the web or download apps for it."
+    },
+    {
+      "name": "   ",
+      "out": "No app named “that app” is on this Mac. Freefall does not search the web or download apps for it."
+    },
+    {
+      "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "out": "No app named “xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx” is on this Mac. Freefall does not search the web or download apps for it."
     }
   ]
 }

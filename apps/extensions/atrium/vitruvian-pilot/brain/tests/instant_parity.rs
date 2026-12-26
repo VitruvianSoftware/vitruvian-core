@@ -34,6 +34,10 @@ use pilot_brain::instant::{
 use pilot_brain::prompt::Platform;
 use serde_json::{Value, json};
 
+#[path = "support/brand.rs"]
+mod brand;
+use brand::branded_value;
+
 fn fixture() -> Value {
     let path = PathBuf::from(std::env::var("INSTANT").expect("INSTANT points at the fixture"));
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
@@ -159,7 +163,9 @@ fn intents_plan_as_in_python() {
         let want = if c.get("lines").is_some() {
             json!({ "lines": c["lines"] })
         } else {
-            json!({ "error": c["error"] })
+            let mut e = json!({ "error": c["error"] });
+            branded_value(&mut e);
+            e
         };
         if got != want {
             wrong.push(format!(

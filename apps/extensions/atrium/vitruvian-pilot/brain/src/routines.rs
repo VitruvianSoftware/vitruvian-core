@@ -43,6 +43,8 @@ use std::collections::BTreeMap;
 use freefall_lines::commands::{element_name, quote};
 use freefall_lines::elements::ElementTable;
 use freefall_lines::{Command, LineParser, Parsed};
+use freefall_pycompat::pattern::Flags;
+use freefall_pycompat::re::PyRe;
 use freefall_pycompat::text;
 use icu_casemap::CaseMapper;
 use icu_properties::CodePointMapData;
@@ -71,6 +73,7 @@ pub const ACTIONABLE: &[&str] = &[
     "AXDisclosureTriangle",
     "AXTab",
     "AXTextField",
+    "AXSecureTextField",
     "AXTextArea",
     "AXSearchField",
     "AXComboBox",
@@ -79,6 +82,18 @@ pub const ACTIONABLE: &[&str] = &[
     "AXSlider",
     "AXIncrementor",
     "AXColorWell",
+    // The controls the Windows and Linux clients report.
+    "button",
+    "field",
+    "link",
+    "tab",
+    "menuitem",
+    "cell",
+    "row",
+    "checkbox",
+    "radio",
+    "combobox",
+    "slider",
 ];
 
 /// `commands.MUTATING`.
@@ -140,6 +155,24 @@ fn name_of(el: &Element) -> String {
 
 fn role_of(el: &Element) -> &str {
     el.get("role").and_then(Value::as_str).unwrap_or("")
+}
+
+/// `DIALOG_ANSWER`: a button that answers a dialog, by its whole name.
+fn dialog_answer() -> &'static PyRe {
+    static RE: std::sync::OnceLock<PyRe> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        PyRe::new(
+            r"^(ok|okay|yes|no|cancel|continue|allow|accept|confirm|apply|replace|overwrite|retry|ignore|abort|close|done)\W*$",
+            Flags { ignore_case: true, ..Flags::default() },
+        )
+    })
+}
+
+/// The element answers a dialog. Only the Mac names the dialog around a
+/// control (`_blind_dialog`): elsewhere the button's own name says it.
+fn in_dialog(el: &Element) -> bool {
+    !element_dialog(el).is_empty()
+        || (!role_of(el).starts_with("AX") && dialog_answer().is_search(&name_of(el)))
 }
 
 /// `_search_field`: an ordinary named field the fast path may type into,
@@ -268,7 +301,7 @@ impl Step {
             return None;
         };
         let (n, el) = only;
-        if el.get("enabled") == Some(&Value::Bool(false)) || !element_dialog(el).is_empty() {
+        if el.get("enabled") == Some(&Value::Bool(false)) || in_dialog(el) {
             return None;
         }
         let mut line = format!("{} #{n}", self.action);
@@ -497,7 +530,7 @@ impl Recording {
             Some(e)
                 if ACTIONABLE.contains(&role_of(&e))
                     && !name_of(&e).is_empty()
-                    && element_dialog(&e).is_empty() =>
+                    && !in_dialog(&e) =>
             {
                 self.steps.push(Step {
                     action,

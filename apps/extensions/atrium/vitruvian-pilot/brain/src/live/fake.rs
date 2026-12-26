@@ -211,6 +211,7 @@ impl Backend for FakeBackend {
                 self.push(LiveEvent::TranscriptIn {
                     text: format!("(utterance {})", s.utterance + 1),
                     is_final: true,
+                    last: None,
                 });
                 let reply = s.script.get(s.utterance).cloned();
                 s.utterance += 1;

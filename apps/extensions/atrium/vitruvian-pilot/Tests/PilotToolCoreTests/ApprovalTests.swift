@@ -122,6 +122,18 @@ final class ApprovalTests: XCTestCase {
         XCTAssertEqual(replies, [true, false])
     }
 
+    func testThePanelsAllowNeedsNoPointerOnThePillButThePillsOwnDoes() {
+        let model = BuddyModel()
+        var replies: [Bool] = []
+        model.onConfirm = { _, ok in replies.append(ok) }
+        model.requestConfirm(id: "cf_1", summary: "press return", countdown: 10)
+        Thread.sleep(forTimeInterval: BuddyModel.approveSettle + 0.1)
+        model.answerConfirm(true, source: .click)
+        XCTAssertEqual(replies, [], "a click that crossed the pill")
+        XCTAssertTrue(ConfirmBridge(model: model) { _ in }.answer("cf_1", approved: true))
+        XCTAssertEqual(replies, [true])
+    }
+
     func testThePanelSaysWhyAllowDidNothing() throws {
         var s = AgentState()
         s.confirm = AgentConfirm(id: "cf_1", summary: "press return")
@@ -169,6 +181,31 @@ final class ApprovalTests: XCTestCase {
         // An app that never names its fields is held to its window.
         XCTAssertNil(KeyTarget(pid: 7, window: 70).changed(to: asked))
         XCTAssertNotNil(KeyTarget(pid: 7, window: 70).changed(to: KeyTarget(pid: 7, window: 71)))
+    }
+
+    /// Drive kept to one app sends keys to that app, whatever is in front, so
+    /// that is the app to compare before and after the answer.
+    func testKeysOfADriveKeptToOneAppDoNotFollowTheFront() {
+        XCTAssertTrue(KeyTarget.followsFront(drive: true, keptToTarget: false))
+        XCTAssertFalse(KeyTarget.followsFront(drive: true, keptToTarget: true))
+        XCTAssertFalse(KeyTarget.followsFront(drive: false, keptToTarget: false))
+    }
+
+    /// The saved list of apps to set back is read at the start and gone after
+    /// it, and gone again once Pilot ends (this one names no running process).
+    func testTheAccessibilityListIsClearedAtTheStartAndTheEnd() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            SecureFieldMask.manualStateFile = nil
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let list = folder.appendingPathComponent("manual-accessibility.json")
+        for end in [{ AccessibilityCleanup.start(in: folder) }, { AccessibilityCleanup.finish() }] {
+            try Data("[[99999999,1,1]]".utf8).write(to: list)
+            end()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: list.path))
+        }
     }
 
     /// A dry run (it posts nothing) against a stand-in brain that asks about

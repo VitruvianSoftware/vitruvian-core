@@ -75,15 +75,70 @@ fn global_combos(platform: Platform) -> Vec<&'static [&'static str]> {
             &["control", "escape"],
             &["option", "tab"],
             &["option", "shift", "tab"],
+            &["cmd", "q"],
+            &["cmd", "e"],
+            &["cmd", "d"],
+            &["cmd", "m"],
+            &["cmd", "x"],
+            &["cmd", "i"],
+            &["cmd", "l"],
+            &["cmd", "v"],
+            &["cmd", "1"],
+            &["cmd", "2"],
+            &["cmd", "3"],
+            &["cmd", "4"],
+            &["cmd", "5"],
+            &["cmd", "6"],
+            &["cmd", "7"],
+            &["cmd", "8"],
+            &["cmd", "9"],
+            &["option", "escape"],
         ],
         Platform::Linux => vec![
             &["cmd"],
             &["cmd", "space"],
             &["cmd", "tab"],
+            &["cmd", "l"],
+            &["cmd", "d"],
             &["option", "tab"],
             &["option", "shift", "tab"],
+            &["option", "escape"],
             &["option", "f2"],
         ],
+    }
+}
+
+/// `EXACT_COMBOS`: `GLOBAL_COMBOS` entries that match only the chord itself
+/// (bare win/super, and cmd+space / cmd+option+space on macOS).
+fn exact_combos(platform: Platform) -> &'static [&'static [&'static str]] {
+    match platform {
+        Platform::Macos => &[&["cmd", "space"], &["cmd", "option", "space"]],
+        Platform::Windows => &[&["cmd"]],
+        Platform::Linux => &[&["cmd"]],
+    }
+}
+
+/// `SCREENSHOT_COMBOS`: screenshot and screen capture chords Private Drive refuses.
+fn screenshot_combos(platform: Platform) -> &'static [&'static [&'static str]] {
+    match platform {
+        Platform::Macos => &[
+            &["cmd", "shift", "3"],
+            &["cmd", "shift", "4"],
+            &["cmd", "shift", "5"],
+        ],
+        Platform::Windows => &[
+            &["cmd", "shift", "s"],
+            &["cmd", "g"],
+            &["cmd", "option", "r"],
+        ],
+        Platform::Linux => &[],
+    }
+}
+
+fn unside(k: &str) -> &str {
+    match k.strip_prefix("right") {
+        Some(rest) if k != "right" => rest,
+        _ => k,
     }
 }
 
@@ -91,63 +146,114 @@ fn global_combos(platform: Platform) -> Vec<&'static [&'static str]> {
 /// left, fn and globe dropped.
 pub fn chord_keys(keys: &[String]) -> BTreeSet<String> {
     keys.iter()
-        .map(|k| match k.strip_prefix("right") {
-            Some(rest) if k != "right" => rest.to_string(),
-            _ => k.clone(),
-        })
+        .map(|k| unside(k).to_string())
         .filter(|k| k != "fn" && k != "globe")
         .collect()
 }
 
-fn press_keys(cmd: &Command) -> Option<BTreeSet<String>> {
-    if cmd.verb != "press" {
-        return None;
+/// `shortcut_chords`: the chords `cmd` puts down with the keys already held
+/// (by earlier `hold` lines, or reported down by the client).
+pub fn shortcut_chords(cmd: &Command, held: &[&str]) -> Vec<BTreeSet<String>> {
+    let down: Vec<String> = held
+        .iter()
+        .map(|k| unside(k).to_string())
+        .filter(|k| k != "mouse")
+        .collect();
+    if cmd.verb == "press" {
+        let mut keys: Vec<String> = cmd
+            .args
+            .get("keys")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|k| k.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        keys.extend(down);
+        return vec![chord_keys(&keys)];
     }
-    let keys: Vec<String> = cmd
-        .args
-        .get("keys")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|k| k.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
-    Some(chord_keys(&keys))
+    if cmd.verb == "hold" && cmd.args.get("key").and_then(Value::as_str) != Some("mouse") {
+        let key = match cmd.args.get("key") {
+            Some(Value::String(s)) => s.clone(),
+            Some(other) => other.to_string(),
+            None => "None".to_string(),
+        };
+        let mut keys = vec![key];
+        keys.extend(down);
+        return vec![chord_keys(&keys)];
+    }
+    if freefall_gate::rules::TEXT_VERBS.contains(&cmd.verb.as_str())
+        && down
+            .iter()
+            .any(|k| freefall_gate::rules::CHORD_MODIFIERS.contains(&k.as_str()))
+    {
+        let text = cmd.args.get("text").and_then(Value::as_str).unwrap_or("");
+        return text
+            .chars()
+            .map(|ch| {
+                let mut keys = down.clone();
+                let k = if ch == '\x1b' {
+                    "escape".to_string()
+                } else {
+                    freefall_gate::rules::typed_key(ch)
+                };
+                keys.push(k);
+                chord_keys(&keys)
+            })
+            .collect();
+    }
+    vec![]
 }
 
-fn is_one_of(keys: &BTreeSet<String>, combos: &[&[&str]]) -> bool {
+fn as_set(combo: &[&str]) -> BTreeSet<String> {
+    combo.iter().map(|k| (*k).to_string()).collect()
+}
+
+fn matches(keys: &BTreeSet<String>, combos: &[&[&str]], exact: &[&[&str]]) -> bool {
     combos.iter().any(|c| {
-        let c: BTreeSet<String> = c.iter().map(|k| k.to_string()).collect();
-        c == *keys
+        let c_set = as_set(c);
+        if exact.iter().any(|e| as_set(e) == c_set) {
+            *keys == c_set
+        } else {
+            c_set.is_subset(keys)
+        }
     })
+}
+
+/// `global_shortcut` with already-held keys: a line that puts down a
+/// system-wide shortcut on this platform, alone or with held keys.
+pub fn global_shortcut_held(cmd: &Command, platform: Platform, held: &[&str]) -> bool {
+    let combos = global_combos(platform);
+    let exact = exact_combos(platform);
+    shortcut_chords(cmd, held)
+        .iter()
+        .any(|keys| matches(keys, &combos, exact))
 }
 
 /// `global_shortcut`: a `press` of a system-wide shortcut on this platform,
 /// such as cmd+space on macOS or win or alt+tab on Windows.
 pub fn global_shortcut(cmd: &Command, platform: Platform) -> bool {
-    press_keys(cmd).is_some_and(|keys| is_one_of(&keys, &global_combos(platform)))
+    global_shortcut_held(cmd, platform, &[])
+}
+
+/// `private_drive_shortcut` with already-held keys: a line Private Drive
+/// refuses (a system-wide shortcut or a screenshot chord).
+pub fn private_drive_shortcut_held(cmd: &Command, platform: Platform, held: &[&str]) -> bool {
+    if global_shortcut_held(cmd, platform, held) {
+        return true;
+    }
+    let combos = screenshot_combos(platform);
+    shortcut_chords(cmd, held)
+        .iter()
+        .any(|keys| matches(keys, combos, &[]))
 }
 
 /// `private_drive_shortcut`: a `press` Private Drive refuses: a system-wide
 /// shortcut, or on macOS a screenshot chord (cmd+shift+3/4/5, with or
 /// without control).
 pub fn private_drive_shortcut(cmd: &Command, platform: Platform) -> bool {
-    if global_shortcut(cmd, platform) {
-        return true;
-    }
-    if platform != Platform::Macos {
-        return false;
-    }
-    let Some(keys) = press_keys(cmd) else {
-        return false;
-    };
-    ["3", "4", "5"].iter().any(|k| {
-        is_one_of(
-            &keys,
-            &[&["cmd", "shift", k], &["cmd", "shift", k, "control"]],
-        )
-    })
+    private_drive_shortcut_held(cmd, platform, &[])
 }
 
 /// `WINDOWS_DRIVE_TYPE_CHARS`: Windows Drive types one character per
@@ -176,9 +282,130 @@ pub fn type_too_long(cmd: &Command, mode: &str, platform: Platform) -> Option<St
     ))
 }
 
+/// Client refusals the planner can work around (`dispatch.py` `RECOVERY_HINTS`).
+pub const RECOVERY_HINTS: &[(&str, &str)] = &[
+    (
+        "no_target_app",
+        "no app is receiving input yet. Write open \"App name\" for the app you need, or click inside one of its windows first; system-wide shortcuts such as Spotlight do not work here.",
+    ),
+    (
+        "open_not_found",
+        "no app or folder has that name on this computer. Use the exact app name, or do the job in an app that is already open.",
+    ),
+    (
+        "off_target_app",
+        "this session is limited to one app, so another app or a folder cannot be opened. Do the task inside the shared app, or tell the user with say what you need them to share.",
+    ),
+    (
+        "background_web_click",
+        "the page did not take that click: in this browser a Background click works only on a link, button, field or other element with a press action. Click one of those, use press #N or keys such as Tab and Return, or ask the user with say to switch to Drive mode.",
+    ),
+    (
+        "element_disabled",
+        "that element is disabled right now. Look at the screenshot for what must happen first.",
+    ),
+    (
+        "off_target_element",
+        "that element is not in the app you are working in. Use the elements listed this turn.",
+    ),
+    (
+        "background_focus",
+        "focusing that element would bring its app to the front, which Background mode never does. Click it by its position, or type into it with type #N; for a password field, click it, then type (type \"text\", not type #N); if it really needs focus, say so with say and ask the user to switch to Drive mode.",
+    ),
+    (
+        "element_no_press",
+        "that control has no press action, so nothing was pressed. Click it by its position, use another listed element that leads to the same place, or say so with say.",
+    ),
+    (
+        "element_read_only",
+        "that field cannot be written to, so nothing was typed. Look for another way to change it, or say so with say.",
+    ),
+    (
+        "background_drag",
+        "the mouse button cannot be held down in Background mode on Windows, so nothing was drawn, selected or moved. Use the listed elements, menus or single keys instead, or say so with say.",
+    ),
+];
+
+/// Windows client `bad_command` refusals mapped to recovery codes (`dispatch.py`).
+const WINDOWS_REFUSALS: &[(&str, &str)] = &[
+    (
+        "bad_command: element has no press action",
+        "element_no_press",
+    ),
+    ("bad_command: the field is read-only", "element_read_only"),
+    (
+        "bad_command: could not read the current field value",
+        "element_read_only",
+    ),
+    ("bad_command: no point for the click", "background_drag"),
+];
+
+/// Refusals Drive mode may recover from (`dispatch.py` `DRIVE_RECOVERABLE`).
+pub const DRIVE_RECOVERABLE: &[&str] = &["open_not_found"];
+
+/// Planner hints for Drive mode recoveries (`dispatch.py` `DRIVE_HINTS`).
+pub const DRIVE_HINTS: &[(&str, &str)] = &[(
+    "open_not_found",
+    "no app or folder has that name on this computer. You get one more try: write open with the app's exact name if you know it (a spelling fix or its full name). Do not search the web, open a link or download anything instead. If it is not installed, tell the user with say and end with done.",
+)];
+
+/// `error_code`: the code of a client refusal (`"open_not_found: ..."` -> `"open_not_found"`).
+pub fn error_code(error: &str) -> &str {
+    for (text, code) in WINDOWS_REFUSALS {
+        if error.starts_with(text) {
+            return code;
+        }
+    }
+    error.split(':').next().unwrap_or("").trim()
+}
+
+/// `RECOVERY_HINTS` lookup by refusal code.
+pub fn recovery_hint(code: &str) -> Option<&'static str> {
+    RECOVERY_HINTS
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, h)| *h)
+}
+
+/// `DRIVE_HINTS` lookup by refusal code (only for codes in [`DRIVE_RECOVERABLE`]).
+pub fn drive_hint(code: &str) -> Option<&'static str> {
+    if !DRIVE_RECOVERABLE.contains(&code) {
+        return None;
+    }
+    DRIVE_HINTS
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, h)| *h)
+}
+
+/// `recoverable`: the planner hint for a client refusal in `mode`, else None.
+pub fn recoverable(error: &str, mode: &str) -> Option<&'static str> {
+    let code = error_code(error);
+    if mode == "drive" {
+        drive_hint(code)
+    } else if may_recover(mode) {
+        recovery_hint(code)
+    } else {
+        None
+    }
+}
+
+/// `not_installed`: stop reason when a Drive `open` finds no app, even after recovery.
+pub fn not_installed(name: &str) -> String {
+    let trimmed = name.trim();
+    let shown: String = if trimmed.is_empty() {
+        "that app".to_string()
+    } else {
+        trimmed.chars().take(80).collect()
+    };
+    format!(
+        "No app named \u{201c}{shown}\u{201d} is on this Mac. Vitruvian Pilot does not search the web or download apps for it."
+    )
+}
+
 /// `recoverable`'s modes: a client refusal the planner may work around only
 /// in Background and dry-run. In Drive the real pointer and keyboard are in
-/// play, so every refusal stops the task.
+/// play, except [`DRIVE_RECOVERABLE`].
 pub fn may_recover(mode: &str) -> bool {
     mode == "background" || mode == "dry-run"
 }
@@ -210,9 +437,13 @@ mod tests {
             &line("press cmd+shift+4"),
             Platform::Macos
         ));
-        assert!(!private_drive_shortcut(
+        assert!(private_drive_shortcut(
             &line("press cmd+shift+4"),
             Platform::Windows
+        ));
+        assert!(!private_drive_shortcut(
+            &line("press cmd+shift+4"),
+            Platform::Linux
         ));
     }
 }

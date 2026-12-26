@@ -4,9 +4,9 @@
 
 - **Upstream repository:** https://github.com/walidboulanouar/freefall
 - **License:** MIT (Copyright (c) 2026 Freefall contributors)
-- **Pinned commit:** `67d375713405aab12cea4bc5eadab121d822af71` (2026-12-18, `Background open tells the model the app stays behind; an everyday requests bench`, Freefall 0.3.0 and after)
-- **Pinned tree:** `cc471f8651800bd681e913bd4a319c10b3659d6a`
-- **Last synced:** `2026-12-18`
+- **Pinned commit:** `d39501b304e91aaad5c1e28ef16f0a8408ca9446` (2026-12-26, `Fewer needless confirmations for typed lines in editors and address bars, steadier tests`, Freefall 0.3.1 and after)
+- **Pinned tree:** `331436796b8e73908d941b8dad57a640ffa8d914`
+- **Last synced:** `2026-12-26`
 
 ### What Freefall is, and what Pilot keeps
 
@@ -50,11 +50,14 @@ Every other upstream path is excluded and recorded in `local-changes.tsv`.
 
 Each is a numbered, env-gated patch under `patches/` with its rows in
 `local-changes.tsv`; without its environment variable upstream behaves as it
-does upstream.
+does upstream. They apply in number order to the pinned commit and together
+give the vendored Swift and protocol files.
 
 - **001, `patches/001-brand-name-env.patch`:** text a person sees or hears
   (overlay announcements and labels, note and answer cards, password-check
-  notices, the unverified-brain message) names `Brand.name`
+  notices, the unverified-brain message), and what the model is told about a
+  line kept off this client's own windows, and the pill's "Blocked by" note
+  when one of those is in the way, names `Brand.name`
   (`app/Sources/FreefallClient/Brand.swift`, added), which
   `FREEFALL_BRAND_NAME` sets. Pilot's `bin/tool` sets it to "Vitruvian
   Pilot". Unset, it is "Freefall". Log lines, error domains and notification
@@ -107,7 +110,8 @@ does upstream.
   `OverlayRootView` in `app/Sources/FreefallClient/UI/Overlay.swift`) lets a
   host register an optional custom body view and per-state overlay theme (glow,
   trail, click ripple, and body frame size) while keeping the `(3, 3)` click
-  hotspot aligned, scaling speech-bubble and pill clearance cleanly, and
+  hotspot aligned, scaling speech-bubble and pill clearance cleanly
+  (`PillPlacement.center` takes the extra height as `extraDrop`), and
   preserving semantic amber (`waiting`/`paused`) and crimson (`error`) safety
   glows. When nothing is registered (`nil`), Freefall renders the exact
   unmodified upstream orange `DropShape`, sizing, glow, trail, and ripple.
@@ -146,9 +150,20 @@ does upstream.
   `app/Sources/FreefallClient/ConfirmRecheck.swift`, added). Otherwise the
   line is refused as `stale_target`. When answering brought an app that
   offers Allow to the front (`ClientSession.offersAllow`), Drive first brings
-  back the app the user was asked about. `BuddyModel.approvalCheck` lets the app
-  refuse a yes; Pilot's `ApprovalOrigin` uses it. Pilot's `bin/tool` sets the
+  back the app the user was asked about (`Executor.bringForward`, made public)
+  and checks the keyboard focus there; Drive kept to one app compares that app,
+  which gets the keys whatever is in front (`KeyTarget.followsFront`);
+  and while the question is open that app is not recorded as the one the user
+  works in (`askOpen`). `BuddyModel.approvalCheck` lets the app refuse a yes;
+  Pilot's `ApprovalOrigin` uses it. `ConfirmSource.panel` names a button in
+  the app's own panel, where no pointer can already be resting. Pilot's `bin/tool` sets the
   variable. Unset (and with no `approvalCheck`), as upstream.
+- **011, `patches/011-voice-output-env.patch`:** from 0.3.1 on, Freefall writes
+  its answers and never speaks them (`Freefall.voiceOutput` in
+  `app/Sources/FreefallCore/Protocol.swift` is false), which also silences
+  Live. With `FREEFALL_VOICE_OUTPUT=1` it is true and speech works as before.
+  Pilot's `bin/tool` sets it, so its spoken replies and Live keep their voice.
+  Unset, as upstream.
 
 ### Branding
 

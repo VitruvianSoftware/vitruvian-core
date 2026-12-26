@@ -130,7 +130,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_ab4cc6f9673547bd845ae092ebfd6c84",
+      "session": "s_44803227d28f461895a58b3fd52bc026",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -144,7 +144,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_ab4cc6f9673547bd845ae092ebfd6c84",
+      "session": "s_44803227d28f461895a58b3fd52bc026",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -158,7 +158,7 @@
     {
       "type": "ax.elements",
       "id": "evt_c4",
-      "session": "s_ab4cc6f9673547bd845ae092ebfd6c84",
+      "session": "s_44803227d28f461895a58b3fd52bc026",
       "ts": 0.1,
       "data": {
         "table": "t1",
@@ -217,7 +217,7 @@
     {
       "type": "routines.set",
       "id": "evt_c5",
-      "session": "s_ab4cc6f9673547bd845ae092ebfd6c84",
+      "session": "s_44803227d28f461895a58b3fd52bc026",
       "ts": 0.1,
       "data": {
         "routines": [
@@ -241,7 +241,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c6",
-      "session": "s_ab4cc6f9673547bd845ae092ebfd6c84",
+      "session": "s_44803227d28f461895a58b3fd52bc026",
       "ts": 0.1,
       "data": {
         "text": "run archive"
@@ -251,33 +251,34 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_3b4491399b0040edabe67c86d7b88b96",
-      "session": "s_ab4cc6f9673547bd845ae092ebfd6c84",
-      "ts": 0.00019420799799263477,
+      "id": "evt_c0a49ac763ca4e52afbdf15898a2b2a1",
+      "session": "s_44803227d28f461895a58b3fd52bc026",
+      "ts": 0.000674624927341938,
       "data": {
-        "session": "s_ab4cc6f9673547bd845ae092ebfd6c84",
+        "session": "s_44803227d28f461895a58b3fd52bc026",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
         "voice_local": false,
+        "screen_local": true,
         "routines": true
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_77b5776d28a248e997129b40729341fa",
-      "session": "s_ab4cc6f9673547bd845ae092ebfd6c84",
-      "ts": 0.0002213749976363033,
+      "id": "evt_8ba2bf1e6db9419d96b3e19240ae97bd",
+      "session": "s_44803227d28f461895a58b3fd52bc026",
+      "ts": 0.0012984169879928231,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "error",
-      "id": "evt_b1f6b8fb068146e28ef331001ba13625",
-      "session": "s_ab4cc6f9673547bd845ae092ebfd6c84",
-      "ts": 0.0010068329866044223,
+      "id": "evt_c9ed4e2f473641488ef11b2d263d758d",
+      "session": "s_44803227d28f461895a58b3fd52bc026",
+      "ts": 0.004101124941371381,
       "data": {
         "code": "bad_event",
         "message": "Invalid event or busy session"

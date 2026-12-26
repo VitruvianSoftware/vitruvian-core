@@ -117,6 +117,33 @@ pub const NEEDS_REPLAN: Question<'static> = Question {
 dialog, error, login wall or a different app appeared)?",
 };
 
+/// `decide.base.page_loading()`: whether the page or app is still loading.
+pub const PAGE_LOADING: Question<'static> = Question {
+    name: "page_loading",
+    kind: Kind::Predicate,
+    instructions: "Is a page or app in the screenshot still loading? Yes: a spinner, a progress bar, a \
+blank or half-drawn page, or grey placeholder blocks where content will appear. No: \
+the page or window is fully drawn, even if it shows an error.",
+};
+
+/// `decide.base.sheet_opening()`: whether a dialog, sheet, menu or popover is mid-transition.
+pub const SHEET_OPENING: Question<'static> = Question {
+    name: "sheet_opening",
+    kind: Kind::Predicate,
+    instructions: "Is a dialog, sheet, menu or popover in the screenshot caught partway through opening or \
+closing? Yes: it is faded, cut off at an edge or drawn mid-slide. No: it is fully drawn, \
+or none is on screen.",
+};
+
+/// `decide.base.agent_acting()`: whether an assistant or agent is still writing or working.
+pub const AGENT_ACTING: Question<'static> = Question {
+    name: "agent_acting",
+    kind: Kind::Predicate,
+    instructions: "Is an assistant or agent in the screenshot still writing its reply or still working? \
+Yes: a typing indicator, a stop or cancel button next to a reply in progress, or a \
+'thinking' or 'working' label. No: its reply is finished, or no assistant is on screen.",
+};
+
 /// Why a decider gave no answer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DecideError {
@@ -156,12 +183,27 @@ pub struct RiskVerdict {
 /// broken backend sends), or None when its answers hold none.
 pub trait Decider: Send + Sync {
     fn name(&self) -> String;
+    /// Whether this decider cannot see the screenshot (`text_only` in Python).
+    fn text_only(&self) -> bool {
+        false
+    }
     fn answer(
         &self,
         q: &Question,
         text: &str,
         images: &[Frame],
     ) -> Result<Option<Value>, DecideError>;
+
+    /// Several questions about the same text and screenshots, in one request
+    /// where the backend can: their answers, in order.
+    fn answers(
+        &self,
+        qs: &[Question],
+        text: &str,
+        images: &[Frame],
+    ) -> Result<Vec<Option<Value>>, DecideError> {
+        qs.iter().map(|q| self.answer(q, text, images)).collect()
+    }
 
     /// The safety gate's question: the risk score.
     fn risk(&self, text: &str, images: &[Frame]) -> Result<Option<Value>, DecideError> {
@@ -246,8 +288,8 @@ impl Decider for Local {
     }
 }
 
-/// One question a [`Fake`] was asked: its name, the text and the number of
-/// images (Python's `FakeDecider.calls`).
+/// One request a [`Fake`] was asked: its questions' names (joined with
+/// commas), the text and the number of images (Python's `FakeDecider.calls`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asked {
     pub question: String,
@@ -264,6 +306,8 @@ pub struct Fake {
     pub done: Value,
     /// The replan watch's answer (0.5 by default, below its threshold).
     pub replan: Value,
+    /// Other predicates by name (0.5 by default).
+    pub others: serde_json::Map<String, Value>,
     /// Optional prompt-injection probability for safety tests.
     pub prompt_injection: Option<f64>,
     /// Optional choice answer for AX resolver tests.
@@ -292,11 +336,21 @@ impl Fake {
         if let Some(v) = answers.get(NEEDS_REPLAN.name) {
             f.replan = v.clone();
         }
+        f.others = answers.clone();
         f
     }
 
     pub fn asked(&self) -> Vec<Asked> {
         self.asked.lock().unwrap().clone()
+    }
+
+    fn scripted(&self, q: &Question) -> Value {
+        match q.kind {
+            Kind::Score(_) => self.score.clone(),
+            Kind::Predicate if q.name == NEEDS_REPLAN.name => self.replan.clone(),
+            Kind::Predicate if q.name == STEP_DONE.name => self.done.clone(),
+            Kind::Predicate => self.others.get(q.name).cloned().unwrap_or(json!(0.5)),
+        }
     }
 }
 
@@ -306,6 +360,7 @@ impl Default for Fake {
             score: json!(0.0),
             done: json!(0.5),
             replan: json!(0.5),
+            others: serde_json::Map::new(),
             prompt_injection: None,
             choice: None,
             asked: std::sync::Mutex::new(vec![]),
@@ -324,16 +379,23 @@ impl Decider for Fake {
         text: &str,
         images: &[Frame],
     ) -> Result<Option<Value>, DecideError> {
+        Ok(self
+            .answers(std::slice::from_ref(q), text, images)?
+            .remove(0))
+    }
+
+    fn answers(
+        &self,
+        qs: &[Question],
+        text: &str,
+        images: &[Frame],
+    ) -> Result<Vec<Option<Value>>, DecideError> {
         self.asked.lock().unwrap().push(Asked {
-            question: q.name.to_string(),
+            question: qs.iter().map(|q| q.name).collect::<Vec<_>>().join(","),
             text: text.into(),
             images: images.len(),
         });
-        Ok(Some(match q.kind {
-            Kind::Score(_) => self.score.clone(),
-            Kind::Predicate if q.name == NEEDS_REPLAN.name => self.replan.clone(),
-            Kind::Predicate => self.done.clone(),
-        }))
+        Ok(qs.iter().map(|q| Some(self.scripted(q))).collect())
     }
 
     fn risk_and_injection(&self, text: &str, images: &[Frame]) -> Result<RiskVerdict, DecideError> {
@@ -358,37 +420,45 @@ impl Decider for Fake {
     }
 }
 
-/// `structured.answers` for one question: the score or probability from a
-/// list of answer rows, or why they do not validate.
-fn answer_row(q: &Question, rows: &Value) -> Result<Value, DecideError> {
-    let bad = |why: &str| DecideError::Failed(format!("ValueError: {why}"));
-    let rows = rows
-        .as_array()
-        .ok_or_else(|| bad("Decision answers must be a list"))?;
+/// `structured.answers`: each question's score or probability from a list of
+/// answer rows (one per question, in any order), or `DecideError::Malformed`
+/// when they do not validate.
+fn answer_rows(qs: &[Question], rows: &Value) -> Result<Vec<Option<Value>>, DecideError> {
+    let rows = rows.as_array().ok_or(DecideError::Malformed)?;
     if rows
         .iter()
         .any(|r| !r.get("name").is_some_and(Value::is_string))
     {
-        return Err(bad("Invalid decision answer"));
+        return Err(DecideError::Malformed);
     }
-    if rows.len() != 1 || rows[0]["name"] != q.name {
-        return Err(bad("Incomplete or duplicate decision answers"));
+    if rows.len() != qs.len() {
+        return Err(DecideError::Malformed);
     }
-    let row = &rows[0];
+    qs.iter()
+        .map(|q| {
+            let mut named = rows.iter().filter(|r| r["name"] == q.name);
+            match (named.next(), named.next()) {
+                (Some(row), None) => answer_row(q, row).map(Some),
+                _ => Err(DecideError::Malformed),
+            }
+        })
+        .collect()
+}
+
+/// One answer row, checked against its question.
+fn answer_row(q: &Question, row: &Value) -> Result<Value, DecideError> {
     if row.get("type").is_some_and(|t| t != q.kind.name()) {
-        return Err(bad(&format!("Refusal or wrong type for {}", q.name)));
+        return Err(DecideError::Malformed);
     }
     // `number`: a JSON number (never a boolean or a string) within range.
     let number = |v: &Value, max: f64| -> Result<f64, DecideError> {
         match v.as_f64() {
-            Some(x) if v.is_number() && (0.0..=max).contains(&x) => Ok(x),
-            _ => Err(bad("Invalid decision value")),
+            Some(x) if v.is_number() && x.is_finite() && (0.0..=max).contains(&x) => Ok(x),
+            _ => Err(DecideError::Malformed),
         }
     };
     let (field, max) = q.kind.field();
-    let value = row
-        .get(field)
-        .ok_or_else(|| bad(&format!("Missing {field} in decision answer")))?;
+    let value = row.get(field).ok_or(DecideError::Malformed)?;
     number(value, max)?;
     if let Some(p) = row.get("probabilities").filter(|p| !p.is_null()) {
         let values: Vec<&Value> = match p {
@@ -397,8 +467,8 @@ fn answer_row(q: &Question, rows: &Value) -> Result<Value, DecideError> {
                 .iter()
                 .map(|i| i.get("value").and(i.get("probability")))
                 .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| bad("Invalid probabilities"))?,
-            _ => return Err(bad("Invalid probabilities")),
+                .ok_or(DecideError::Malformed)?,
+            _ => return Err(DecideError::Malformed),
         };
         for v in values {
             number(v, 1.0)?;
@@ -425,25 +495,30 @@ to a number from 0 to 1). For score add score (number from 0 to levels minus 1).
 
 impl Structured {
     /// The user message: `json.dumps(payload)`, keys in Python's order.
-    pub fn payload(q: &Question, text: &str) -> String {
+    pub fn payload(qs: &[Question], text: &str) -> String {
         let s = |v: &str| Ordered::String(v.into());
-        let question = Ordered::Object(vec![
-            ("name".into(), s(q.name)),
-            ("type".into(), s(q.kind.name())),
-            ("instructions".into(), s(q.instructions)),
-            ("options".into(), Ordered::Null),
-            (
-                "levels".into(),
-                match q.kind {
-                    Kind::Score(levels) => Ordered::Number(levels.into()),
-                    Kind::Predicate => Ordered::Null,
-                },
-            ),
-        ]);
+        let question = |q: &Question| {
+            Ordered::Object(vec![
+                ("name".into(), s(q.name)),
+                ("type".into(), s(q.kind.name())),
+                ("instructions".into(), s(q.instructions)),
+                ("options".into(), Ordered::Null),
+                (
+                    "levels".into(),
+                    match q.kind {
+                        Kind::Score(levels) => Ordered::Number(levels.into()),
+                        Kind::Predicate => Ordered::Null,
+                    },
+                ),
+            ])
+        };
         dumps(&Ordered::Object(vec![
             ("text".into(), s(text)),
             ("state".into(), Ordered::Null),
-            ("questions".into(), Ordered::Array(vec![question])),
+            (
+                "questions".into(),
+                Ordered::Array(qs.iter().map(question).collect()),
+            ),
         ]))
     }
 }
@@ -462,6 +537,17 @@ impl Decider for Structured {
         text: &str,
         images: &[Frame],
     ) -> Result<Option<Value>, DecideError> {
+        Ok(self
+            .answers(std::slice::from_ref(q), text, images)?
+            .remove(0))
+    }
+
+    fn answers(
+        &self,
+        qs: &[Question],
+        text: &str,
+        images: &[Frame],
+    ) -> Result<Vec<Option<Value>>, DecideError> {
         let call = ModelCall {
             messages: vec![
                 Message {
@@ -470,7 +556,7 @@ impl Decider for Structured {
                 },
                 Message {
                     role: "user",
-                    content: Structured::payload(q, text),
+                    content: Structured::payload(qs, text),
                 },
             ],
             images: images.to_vec(),
@@ -478,7 +564,7 @@ impl Decider for Structured {
         // max(800, 128 per question)
         let raw = self
             .model
-            .complete_with(&call, 800)
+            .complete_with(&call, 800.max(128 * qs.len() as u32))
             .map_err(DecideError::Failed)?;
         let mut raw = raw.trim();
         // A fenced reply: raw[3:-3].removeprefix("json").strip()
@@ -486,13 +572,9 @@ impl Decider for Structured {
             let inner = &raw[3..raw.len() - 3];
             raw = inner.strip_prefix("json").unwrap_or(inner).trim();
         }
-        let parsed: Value = serde_json::from_str(raw).map_err(|_| {
-            DecideError::Failed("ValueError: Decision reply is not a JSON answers object".into())
-        })?;
-        let rows = parsed.get("answers").ok_or_else(|| {
-            DecideError::Failed("ValueError: Decision reply is not a JSON answers object".into())
-        })?;
-        answer_row(q, rows).map(Some)
+        let parsed: Value = serde_json::from_str(raw).map_err(|_| DecideError::Malformed)?;
+        let rows = parsed.get("answers").ok_or(DecideError::Malformed)?;
+        answer_rows(qs, rows)
     }
 }
 
@@ -504,9 +586,9 @@ pub struct OpenAiDecisions {
 }
 
 impl OpenAiDecisions {
-    /// The request body: the text and screenshots, and the question (a
+    /// The request body: the text and screenshots, and the questions (a
     /// score question with its labelled levels).
-    pub fn body(q: &Question, text: &str, images: &[Frame]) -> Value {
+    pub fn body(qs: &[Question], text: &str, images: &[Frame]) -> Value {
         let mut parts = vec![];
         if !text.is_empty() {
             parts.push(json!({"type": "input_text", "text": text}));
@@ -516,20 +598,23 @@ impl OpenAiDecisions {
                 .iter()
                 .map(|f| json!({"type": "input_image", "image_url": data_url(f)})),
         );
-        let mut question =
-            json!({"name": q.name, "type": q.kind.name(), "instructions": q.instructions});
-        if let Kind::Score(levels) = q.kind {
-            let levels: Vec<Value> = (0..levels)
-                .map(|i| {
-                    json!({"label": i.to_string(), "description": format!("Level {i} on a scale from 0 to {}", levels - 1)})
-                })
-                .collect();
-            question["levels"] = json!(levels);
-        }
+        let question = |q: &Question| {
+            let mut item =
+                json!({"name": q.name, "type": q.kind.name(), "instructions": q.instructions});
+            if let Kind::Score(levels) = q.kind {
+                let levels: Vec<Value> = (0..levels)
+                    .map(|i| {
+                        json!({"label": i.to_string(), "description": format!("Level {i} on a scale from 0 to {}", levels - 1)})
+                    })
+                    .collect();
+                item["levels"] = json!(levels);
+            }
+            item
+        };
         json!({
             "model": "gpt-6-luna",
             "input": [{"role": "user", "content": parts}],
-            "questions": [question],
+            "questions": qs.iter().map(question).collect::<Vec<_>>(),
         })
     }
 }
@@ -545,6 +630,17 @@ impl Decider for OpenAiDecisions {
         text: &str,
         images: &[Frame],
     ) -> Result<Option<Value>, DecideError> {
+        Ok(self
+            .answers(std::slice::from_ref(q), text, images)?
+            .remove(0))
+    }
+
+    fn answers(
+        &self,
+        qs: &[Question],
+        text: &str,
+        images: &[Frame],
+    ) -> Result<Vec<Option<Value>>, DecideError> {
         let key = self
             .key
             .clone()
@@ -557,7 +653,7 @@ impl Decider for OpenAiDecisions {
         let mut stream =
             match self
                 .http
-                .post(&url, &headers, &OpenAiDecisions::body(q, text, images))
+                .post(&url, &headers, &OpenAiDecisions::body(qs, text, images))
             {
                 Ok(s) => s,
                 Err(Failure::Status(code, _)) => {
@@ -575,12 +671,12 @@ impl Decider for OpenAiDecisions {
             body.push_str(&line.map_err(DecideError::Failed)?);
             body.push('\n');
         }
-        let parsed: Value = serde_json::from_str(&body)
-            .map_err(|_| DecideError::Failed("JSONDecodeError".into()))?;
+        let parsed: Value = serde_json::from_str(&body).map_err(|_| DecideError::Malformed)?;
         let rows = parsed
-            .get("answers")
-            .ok_or_else(|| DecideError::Failed("KeyError: 'answers'".into()))?;
-        answer_row(q, rows).map(Some)
+            .as_object()
+            .and_then(|o| o.get("answers"))
+            .ok_or(DecideError::Malformed)?;
+        answer_rows(qs, rows)
     }
 }
 

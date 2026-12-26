@@ -43,7 +43,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_702811732226427183b10f98cb8ece72",
+      "session": "s_8a6057b080dd4d688f1867adf8f77269",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -57,7 +57,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_702811732226427183b10f98cb8ece72",
+      "session": "s_8a6057b080dd4d688f1867adf8f77269",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -71,7 +71,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_702811732226427183b10f98cb8ece72",
+      "session": "s_8a6057b080dd4d688f1867adf8f77269",
       "ts": 0.1,
       "data": {
         "text": "scroll down"
@@ -80,7 +80,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_702811732226427183b10f98cb8ece72",
+      "session": "s_8a6057b080dd4d688f1867adf8f77269",
       "ts": 0.1,
       "data": {
         "results": [
@@ -101,32 +101,33 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_7bbbc9a83031400f98e1b5936d5b5e85",
-      "session": "s_702811732226427183b10f98cb8ece72",
-      "ts": 0.0004233329964336008,
+      "id": "evt_6b927d1eedd04ee7a3e824c1d19f1749",
+      "session": "s_8a6057b080dd4d688f1867adf8f77269",
+      "ts": 0.0004807499935850501,
       "data": {
-        "session": "s_702811732226427183b10f98cb8ece72",
+        "session": "s_8a6057b080dd4d688f1867adf8f77269",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
-        "voice_local": false
+        "voice_local": false,
+        "screen_local": true
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_d5bc396a5b80494ba1510f157fb0beb7",
-      "session": "s_702811732226427183b10f98cb8ece72",
-      "ts": 0.0004733749956358224,
+      "id": "evt_f11cd801c9ff4e4e9d490767de3b4a71",
+      "session": "s_8a6057b080dd4d688f1867adf8f77269",
+      "ts": 0.0009494579862803221,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_405bddd2e6e945328a5e3db4cfb7bc46",
-      "session": "s_702811732226427183b10f98cb8ece72",
-      "ts": 0.0013876250013709068,
+      "id": "evt_55cd6964cae64786a6005973f78d1e67",
+      "session": "s_8a6057b080dd4d688f1867adf8f77269",
+      "ts": 0.002885624999180436,
       "data": {
         "task_id": 1,
         "title": "scroll down",
@@ -137,9 +138,9 @@
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_baf38e18ac2f486ea008cda186094e45",
-      "session": "s_702811732226427183b10f98cb8ece72",
-      "ts": 0.0016909579862840474,
+      "id": "evt_8d7aff5f3345479d9c63fb1ed44be93b",
+      "session": "s_8a6057b080dd4d688f1867adf8f77269",
+      "ts": 0.0032288749935105443,
       "data": {
         "cmd_id": "c_000000000001",
         "target": {
@@ -152,9 +153,9 @@
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_cfdeb0b94ad0455ab5812f80de3005a4",
-      "session": "s_702811732226427183b10f98cb8ece72",
-      "ts": 0.0018230830028187484,
+      "id": "evt_a06d6c3c254345b2aae3fae33f35f83e",
+      "session": "s_8a6057b080dd4d688f1867adf8f77269",
+      "ts": 0.0034092499408870935,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -164,18 +165,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_bae4e94967cd431e85b738fcc2927f34",
-      "session": "s_702811732226427183b10f98cb8ece72",
-      "ts": 0.0018733329779934138,
+      "id": "evt_0ff3c589e95f41be9e7c05649ebd5c32",
+      "session": "s_8a6057b080dd4d688f1867adf8f77269",
+      "ts": 0.003795499913394451,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_7d129d459c9642ab9eb4c74bf1b5774a",
-      "session": "s_702811732226427183b10f98cb8ece72",
-      "ts": 0.0018985829956363887,
+      "id": "evt_ed057dfbf5174c25977af195cf4d8234",
+      "session": "s_8a6057b080dd4d688f1867adf8f77269",
+      "ts": 0.003823749953880906,
       "data": {
         "cmds": [
           {
@@ -195,25 +196,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_02488e6d26684663a560e7ab6bbcc73f",
-      "session": "s_702811732226427183b10f98cb8ece72",
-      "ts": 0.0020638749992940575,
+      "id": "evt_1ac074c06103480981ce2ddf7329bd50",
+      "session": "s_8a6057b080dd4d688f1867adf8f77269",
+      "ts": 0.0039927499601617455,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 0.8,
+        "obs": 1.9,
         "net": 0.0,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.4,
+        "disp": 0.8,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "error",
-      "id": "evt_56835d602a4540db9f645256616ac760",
-      "session": "s_702811732226427183b10f98cb8ece72",
-      "ts": 1.5029916249914095,
+      "id": "evt_47d98bd0cac84264b192f8f168da31ea",
+      "session": "s_8a6057b080dd4d688f1867adf8f77269",
+      "ts": 1.507493417011574,
       "data": {
         "code": "instant",
         "message": "“scroll down”: scroll sent, but no new screen frame came to check that anything moved."
@@ -221,9 +222,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_1154b912a66e4db4a929fb36c8e86b20",
-      "session": "s_702811732226427183b10f98cb8ece72",
-      "ts": 1.5031431669776794,
+      "id": "evt_3bcb101abf89484e831ea837d668b62b",
+      "session": "s_8a6057b080dd4d688f1867adf8f77269",
+      "ts": 1.5082788749132305,
       "data": {
         "task_id": 1,
         "title": "scroll down",
@@ -237,9 +238,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_b445e846348b44929199ee1ac1aecf2a",
-      "session": "s_702811732226427183b10f98cb8ece72",
-      "ts": 1.5031607080018148,
+      "id": "evt_432a235304874b47bc5897780fa98e33",
+      "session": "s_8a6057b080dd4d688f1867adf8f77269",
+      "ts": 1.508735749986954,
       "data": {
         "label": "Listening"
       }

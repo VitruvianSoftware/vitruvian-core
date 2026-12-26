@@ -47,9 +47,10 @@
 //!   (`~/.freefall/codex-home`), signed in with `pilot-brain chatgpt login`,
 //!   so the person's own Codex sign-in is never replaced.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -175,6 +176,75 @@ pub fn trusted_executable(path: &Path, me: u32) -> Option<PathBuf> {
         .then(|| path.to_path_buf())
 }
 
+/// The Codex app bundled with the ChatGPT desktop app (public #2124).
+pub const CHATGPT_APP_CODEX: &str = "Applications/ChatGPT.app/Contents/Resources/codex-cli/bin";
+/// Total seconds `find_codex` may spend running `codex --version` across candidates.
+pub const PROBE_BUDGET: Duration = Duration::from_secs(5);
+const FAILED_PROBE_TTL: Duration = Duration::from_secs(60);
+
+type ProbeKey = (PathBuf, i64, i64, u64);
+static PROBES: LazyLock<Mutex<HashMap<ProbeKey, (bool, Instant)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Clear cached `codex --version` probe results (tests).
+pub fn clear_probe_cache() {
+    PROBES.lock().unwrap().clear();
+}
+
+/// Whether `codex --version` exits 0, cached by canonical path, mtime, and size.
+/// A working install is probed once per process; a failing one is retried after 60 s.
+pub fn answers_version(codex: &Path, timeout: Duration) -> bool {
+    answers_version_with(codex, timeout, |exe, left| {
+        use std::process::{Command, Stdio};
+        let mut child = match Command::new(exe)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(_) => return false,
+        };
+        let deadline = Instant::now() + left;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+            }
+        }
+    })
+}
+
+/// Same as [`answers_version`] with a caller-supplied probe runner.
+pub fn answers_version_with(
+    codex: &Path,
+    timeout: Duration,
+    mut run: impl FnMut(&Path, Duration) -> bool,
+) -> bool {
+    let Ok(meta) = std::fs::metadata(codex) else {
+        return false;
+    };
+    let real = codex.canonicalize().unwrap_or_else(|_| codex.to_path_buf());
+    let key = (real, meta.mtime(), meta.mtime_nsec(), meta.size());
+    let now = Instant::now();
+    if let Some(&(ok, at)) = PROBES.lock().unwrap().get(&key)
+        && (ok || now.duration_since(at) < FAILED_PROBE_TTL)
+    {
+        return ok;
+    }
+    let ok = run(codex, timeout);
+    PROBES.lock().unwrap().insert(key, (ok, now));
+    ok
+}
+
 /// Where `codex` usually lives, searched before PATH so an earlier PATH
 /// folder cannot shadow a normal install.
 pub fn candidate_dirs(home: &Path) -> Vec<PathBuf> {
@@ -194,6 +264,9 @@ pub fn candidate_dirs(home: &Path) -> Vec<PathBuf> {
     nvm.sort();
     nvm.reverse();
     dirs.extend(nvm);
+    // Last: a broken npm Codex earlier is skipped when multiple installs exist.
+    dirs.push(PathBuf::from("/").join(CHATGPT_APP_CODEX));
+    dirs.push(home.join(CHATGPT_APP_CODEX));
     dirs
 }
 
@@ -211,24 +284,65 @@ pub fn path_dirs(path: &str, cwd: Option<&Path>) -> Vec<PathBuf> {
 /// The person's Codex CLI, or None. `FREEFALL_CODEX_BIN` must be an
 /// absolute trusted executable, and nothing else is tried.
 pub fn find_codex(env: &super::Env, home: &Path, me: u32) -> Option<PathBuf> {
+    find_codex_with(env, home, me, answers_version)
+}
+
+/// Same as [`find_codex`] with a caller-supplied version probe. When multiple
+/// distinct installs are found, the first passing `works` wins; a single
+/// install or explicit `FREEFALL_CODEX_BIN` is never probed.
+pub fn find_codex_with(
+    env: &super::Env,
+    home: &Path,
+    me: u32,
+    works: impl FnMut(&Path, Duration) -> bool,
+) -> Option<PathBuf> {
     if let Some(explicit) = env.get("FREEFALL_CODEX_BIN") {
         let p = PathBuf::from(explicit.trim());
         return trusted_executable(&p, me);
     }
     let cwd = std::env::current_dir().ok();
-    let mut seen = BTreeSet::new();
-    for folder in candidate_dirs(home)
+    let folders: Vec<PathBuf> = candidate_dirs(home)
         .into_iter()
         .chain(path_dirs(env.get("PATH").unwrap_or(""), cwd.as_deref()))
-    {
-        if !seen.insert(folder.clone()) || !safe_item(&folder, me) {
+        .collect();
+    find_codex_in(&folders, me, works)
+}
+
+fn find_codex_in(
+    folders: &[PathBuf],
+    me: u32,
+    mut works: impl FnMut(&Path, Duration) -> bool,
+) -> Option<PathBuf> {
+    let mut seen = BTreeSet::new();
+    let mut real_seen = BTreeSet::new();
+    let mut found = Vec::new();
+    for folder in folders {
+        if !seen.insert(folder.clone()) || !safe_item(folder, me) {
             continue;
         }
-        if let Some(found) = trusted_executable(&folder.join("codex"), me) {
-            return Some(found);
+        if let Some(exe) = trusted_executable(&folder.join("codex"), me) {
+            let same = exe.canonicalize().unwrap_or_else(|_| exe.clone());
+            if real_seen.insert(same) {
+                found.push(exe);
+            }
         }
     }
-    None
+    if found.len() <= 1 {
+        return found.into_iter().next();
+    }
+    let end = Instant::now() + PROBE_BUDGET;
+    for exe in &found {
+        let Some(left) = end.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        if left.is_zero() {
+            break;
+        }
+        if works(exe, left) {
+            return Some(exe.clone());
+        }
+    }
+    found.into_iter().next()
 }
 
 /// The program that really runs: npm's `codex` is a Node launcher
@@ -1354,6 +1468,60 @@ mod tests {
             trusted_executable(&bin, me).is_none(),
             "anyone may replace it"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn find_codex_checks_chatgpt_app_and_skips_broken_earlier_install() {
+        use std::os::unix::fs::PermissionsExt;
+        clear_probe_cache();
+        let me = unsafe { libc::getuid() };
+        let dir = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("codex-find-{}", crate::session::random_hex()));
+        let home = dir.join("home");
+        let broken = home.join(".local/bin/codex");
+        let app = home.join(CHATGPT_APP_CODEX).join("codex");
+        std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(app.parent().unwrap()).unwrap();
+        std::fs::write(&broken, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&broken, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(
+            &app,
+            "#!/bin/sh\n[ \"$1\" = --version ] && echo codex 1.0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        // Search only inside our scratch home so any Codex installed on the host does not affect the test.
+        let home_dirs = |h: &Path| -> Vec<PathBuf> {
+            candidate_dirs(h)
+                .into_iter()
+                .filter(|d| d.starts_with(h))
+                .collect()
+        };
+        assert_eq!(
+            find_codex_in(&home_dirs(&home), me, answers_version),
+            Some(app.clone())
+        );
+
+        // A single install is never probed.
+        std::fs::remove_file(&app).unwrap();
+        let probed = find_codex_in(&home_dirs(&home), me, |_, _| panic!("must not probe"));
+        assert_eq!(probed, Some(broken.clone()));
+
+        // One install reached via symlink is still one install.
+        let real = dir.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let real_bin = real.join("codex");
+        std::fs::rename(&broken, &real_bin).unwrap();
+        std::os::unix::fs::symlink(&real_bin, &broken).unwrap();
+        let mut folders = home_dirs(&home);
+        folders.push(real);
+        let probed = find_codex_in(&folders, me, |_, _| panic!("must not probe"));
+        assert_eq!(probed, Some(broken));
+
         let _ = std::fs::remove_dir_all(dir);
     }
 }

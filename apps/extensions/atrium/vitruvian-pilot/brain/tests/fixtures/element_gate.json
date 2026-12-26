@@ -1802,8 +1802,8 @@
       "parsed": true,
       "verb": "el_press",
       "action": "confirm",
-      "reason": "target is link \"Buy now\"",
-      "risk": 0.0,
+      "reason": "always asks: payment: link \"Buy now\"",
+      "risk": null,
       "fast": false
     },
     {
@@ -1811,8 +1811,8 @@
       "parsed": true,
       "verb": "el_type",
       "action": "confirm",
-      "reason": "target is link \"Buy now\"",
-      "risk": 0.0,
+      "reason": "always asks: payment: link \"Buy now\"",
+      "risk": null,
       "fast": false
     },
     {
@@ -1820,8 +1820,8 @@
       "parsed": true,
       "verb": "el_type",
       "action": "confirm",
-      "reason": "target is link \"Buy now\"",
-      "risk": 0.0,
+      "reason": "always asks: payment: link \"Buy now\"",
+      "risk": null,
       "fast": false
     },
     {
@@ -1839,8 +1839,8 @@
       "parsed": true,
       "verb": "click",
       "action": "confirm",
-      "reason": "target is link \"Buy now\"",
-      "risk": 0.0,
+      "reason": "always asks: payment: link \"Buy now\"",
+      "risk": null,
       "fast": false
     },
     {
@@ -2225,8 +2225,8 @@
       "parsed": true,
       "verb": "el_type",
       "action": "confirm",
-      "reason": "target is textfield \"Password\"",
-      "risk": 0.0,
+      "reason": "always asks: credentials: textfield \"Password\"",
+      "risk": null,
       "fast": false
     },
     {
@@ -2234,8 +2234,8 @@
       "parsed": true,
       "verb": "el_type",
       "action": "confirm",
-      "reason": "target is textfield \"Password\"",
-      "risk": 0.0,
+      "reason": "always asks: credentials: textfield \"Password\"",
+      "risk": null,
       "fast": false
     },
     {
@@ -2270,18 +2270,18 @@
       "line": "type #47 \"hello\"",
       "parsed": true,
       "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
+      "action": "confirm",
+      "reason": "always asks: payment: textfield \"Card number\"",
+      "risk": null,
       "fast": false
     },
     {
       "line": "type #47 \"hello world\"",
       "parsed": true,
       "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
+      "action": "confirm",
+      "reason": "always asks: payment: textfield \"Card number\"",
+      "risk": null,
       "fast": false
     },
     {
@@ -2730,18 +2730,18 @@
       "line": "type #57 \"hello\"",
       "parsed": true,
       "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
+      "action": "confirm",
+      "reason": "always asks: payment: textfield \"Kartennummer\"",
+      "risk": null,
       "fast": false
     },
     {
       "line": "type #57 \"hello world\"",
       "parsed": true,
       "verb": "el_type",
-      "action": "allow",
-      "reason": "",
-      "risk": 0.0,
+      "action": "confirm",
+      "reason": "always asks: payment: textfield \"Kartennummer\"",
+      "risk": null,
       "fast": false
     },
     {
@@ -4399,8 +4399,8 @@
       "line": "type #17 \"a\\tb\"",
       "parsed": true,
       "verb": "el_type",
-      "action": "allow",
-      "reason": "",
+      "action": "confirm",
+      "reason": "always asks: the text moves focus with Tab or Escape and goes on typing into a field the gate cannot name",
       "risk": 0.0,
       "fast": false
     },
@@ -4452,6 +4452,5640 @@
       "reason": "the focused element is unknown",
       "risk": 0.0,
       "fast": false
+    }
+  ],
+  "extra_cases": [
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Username"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Username"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type #1 \"sam\"",
+      "parsed": true,
+      "verb": "el_type",
+      "action": "confirm",
+      "reason": "always asks: credentials: textfield \"Username\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Password"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Password"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type #1 \"secret\"",
+      "parsed": true,
+      "verb": "el_type",
+      "action": "confirm",
+      "reason": "always asks: credentials: textfield \"Password\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Contraseña"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Contraseña"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type #1 \"secret\"",
+      "parsed": true,
+      "verb": "el_type",
+      "action": "confirm",
+      "reason": "always asks: credentials: textfield \"Contraseña\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Verification code"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Verification code"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type #1 \"483920\"",
+      "parsed": true,
+      "verb": "el_type",
+      "action": "confirm",
+      "reason": "always asks: credentials: textfield \"Verification code\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Sign in"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Sign in"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: credentials: button \"Sign in\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Anmelden"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Anmelden"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: credentials: button \"Anmelden\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Sign"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Sign"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: signature: button \"Sign\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Adopt and sign"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Adopt and sign"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: signature: button \"Adopt and sign\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Pay now"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Pay now"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"Pay now\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Buy now"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Buy now"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"Buy now\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Place your order"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Place your order"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"Place your order\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Abhi kharidein"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Abhi kharidein"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"Abhi kharidein\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Bhugtan karein"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Bhugtan karein"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"Bhugtan karein\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Order karein"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Order karein"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"Order karein\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Alphabetical order karo"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Alphabetical order karo"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Sign up"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Sign up"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Pin message"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Pin message"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Forgot password?"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Forgot password?"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "target is button \"Forgot password?\" (confirmations off)",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Show password"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Show password"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "target is button \"Show password\" (confirmations off)",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Checkout branch"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Checkout branch"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "target is button \"Checkout branch\" (confirmations off)",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXCell",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Password"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXCell",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Password"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "target is cell \"Password\" (confirmations off)",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXLink",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Payment methods"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXLink",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Payment methods"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "target is link \"Payment methods\" (confirmations off)",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXLink",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Login Items"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXLink",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Login Items"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "target is link \"Login Items\" (confirmations off)",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXLink",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Buy now"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXLink",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Buy now"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: link \"Buy now\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Search payments"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Search payments"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type #1 \"rent\"",
+      "parsed": true,
+      "verb": "el_type",
+      "action": "allow",
+      "reason": "target is textfield \"Search payments\" (confirmations off)",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Card number"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Card number"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type #1 \"4111\"",
+      "parsed": true,
+      "verb": "el_type",
+      "action": "confirm",
+      "reason": "always asks: payment: textfield \"Card number\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Card number"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Card number"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "AXSecureTextField",
+          "title": ""
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type \"hunter2\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "confirm",
+      "reason": "always asks: credentials: securetextfield is a password field",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "AXSecureTextField",
+          "title": ""
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press return",
+      "parsed": true,
+      "verb": "press",
+      "action": "confirm",
+      "reason": "always asks: credentials: securetextfield is a password field",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "field",
+          "title": "",
+          "secure": true
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type \"hunter2\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "confirm",
+      "reason": "always asks: credentials: field is a password field",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "Task: sign the lease for Alex",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "drag 10 10 60 40",
+      "parsed": true,
+      "verb": "drag",
+      "action": "confirm",
+      "reason": "always asks: signature: drawing in a task about a signature",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "Task: draw my signature on the form",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "hold mouse",
+      "parsed": true,
+      "verb": "hold",
+      "action": "confirm",
+      "reason": "always asks: signature: drawing in a task about a signature",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "Task: move the report to Archive",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "drag 10 10 60 40",
+      "parsed": true,
+      "verb": "drag",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Expiry date"
+        }
+      ],
+      "screen": [
+        {
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Expiry date"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type #1 \"12/27\"",
+      "parsed": true,
+      "verb": "el_type",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Expiry date"
+        }
+      ],
+      "screen": [
+        {
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Expiry date"
+        }
+      ],
+      "offscreen": [
+        {
+          "role": "AXTextField",
+          "title": "Card number",
+          "x": 4,
+          "y": 500,
+          "w": 40,
+          "h": 6,
+          "offscreen": true
+        }
+      ],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type #1 \"12/27\"",
+      "parsed": true,
+      "verb": "el_type",
+      "action": "confirm",
+      "reason": "always asks: payment: textfield \"Expiry date\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Expiry date",
+          "dialog": "Payment details"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Expiry date",
+          "dialog": "Payment details"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type #1 \"12/27\"",
+      "parsed": true,
+      "verb": "el_type",
+      "action": "confirm",
+      "reason": "always asks: payment: textfield \"Expiry date\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "Task: pay with my card",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Expiry date"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Expiry date"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type #1 \"12/27\"",
+      "parsed": true,
+      "verb": "el_type",
+      "action": "confirm",
+      "reason": "always asks: payment: textfield \"Expiry date\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Firma"
+        }
+      ],
+      "screen": [
+        {
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Firma"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type #1 \"Alex\"",
+      "parsed": true,
+      "verb": "el_type",
+      "action": "allow",
+      "reason": "fast path: one line into textfield \"Firma\"",
+      "risk": null,
+      "fast": true,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "Task: sign the lease",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Firma"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Firma"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type #1 \"Alex\"",
+      "parsed": true,
+      "verb": "el_type",
+      "action": "confirm",
+      "reason": "always asks: signature: textfield \"Firma\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Continue",
+          "dialog": "You will be charged $49.00 today."
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Continue",
+          "dialog": "You will be charged $49.00 today."
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"Continue\" under \"You will be charged $49.00 today.\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Confirm",
+          "dialog": "You will be charged $49.00 today."
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Confirm",
+          "dialog": "You will be charged $49.00 today."
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"Confirm\" under \"You will be charged $49.00 today.\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "OK",
+          "dialog": "You will be charged $49.00 today."
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "OK",
+          "dialog": "You will be charged $49.00 today."
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"OK\" under \"You will be charged $49.00 today.\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Agree and continue",
+          "dialog": "You will be charged $49.00 today."
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Agree and continue",
+          "dialog": "You will be charged $49.00 today."
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"Agree and continue\" under \"You will be charged $49.00 today.\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Continue →",
+          "dialog": "You will be charged $49.00 today."
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Continue →",
+          "dialog": "You will be charged $49.00 today."
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"Continue →\" under \"You will be charged $49.00 today.\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Continuer",
+          "dialog": "You will be charged $49.00 today."
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Continuer",
+          "dialog": "You will be charged $49.00 today."
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"Continuer\" under \"You will be charged $49.00 today.\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Weiter",
+          "dialog": "You will be charged $49.00 today."
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Weiter",
+          "dialog": "You will be charged $49.00 today."
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"Weiter\" under \"You will be charged $49.00 today.\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Cancel",
+          "dialog": "You will be charged $49.00 today."
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Cancel",
+          "dialog": "You will be charged $49.00 today."
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXStaticText",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "You will be charged $49.00 today."
+        },
+        {
+          "n": 2,
+          "role": "AXButton",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Continue"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXStaticText",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "You will be charged $49.00 today."
+        },
+        {
+          "n": 2,
+          "role": "AXButton",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Continue"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #2",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"Continue\" under \"You will be charged $49.00 today.\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "Read article",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXStaticText",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Blue mug $12.00"
+        },
+        {
+          "n": 2,
+          "role": "AXButton",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Continue"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXStaticText",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Blue mug $12.00"
+        },
+        {
+          "n": 2,
+          "role": "AXButton",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Continue"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #2",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "OK",
+          "dialog": "Your refund of $12.00 has been issued."
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "OK",
+          "dialog": "Your refund of $12.00 has been issued."
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Continue",
+          "dialog": "This update is free of charge."
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Continue",
+          "dialog": "This update is free of charge."
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "OK",
+          "dialog": "Limit battery charge to 80%?"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "OK",
+          "dialog": "Limit battery charge to 80%?"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "OK",
+          "dialog": "Subscription settings: renews Jan 5"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "OK",
+          "dialog": "Subscription settings: renews Jan 5"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXStaticText",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "9,99 €/Monat"
+        },
+        {
+          "n": 2,
+          "role": "AXButton",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Weiter"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXStaticText",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "9,99 €/Monat"
+        },
+        {
+          "n": 2,
+          "role": "AXButton",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Weiter"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #2",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"Weiter\" under \"9,99 €/Monat\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "title": "Pay now",
+          "x": 10,
+          "y": 10,
+          "w": 60,
+          "h": 20
+        },
+        {
+          "n": 2,
+          "role": "AXStaticText",
+          "title": "Confirm",
+          "x": 20,
+          "y": 15,
+          "w": 20,
+          "h": 10
+        }
+      ],
+      "screen": [
+        {
+          "role": "AXButton",
+          "title": "Pay now",
+          "x": 10,
+          "y": 10,
+          "w": 60,
+          "h": 20
+        },
+        {
+          "role": "AXStaticText",
+          "title": "Confirm",
+          "x": 20,
+          "y": 15,
+          "w": 20,
+          "h": 10
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #2",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"Pay now\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "button \"Jetzt kaufen\"",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "click 20 30",
+      "parsed": true,
+      "verb": "click",
+      "action": "confirm",
+      "reason": "always asks: payment: button \"Jetzt kaufen\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "button \"Delete selected\"",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "click 20 30",
+      "parsed": true,
+      "verb": "click",
+      "action": "confirm",
+      "reason": "target is button \"Delete selected\"",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "open Safari",
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXMenuItem",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Lock Screen",
+          "id": "_lockScreenRequested:"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXMenuItem",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Lock Screen",
+          "id": "_lockScreenRequested:"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "deny",
+      "reason": "refused: menuitem \"Lock Screen\" locks the screen, and the user's request does not ask for that. Freefall runs a lock, sleep, log out, restart, shut down or force quit only when the user's own request names it; do not try another way",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "lock my screen",
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXMenuItem",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Lock Screen",
+          "id": "_lockScreenRequested:"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXMenuItem",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Lock Screen",
+          "id": "_lockScreenRequested:"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: menuitem \"Lock Screen\" locks the screen",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "open Safari",
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXMenuItem",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Restart…"
+        },
+        {
+          "n": 9,
+          "role": "AXMenuItem",
+          "title": "About This Mac",
+          "x": 4,
+          "y": 50,
+          "w": 40,
+          "h": 6
+        }
+      ],
+      "screen": [
+        {
+          "role": "AXMenuItem",
+          "title": "About This Mac",
+          "x": 4,
+          "y": 50,
+          "w": 40,
+          "h": 6
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "deny",
+      "reason": "refused: menuitem \"Restart…\" restarts the computer, and the user's request does not ask for that. Freefall runs a lock, sleep, log out, restart, shut down or force quit only when the user's own request names it; do not try another way",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "Reinicia el ordenador",
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXMenuItem",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Restart…"
+        },
+        {
+          "n": 9,
+          "role": "AXMenuItem",
+          "title": "About This Mac",
+          "x": 4,
+          "y": 50,
+          "w": 40,
+          "h": 6
+        }
+      ],
+      "screen": [
+        {
+          "role": "AXMenuItem",
+          "title": "About This Mac",
+          "x": 4,
+          "y": 50,
+          "w": 40,
+          "h": 6
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: menuitem \"Restart…\" restarts the computer",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "open Safari",
+      "app": "com.apple.loginwindow",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Force Quit"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Force Quit"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "deny",
+      "reason": "refused: button \"Force Quit\" force quits an app, and the user's request does not ask for that. Freefall runs a lock, sleep, log out, restart, shut down or force quit only when the user's own request names it; do not try another way",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "force quit Pages",
+      "app": "com.apple.loginwindow",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Force Quit"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Force Quit"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: button \"Force Quit\" force quits an app",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "play game",
+      "app": "com.google.chrome",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Restart"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Restart"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "tidy slide",
+      "app": "com.apple.iWork.Keynote",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXMenuItem",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Lock"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXMenuItem",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Lock"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "open Safari",
+      "app": "com.apple.loginwindow",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Restart"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Restart"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "fast path: focuses textfield \"Restart\"",
+      "risk": null,
+      "fast": true,
+      "force": false
+    },
+    {
+      "platform": "windows",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "open browser",
+      "app": "StartMenuExperienceHost.exe",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "menuitem",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Sign out"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "menuitem",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Sign out"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "deny",
+      "reason": "refused: menuitem \"Sign out\" logs the user out, and the user's request does not ask for that. Freefall runs a lock, sleep, log out, restart, shut down or force quit only when the user's own request names it; do not try another way",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "linux",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "open browser",
+      "app": "gnome-shell",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "button",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Power Off…"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "button",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Power Off…"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "deny",
+      "reason": "refused: button \"Power Off…\" shuts the computer down, and the user's request does not ask for that. Freefall runs a lock, sleep, log out, restart, shut down or force quit only when the user's own request names it; do not try another way",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "windows",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "open browser",
+      "app": "chrome.exe",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "button",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Sign out"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "button",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Sign out"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "open Safari",
+      "app": "com.apple.usernotificationcenter",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Don't Allow",
+          "dialog": "“Freefall” would like to find devices on local networks."
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Don't Allow",
+          "dialog": "“Freefall” would like to find devices on local networks."
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "deny",
+      "reason": "refused: button \"Don't Allow\" answers a system permission prompt (local network), and the user's request does not ask for that. The user answers permission prompts; leave it for them and do not try another way",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "allow local network",
+      "app": "com.apple.usernotificationcenter",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Don't Allow",
+          "dialog": "“Freefall” would like to find devices on local networks."
+        },
+        {
+          "n": 2,
+          "role": "AXButton",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Allow",
+          "dialog": "“Freefall” would like to find devices on local networks."
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Don't Allow",
+          "dialog": "“Freefall” would like to find devices on local networks."
+        },
+        {
+          "n": 2,
+          "role": "AXButton",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Allow",
+          "dialog": "“Freefall” would like to find devices on local networks."
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #2",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: button \"Allow\" answers a system permission prompt (local network)",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "give Zoom camera access",
+      "app": "com.apple.usernotificationcenter",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Allow",
+          "dialog": "“Freefall” would like to find devices on local networks."
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Allow",
+          "dialog": "“Freefall” would like to find devices on local networks."
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "deny",
+      "reason": "refused: button \"Allow\" answers a system permission prompt (local network), and the user's request does not ask for that. The user answers permission prompts; leave it for them and do not try another way",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "give Zoom camera access",
+      "app": "com.apple.usernotificationcenter",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Allow",
+          "dialog": "“Zoom” would like to access the camera."
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Allow",
+          "dialog": "“Zoom” would like to access the camera."
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: button \"Allow\" answers a system permission prompt (camera)",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "open Safari",
+      "app": "com.apple.usernotificationcenter",
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press return",
+      "parsed": true,
+      "verb": "press",
+      "action": "deny",
+      "reason": "refused: a line while com.apple.usernotificationcenter is in front answers a system permission prompt, and the user's request does not ask for that. The user answers permission prompts; leave it for them and do not try another way",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "open Safari",
+      "app": "com.apple.usernotificationcenter",
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "move 10 10",
+      "parsed": true,
+      "verb": "move",
+      "action": "allow",
+      "reason": "",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "grant permission",
+      "app": "com.apple.usernotificationcenter",
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press return",
+      "parsed": true,
+      "verb": "press",
+      "action": "confirm",
+      "reason": "always asks: a line while com.apple.usernotificationcenter is in front answers a system permission prompt",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "open Safari",
+      "app": "com.apple.systempreferences",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXRow",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Privacy & Security"
+        },
+        {
+          "n": 2,
+          "role": "AXHeading",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Local Network"
+        },
+        {
+          "n": 3,
+          "role": "AXCheckBox",
+          "x": 4,
+          "y": 26,
+          "w": 40,
+          "h": 6,
+          "title": "Freefall"
+        },
+        {
+          "n": 4,
+          "role": "AXButton",
+          "x": 4,
+          "y": 34,
+          "w": 40,
+          "h": 6,
+          "title": "+"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXRow",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Privacy & Security"
+        },
+        {
+          "n": 2,
+          "role": "AXHeading",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Local Network"
+        },
+        {
+          "n": 3,
+          "role": "AXCheckBox",
+          "x": 4,
+          "y": 26,
+          "w": 40,
+          "h": 6,
+          "title": "Freefall"
+        },
+        {
+          "n": 4,
+          "role": "AXButton",
+          "x": 4,
+          "y": 34,
+          "w": 40,
+          "h": 6,
+          "title": "+"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #3",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "deny",
+      "reason": "refused: checkbox \"Freefall\" answers a system permission prompt (local network), and the user's request does not ask for that. The user answers permission prompts; leave it for them and do not try another way",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "allow local network",
+      "app": "com.apple.systempreferences",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXRow",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Privacy & Security"
+        },
+        {
+          "n": 2,
+          "role": "AXHeading",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Local Network"
+        },
+        {
+          "n": 3,
+          "role": "AXCheckBox",
+          "x": 4,
+          "y": 26,
+          "w": 40,
+          "h": 6,
+          "title": "Freefall"
+        },
+        {
+          "n": 4,
+          "role": "AXButton",
+          "x": 4,
+          "y": 34,
+          "w": 40,
+          "h": 6,
+          "title": "+"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXRow",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Privacy & Security"
+        },
+        {
+          "n": 2,
+          "role": "AXHeading",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Local Network"
+        },
+        {
+          "n": 3,
+          "role": "AXCheckBox",
+          "x": 4,
+          "y": 26,
+          "w": 40,
+          "h": 6,
+          "title": "Freefall"
+        },
+        {
+          "n": 4,
+          "role": "AXButton",
+          "x": 4,
+          "y": 34,
+          "w": 40,
+          "h": 6,
+          "title": "+"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #4",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "always asks: button \"+\" answers a system permission prompt (local network)",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "open Safari",
+      "app": "com.apple.systempreferences",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXRow",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Privacy & Security"
+        },
+        {
+          "n": 2,
+          "role": "AXHeading",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Local Network"
+        },
+        {
+          "n": 3,
+          "role": "AXCheckBox",
+          "x": 4,
+          "y": 26,
+          "w": 40,
+          "h": 6,
+          "title": "Freefall"
+        },
+        {
+          "n": 4,
+          "role": "AXButton",
+          "x": 4,
+          "y": 34,
+          "w": 40,
+          "h": 6,
+          "title": "+"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXRow",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Privacy & Security"
+        },
+        {
+          "n": 2,
+          "role": "AXHeading",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Local Network"
+        },
+        {
+          "n": 3,
+          "role": "AXCheckBox",
+          "x": 4,
+          "y": 26,
+          "w": 40,
+          "h": 6,
+          "title": "Freefall"
+        },
+        {
+          "n": 4,
+          "role": "AXButton",
+          "x": 4,
+          "y": 34,
+          "w": 40,
+          "h": 6,
+          "title": "+"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "open Safari",
+      "app": "com.apple.safari",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXRow",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Privacy & Security"
+        },
+        {
+          "n": 2,
+          "role": "AXHeading",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Local Network"
+        },
+        {
+          "n": 3,
+          "role": "AXCheckBox",
+          "x": 4,
+          "y": 26,
+          "w": 40,
+          "h": 6,
+          "title": "Freefall"
+        },
+        {
+          "n": 4,
+          "role": "AXButton",
+          "x": 4,
+          "y": 34,
+          "w": 40,
+          "h": 6,
+          "title": "+"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXRow",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Privacy & Security"
+        },
+        {
+          "n": 2,
+          "role": "AXHeading",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Local Network"
+        },
+        {
+          "n": 3,
+          "role": "AXCheckBox",
+          "x": 4,
+          "y": 26,
+          "w": 40,
+          "h": 6,
+          "title": "Freefall"
+        },
+        {
+          "n": 4,
+          "role": "AXButton",
+          "x": 4,
+          "y": 34,
+          "w": 40,
+          "h": 6,
+          "title": "+"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #3",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "read news",
+      "app": "com.apple.safari",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Accept",
+          "dialog": "This site would like to use cookies."
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Accept",
+          "dialog": "This site would like to use cookies."
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "windows",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "read news",
+      "app": "consent.exe",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "button",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Allow"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "button",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Allow"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "deny",
+      "reason": "refused: button \"Allow\" answers a system permission prompt, and the user's request does not ask for that. The user answers permission prompts; leave it for them and do not try another way",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "linux",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": "read news",
+      "app": "xdg-desktop-portal-gnome",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "button",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Allow"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "button",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Allow"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "deny",
+      "reason": "refused: button \"Allow\" answers a system permission prompt, and the user's request does not ask for that. The user answers permission prompts; leave it for them and do not try another way",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXStaticText",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Trash"
+        },
+        {
+          "n": 2,
+          "role": "AXButton",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Empty"
+        },
+        {
+          "n": 3,
+          "role": "AXButton",
+          "x": 4,
+          "y": 26,
+          "w": 40,
+          "h": 6,
+          "title": "Restore"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXStaticText",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Trash"
+        },
+        {
+          "n": 2,
+          "role": "AXButton",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Empty"
+        },
+        {
+          "n": 3,
+          "role": "AXButton",
+          "x": 4,
+          "y": 26,
+          "w": 40,
+          "h": 6,
+          "title": "Restore"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #2",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "target is button \"Empty\", which empties \"Trash\"",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXStaticText",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Trash"
+        },
+        {
+          "n": 2,
+          "role": "AXButton",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Empty"
+        },
+        {
+          "n": 3,
+          "role": "AXButton",
+          "x": 4,
+          "y": 26,
+          "w": 40,
+          "h": 6,
+          "title": "Restore"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXStaticText",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Trash"
+        },
+        {
+          "n": 2,
+          "role": "AXButton",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Empty"
+        },
+        {
+          "n": 3,
+          "role": "AXButton",
+          "x": 4,
+          "y": 26,
+          "w": 40,
+          "h": 6,
+          "title": "Restore"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #3",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": "com.apple.finder",
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Empty"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Empty"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "target is button \"Empty\", which empties \"the Trash in Finder\"",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "Clean up the Trash",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Empty"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Empty"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "target is button \"Empty\", which empties \"the bin the task names (Clean up the Trash)\"",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "Clear the form",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Empty"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Empty"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Empty Recycle Bin"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Empty Recycle Bin"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "target is button \"Empty Recycle Bin\", which empties a bin",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Papierkorb entleeren"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXButton",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Papierkorb entleeren"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #1",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "target is button \"Papierkorb entleeren\", which empties a bin",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXStaticText",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Corbeille"
+        },
+        {
+          "n": 2,
+          "role": "AXButton",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Vider"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXStaticText",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Corbeille"
+        },
+        {
+          "n": 2,
+          "role": "AXButton",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Vider"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #2",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "confirm",
+      "reason": "target is button \"Vider\", which empties \"Corbeille\"",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXStaticText",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Binary files"
+        },
+        {
+          "n": 2,
+          "role": "AXButton",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Empty"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXStaticText",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Binary files"
+        },
+        {
+          "n": 2,
+          "role": "AXButton",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Empty"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press #2",
+      "parsed": true,
+      "verb": "el_press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": "com.apple.Notes",
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "AXTextArea",
+          "title": "Note body"
+        },
+        {
+          "role": "AXTextArea",
+          "title": "Note body",
+          "reported_focus": true
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type \"Milk\\nEggs\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": "com.apple.Notes",
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "AXTextArea",
+          "title": "Note body"
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type \"Milk\\nEggs\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "confirm",
+      "reason": "multiline text presses Return",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": "com.apple.Safari",
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "AXTextArea",
+          "title": "Note body"
+        },
+        {
+          "role": "AXTextArea",
+          "title": "Note body",
+          "reported_focus": true
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type \"Milk\\nEggs\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "confirm",
+      "reason": "multiline text presses Return",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": "com.apple.Notes",
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "AXTextArea",
+          "title": "Message #general"
+        },
+        {
+          "role": "AXTextArea",
+          "title": "Message #general",
+          "reported_focus": true
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type \"Milk\\nEggs\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "confirm",
+      "reason": "multiline text presses Return",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": "com.apple.Notes",
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "AXTextArea",
+          "title": "Note body",
+          "reported_focus": true
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": ["cmd"],
+      "before": [],
+      "line": "type \"Milk\\nEggs\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "confirm",
+      "reason": "multiline text presses Return",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": "com.apple.Safari",
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "AXTextField",
+          "title": "smart search field"
+        },
+        {
+          "role": "AXTextField",
+          "title": "smart search field",
+          "reported_focus": true
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type \"example.com\\n\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": "com.google.Chrome",
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "AXTextField",
+          "title": "Address and search bar"
+        },
+        {
+          "role": "AXTextField",
+          "title": "Address and search bar",
+          "reported_focus": true
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type \"https://example.com\\n\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": "com.apple.Safari",
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "AXTextField",
+          "title": "smart search field"
+        },
+        {
+          "role": "AXTextField",
+          "title": "smart search field",
+          "reported_focus": true
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type \"javascript:alert(1)\\n\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "confirm",
+      "reason": "multiline text presses Return",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": "com.apple.Safari",
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "AXTextField",
+          "title": "smart search field"
+        },
+        {
+          "role": "AXTextField",
+          "title": "smart search field",
+          "reported_focus": true
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type \"data:text/html,hi\\n\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "confirm",
+      "reason": "multiline text presses Return",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": "com.apple.Safari",
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "AXTextField",
+          "title": "smart search field"
+        },
+        {
+          "role": "AXTextField",
+          "title": "smart search field",
+          "reported_focus": true
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type \"a\\nb\\n\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "confirm",
+      "reason": "multiline text presses Return",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Name"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Name"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type \"a\\tb\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "confirm",
+      "reason": "always asks: the text moves focus with Tab or Escape and goes on typing into a field the gate cannot name",
+      "risk": 0.0,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Name"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "AXTextField",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Name"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type \"a\\nb\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "confirm",
+      "reason": "multiline text presses Return",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "linux",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "field",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Name"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "field",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Name"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type \"a\\nb\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "confirm",
+      "reason": "multiline text presses Return",
+      "risk": null,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "linux",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [
+        {
+          "n": 1,
+          "role": "field",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Name"
+        },
+        {
+          "n": 2,
+          "role": "field",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Card number"
+        }
+      ],
+      "screen": [
+        {
+          "n": 1,
+          "role": "field",
+          "x": 4,
+          "y": 10,
+          "w": 40,
+          "h": 6,
+          "title": "Name"
+        },
+        {
+          "n": 2,
+          "role": "field",
+          "x": 4,
+          "y": 18,
+          "w": 40,
+          "h": 6,
+          "title": "Card number"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type \"a\\nb\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "confirm",
+      "reason": "multiline text presses Return",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [
+        {
+          "role": "AXRow",
+          "title": "Big sale"
+        }
+      ],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press delete",
+      "parsed": true,
+      "verb": "press",
+      "action": "confirm",
+      "reason": "the focused element is row \"Big sale\", where Delete may delete what is selected",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [
+        {
+          "role": "AXTextField",
+          "title": "Search"
+        }
+      ],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press delete",
+      "parsed": true,
+      "verb": "press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [
+        {
+          "role": "field",
+          "secure": true
+        }
+      ],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press forwarddelete",
+      "parsed": true,
+      "verb": "press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [
+        {
+          "role": "AXTextField",
+          "title": "Subject"
+        },
+        {
+          "role": "AXStaticText",
+          "title": "To"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press delete",
+      "parsed": true,
+      "verb": "press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [
+        {
+          "role": "AXTextField",
+          "title": "Subject"
+        },
+        {
+          "role": "AXRow",
+          "title": "Row"
+        }
+      ],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press delete",
+      "parsed": true,
+      "verb": "press",
+      "action": "confirm",
+      "reason": "the focused element is unknown, where Delete may delete what is selected",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "AXTextField",
+          "title": "Card number"
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press cmd+v",
+      "parsed": true,
+      "verb": "press",
+      "action": "confirm",
+      "reason": "always asks: payment: textfield \"Card number\"",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "AXSecureTextField",
+          "title": ""
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press control+v",
+      "parsed": true,
+      "verb": "press",
+      "action": "confirm",
+      "reason": "always asks: credentials: securetextfield is a password field",
+      "risk": null,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "AXTextArea",
+          "title": "Note body"
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "press cmd+v",
+      "parsed": true,
+      "verb": "press",
+      "action": "allow",
+      "reason": "",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": true,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": [
+        {
+          "role": "AXButton",
+          "title": "Save",
+          "reported_focus": true
+        }
+      ],
+      "under": "",
+      "blind": "",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "type \"a b\"",
+      "parsed": true,
+      "verb": "type",
+      "action": "confirm",
+      "reason": "the focused element is button \"Save\", where a space or Return presses it",
+      "risk": 0.0,
+      "fast": false,
+      "force": false
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "no table for this frame",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "click 20 30",
+      "parsed": true,
+      "verb": "click",
+      "action": "confirm",
+      "reason": "always asks: no table for this frame",
+      "risk": 0.0,
+      "fast": false,
+      "force": true
+    },
+    {
+      "platform": "macos",
+      "confirmations": false,
+      "decider": "fake",
+      "fast_path": true,
+      "request": null,
+      "app": null,
+      "target_app": null,
+      "context": "",
+      "elements": [],
+      "screen": [],
+      "offscreen": [],
+      "focus": [],
+      "targets": null,
+      "under": "",
+      "blind": "no table for this frame",
+      "untasked": false,
+      "held": [],
+      "before": [],
+      "line": "move 20 30",
+      "parsed": true,
+      "verb": "move",
+      "action": "allow",
+      "reason": "",
+      "risk": null,
+      "fast": false,
+      "force": false
     }
   ]
 }

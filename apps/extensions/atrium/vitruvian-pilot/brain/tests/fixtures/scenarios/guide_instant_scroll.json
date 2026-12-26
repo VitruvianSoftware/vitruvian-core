@@ -41,7 +41,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_5b587ac857394eb8b4ebd6a446304fa3",
+      "session": "s_448c2233edad410880b28b98118f6b5c",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -55,7 +55,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_5b587ac857394eb8b4ebd6a446304fa3",
+      "session": "s_448c2233edad410880b28b98118f6b5c",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -69,7 +69,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_5b587ac857394eb8b4ebd6a446304fa3",
+      "session": "s_448c2233edad410880b28b98118f6b5c",
       "ts": 0.1,
       "data": {
         "text": "scroll down"
@@ -79,32 +79,33 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_c8d6a95e4d564a1881f77cac1cce4c25",
-      "session": "s_5b587ac857394eb8b4ebd6a446304fa3",
-      "ts": 0.0002662090118974447,
+      "id": "evt_37588ee800814b26978065791c682d99",
+      "session": "s_448c2233edad410880b28b98118f6b5c",
+      "ts": 0.0005332919536158442,
       "data": {
-        "session": "s_5b587ac857394eb8b4ebd6a446304fa3",
+        "session": "s_448c2233edad410880b28b98118f6b5c",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
-        "voice_local": false
+        "voice_local": false,
+        "screen_local": true
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_be02b1d8ac9b4297b2b44d2cb5aa3828",
-      "session": "s_5b587ac857394eb8b4ebd6a446304fa3",
-      "ts": 0.00030150002567097545,
+      "id": "evt_2ffaa1caa1314e4db6f65e0466b9073c",
+      "session": "s_448c2233edad410880b28b98118f6b5c",
+      "ts": 0.0010455839801579714,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_aa06a6c1b2a3440dbdbea9c86e5c330e",
-      "session": "s_5b587ac857394eb8b4ebd6a446304fa3",
-      "ts": 0.0008713750285096467,
+      "id": "evt_aedef9e1fc2f42c0a14f015ed3dc9e15",
+      "session": "s_448c2233edad410880b28b98118f6b5c",
+      "ts": 0.0031694589415565133,
       "data": {
         "task_id": 1,
         "title": "scroll down",
@@ -115,9 +116,9 @@
     },
     {
       "type": "error",
-      "id": "evt_8253f83e114f4b07a8e3c810dae2dd56",
-      "session": "s_5b587ac857394eb8b4ebd6a446304fa3",
-      "ts": 0.0009704590192995965,
+      "id": "evt_70bbb97a30c24cfd9e8b80d0b74e1e4f",
+      "session": "s_448c2233edad410880b28b98118f6b5c",
+      "ts": 0.004000875051133335,
       "data": {
         "code": "instant",
         "message": "“scroll down” did not run: Guide mode never acts; switch to Background or Drive to run it"
@@ -125,9 +126,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_b8a375c58b7e447baca966c02c8044da",
-      "session": "s_5b587ac857394eb8b4ebd6a446304fa3",
-      "ts": 0.0010327500058338046,
+      "id": "evt_2c01908027704fd096271af2e5b3a0fd",
+      "session": "s_448c2233edad410880b28b98118f6b5c",
+      "ts": 0.00454779202118516,
       "data": {
         "task_id": 1,
         "title": "scroll down",

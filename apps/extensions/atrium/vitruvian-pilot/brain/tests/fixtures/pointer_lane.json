@@ -1356,7 +1356,7 @@
     },
     {
       "box": [10, 10, 9, 9],
-      "error": "ValueError: x1 must be greater than or equal to x0",
+      "error": "ValueError: box needs x0 <= x1 and y0 <= y1 (got (10, 10, 9, 9))",
       "frac": null,
       "h": 30,
       "rects": [[0, 0, 40, 30, 255, 255, 255]],
@@ -1364,7 +1364,7 @@
     },
     {
       "box": [0, 10, 5, 9],
-      "error": "ValueError: y1 must be greater than or equal to y0",
+      "error": "ValueError: box needs x0 <= x1 and y0 <= y1 (got (0, 10, 5, 9))",
       "frac": null,
       "h": 30,
       "rects": [[0, 0, 40, 30, 255, 255, 255]],
@@ -1372,7 +1372,7 @@
     },
     {
       "box": [6, 10, 5, 9],
-      "error": "ValueError: x1 must be greater than or equal to x0",
+      "error": "ValueError: box needs x0 <= x1 and y0 <= y1 (got (6, 10, 5, 9))",
       "frac": null,
       "h": 30,
       "rects": [[0, 0, 40, 30, 255, 255, 255]],
@@ -1462,6 +1462,36 @@
       "w": 400
     }
   ],
+  "privacy_inputs": {
+    "box_around": [
+      { "error": "box_around needs at least one rect", "points": [] },
+      { "ok": [-50, -60, 100, 140], "points": [[10, 20, 30, 40]] },
+      {
+        "ok": [-60, -79, 85, 96],
+        "points": [
+          [0, 5, 10, 10],
+          [20, 1, 5, 15]
+        ]
+      }
+    ],
+    "filter_rects": [
+      {
+        "filtered": [[0, 0, 10, 10]],
+        "rects": [
+          ["0", "0", "10", "10"],
+          [0, 0, 10, 10]
+        ]
+      },
+      { "filtered": [], "rects": [[0, 0, null, 10]] },
+      { "filtered": [], "rects": [[0, 0, 10]] },
+      { "filtered": [], "rects": [[0, 0, true, 10]] },
+      { "filtered": [[10, 10, 20, 20]], "rects": [[10, 10, 20, 20]] }
+    ],
+    "lit_outside_rects": [
+      { "frac": 1.0, "rects": [[0, 0, 10]] },
+      { "frac": 0.0, "rects": [[10, 10, 20, 20]] }
+    ]
+  },
   "runs": {
     "ack_timeout": {
       "expect": {
@@ -2591,11 +2621,44 @@
         "dispatched": ["click 140 106"],
         "first_press": true,
         "first_state": [0.5, 0.5, 0.0, 0.0, 0.0],
-        "lines": ["click 140 106", "click 230 172", "move 230 172"],
+        "lines": ["click 140 106", "click 230 172"],
         "obs_frame_ids_increase": true,
         "obs_requests_some": true,
         "obs_sizes": [[300, 220]],
         "obs_state_len": [5],
+        "seen": [
+          [
+            "config",
+            {
+              "features": [],
+              "package_version": "freefall-test",
+              "platform": "macos",
+              "protocol_version": 106,
+              "type": "config"
+            }
+          ],
+          [
+            "view",
+            {
+              "display": { "h": 300, "w": 400, "x": 0, "y": 0 },
+              "type": "view",
+              "wanted": { "h": 140, "w": 200, "x": 100, "y": 80 }
+            }
+          ],
+          ["warmup", { "type": "warmup" }],
+          ["session_begin", { "session_id": "<sid>", "type": "session_begin" }],
+          [
+            "instruction",
+            {
+              "frame_id": 0,
+              "session_id": "<sid>",
+              "text": "Click the \"Search\" button",
+              "type": "instruction"
+            }
+          ],
+          ["obs*", 13],
+          ["session_end", { "session_id": "<sid>", "type": "session_end" }]
+        ],
         "seen_head": [
           [
             "config",
@@ -2935,9 +2998,10 @@
             ],
             null
           ]
-        ]
+        ],
+        "timed": true
       },
-      "varies": ["inference_ms", "seen", "step_ms_count", "steps"]
+      "varies": ["inference_ms", "step_ms_count", "steps"]
     },
     "guard_mid_run": {
       "expect": {
@@ -2947,7 +3011,7 @@
         "dispatched": ["click 140 106"],
         "first_press": true,
         "first_state": [0.5, 0.5, 0.0, 0.0, 0.0],
-        "lines": ["click 140 106", "click 230 172", "move 230 172"],
+        "lines": ["click 140 106", "click 230 172"],
         "obs_frame_ids_increase": true,
         "obs_requests_some": true,
         "obs_sizes": [[300, 220]],
@@ -3292,7 +3356,8 @@
             ],
             null
           ]
-        ]
+        ],
+        "timed": true
       },
       "varies": ["inference_ms", "seen", "step_ms_count", "steps"]
     },
@@ -5092,21 +5157,13 @@
     "scrolls": {
       "expect": {
         "authorization": null,
-        "capture": { "h": 220, "w": 300, "x": 50, "y": 40 },
-        "detail": "",
-        "dispatched": [
-          "scroll 170 172 0 -80",
-          "scroll 170 172 0 -80",
-          "scroll 170 172 0 -80"
-        ],
-        "first_press": true,
+        "capture": null,
+        "detail": "field 'scroll' must be -1..1, not 2.0",
+        "dispatched": [],
+        "first_press": false,
         "first_state": [0.5, 0.5, 0.0, 0.0, 0.0],
-        "inference_ms": [12.5, 12.5, 12.5, 12.5],
-        "lines": [
-          "scroll 170 172 0 -80",
-          "scroll 170 172 0 -80",
-          "scroll 170 172 0 -80"
-        ],
+        "inference_ms": [],
+        "lines": [],
         "obs_frame_ids_increase": true,
         "obs_requests_some": true,
         "obs_sizes": [[300, 220]],
@@ -5141,7 +5198,7 @@
               "type": "instruction"
             }
           ],
-          ["obs*", 13],
+          ["obs*", 1],
           ["session_end", { "session_id": "<sid>", "type": "session_end" }]
         ],
         "seen_head": [
@@ -5178,13 +5235,10 @@
         "seen_last": [
           ["session_end", { "session_id": "<sid>", "type": "session_end" }]
         ],
-        "states": [
-          [0.4, 0.6, 0.0, 0.0, 0.0],
-          [0.5, 0.5, 0.0, 0.0, 0.0]
-        ],
-        "status": "done",
-        "step_ms_count": 4,
-        "steps": 4
+        "states": [[0.5, 0.5, 0.0, 0.0, 0.0]],
+        "status": "error",
+        "step_ms_count": 0,
+        "steps": 0
       },
       "possible_states": [
         [0.4, 0.6, 0.0, 0.0, 0.0],

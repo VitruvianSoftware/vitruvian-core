@@ -1,8 +1,7 @@
 diff --git a/app/Sources/FreefallClient/Brand.swift b/app/Sources/FreefallClient/Brand.swift
-index 7477beb5a..b2d28ab60 100644
 --- a/app/Sources/FreefallClient/Brand.swift
 +++ b/app/Sources/FreefallClient/Brand.swift
-@@ -3,11 +3,37 @@ import Foundation
+@@ -3,11 +3,37 @@
  /// The name the client gives itself in text a person sees or hears: overlay
  /// labels and cards, VoiceOver announcements and notices. `FREEFALL_BRAND_NAME`
  /// sets it for an app that ships this client under its own name; without it
@@ -43,14 +42,13 @@ index 7477beb5a..b2d28ab60 100644
 +    }
  }
 diff --git a/app/Sources/FreefallClient/UI/BuddyViews.swift b/app/Sources/FreefallClient/UI/BuddyViews.swift
-index 705ff6dfd..ae6eb8ad8 100644
 --- a/app/Sources/FreefallClient/UI/BuddyViews.swift
 +++ b/app/Sources/FreefallClient/UI/BuddyViews.swift
-@@ -1,6 +1,177 @@
+@@ -1,5 +1,176 @@
  import AppKit
 +import Combine
  import SwiftUI
- 
++
 +/// Snapshot of animation and accessibility inputs passed to a custom companion
 +/// body renderer on each frame (Patch 007).
 +public struct CompanionRenderContext: Equatable, Sendable {
@@ -220,11 +218,10 @@ index 705ff6dfd..ae6eb8ad8 100644
 +        }
 +    }
 +}
-+
+ 
  /// The Drop: a circle (r 9, centre 16,16 in a 28 pt box) with a tangent point
  /// at (3, 3), which is the hotspot.
- public struct DropShape: Shape {
-@@ -45,43 +216,84 @@ struct BuddyGlyph: View {
+@@ -45,43 +216,84 @@
      }
  }
  
@@ -238,9 +235,10 @@ index 705ff6dfd..ae6eb8ad8 100644
      public var time: Double = 0
      public var breath: Double = 0
      public var burst: Double? = nil  // seconds since a done burst started
-+    public var pointerDelta: CGSize = .zero
- 
+-
 -    public init(state: BuddyState, micLevel: Double = 0, time: Double = 0, breath: Double = 0, burst: Double? = nil) {
++    public var pointerDelta: CGSize = .zero
++
 +    @ObservedObject private var registry = CompanionRendererRegistry.observer
 +
 +    public init(state: BuddyState, micLevel: Double = 0, time: Double = 0, breath: Double = 0, burst: Double? = nil,
@@ -251,10 +249,12 @@ index 705ff6dfd..ae6eb8ad8 100644
          self.time = time
          self.breath = breath
          self.burst = burst
-+        self.pointerDelta = pointerDelta
-     }
- 
+-    }
+-
 -    var glow: (Color, CGFloat, CGFloat) {
++        self.pointerDelta = pointerDelta
++    }
++
 +    func glow(customColor: Color?) -> (Color, CGFloat, CGFloat) {
          switch state {
          case .waiting, .paused: return (Theme.Palette.hold.opacity(0.45), 7, 4)
@@ -316,7 +316,7 @@ index 705ff6dfd..ae6eb8ad8 100644
                          .frame(width: 22, height: 22)
                          .scaleEffect(1.3 + lv * 1.3)
                          .opacity(0.22)
-@@ -109,13 +321,6 @@ public struct BuddyView: View {
+@@ -109,13 +321,6 @@
              DropShape().stroke(.white.opacity(0.95), lineWidth: 1.6)
              BuddyGlyph(state: state)
          }
@@ -331,10 +331,9 @@ index 705ff6dfd..ae6eb8ad8 100644
  }
  
 diff --git a/app/Sources/FreefallClient/UI/Overlay.swift b/app/Sources/FreefallClient/UI/Overlay.swift
-index a0f71cb33..5eb73e24c 100644
 --- a/app/Sources/FreefallClient/UI/Overlay.swift
 +++ b/app/Sources/FreefallClient/UI/Overlay.swift
-@@ -59,33 +59,58 @@ struct PillFrameKey: PreferenceKey {
+@@ -73,6 +73,7 @@
  /// Everything drawn on one screen: ink, trail, ripple, buddy, bubble, pill.
  struct OverlayRootView: View {
      @ObservedObject var model: BuddyModel
@@ -342,14 +341,23 @@ index a0f71cb33..5eb73e24c 100644
      /// Quartz origin of this screen (global points, top-left).
      let origin: CGPoint
      let size: CGSize
- 
-+    init(model: BuddyModel, origin: CGPoint, size: CGSize) {
+@@ -80,6 +81,14 @@
+     var screens: [PillPlacement.Screen] = []
+     var index = 0
+     @ViewState private var pillSize = PillPlacement.defaultSize
++
++    init(model: BuddyModel, origin: CGPoint, size: CGSize, screens: [PillPlacement.Screen] = [], index: Int = 0) {
 +        self.model = model
 +        self.origin = origin
 +        self.size = size
++        self.screens = screens
++        self.index = index
 +    }
-+
+ 
      func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
+ 
+@@ -102,30 +111,49 @@
+     }
  
      var body: some View {
 +        let _ = registry.revision
@@ -370,6 +378,12 @@ index a0f71cb33..5eb73e24c 100644
 +            : CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
 +        let screenMargin = max(60, bodySize + 32)
 +        let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -screenMargin, dy: -screenMargin).contains(tip)
+         let ownsPill = PillPlacement.owner(tip: pose.tip, screens: screens).map { $0 == index } ?? true
+         let visible = screens.indices.contains(index)
+             ? screens[index].visible.offsetBy(dx: -origin.x, dy: -origin.y) : CGRect(origin: .zero, size: size)
+-        let pillCenter = PillPlacement.center(body: center, size: pillSize, visible: visible)
++        let pillCenter = PillPlacement.center(body: center, size: pillSize, visible: visible,
++                                              extraDrop: (bodySize - Theme.Buddy.size) * (12.0 / 28.0))
          ZStack(alignment: .topLeading) {
              Color.clear
              if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
@@ -400,7 +414,7 @@ index a0f71cb33..5eb73e24c 100644
                      .frame(width: 26, height: 26)
                      .scaleEffect(0.4 + 1.2 * k)
                      .opacity(max(0, 0.7 * (1 - k)))
-@@ -93,29 +118,37 @@ struct OverlayRootView: View {
+@@ -133,17 +161,24 @@
                      .allowsHitTesting(false)
              }
              if model.visible && onThisScreen {
@@ -430,18 +444,23 @@ index a0f71cb33..5eb73e24c 100644
                      SpeechBubble(bubble: b, time: pose.time, tailOnLeft: !flip)
                          .frame(width: w, height: h, alignment: flip ? .trailing : .leading)
                          .position(x: x, y: center.y)
-                         .allowsHitTesting(false)
-                 }
--                // Pill: centred on the body centre, its centre 22 pt + half height below it.
-+                // Pill: centred on the body centre, keeping the same visual clearance below custom body sizes.
-+                let pillGap = Theme.Buddy.pillGap + (bodySize - Theme.Buddy.size) * (12.0 / 28.0)
-                 PillContent(model: model, time: pose.time)
-                     .background(GeometryReader { g in
-                         Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
-                     })
-                     .frame(width: 600, height: 60)
--                    .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
-+                    .position(x: center.x, y: center.y + pillGap + 15)
-             }
-         }
-         .coordinateSpace(name: "overlay")
+diff --git a/app/Sources/FreefallClient/UI/PillPlacement.swift b/app/Sources/FreefallClient/UI/PillPlacement.swift
+--- a/app/Sources/FreefallClient/UI/PillPlacement.swift
++++ b/app/Sources/FreefallClient/UI/PillPlacement.swift
+@@ -43,12 +43,14 @@
+     /// Pill centre for a buddy body centre `c`: centred under the body; above
+     /// it when there is no room below; then moved the least to lie inside
+     /// `visible` less `margin`. A pill wider than the screen keeps its right
+-    /// end, where Cancel and Now are.
+-    static func center(body c: CGPoint, size: CGSize, visible v: CGRect) -> CGPoint {
++    /// end, where Cancel and Now are. `extraDrop` (patch 007): how much further
++    /// the pill sits from a custom body larger than the drop.
++    static func center(body c: CGPoint, size: CGSize, visible v: CGRect, extraDrop: CGFloat = 0) -> CGPoint {
+         let area = v.insetBy(dx: margin, dy: margin)
+         guard area.width > 0, area.height > 0 else { return CGPoint(x: v.midX, y: v.midY) }
+         let hw = size.width / 2, hh = size.height / 2
+         let x = size.width >= area.width ? area.maxX - hw : min(max(c.x, area.minX + hw), area.maxX - hw)
++        let drop = Self.drop + extraDrop
+         var y = c.y + drop
+         if y + hh > area.maxY { y = c.y - drop }
+         y = size.height >= area.height ? area.minY + hh : min(max(y, area.minY + hh), area.maxY - hh)
