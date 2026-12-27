@@ -2822,7 +2822,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "a message's picture is left out",
-        group: "platform",
+        group: "tool-runtime",
         relative: "Sources/VitruvianAtrium/UI/ToolPanels/BlockTreeView.swift",
         before: "                                        imageAlt: words(msg.imageAlt)))\n",
         after: "                                        imageAlt: nil))\n",
@@ -2830,7 +2830,7 @@ pub const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         name: "every block keeps its protocol id",
-        group: "platform",
+        group: "tool-runtime",
         relative: "Sources/VitruvianAtrium/UI/ToolPanels/BlockTreeView.swift",
         before: "            default: return nil\n            }\n        }\n        func kind(of block: UIBlock) -> Kind? {\n",
         after: "            default: return block.id\n            }\n        }\n        func kind(of block: UIBlock) -> Kind? {\n",
