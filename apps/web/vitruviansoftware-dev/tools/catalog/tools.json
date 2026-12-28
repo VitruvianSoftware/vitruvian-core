@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-26T14:29:09Z",
+  "generated": "2026-12-28T19:12:38Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -546,14 +546,14 @@
       "summary": {
         "en": "Build touch dashboards and cast them to Google Nest Hub and Cast displays over your local network (powered by DashHub)."
       },
-      "version": "0.1.21",
+      "version": "0.1.22",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-hub",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-hub-v0.1.21/VitruvianHub-0.1.21-tool.zip",
-        "sha256": "72ba76488e593a7dd5317b0568738d26ca0c2e72e21263b9db0dcd106863bd30",
-        "size": 9771317
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-hub-v0.1.22/VitruvianHub-0.1.22-tool.zip",
+        "sha256": "591eab72798bde4d1a478281ccd9e847a5365892615853ee1df19ecb5d5984a0",
+        "size": 12453947
       },
       "uses": ["notify", "open", "storage"],
       "commands": [
@@ -658,14 +658,14 @@
       "summary": {
         "en": "Preview of a screen agent for your Mac, built on the open-source Freefall project: type what to do and Pilot plans it with a model and acts through Vitruvian Atrium, in Dry run, Background or Drive."
       },
-      "version": "0.1.33",
+      "version": "0.1.34",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-pilot",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.33/VitruvianPilot-0.1.33-tool.zip",
-        "sha256": "193132ed63ccc508cb55d1f1b28660799a922e4759f433eef16428fbbb27d23c",
-        "size": 16449682
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.34/VitruvianPilot-0.1.34-tool.zip",
+        "sha256": "7dd895da289735d6682e01ba8171ef1086f1f790c8ef5c0b425a4834f28ae95c",
+        "size": 16820302
       },
       "uses": ["notify", "open", "storage"],
       "commands": [
