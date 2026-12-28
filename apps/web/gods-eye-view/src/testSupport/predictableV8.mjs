@@ -157,19 +157,19 @@ export function predictableTests(
           env: childEnv(),
         },
       );
-      const report = `${run.stdout}\n${run.stderr}`;
-      assert.equal(run.status, 0, report);
-      // The child ran the named tests, each once, and nothing else: a name
-      // the pattern missed would not run, and any other result (Node's for
-      // a file none of whose tests ran, say) is another file's.
       let written = '';
       try {
         written = readFileSync(resultsFile, 'utf8');
       } catch {
         // No results written: the names will not match.
       }
-      const results = topLevelResults(written);
+      const report = `${run.stdout}\n${run.stderr}`;
       const detail = `${report}\n${written}`;
+      assert.equal(run.status, 0, detail);
+      // The child ran the named tests, each once, and nothing else: a name
+      // the pattern missed would not run, and any other result (Node's for
+      // a file none of whose tests ran, say) is another file's.
+      const results = topLevelResults(written);
       assert.deepEqual(
         results
           .map((result) =>
