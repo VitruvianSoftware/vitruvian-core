@@ -64,9 +64,6 @@ server makes `tmp/stage-<16hex>` (after the temp folder's per-boot cleanup). The
 stage's own `tgd`, which removes the stage; the server removes what is left of it after a
 failed commit. A connection lost during the upload leaves the stage in the temp folder, and
 the next boot's cleanup or the next uninstall removes it.
-A RAM try is a tmpfs that `tgd commit --ram` mounts over
-`/vendor/tinkerglass` itself (creating the empty mount point once); a real install or an uninstall
-unmounts it first.
 
 Why `/data/tinkerglass`, and why labeled `system_data_file`: under enforcing SELinux the stock UI
 domain `dji_services` may not write `/data/local/tmp`, and on `vendor_data_file` it may use files
@@ -108,16 +105,15 @@ puts each file on `/data`, `dji_services` copies it over, and `su` reads it back
 `dji_blackbox` DUML handler ([blackbox.ts](../host/core/src/blackbox.ts); the contract's `blackbox`). The
 rest is in `/data/tinkerglass/current` with `flat.index` as its index.
 
-Both are reached through the control protocol (below): status, settings, files, logs, stop, reload,
-the kill switch and the reboot are the same requests on both. Install, uninstall, start and start at
+Both are reached through the control protocol (below): status, settings, files, logs, stop, reload
+and the reboot are the same requests on both. Install, uninstall, start and start at
 power-on differ, so the host has a backend for each layout: the versioned one is
 [install.ts](../host/core/src/install.ts), the flat one
 [flatbackend.ts](../host/core/src/flatbackend.ts). [backend.ts](../host/core/src/backend.ts) picks one
-from the firmware contract and says which parts the goggles have (a RAM try, the USB mode, a
-rollback): `tg` and the web app ask that and never look at the layout, so a change for one model
+from the firmware contract and says which parts the goggles have (the USB mode, a rollback): `tg` and the web app ask that and never look at the layout, so a change for one model
 stays out of the other's code.
 
-Sessions, boot start, the kill switch, status, log and settings are `tgd`'s on both. For the flat layout
+Sessions, boot start, status, log and settings are `tgd`'s on both. For the flat layout
 it is built with `TG_FLAT` (the contract header of a platform with `install_flat`):
 without `install.c` and `selinux.c`, and `index.c` reads `flat.index`. The N3 has no tinkerglass USB mode,
 so hosts use the server they push over ADB (`tinkerglass_link --socket`, a build for this layout). It
@@ -133,6 +129,16 @@ before it replaces it and writes it back when the new one does not start. Files 
 dropped mods go once the new version runs. An uninstall removes the `/cache` boot trigger first, then
 our flat `/vendor` files and `/data/tinkerglass/current`; DJI's files are left untouched.
 
+### Other mods
+
+Before it writes anything, an install on either layout looks for other mod frameworks
+([other-mods.ts](../host/core/src/other-mods.ts)) and refuses while one is active: its programs, a replaced
+library, a boot property or trigger, or a running process. What those tools' own uninstallers leave behind
+(settings, pictures) is only a warning, since the user could not clear it with them. tinkerglass never removes
+another mod's files. `tg doctor` and the diagnostics scan ([diagnostics.ts](../host/core/src/diagnostics.ts))
+show the same findings. The scan only reads; the app's diagnostics page offers the normal uninstall next to its
+result.
+
 ## Processes and SELinux domains
 
 Nothing of ours runs inside DJI's daemons except the stock UI, `dji_glasses`, and only when `tgd`
@@ -141,7 +147,7 @@ started it. Which domain a part runs in depends on who started `tgd`:
 | Part | Process | Started by | Domain at boot start | Domain in a host session |
 |---|---|---|---|---|
 | boot trigger (the fixed command line) | `sh -c` under DJI's `upgrade_test` | `start_dji_system.sh` → `product_config.sh` → `start_upgrade_test.sh -r` → `upgrade_test load_cmd` → `system()` | `start_dji_system` | — |
-| `tgd boot` / `tgd start` (launcher, supervisor) | `tgd` | init (`tinkerglass_boot` in `boot.rc`, after the trigger's `ctl.loadrc`) / the ADB shell through `runcon` (`tg start`, install, temporary install, the app) | `dji_services` (exec label `dji_services_exec`) | `dji_services` too |
+| `tgd boot` / `tgd start` (launcher, supervisor) | `tgd` | init (`tinkerglass_boot` in `boot.rc`, after the trigger's `ctl.loadrc`) / the ADB shell through `runcon` (`tg start`, install, the app) | `dji_services` (exec label `dji_services_exec`) | `dji_services` too |
 | `tgd status`, `commit`, `arm`, … | short-lived `tgd` | core.link, for a request (or the ADB shell by hand) | — | the server's domain: `dji_services` in a session, `su` for the host's own server |
 | modded UI | `dji_glasses` (DJI's binary), child of `tgd` | `tgd` (fork, exec with `LD_PRELOAD`) | `dji_services` | `dji_services` |
 | loader, `core.display`, `core.menu`, mod libraries (`background`, `sounds`) | inside that `dji_glasses` | `LD_PRELOAD` (loader first) | same as the UI | same as the UI |
@@ -204,6 +210,13 @@ Result:
   background layer's opacity, set to 0 and back: never its visibility, which the UI reads back as
   state; hiding the layer moved the UI's key focus to it and could leave the UI blank), and
   screenshots on request (`run/display/screencap.req`).
+  While a popup is the topmost view, `CoreGroup_Draw` and the image, frame and text views' `Draw`
+  return at once for a view that lies completely under opaque pixels of its card (`cull.h`). The UI
+  paints in software, and after a large change its next two updates repaint that area too.
+  The frame file `run/display/popup` is a link to a file in `/tmp` (RAM, 4.6 MB for the console, only
+  while it is open); `tg_ui` reserves the room first and uses a plain file on `/data` when there is
+  none. `core.display` empties the file of an app that crashed. When a popup closes, its card goes
+  first; the console then saves its place aside while it gives the buttons back.
   The console key: LEFT on the home screen opens the console. The gate is DJI's own: the root's
   cursor-key handler acts only while the root's focus is its `DuOSDView` child (with the menu, a
   drawer, the quick bar or a dialog open the focus is elsewhere), and on the home screen it does
@@ -214,8 +227,16 @@ Result:
   started with `TG_LAUNCHED_BY=menu` like a tap). A second press while the console starts starts
   a second instance that cannot take the popup lock and exits. With core.display's `console_key`
   setting off (it is on by default), LEFT reaches the UI untouched. Every new popup slides in
-  from the right edge (ease-out over `limits.popup_slide_ms`), moved on the UI thread; frames copied
-  meanwhile are invalidated in the popup's own coordinates.
+  from the right edge (ease-out over `limits.popup_slide_ms`), moved on the UI thread. A slow
+  round of the UI makes the slide longer, not its steps bigger (`slide.h`); the console draws its
+  content as the first frame (`tg_ui_open_popup_drawn`), so none has to be copied meanwhile. Frames
+  copied meanwhile are invalidated in the popup's own coordinates. A step has to fit the panel's 17 ms:
+  the card's opaque lines are copied, not blended, and until the slide ends a still picture of the
+  screen before it, taken from the last framebuffer while the app draws, stands in for the UI's views
+  below the card, whose icons the UI unpacks at every paint.
+  The worker looks at files and locks every 20 ms; the console key, a button sound and a new popup
+  frame wake it at once (an eventfd, and `tg_ui`'s datagrams on `run/display/ui-sound.sock`: a sound,
+  or `f` for a frame). A frame whose datagram is lost, or from an app with an older `tg_ui`, waits for the 20 ms.
   It also draws the status pills (`badge.h`): a card left of DJI's bottom readouts, as tall as
   their icons (`contract/device.json` `status_badge`), with the pills the mods declare
   (`home.pills` in mod.json, [mods.md](mods.md#home)) in Home order. Each pill is a `pill=` line
@@ -284,8 +305,7 @@ and swaps `current`; the running UI keeps its mapped files), then writes `run/sw
 modded UI (which is past its settle time), drops what the old version left for its next UI
 (`run/launch.after-*`, whose ids name the old version's entries, and `run/reload.req`), and
 starts the new version's UI at once, with no stock UI in between; the new UI's core.menu drops
-every launch request from before it. Health, finalize and rollback work as for a start. Not switched in place:
-a move between RAM and `/vendor` (the commit stops the session then).
+every launch request from before it. Health, finalize and rollback work as for a start.
 
 A new `tgd` hands over. Before the switch the supervisor compares the sha256 of its own binary
 (`/proc/self/exe`) with the new version's `bin/tgd`. When they differ it stops the UI, the hub
@@ -293,7 +313,7 @@ and the apps as for a switch and execs the new `tgd start`: the same pid, so ini
 the session lock and core.link's view of the session stay; its descriptors are close-on-exec,
 so the new `tgd` takes the locks again. The new `tgd` starts the new UI at once (the old one is
 past its settle time). `--handover` tells it that no UI runs: a stop asked for during the switch
-is not stale for it, and when it does not start (that stop, the kill switch, a failure) it starts
+is not stale for it, and when it does not start (that stop, a failure) it starts
 the stock UI. This is what lets an update over a session's connection (the USB link) change `tgd` without ADB:
 core.link restarts with the session, the USB functions stay (they belong to `tg-usbd`, not the
 session), and the client reconnects on the same interface, with no re-enumeration.
@@ -311,7 +331,8 @@ PC Display panel, eyepiece-pc) and `tg dev open` write them; an app started from
 as `su` instead, with the shell's environment. One protocol for every writer
 (`device/sdk/tg_request.h`): a request has a name of its own, so none replaces another; it is
 written as `.<name>` and renamed into place, so `core.menu` never reads half of one; `core.menu`
-claims it by renaming exactly that file away before reading it (every 100 ms); a writer that waits
+claims it by renaming exactly that file away before reading it (woken by inotify, and every 100 ms in any
+case); a writer that waits
 for its request to be taken and gives up removes its own file, never another's. The requests need
 the mods running; a new UI drops the ones from before it unread.
 
@@ -326,14 +347,13 @@ extra safety.
 
 An install writes the new version next to the running one (as `.build-<dir>` until it is
 complete) and swaps `current`. Each commit returns a fresh install ID, even if it reuses the
-same directory, and first writes it atomically to the one receipt, `state/install_id` (target,
+same directory, and first writes it atomically to the one receipt, `state/install_id` (`vendor`,
 ID, directory, rollback target); a second slot, `state/install_id.next`, that test builds of
 this design left goes with it. The rollback target is the last version known good: a commit
 on top of a version still awaiting health, the same version included, keeps that version's
-target; otherwise it is the version replaced. A RAM try cannot hide a real update while that
-target is pending. Once the healthy finish has run, an identical reinstall has no previous
+target; otherwise it is the version replaced. Once the healthy finish has run, an identical reinstall has no previous
 version. A current version without a matching receipt (the swap failed after the receipt was
-written, a revert, a RAM try in between) is unknown: it needs a fresh install to settle or
+written, a revert in between) is unknown: it needs a fresh install to settle or
 revert, and commits delete no other version for it (its rollback target may be among them).
 If the receipt rename succeeded but its directory sync failed, the failure reports the new ID
 and rollback target; it is usable now but not confirmed durable. A changed fixed boot rc is
@@ -341,7 +361,7 @@ staged first and published (or removed for a no-rc version) only after `current`
 power loss in between leaves an old rc on a no-rc version, `tgd boot` stays stock. The
 supervisor records the directory it actually launched, including after an in-place switch.
 The host waits for that directory's health before sending `tgd settle <new> <id> arm|disarm`.
-With `/vendor` locked, `tgd` checks the directory, install ID, target (RAM or real) and a live
+With `/vendor` locked, `tgd` checks the directory, install ID and a live
 session's matching healthy report before it
 deletes old versions and applies the requested boot setting. A cleanup warning does not fail
 an install; failure to restore read-only or apply the boot setting does. The host reports that
@@ -365,7 +385,7 @@ From that version on, installing an older version with a newer host must keep wo
 later version keeps three things compatible:
 
 - the upload stage layout (`tmp/stage-<16hex>/files/...` as the host fills it) and the bundle's
-  own `tgd commit <stage> [--ram]` interface (its arguments, its exit code and the receipt
+  own `tgd commit <stage> --id <id>` interface (its arguments, its exit code and the receipt
   `state/install_id` it writes): core.link stages, the older bundle's own `tgd` commits;
 - the requests core.link answers by running `tgd`: the commands, their arguments and exit codes
   (below) stay;
@@ -398,8 +418,7 @@ A busy version takes `/vendor` space until its program ends (a restart at the la
 next install, finalize, rollback or uninstall. A commit short of space deletes idle leftovers;
 with a valid receipt it keeps `current` and its pending rollback target and deletes other idle
 versions. If a current install has no trustworthy receipt it keeps all published versions; with
-none current it can delete them. During a RAM try a real commit short of space is refused
-instead; it can retry once the try has ended (a restart or `tg dev push --undo`).
+none current it can delete them.
 
 An uninstall holds the exclusive `/vendor` lock from before stopping the session until `current` and the run tree are removed. A starting supervisor holds a shared
 lock until it holds `session.lock`, has cleared stale stop requests and resolved the version.
@@ -417,8 +436,7 @@ boot start explicitly. Manual session admission can wait.
 It deletes idle versions and reports how many busy ones remain, inert (no `current`, no boot
 rc); with none left it removes `/vendor/tinkerglass` itself. Without `current` the host finds no
 `tgd` to run, so only the next install removes such a version.
-In a RAM try the same rules apply inside its tmpfs; a busy version there goes when the try
-ends. Start and boot never remount `/vendor` for cleanup.
+Start and boot never remount `/vendor` for cleanup.
 
 ### USB mode
 
@@ -436,8 +454,7 @@ everything in adbd's cgroup, setsid children of an ADB shell and a session start
 included (the first try, from a detached child, left USB unbound and the goggles dark). The
 service switches about 3 s after tgd answered, which ends the host's ADB connection. The goggles come back as the same USB device (same VID/PID; only bcdDevice and the
 interfaces differ), so the browser's access carries over and the page reconnects over the
-control link by itself. The mode then lasts until the goggles restart. A temporary install has no
-`boot.rc`, so it cannot switch. The interfaces:
+control link by itself. The mode then lasts until the goggles restart. The interfaces:
 
 | Interface | Function | Use |
 |---|---|---|
@@ -555,7 +572,7 @@ the tags fetched and fails without them, locally it skips with a note.
 | `reload` | a fresh UI with the mods (`run/reload.req`) |
 | `launch` | an app, as a tap in the menu starts it (below) |
 | `power` | reboot, or switch off as the power button does: the session does it, as for `tgd power` (`run/power.req`; it stops the apps, the hub and the link first, so the answer comes before the link closes; `CODE_NO_UI` when no session runs) |
-| `start`, `stop`, `boot`, `rollback`, `uninstall`, `leave_ram`, `usb`, `journal` | `tgd start`, `stop`, `arm`/`disarm`/`safe`, `rollback`, `uninstall [--purge]`, `leave-ram`, `usb on|off|switch`, `journal` (below) |
+| `start`, `stop`, `boot`, `rollback`, `uninstall`, `usb`, `journal` | `tgd start`, `stop`, `arm`/`disarm`/`safe`, `rollback`, `uninstall [--purge]`, `usb on|off|switch`, `journal` (below) |
 | `new_stage`, `commit`, `settle`, `revert`, `switch_version` | the install: a stage in the temp folder, the stage's own `tgd commit`, `tgd settle`/`revert` with the receipt's id, and `run/switch.req` for a running session |
 | `shell_exec`, `shell_open`/`input`/`resize`/`close` | root shell for developer tools (one-shot commands and an interactive PTY, streaming output in `ShellData` events): used by the web root terminal, remote screen, file pull, `tg dev shell`/`snap`/`key`/`open`, `tg ui`, `tg logs --all` and `tg screencast --serve`/`--stop`. Each `shell_exec` runs in a process group and a thread of its own, so the interface keeps answering (the web app's status poll included) and its answer may overtake earlier ones; at most `limits.link_shell_execs_max` (4) at once (`CODE_BUSY` beyond), killed with its group at the deadline its client chose (`timeout_ms`, `CODE_TIMEOUT`, also while the client reads none of its output; 0: none, as `tg dev shell <cmd>` sends; the host's helpers use `limits.link_shell_exec_ms`, 60 s, and wait a little longer) or when its client leaves or says Hello again. The answer comes when the command's output ends: a command that leaves a child in the background redirects its output (`foo >/dev/null 2>&1 &`), or the answer waits for the deadline |
 
@@ -693,8 +710,7 @@ reads its output:
   `/vendor` after an uninstall (`Uninstalled`), the USB mode's files and `sys.usb.config`
   (`UsbState`).
 
-**Requests that end the link.** A stop or `boot never` with a session running, and leaving a
-running RAM try, end the session and so the connections it serves (the USB link interfaces). On
+**Requests that end the link.** A stop with a session running ends the session and so the connections it serves (the USB link interfaces). On
 such a connection the server answers `CODE_ENDING` first and runs `tgd` after the answer is sent;
 the host then waits for the connection to go, reconnects (ADB, or the link once a new session
 runs) and checks that the session stopped. A revert or an uninstall on a session's connection
@@ -716,9 +732,9 @@ warning until a status read shows `/vendor` read-only again.
 3. upload: `new_stage`, then every file with `write_file` into `<stage>/files/`. The host keeps
    up to 8 chunks of 12 KiB in flight (a window of requests), so the link's round trip does not
    set the speed (a 3.9 MB install of 79 files took 3.0 s over USB, about 1.3 MB/s);
-4. commit: the stage's own `tgd commit <stage> [--ram]` writes `/vendor`. This is the dangerous
+4. commit: the stage's own `tgd commit <stage>` writes `/vendor`. This is the dangerous
    write: the progress lines say `writing`, and `tg` and the app say so until the step ends;
-5. USB mode: over ADB, a real install puts the goggles into the tinkerglass USB mode
+5. USB mode: over ADB, an install puts the goggles into the tinkerglass USB mode
    (`enterUsbMode`); when the switch cannot be confirmed the install carries on over ADB with a
    warning;
 6. start: a running session switches in place (`switch_version`; a new `tgd` hands over, above),
@@ -764,18 +780,35 @@ tinkerglass settings app, the web app's form for a mod's `config` stays as the f
 Implemented: `device/lib/ui` (`tg_ui.h`; a program opts in with `"use": ["ui"]`) and the
 settings app `core.settings` (More → tinkerglass, on the N3 tinkerglass in the main menu, the only entry tinkerglass adds there, or LEFT
 on the home screen: core.display's console key). It is a
-console with a rail of four categories: Home (read-only status: cards, a row per mod that
-declares one, devices and viewers, recent errors: [mods.md](mods.md#home)), Mods (one row per mod;
+console with a rail of five categories: Home (status: cards, a row per mod that
+declares one, devices and viewers, recent errors; OK on a card or row flips the mod's switch or starts
+its app: [mods.md](mods.md#home)), Mods (one row per mod;
 its page holds everything of it: first its menu entries by their `kind`, a switch or what starts its
 app, then its status card if its `page` block asks for one, its settings, and read-only the strings only the web app sets),
 Logs (tinkerglass.log and the logs mods
 declare, in Atkinson Hyperlegible Mono with INF/WRN/ERR badges, warnings and errors by default;
 three dropdowns pick the log, the level and the mod, Left/Right move between them and OK on a line
-shows it in full) and System (reboot, stop until reboot, off permanently: buttons that ask first).
-It opens on the rail at the last category. Up/Down stop at the ends. Right or OK enters a category
-that has a row to select (Home without errors has none); Left or Back returns to the rail; Back
+shows it in full), System (reboot, stop until reboot, off permanently: buttons that ask first) and
+Info (read-only, on one screen: version, uptime, CPU load (the share of time all cores were busy, neither
+idle nor waiting for I/O, between two refreshes, with the load average) and RAM (`MemAvailable`); the CPU's
+temperature, the median of the SoC monitor's channels (`paths.soc_monitor`, `temp0`…, millidegrees; DJI
+starts the monitor and keeps it running, the console only reads it and shows nothing while its `start`
+reads 0); the radio's and the battery's temperature and the fan's speed from DJI's log
+(`tgc_dji_report`, up to 1 MiB back: a report comes every 1 to 6 s, the log can grow by 30 KB/s); the free
+space of the data and vendor partitions. Usage bars turn amber at 80 % and red at 95 %; the partitions' also
+mark the Info tab, so only they are read while another category shows. One `TG_ITEM_METER` tile per reading,
+each a function and a line in `settings.c`'s `INFO` table). It opens on the rail at the last category.
+Up/Down stop at the ends. Right or OK enters a category that has a row to select (Home without
+errors or a mod that has a menu entry has none), or Info while rows are hidden below; there Up/Down scroll a row at a time (the
+toolkit's `scroll` mode: `sel` is how many rows are above); Left or Back returns to the rail; Back
 on the rail closes. The Mods list is in name order; a row only opens its page (Right or OK); on the page Left/Right
 adjust a field or flip the switch, and Back returns to the list.
+With an RC Motion 3 pointing at a row selects it and a trigger click is OK; on a choice its left
+arrow steps back and anything else forward, on a slider only the bar reacts and sets the value
+clicked. A click beside the card closes the console (a mod's page is applied first). A category is
+chosen by clicking it, also
+from a mod's page (which is applied, as by Back). Its joystick pushed left on the home screen opens
+the console too.
 The rail's LIVE footer shows the mods that declare a `footer`. The host writes the
 settings schema into the installed version (`settings`). A setting marked `"live"` in `mod.json`
 is saved to `config/<id>.conf` as it changes and its mod notices the change itself, so a choice
@@ -792,8 +825,8 @@ When the flag cannot be set at closing, the console withdraws its request. Witho
 toggle or an action is requested at once and an app once the console's popup is released (the app
 opens its own); the console writes the request before it closes, to say "Not started" when it
 cannot, and only names it into place after. System acts on tinkerglass itself: reboot the goggles, stop
-the mods until the next power-on (`run/stop.req`), and turn tinkerglass off for good (the kill
-switch, `state/disabled`, then the same stop). Each ends the app once its request is written; the session
+the mods until the next power-on (`run/stop.req`), and turn tinkerglass off for good (start at
+power-on off by removing `state/armed`, then the same stop). Each ends the app once its request is written; the session
 does the rest. A request that cannot be written keeps the console open with a red note: a Turn off
 whose stop failed says so and can be retried, one whose marker failed stops the mods and says
 they still start at power-on.
@@ -1008,10 +1041,10 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
    that needs ADB (install, stop, start, power-on start, the report, developer mode) closes the
    link and connects ADB; afterwards the app releases ADB and opens the link again when the mods
    run in the tinkerglass mode. Never both at once.
-2. **Install.** The mods as cards, the bundle's defaults ticked; Install (on `/vendor`, starts the
-   mods now; always the primary action) or "Just try it" (RAM until the goggles restart; over an
-   installed version only on previews). Boot start
+2. **Install.** The mods as cards; Review shows what changes, Install installs it (on `/vendor`,
+   starts the mods now). Boot start
    is never switched on here: off on a first install, an armed one stays armed on an update.
+   Until it was first on, the overview highlights its switch as the step after the install.
    On an untested firmware without the connect-time question, Install asks once.
 3. **Progress.** Steps, a ring and the time left ([progress.ts](../host/web/src/lib/progress.ts)):
    the upload from measured bytes per second (an earlier upload's speed until then), the stock
@@ -1040,7 +1073,7 @@ for design work ([demo.ts](../host/web/src/lib/demo.ts); not in builds).
 
 ## Boot start
 
-Boot start is **opt-in** (`tg boot on`, or an install with `--boot-start`) and offered per firmware
+Boot start is **opt-in** (`tg boot on`, or its switch in the app) and offered per firmware
 (`contract/firmware.json`). On fw 01.00.1600 init reads no rc file from writable storage, so
 the start goes through DJI's saved-command hook: `tgd` plants one fixed command line in
 `/cache/upgrade_test`, `upgrade_test` runs it once on the next boot, it makes init parse
