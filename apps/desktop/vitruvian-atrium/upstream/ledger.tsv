@@ -672,9 +672,9 @@ d21c5faccb3d8e637d4514e2900fb8dd81244d20	72842f4292c8837fbffd2f27ed89d80e991b394
 2145f96ad265f64ba9fff3d595b4e8ce47bd6fcd	4e08326434f5474fcf37411e693ce4c967999248	2026-11-23	skipped	names a generated test copy this fork retired (Tests/generate_sources.py)	test(switcher): disambiguate the generated title contract filename (#4351)
 dfb5d6041f477b5549d4afd3529b930188cce21c	e3e7ccf74e74b005c88e1be5168de88504a0b828	2026-11-23	ported	#7203	fix(agents): label partial costs in Cursor trends and activity (#4353)
 4ee990e8a14182a67bed19083b25112030ef5eb7	7493db8df902f60ba21593662fd05a7ff3f3910d	2026-11-23	skipped	touches only upstream-only paths	docs: clarify reconnect and usage behavior before the next update
-2a6e0f08ba1d2a59967f1fab51f87d03ac287e99	27589465f890b90917009bdb23f65069090f3bbf	2026-11-23	pending	-	fix(agents): count dated Cursor activity without usage totals (#4354)
-98e24a5a752b6c5605f0a08fb33440b2aa568114	556bb4f79fe0a7ba664c15fa689adb6ba690fabc	2026-11-23	pending	-	fix(switcher): refresh titles after the first successful observation (#4355)
-56f290dc576e838bd800dd3db36cbbde60a2e5aa	d3b848e6ca3cf5c8a320ddc2e0795cbc51331cf9	2026-11-23	pending	-	fix(mic-mute): keep inputs muted when topology observation fails (#4356)
+2a6e0f08ba1d2a59967f1fab51f87d03ac287e99	27589465f890b90917009bdb23f65069090f3bbf	2026-11-23	ported	#7208	fix(agents): count dated Cursor activity without usage totals (#4354)
+98e24a5a752b6c5605f0a08fb33440b2aa568114	556bb4f79fe0a7ba664c15fa689adb6ba690fabc	2026-11-23	ported	#7208	fix(switcher): refresh titles after the first successful observation (#4355)
+56f290dc576e838bd800dd3db36cbbde60a2e5aa	d3b848e6ca3cf5c8a320ddc2e0795cbc51331cf9	2026-11-23	ported	#7208	fix(mic-mute): keep inputs muted when topology observation fails (#4356)
 3305f82915a2ce2fc92182cd76ed3ea324011f2c	db4ebb2411edc29553e16a14df6ab382669f4ea2	2026-11-23	pending	-	fix(mic-mute): reject events from retired control registrations (#4359)
 bdbbb473b4d2c1a5d44a18de8d0276d3b5c4c71d	9ffd41bf1d166e46e4e27efea1067afc99f815f0	2026-11-23	pending	-	fix(display): play slider feedback after a confirmed speaker change (#4361)
 603f5d47d8d3e120eb505579e7dc871cc08285bd	236e16bb9f542d83b0f548bd0037efb8f430fe0a	2026-11-23	pending	-	fix(display): bind slider feedback to the physical speaker endpoint (#4363)
