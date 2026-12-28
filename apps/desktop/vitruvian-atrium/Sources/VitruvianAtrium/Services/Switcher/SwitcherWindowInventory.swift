@@ -25,10 +25,10 @@ package struct SwitcherInventorySpaces {
 /// Window server and workspace notifications mark what to read again; the
 /// walk runs on `queue` and main adopts its result.
 @MainActor
-final class SwitcherWindowInventory {
+package final class SwitcherWindowInventory {
     private var remembered = WindowEnumerator.WindowList(items: [], sourceItems: [])
     private var observers: [NSObjectProtocol] = []
-    private var screenObserver: NSObjectProtocol?
+    private var screenObservers: [NSObjectProtocol] = []
     private var pendingRefresh: DispatchWorkItem?
     private var refreshInFlight = false
     private var spaces = SwitcherInventorySpaces()
@@ -74,16 +74,31 @@ final class SwitcherWindowInventory {
                 MainActor.assumeIsolated { self?.workspaceChanged(name, pid: pid) }
             }
         }
-        screenObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            // Delivered on the main queue.
-            MainActor.assumeIsolated { self?.invalidate() }
-        }
+        screenObservers = Self.observeScreenChanges { [weak self] in self?.invalidate(pid: $0) }
         needsFullRefresh = true
         refresh()
+    }
+
+    /// `invalidate` takes the process whose windows to read again, or nil for all.
+    package static func observeScreenChanges(in center: NotificationCenter = .default,
+                                             invalidate: @escaping @MainActor @Sendable (pid_t?) -> Void)
+        -> [NSObjectProtocol] {
+        // Both are delivered on the main queue.
+        let displays = center.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                          object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { invalidate(nil) }
+        }
+        // Displays can share a Space, and receive(_:) ignores WindowServer moves for our own windows.
+        let windowScreen = center.addObserver(forName: NSWindow.didChangeScreenNotification,
+                                              object: nil, queue: .main) { note in
+            let window = note.object as? NSWindow
+            MainActor.assumeIsolated {
+                guard let window, window.level == .normal,
+                      WindowEnumerator.ownWindowID(for: window) != nil else { return }
+                invalidate(ProcessInfo.processInfo.processIdentifier)
+            }
+        }
+        return [displays, windowScreen]
     }
 
     private func workspaceChanged(_ name: NSNotification.Name, pid: pid_t?) {
@@ -123,8 +138,8 @@ final class SwitcherWindowInventory {
         pendingWindowIDs = []
         for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         observers = []
-        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
-        screenObserver = nil
+        for observer in screenObservers { NotificationCenter.default.removeObserver(observer) }
+        screenObservers = []
         SwitcherWindowEvents.shared.stop()
         titles.stop()
         remembered = WindowEnumerator.WindowList(items: [], sourceItems: [])

@@ -35,6 +35,7 @@ enum SwitcherRememberedSelectionTests {
     static func run(_ suite: TestSuite) {
         guardChecks(suite)
         selectionChecks(suite)
+        ownWindowScreenChanges(suite)
     }
 
     private static func guardChecks(_ suite: TestSuite) {
@@ -162,5 +163,60 @@ enum SwitcherRememberedSelectionTests {
         let capped = select()
         suite.expect(capped.items.count == WindowEnumerator.maximumCount && capped.items.contains { $0.pid == 300 },
                      "the visible cap reserves an entry for another app on a crowded desktop")
+    }
+
+    private final class Requests { var requests: [pid_t?] = [] }
+
+    /// One of the app's windows as AppKit describes it, without showing it.
+    private final class OwnWindow: NSWindow {
+        var number = 42
+        var takesKey = true
+        var shown = true
+        override var windowNumber: Int { number }
+        override var canBecomeKey: Bool { takesKey }
+        override var isVisible: Bool { shown }
+        override var isMiniaturized: Bool { false }
+
+        init() {
+            super.init(contentRect: CGRect(x: 0, y: 0, width: 640, height: 480), styleMask: .titled,
+                       backing: .buffered, defer: true)
+            isReleasedWhenClosed = false
+        }
+    }
+
+    private static func ownWindowScreenChanges(_ suite: TestSuite) {
+        let editor = OwnWindow()
+        suite.expect(WindowEnumerator.ownWindowID(for: editor) == 42,
+                     "a visible titled capture editor is eligible for the inventory")
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let inventory = Requests()
+        let center = NotificationCenter()
+        let observers = SwitcherWindowInventory.observeScreenChanges(in: center) { inventory.requests.append($0) }
+        defer { for observer in observers { center.removeObserver(observer) } }
+        center.post(name: NSWindow.didMoveNotification, object: editor)
+        suite.expect(inventory.requests.isEmpty, "ordinary movement leaves the inventory idle")
+        center.post(name: NSWindow.didChangeScreenNotification, object: editor)
+        suite.expect(inventory.requests == [pid], "a screen change refreshes only the editor's process")
+
+        let helpers: [(String, (OwnWindow) -> Void)] = [
+            ("the Switcher panel", {
+                $0.styleMask = .borderless
+                $0.level = .statusBar
+            }),
+            ("a borderless window", { $0.styleMask = .borderless }),
+            ("a floating titled window", { $0.level = .floating }),
+            ("a window unable to become key", { $0.takesKey = false }),
+            ("a hidden window", { $0.shown = false }),
+            ("an unallocated window", { $0.number = -1 }),
+        ]
+        for (name, configure) in helpers {
+            let helper = OwnWindow()
+            helper.number = 43
+            configure(helper)
+            center.post(name: NSWindow.didChangeScreenNotification, object: helper)
+            suite.expect(inventory.requests == [pid], "a screen change for \(name) leaves the inventory idle")
+        }
+        center.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        suite.expect(inventory.requests == [pid, nil], "a display configuration change still refreshes the whole inventory")
     }
 }
