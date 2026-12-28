@@ -1,4 +1,4 @@
-# base	da0efb5e43273ce8bd5901362079726b9843d62d	tree	531d13067afafa0288f15fc4c1c291d5b0c29e16
+# base	cbde284ecdd9c157a9fea81ee7459b4967f9d840	tree	d372a11b8204a90fd6ee92045fe7dfadb1c8bedc
 .cargo/	deleted	Upstream Rust Cargo config not used by Swift Atrium extension
 .gitattributes	deleted	Upstream repository metadata excluded from vendored assets
 .github/	deleted	Upstream GitHub workflows excluded from vendored assets

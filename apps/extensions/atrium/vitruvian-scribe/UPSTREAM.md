@@ -4,9 +4,9 @@
 
 - **Upstream repository:** https://github.com/cjpais/handy
 - **License:** MIT (Copyright (c) 2025 CJ Pais)
-- **Pinned commit:** `da0efb5e43273ce8bd5901362079726b9843d62d` (2026-12-10, `fix: sign RPM packages for RPM 6 / Fedora 45 (#2624)`)
-- **Pinned tree:** `531d13067afafa0288f15fc4c1c291d5b0c29e16`
-- **Last synced:** `2026-12-14`
+- **Pinned commit:** `cbde284ecdd9c157a9fea81ee7459b4967f9d840` (2026-12-21, `fix: keep model table column headers inside their columns (#2692)`)
+- **Pinned tree:** `d372a11b8204a90fd6ee92045fe7dfadb1c8bedc`
+- **Last synced:** `2026-12-28`
 
 ### Vendored Tree (`upstream/`)
 
