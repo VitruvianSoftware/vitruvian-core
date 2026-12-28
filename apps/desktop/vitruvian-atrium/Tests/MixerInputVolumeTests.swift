@@ -172,12 +172,11 @@ enum MixerInputVolumeContract {
         }
 
         /// The HAL reporting a change of one property of an object, the way
-        /// CoreAudio calls the listeners registered on it.
+        /// CoreAudio calls the listeners registered on it: with the address,
+        /// scope included, each one registered.
         static func notify(_ d: UInt32, _ selector: UInt32, element: UInt32 = 0) {
-            var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
-                                                     mElement: element)
             for (key, registered) in procs where key.d == d && key.s == selector && key.e == element {
-                for (proc, client) in registered { _ = proc(d, 1, &address, client) }
+                call(registered, for: key)
             }
         }
 
