@@ -54,7 +54,6 @@ final class SwitcherWindowTitles {
                 continue
             }
             elements[pid] = windows
-            observed.removeValue(forKey: pid)
             let request = UUID()
             let generation = generation
             pending[pid] = request
@@ -62,13 +61,10 @@ final class SwitcherWindowTitles {
             queue.async { [self] in
                 func active() -> Bool { lifecycleLock.withLock { self.generation == generation } }
                 guard active() else { return }
-                var recovered = false
                 func register(_ operation: () -> AXError) -> AXError {
                     let result = operation()
                     guard result == .cannotComplete, active() else { return result }
-                    let retry = operation()
-                    if retry == .success || retry == .notificationAlreadyRegistered { recovered = true }
-                    return retry
+                    return operation()
                 }
                 var created: AXObserver?
                 let result = register { AXObserverCreate(pid, SwitcherWindowTitles.callback, &created) }
@@ -86,16 +82,17 @@ final class SwitcherWindowTitles {
                     }
                 }
                 let handoff = SwitcherAXHandoff(value: observer)
-                DispatchQueue.main.async { [self, accepted, recovered] in
+                DispatchQueue.main.async { [self, accepted] in
                     guard self.generation == generation, pending[pid] == request else { return }
                     detach(pid: pid)
                     pending.removeValue(forKey: pid)
-                    observed[pid] = accepted
+                    let previouslyObserved = observed.updateValue(accepted, forKey: pid) ?? []
                     if let observer = handoff.value, !accepted.isEmpty {
                         observers[pid] = observer
                         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
-                        // A change before the retry succeeded won't produce a notification.
-                        if recovered { onChange?(pid) }
+                        // A newly covered window may have been renamed since the snapshot.
+                        // Compare window IDs so fresh AX handles from that reread cannot trigger another.
+                        if !accepted.isSubset(of: previouslyObserved) { onChange?(pid) }
                     }
                 }
             }
@@ -107,7 +104,7 @@ final class SwitcherWindowTitles {
     func refreshUnobserved(in items: [SwitcherItem], accessibilityGranted: Bool) {
         guard generation != nil, accessibilityGranted else { return }
         let owners = SwitcherSupport.ownersWithUnobservedTitles(
-            in: items, observed: observed, ownPID: ProcessInfo.processInfo.processIdentifier)
+            in: items, observed: observed, pending: Set(pending.keys), ownPID: ProcessInfo.processInfo.processIdentifier)
         for pid in owners { onChange?(pid) }
     }
 
