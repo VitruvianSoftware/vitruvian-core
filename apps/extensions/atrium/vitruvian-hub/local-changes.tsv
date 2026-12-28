@@ -7,7 +7,7 @@
 # prefix (exact match beats prefix, longest prefix wins). See UPSTREAM.md and SYNC.md.
 #
 # change: added (only here), modified (both, but different), deleted (only upstream)
-# base	f34125c4c2769caf4521d15ad85921a51541d835	tree	a7baabf73c3e18c2372740bafa2310deb64b295d
+# base	92f45b8fb4702558cee8db4667cbcc7cb11f27b4	tree	57933076e83d21f54d168df4b7dada997865fda2
 # path	change	why
 .dockerignore	deleted	Docker build ignore file not needed in the shipped Atrium runtime bundle.
 .github/	deleted	Upstream CI workflows are not shipped in the Atrium extension runtime bundle.

@@ -2,7 +2,7 @@
 
 - **Upstream repository:** https://github.com/alexistb2904/DashHub
 - **License:** MIT (Copyright (c) 2026 Alexis Thierry-Bellefond)
-- **Pinned commit:** `f34125c4c2769caf4521d15ad85921a51541d835` (2026-12-28, `Merge branch 'feat/desktop-widgets': Escape closes a sheet from the moment it shows`)
+- **Pinned commit:** `92f45b8fb4702558cee8db4667cbcc7cb11f27b4` (2026-12-28, `Bump DashHub to 0.5.5 and DashHub Server to 0.1.15`)
 - **Last synced:** `2026-12-28`
 - **Local changes ledger:** [`local-changes.tsv`](./local-changes.tsv)
 - **Sync runbook:** [`SYNC.md`](./SYNC.md)
