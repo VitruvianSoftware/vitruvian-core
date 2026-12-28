@@ -59,6 +59,8 @@ enum DisplaySpeakerVolumeTests {
         /// monitors such as the Samsung S34C65xT that latch silent at zero.
         let unmutedReads: UInt16
         var rejectUnmute = false
+        /// Whether an unmute could be checked afterwards.
+        var answersUnmuteCheck = true
         var writes: [String] = []
         var restore: BrightnessSupport.SpeakerLevel?
         /// An unmute still owed after leaving zero, as the service keeps it
@@ -86,7 +88,8 @@ enum DisplaySpeakerVolumeTests {
             -> (level: BrightnessSupport.SpeakerLevel, muted: Bool?)? {
             BrightnessSupport.applySpeakerChange(change, hasNativeMute: hasNativeMute,
                 unmutesLeavingZero: unmutesLeavingZero, keySettings: settings,
-                unmuteCeiling: unmuteCeiling ?? settings.ceiling(for:), restore: &restore, needsUnmute: &needsUnmute,
+                unmuteCeiling: unmuteCeiling ?? settings.ceiling(for:),
+                canVerifyUnmute: { self.answersUnmuteCheck }, restore: &restore, needsUnmute: &needsUnmute,
                 read: { code in
                     if code == BrightnessSupport.audioVolumeCode { return (self.raw, self.maximum) }
                     guard let muted = self.muted else { return nil }
@@ -324,6 +327,10 @@ enum DisplaySpeakerVolumeTests {
         suite.expect(loud == nil && speakers.muted == true
                         && speakers.writes == ["volume:1", "mute:off", "mute:on"],
                      "a nonstandard unmute that restores a loud volume is silenced and reports nothing")
+        speakers = ScriptedSpeakers(raw: 0, muted: false, unmutedReads: 0)
+        speakers.answersUnmuteCheck = false
+        suite.expect(speakers.apply(.set(volume: 0.05, muted: nil)) == nil && speakers.writes.isEmpty,
+                     "a monitor that could not be checked afterwards is never unmuted")
         suite.expect(BrightnessSupport.unmutesLeavingZero(muteReply: 0, maximum: 2)
                         && !BrightnessSupport.unmutesLeavingZero(muteReply: 2, maximum: 2)
                         && !BrightnessSupport.unmutesLeavingZero(muteReply: 0, maximum: 1),

@@ -189,6 +189,9 @@ enum BrightnessRig {
         var fingerprint: String
         /// Where it hangs off the IORegistry, which keys its DDC path.
         var location: String
+        /// The registry entry of its DDC endpoint; another one once the
+        /// monitor left and came back, nil when it has none.
+        var registryEntryID: UInt64?
         /// The level the system pipeline reports; nil when it does not answer.
         var systemLevel: Float?
         var monitor: Monitor?
@@ -206,6 +209,7 @@ enum BrightnessRig {
             self.monitor = monitor
             self.systemLevel = systemLevel
             fingerprint = "monitor-\(id)"
+            registryEntryID = UInt64(id)
             location = "port-\(id)"
         }
 
@@ -436,11 +440,14 @@ enum BrightnessRig {
                         return BrightnessService.ExternalService(
                             identity: BrightnessSupport.ServiceIdentity(ioDisplayLocation: display.location,
                                                                         ordinal: index + 1),
-                            service: monitor,
+                            service: monitor, registryEntryID: display.registryEntryID,
                             chipAddress: BrightnessSupport.ddcChipAddress(
                                 epicProviderClass: monitor.behindConverter
                                     ? BrightnessSupport.hdmiConverterProviderClass : nil))
                     }
+                },
+                endpointIsConnected: { [unowned self] entry in
+                    entry != nil && self.displays.contains { $0.online && $0.registryEntryID == entry }
                 },
                 writeI2C: { [unowned self] service, chip, _, bytes, count in
                     let monitor = service as! Monitor
