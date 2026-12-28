@@ -43,7 +43,8 @@ mod tests {
     use std::time::Duration;
     use crate::tle_mirror::{
         celestrak_group_url, curl_args, has_omm, mirror_with_fetcher, server_group_url, server_omm_url,
-        verify_client_groups_mirrored, HttpResponse, CURL_ARGS, MIRRORED_GROUPS,
+        verify_client_groups_mirrored, HttpResponse, CURL_ARGS, FETCH_BUDGET, MIRRORED_GROUPS,
+        RETRY_DELAY,
     };
 
     /// The app's files: the test's runfiles under `bazel test` (`data` in
@@ -234,6 +235,7 @@ mod tests {
             &tmp,
             &["stations", "visual", "geo", "galileo"],
             Duration::ZERO,
+            || false,
             |url| {
                 let group = url
                     .split("GROUP=")
@@ -275,6 +277,57 @@ mod tests {
         assert!(!tmp.join("geo.json").exists());
         assert!(has_omm(tle) && !has_omm("<html>error</html>") && !has_omm("[]"));
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// When time runs out, the groups already fetched are kept, the rest are
+    /// reported without a fetch, and their old files stay.
+    #[test]
+    fn out_of_time_keeps_what_was_fetched_and_skips_the_rest() {
+        let tmp = std::env::temp_dir().join(format!("gev_tle_budget_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("visual.json"), "previous visual\n").unwrap();
+
+        let tle = r#"[{"NORAD_CAT_ID":25544}]"#;
+        let fetched = std::cell::Cell::new(0);
+        let failed = mirror_with_fetcher(
+            &tmp,
+            &["stations", "visual", "geo"],
+            Duration::ZERO,
+            || fetched.get() >= 1,
+            |_| {
+                fetched.set(fetched.get() + 1);
+                Ok(HttpResponse { status: 200, body: tle.to_string() })
+            },
+        )
+        .unwrap();
+
+        let stations = std::fs::read_to_string(tmp.join("stations.json")).unwrap();
+        let visual = std::fs::read_to_string(tmp.join("visual.json")).unwrap();
+        let geo_exists = tmp.join("geo.json").exists();
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert_eq!(fetched.get(), 1);
+        assert_eq!(
+            failed,
+            vec![
+                "visual: not fetched, the run is out of time",
+                "geo: not fetched, the run is out of time"
+            ]
+        );
+        assert_eq!(stations, tle);
+        assert_eq!(visual, "previous visual\n");
+        assert!(!geo_exists);
+    }
+
+    /// The budget plus one last group that times out twice has to end inside
+    /// the workflow's `timeout-minutes: 15`, with two minutes left for checkout,
+    /// the build and the publish.
+    #[test]
+    fn the_slowest_run_ends_before_the_job_limit() {
+        let max_time = CURL_ARGS.windows(2).find(|w| w[0] == "--max-time").unwrap()[1];
+        let per_try = Duration::from_secs(max_time.parse().unwrap());
+        let slowest = FETCH_BUDGET + per_try * 2 + RETRY_DELAY;
+        assert!(slowest <= Duration::from_secs(13 * 60), "{slowest:?}");
     }
 
     /// curl never reads ~/.curlrc (`-q` first), stays on HTTPS with TLS 1.2+
