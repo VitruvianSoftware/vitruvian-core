@@ -206,6 +206,22 @@ function administrativeIdentity(value) {
   };
 }
 
+/** The circle a workflow or a count gets when only coordinates name the place. */
+const POINT_RADIUS_KM = 10;
+
+/** Typed coordinates as an approximate circle, or null: a spot at sea has no outline. */
+function circleAroundPoint(query) {
+  const point = parseCoordinateQuery(query);
+  return point
+    ? {
+        name: point.label,
+        center: { lat: point.lat, lon: point.lon },
+        radiusKm: POINT_RADIUS_KM,
+        basis: 'buffer sized to the place',
+      }
+    : null;
+}
+
 /** Outline ladder source → area source and rung. */
 function outlineOrigin(outlineSource) {
   switch (outlineSource) {
@@ -262,7 +278,8 @@ export function createVoiceAreas({
   annotationResolver = null,
   findRegion = findNaturalRegion,
   findAdminCandidates = findBundledAdminCandidates,
-  findApproximateRegion = async (query) => findApproximateStrait(query),
+  findApproximateRegion = async (query) =>
+    findApproximateStrait(query) ?? circleAroundPoint(query),
   resolveNamedScope = null,
   aroundOutlineMs = AROUND_OUTLINE_MS,
   selectedAircraft = () => null,
@@ -562,6 +579,7 @@ export function createVoiceAreas({
       polygons,
       source,
       rung,
+      ...(outline.bundledUnit ? { bundledUnit: outline.bundledUnit } : {}),
       approximate: Boolean(outline.synthesized),
       ...(outline.synthesized ? { basis: 'buffer sized to the place' } : {}),
     };

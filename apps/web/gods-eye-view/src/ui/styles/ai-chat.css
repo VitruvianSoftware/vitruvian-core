@@ -204,6 +204,8 @@
   font-size: 0.7rem;
 }
 #gev-chat-empty button {
+  /* Shown only in short windows, where #gev-chat-suggestions is hidden. */
+  display: none;
   border: 1px solid var(--glass-border);
   border-radius: 1rem;
   background: #ffffff05;
@@ -1820,6 +1822,9 @@
   }
   #gev-chat-empty {
     padding-block: 0;
+  }
+  #gev-chat-empty button {
+    display: inline-block;
   }
   #gev-chat-status {
     padding-block: 0.1rem;
