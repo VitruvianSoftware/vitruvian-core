@@ -105,8 +105,8 @@
     "io.opencensus:opencensus-api": 2042364617,
     "io.opencensus:opencensus-contrib-grpc-metrics": 317094357,
     "io.perfmark:perfmark-api": 1019157794,
-    "io.sentry:sentry": 1176016454,
-    "io.sentry:sentry-android-core": -1138293924,
+    "io.sentry:sentry": -631438009,
+    "io.sentry:sentry-android-core": 1349218909,
     "junit:junit": -744267592,
     "org.checkerframework:checker-qual": -819031361,
     "org.codehaus.mojo:animal-sniffer-annotations": -1634689353,
@@ -295,8 +295,8 @@
     "io.opencensus:opencensus-contrib-grpc-metrics": 1140516600,
     "io.opencensus:opencensus-contrib-http-util": 1172924790,
     "io.perfmark:perfmark-api": -1795841558,
-    "io.sentry:sentry": 1364755778,
-    "io.sentry:sentry-android-core:aar": 405521250,
+    "io.sentry:sentry": -1354716095,
+    "io.sentry:sentry-android-core:aar": 1494262000,
     "javax.annotation:javax.annotation-api": -1009230154,
     "javax.inject:javax.inject": 698155243,
     "junit:junit": -1256429642,
@@ -1370,15 +1370,15 @@
     },
     "io.sentry:sentry": {
       "shasums": {
-        "jar": "6dccd17074bdf6d630186b28ce0dcd79ceb34a64ca3ceeed85b9b68b0dc9e29c"
+        "jar": "6b50f82a8c13aa36ccae5f515a5f84d3c3254b3b83ca2796069dfc337ec561fa"
       },
-      "version": "8.69.0"
+      "version": "8.69.1"
     },
     "io.sentry:sentry-android-core:aar": {
       "shasums": {
-        "jar": "9cd117fdbc0f16e63f14c944a6b73bb9f5afffdd58e552d056b8c9bdb5e31501"
+        "jar": "032fc23fba78db0ada92a71ca43f1d5b697e5d6769ba765c152b3b5e1f36763b"
       },
-      "version": "8.69.0"
+      "version": "8.69.1"
     },
     "javax.annotation:javax.annotation-api": {
       "shasums": {
