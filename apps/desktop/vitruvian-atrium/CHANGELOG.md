@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.119.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.118.0...vitruvian-atrium-v3.119.0) (2026-12-28)
+
+
+### Features
+
+* **vitruvian-atrium:** port upstream batch 52, safer mic mute during device changes, first-watch window titles and Cursor activity days ([#7208](https://github.com/VitruvianSoftware/vitruvian-core/issues/7208)) ([8ae493d](https://github.com/VitruvianSoftware/vitruvian-core/commit/8ae493d7fb7d9091a156b933dc27e8cda210195f))
+
 ## [3.118.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.117.2...vitruvian-atrium-v3.118.0) (2026-12-28)
 
 
