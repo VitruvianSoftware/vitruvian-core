@@ -900,7 +900,6 @@ package enum Defaults {
         DefaultsKey.scratchpadBackgroundOpacity: Preferences.scratchpadBackgroundOpacity.defaultValue,
         DefaultsKey.scratchpadTextSize: Preferences.scratchpadTextSize.defaultValue,
         DefaultsKey.micMuteActive: Preferences.micMuteActive.defaultValue,
-        DefaultsKey.micMuteSavedVolume: Preferences.micMuteSavedVolume.defaultValue,
         DefaultsKey.micMuteMenuBarIndicator: Preferences.micMuteMenuBarIndicator.defaultValue,
         DefaultsKey.quickLauncherShortcutEnabled: Preferences.quickLauncherShortcutEnabled.defaultValue,
         DefaultsKey.quickLauncherShortcut: Preferences.quickLauncherShortcut.defaultValue,

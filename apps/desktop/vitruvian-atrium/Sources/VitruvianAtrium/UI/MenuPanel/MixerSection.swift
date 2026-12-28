@@ -328,8 +328,9 @@ package struct MixerSection: View {
             }
 
             if let volume = inputManager.inputVolume {
+                let valueLabel = MixerRoutingSupport.inputPercentText(forVolume: volume)
                 HStack(spacing: 8) {
-                    Image(systemName: volume <= 0.001 ? "mic.slash.fill" : "mic.fill")
+                    Image(systemName: volume == 0 ? "mic.slash.fill" : "mic.fill")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 16)
@@ -341,15 +342,17 @@ package struct MixerSection: View {
                                       accentRevision: accentRevision,
                                       glassEnabled: glassEnabled,
                                       maximum: 1,
-                                      accessibilityLabel: l10n.s.mixerInputTitle)
+                                      accessibilityLabel: l10n.s.mixerInputTitle,
+                                      valueLabel: valueLabel)
 
                     EditableVolumePercent(currentPercent: MixerRoutingSupport.displayPercent(forVolume: volume),
                                           maximumPercent: 100,
                                           width: 36,
                                           editorID: "microphone-input",
                                           editingID: $editingVolumeID,
-                                          accessibilityLabel: l10n.s.mixerInputTitle) {
-                        Text("\(MixerRoutingSupport.displayPercent(forVolume: volume))%")
+                                          accessibilityLabel: l10n.s.mixerInputTitle,
+                                          valueLabel: valueLabel, inputVolume: volume) {
+                        Text(valueLabel)
                             .font(.system(size: 10.5, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
@@ -367,6 +370,9 @@ package struct MixerSection: View {
             } else if let lastError = inputManager.lastError {
                 inputMessage(String(format: l10n.s.mixerInputErrorFormat, lastError),
                              systemImage: "exclamationmark.triangle")
+            }
+            if let warning = micMute.warning {
+                inputMessage(warning.message, systemImage: "exclamationmark.triangle")
             }
         }
     }
@@ -1125,17 +1131,19 @@ package struct EditableVolumePercent<Label: View>: View {
     package let editorID: String
     @Binding package var editingID: String?
     package let accessibilityLabel: String
+    package var valueLabel: String?
+    package var inputVolume: Double?
     @ViewBuilder package let label: () -> Label
     package let onCommit: (Double) -> Void
 
-    @State private var draft = ""
+    @State private var draft = MixerPercentDraft()
 
     private var isEditing: Bool { editingID == editorID }
 
     package var body: some View {
         ZStack {
             HStack(spacing: 1) {
-                AutofocusingVolumeTextField(text: $draft,
+                AutofocusingVolumeTextField(text: $draft.text,
                                             isActive: isEditing,
                                             accessibilityLabel: accessibilityLabel,
                                             onSubmit: commit,
@@ -1167,33 +1175,65 @@ package struct EditableVolumePercent<Label: View>: View {
             .buttonStyle(.plain)
             .opacity(isEditing ? 0 : 1)
             .allowsHitTesting(!isEditing)
-            .accessibilityLabel("\(accessibilityLabel) \(currentPercent)%")
+            .accessibilityLabel(accessibilityLabel + " " + (valueLabel ?? "\(currentPercent)%"))
             .accessibilityHidden(isEditing)
         }
         .frame(width: width, alignment: .trailing)
     }
 
     private func beginEditing() {
-        draft = String(currentPercent)
+        draft.beginEditing(inputVolume: inputVolume, currentPercent: currentPercent)
         editingID = editorID
     }
 
     @discardableResult
     private func commit() -> Bool {
-        guard let volume = MixerRoutingSupport.volumeFraction(
-            fromPercentageText: draft,
-            maximumPercent: maximumPercent
-        ) else {
+        guard draft.commit(maximumPercent: maximumPercent, onCommit: onCommit) else {
             NSSound.beep()
             return false
         }
-        onCommit(volume)
         editingID = nil
         return true
     }
 
     private func cancel() {
         if isEditing { editingID = nil }
+    }
+}
+
+/// Editing buffer and commit guard shared between the mixer slider row and tests.
+package struct MixerPercentDraft: Equatable, Sendable {
+    package var text = ""
+    package var initialInputText: String?
+
+    package init(text: String = "", initialInputText: String? = nil) {
+        self.text = text
+        self.initialInputText = initialInputText
+    }
+
+    package mutating func beginEditing(inputVolume: Double?, currentPercent: Int,
+                                       decimalSeparator: String = Locale.current.decimalSeparator ?? ".") {
+        initialInputText = inputVolume.map { volume in
+            let percent = Float(volume) * 100
+            if percent == Float(currentPercent) { return String(currentPercent) }
+            return String(percent).replacingOccurrences(of: ".", with: decimalSeparator)
+        }
+        text = initialInputText ?? String(currentPercent)
+    }
+
+    @discardableResult
+    package mutating func commit(maximumPercent: Int, onCommit: (Double) -> Void) -> Bool {
+        // Keep the input's exact gain, including any adjustment made externally
+        // while the field was open, when the user leaves its text untouched.
+        if text == initialInputText { return true }
+        guard let volume = MixerRoutingSupport.volumeFraction(
+            fromPercentageText: text,
+            maximumPercent: maximumPercent
+        ) else {
+            return false
+        }
+        onCommit(volume)
+        return true
     }
 }
 
@@ -1221,11 +1261,11 @@ private struct AutofocusingVolumeTextField: NSViewRepresentable {
     let onSubmit: () -> Bool
     let onCancel: () -> Void
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text,
-                    isActive: isActive,
-                    onSubmit: onSubmit,
-                    onCancel: onCancel)
+    func makeCoordinator() -> MixerPercentFieldCoordinator {
+        MixerPercentFieldCoordinator(text: $text,
+                                     isActive: isActive,
+                                     onSubmit: onSubmit,
+                                     onCancel: onCancel)
     }
 
     func makeNSView(context: Context) -> MixerPercentNativeTextField {
@@ -1259,112 +1299,113 @@ private struct AutofocusingVolumeTextField: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ field: MixerPercentNativeTextField,
-                                coordinator: Coordinator) {
+                                coordinator: MixerPercentFieldCoordinator) {
         coordinator.stopMonitoringEscape()
         field.didAttachToWindow = nil
         field.delegate = nil
     }
+}
 
-    @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
-        var text: Binding<String>
-        private var isActive: Bool
-        var onSubmit: () -> Bool
-        var onCancel: () -> Void
-        weak var field: MixerPercentNativeTextField?
-        private var didFocus = false
-        private var isFinishing = false
-        private var escapeMonitor: Any?
+@MainActor
+package final class MixerPercentFieldCoordinator: NSObject, NSTextFieldDelegate {
+    package var text: Binding<String>
+    package var isActive: Bool
+    package var onSubmit: () -> Bool
+    package var onCancel: () -> Void
+    weak var field: MixerPercentNativeTextField?
+    package var didFocus = false
+    private var isFinishing = false
+    private var escapeMonitor: Any?
 
-        init(text: Binding<String>,
-             isActive: Bool,
-             onSubmit: @escaping () -> Bool,
-             onCancel: @escaping () -> Void) {
-            self.text = text
-            self.isActive = isActive
-            self.onSubmit = onSubmit
-            self.onCancel = onCancel
-            super.init()
-            if isActive { startMonitoringEscape() }
+    package init(text: Binding<String>,
+                 isActive: Bool,
+                 onSubmit: @escaping () -> Bool,
+                 onCancel: @escaping () -> Void) {
+        self.text = text
+        self.isActive = isActive
+        self.onSubmit = onSubmit
+        self.onCancel = onCancel
+        super.init()
+        if isActive { startMonitoringEscape() }
+    }
+
+    package func controlTextDidChange(_ notification: Notification) {
+        guard let field = notification.object as? NSTextField else { return }
+        text.wrappedValue = field.stringValue
+    }
+
+    package func controlTextDidEndEditing(_ notification: Notification) {
+        guard isActive, didFocus, !isFinishing,
+              let field = notification.object as? NSTextField else { return }
+        text.wrappedValue = field.stringValue
+        isFinishing = true
+        if !onSubmit() { onCancel() }
+    }
+
+    package func control(_ control: NSControl,
+                         textView: NSTextView,
+                         doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            text.wrappedValue = (control as? NSTextField)?.stringValue ?? text.wrappedValue
+            if onSubmit() { isFinishing = true }
+            return true
         }
-
-        func controlTextDidChange(_ notification: Notification) {
-            guard let field = notification.object as? NSTextField else { return }
-            text.wrappedValue = field.stringValue
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            finish(onCancel)
+            return true
         }
+        return false
+    }
 
-        func controlTextDidEndEditing(_ notification: Notification) {
-            guard isActive, didFocus, !isFinishing,
-                  let field = notification.object as? NSTextField else { return }
-            text.wrappedValue = field.stringValue
-            isFinishing = true
-            if !onSubmit() { onCancel() }
+    func focusIfNeeded(_ field: MixerPercentNativeTextField) {
+        guard isActive, !didFocus else { return }
+        DispatchQueue.main.async { [weak self, weak field] in
+            guard let self, let field, self.isActive, !self.didFocus else { return }
+            if field.focusAndSelectAll() { self.didFocus = true }
         }
+    }
 
-        func control(_ control: NSControl,
-                     textView: NSTextView,
-                     doCommandBy commandSelector: Selector) -> Bool {
-            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-                text.wrappedValue = (control as? NSTextField)?.stringValue ?? text.wrappedValue
-                if onSubmit() { isFinishing = true }
-                return true
-            }
-            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-                finish(onCancel)
-                return true
-            }
-            return false
-        }
-
-        func focusIfNeeded(_ field: MixerPercentNativeTextField) {
-            guard isActive, !didFocus else { return }
-            DispatchQueue.main.async { [weak self, weak field] in
-                guard let self, let field, self.isActive, !self.didFocus else { return }
-                if field.focusAndSelectAll() { self.didFocus = true }
-            }
-        }
-
-        func setActive(_ active: Bool, field: MixerPercentNativeTextField) {
-            if active != isActive {
-                isActive = active
-                didFocus = false
-                isFinishing = false
-                if active {
-                    field.isHidden = false
-                    field.isEnabled = true
-                    startMonitoringEscape()
-                } else {
-                    stopMonitoringEscape()
-                    field.isEnabled = false
-                    field.isHidden = true
-                }
-            }
-            if active { focusIfNeeded(field) }
-        }
-
-        private func startMonitoringEscape() {
-            guard escapeMonitor == nil else { return }
-            escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, let window = self.field?.window,
-                      MixerPercentEscape.cancelsLevel(
-                        keyCode: event.keyCode, isActive: self.isActive, inFieldWindow: event.window === window,
-                        composing: { (window.firstResponder as? NSTextView)?.hasMarkedText() == true })
-                else { return event }
-                self.finish(self.onCancel)
-                return nil
+    func setActive(_ active: Bool, field: MixerPercentNativeTextField) {
+        if active != isActive {
+            isActive = active
+            didFocus = false
+            isFinishing = false
+            if active {
+                field.isHidden = false
+                field.isEnabled = true
+                startMonitoringEscape()
+            } else {
+                stopMonitoringEscape()
+                field.isEnabled = false
+                field.isHidden = true
             }
         }
+        if active { focusIfNeeded(field) }
+    }
 
-        func stopMonitoringEscape() {
-            guard let escapeMonitor else { return }
-            NSEvent.removeMonitor(escapeMonitor)
-            self.escapeMonitor = nil
+    private func startMonitoringEscape() {
+        guard escapeMonitor == nil else { return }
+        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let window = self.field?.window,
+                  MixerPercentEscape.cancelsLevel(
+                    keyCode: event.keyCode, isActive: self.isActive, inFieldWindow: event.window === window,
+                    composing: { (window.firstResponder as? NSTextView)?.hasMarkedText() == true })
+            else { return event }
+            self.finish(self.onCancel)
+            return nil
         }
+    }
 
-        private func finish(_ action: () -> Void) {
-            guard !isFinishing else { return }
-            isFinishing = true
-            action()
-        }
+    func stopMonitoringEscape() {
+        guard let escapeMonitor else { return }
+        NSEvent.removeMonitor(escapeMonitor)
+        self.escapeMonitor = nil
+    }
+
+    private func finish(_ action: () -> Void) {
+        guard !isFinishing else { return }
+        isFinishing = true
+        action()
     }
 }
 
@@ -1377,9 +1418,10 @@ private struct MixerVolumeSlider: View {
     let glassEnabled: Bool
     let maximum: Double
     let accessibilityLabel: String
+    var valueLabel: String?
 
     private var activeTint: Color { isBoosting ? boostTint : normalTint }
-    private var percentage: Int { MixerRoutingSupport.displayPercent(forVolume: value) }
+    private var percentage: String { valueLabel ?? "\(MixerRoutingSupport.displayPercent(forVolume: value))%" }
 
     var body: some View {
         Group {
@@ -1389,16 +1431,17 @@ private struct MixerVolumeSlider: View {
                                        tint: activeTint,
                                        isBoosting: isBoosting,
                                        maximum: maximum,
-                                       accessibilityLabel: accessibilityLabel)
+                                       accessibilityLabel: accessibilityLabel,
+                                       valueLabel: percentage)
             } else {
                 nativeSlider
                     .accessibilityLabel(accessibilityLabel)
-                    .accessibilityValue("\(percentage)%")
+                    .accessibilityValue(percentage)
             }
 #else
             nativeSlider
                 .accessibilityLabel(accessibilityLabel)
-                .accessibilityValue("\(percentage)%")
+                .accessibilityValue(percentage)
 #endif
         }
         .overlay(SliderScrollArea(value: $value, range: 0...maximum))
@@ -1423,6 +1466,7 @@ private struct LiquidGlassMixerSlider: View {
     let isBoosting: Bool
     let maximum: Double
     let accessibilityLabel: String
+    let valueLabel: String
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
 
@@ -1465,7 +1509,7 @@ private struct LiquidGlassMixerSlider: View {
         }
         .frame(height: knobHeight)
         .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue("\(MixerRoutingSupport.displayPercent(forVolume: value))%")
+        .accessibilityValue(valueLabel)
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment:

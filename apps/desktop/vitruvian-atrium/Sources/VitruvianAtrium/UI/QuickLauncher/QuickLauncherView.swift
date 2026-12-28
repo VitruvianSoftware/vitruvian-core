@@ -251,6 +251,7 @@ package struct QuickLauncherView: View {
         let index = launcher.visibleTiles.firstIndex(of: item)
         let isSelected = !launcher.isEditing && index != nil && index == launcher.selectedIndex
         let isHovered = hoveredItem == item && !launcher.isUnavailable(item)
+        let micWarning = item.builtin == .micMute ? (micMute.warning?.message ?? "") : ""
 
         Button {
             if launcher.isEditing {
@@ -303,7 +304,7 @@ package struct QuickLauncherView: View {
                     } else {
                         if isActive(item) {
                             Circle()
-                                .fill(Color.green)
+                                .fill(micWarning.isEmpty ? Color.green : Color.orange)
                                 .frame(width: 8, height: 8)
                                 .offset(x: 3, y: -3)
                         }
@@ -349,6 +350,8 @@ package struct QuickLauncherView: View {
         // disabled button of the app is, and takes no click.
         .disabled(launcher.isUnavailable(item))
         .accessibilityLabel(title(for: item))
+        .accessibilityValue(micWarning)
+        .help(micWarning)
         .onHover { hovering in
             hoveredItem = hovering ? item : (hoveredItem == item ? nil : hoveredItem)
             if hovering, !launcher.isEditing, !launcher.isUnavailable(item) {
@@ -567,6 +570,7 @@ package struct QuickLauncherView: View {
 
     private var tileState: QuickLauncherTileState {
         QuickLauncherTileState(keepAwake: keepAwake.isActive, micMuted: micMute.isMuted,
+                               micWarning: micMute.warning?.message,
                                recording: recorder.isRecording)
     }
 
@@ -582,7 +586,7 @@ package struct QuickLauncherView: View {
         switch item {
         case .keepAwake: return state.keepAwake ? "bolt.fill" : "bolt"
         case .toggles: return "togglepower"
-        case .micMute: return state.micMuted ? "mic.slash.fill" : "mic"
+        case .micMute: return state.micControlSymbol
         case .screenOCR: return "text.viewfinder"
         case .colorPicker: return "eyedropper"
         case .clipboard: return "doc.on.clipboard"
@@ -667,11 +671,16 @@ package struct FlowLayoutLite: Layout {
 package struct QuickLauncherTileState: Equatable {
     package var keepAwake = false
     package var micMuted = false
+    package var micWarning: String?
+    package var micControlSymbol: String {
+        MicMuteService.controlSymbol(isMuted: micMuted, hasWarning: micWarning != nil)
+    }
     package var recording = false
 
-    package init(keepAwake: Bool = false, micMuted: Bool = false, recording: Bool = false) {
+    package init(keepAwake: Bool = false, micMuted: Bool = false, micWarning: String? = nil, recording: Bool = false) {
         self.keepAwake = keepAwake
         self.micMuted = micMuted
+        self.micWarning = micWarning
         self.recording = recording
     }
 }

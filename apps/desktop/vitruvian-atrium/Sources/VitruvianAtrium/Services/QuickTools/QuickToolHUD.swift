@@ -38,16 +38,26 @@ package enum QuickToolHUD {
 
     /// Callable from any thread: services still off the main actor show
     /// their confirmations through here.
-    nonisolated package static func show(icon: String, message: String, swatch: NSColor? = nil) {
+    nonisolated package static func show(icon: String,
+                                         message: String,
+                                         swatch: NSColor? = nil,
+                                         showsFullMessage: Bool = false) {
         guard Thread.isMainThread else {
-            DispatchQueue.main.async { show(icon: icon, message: message, swatch: swatch) }
+            DispatchQueue.main.async {
+                show(icon: icon, message: message, swatch: swatch, showsFullMessage: showsFullMessage)
+            }
             return
         }
         // Checked just above.
-        MainActor.assumeIsolated { showOnMain(icon: icon, message: message, swatch: swatch) }
+        MainActor.assumeIsolated {
+            showOnMain(icon: icon, message: message, swatch: swatch, showsFullMessage: showsFullMessage)
+        }
     }
 
-    private static func showOnMain(icon: String, message: String, swatch: NSColor?) {
+    private static func showOnMain(icon: String,
+                                   message: String,
+                                   swatch: NSColor?,
+                                   showsFullMessage: Bool) {
         let content = HStack(spacing: 8) {
             if let swatch {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -74,15 +84,19 @@ package enum QuickToolHUD {
                 // on the second line is cut at a line break, not inside one,
                 // and middle truncation leaves no mark at all there — the
                 // preview then reads as the whole of what was copied.
-                .lineLimit(2)
+                .lineLimit(showsFullMessage ? nil : 2)
                 .truncationMode(.tail)
+                // The hosting panel measures its ideal size before showing.
+                // Give full instructions a width at which Text can wrap.
+                .fixedSize(horizontal: false, vertical: showsFullMessage)
+                .frame(width: showsFullMessage ? messageWidthLimit : nil, alignment: .leading)
                 .frame(maxWidth: messageWidthLimit, alignment: .leading)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-        present(AnyView(content), dismissAfter: 1.5)
+        present(AnyView(content), dismissAfter: showsFullMessage ? 4 : 1.5)
     }
 
     nonisolated package static func showCountdown(_ value: Int) {

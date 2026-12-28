@@ -15,8 +15,7 @@ package struct CommandBarEntry: Identifiable {
         case color(ColorValue)
     }
 
-    /// Why Return will not do the main thing yet. The row says so in one
-    /// sentence instead of failing silently.
+    /// Setup, permission or status information the action needs to show.
     package enum Trouble {
         /// The feature is installed but its switch is off; Return opens the
         /// Settings page where it lives.
@@ -24,6 +23,8 @@ package struct CommandBarEntry: Identifiable {
         /// A system permission is missing; Return runs anyway, which is what
         /// triggers the system prompt.
         case needsPermission
+        /// The action is available, but its result needs the user's attention.
+        case warning(String)
     }
 
     package let id: String
@@ -215,6 +216,24 @@ package enum CommandBarCatalog {
             CommandBarLinks.decode(UserDefaults.standard[Preferences.commandBarLinks]),
             bar: bar))
         return entries
+    }
+
+    package static func micMuteEntry(strings s: Strings,
+                                     subtitle: String,
+                                     shortcut: GlobalShortcut?,
+                                     isMuted: Bool,
+                                     controlSymbol: String,
+                                     warningMessage: String?,
+                                     run: @escaping @MainActor (Int?) -> Void) -> CommandBarEntry {
+        CommandBarEntry(
+            id: "action.micMute",
+            title: isMuted ? s.micUnmuteName : s.micMuteName,
+            subtitle: subtitle,
+            icon: .symbol(controlSymbol),
+            shortcut: shortcut,
+            isActive: isMuted,
+            trouble: warningMessage.map { .warning($0) },
+            run: run)
     }
 
     // MARK: - Registry commands
@@ -549,14 +568,14 @@ package enum CommandBarCatalog {
         }
 
         if AppFeature.micMute.isAvailable {
-            let muted = MicMuteService.shared.isMuted
-            entries.append(CommandBarEntry(
-                id: "action.micMute",
-                title: muted ? s.micUnmuteName : s.micMuteName,
+            let micMute = MicMuteService.shared
+            entries.append(micMuteEntry(
+                strings: s,
                 subtitle: area(.micMute),
-                icon: .symbol(muted ? "mic.slash.fill" : "mic"),
                 shortcut: roleShortcut(.micMute),
-                isActive: muted,
+                isMuted: micMute.isMuted,
+                controlSymbol: micMute.controlSymbol,
+                warningMessage: micMute.warning?.message,
                 run: { _ in MicMuteService.shared.toggle() }))
         }
 

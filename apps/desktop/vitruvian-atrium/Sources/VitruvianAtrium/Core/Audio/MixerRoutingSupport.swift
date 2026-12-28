@@ -223,6 +223,11 @@ package enum MixerRoutingSupport {
         return Int((min(max(volume, -1000), 1000) * 100).rounded())
     }
 
+    package static func inputPercentText(forVolume volume: Double) -> String {
+        let percent = displayPercent(forVolume: volume)
+        return percent == 0 && volume.isFinite && volume > 0 ? "<1%" : "\(percent)%"
+    }
+
     package static func isUnity(_ volume: Double) -> Bool {
         abs(volume - 1) < 0.005
     }
