@@ -36,6 +36,8 @@ export default async function* predictableV8Reporter(source) {
       skip === undefined &&
       todo === undefined &&
       event.data.expectFailure === undefined;
-    yield `${JSON.stringify({ name, file, passed })}\n`;
+    const err = event.data.details?.error;
+    const error = err ? String(err.cause?.message ?? err.message ?? err) : undefined;
+    yield `${JSON.stringify({ name, file, passed, ...(error ? { error } : {}) })}\n`;
   }
 }

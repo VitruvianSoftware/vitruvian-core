@@ -33,6 +33,9 @@
  * returns. Run as usual, the file adds one test that runs it again in a
  * predictable V8 of its own, running only those tests, so no other test's
  * values reach their code first. In that V8 they run as plain tests.
+ *
+ * A file may give that V8 flags of its own (`v8Flags`): `--no-turbofan`
+ * runs its code in Maglev at most, as most code runs on a phone.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -90,10 +93,9 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** This module's path, where the child's named tests are registered. */
 const HELPER = fileURLToPath(import.meta.url);
 
-// The child's reporter: one JSON line for each top-level result.
-const REPORTER = fileURLToPath(
-  new URL('./predictableV8Reporter.mjs', import.meta.url),
-);
+// The child's reporter: one JSON line for each top-level result. A URL, not
+// a path: Node imports it, and a Windows path (`C:\…`) is no import.
+const REPORTER = new URL('./predictableV8Reporter.mjs', import.meta.url).href;
 
 /** The top-level results the child's reporter wrote to its file. */
 function topLevelResults(text) {
@@ -113,11 +115,14 @@ function topLevelResults(text) {
  * Returns the function a file names its allocation tests with, as `test`.
  * @param {string} url The file's `import.meta.url`.
  * @param {string} [title] The name of the test that runs them.
+ * @param {{v8Flags?: string[]}} [options] `v8Flags`: flags the predictable
+ *   V8 starts with besides `--predictable` (`--no-turbofan`, say).
  * @returns {(name: string, fn: Function) => void}
  */
 export function predictableTests(
   url,
   title = 'the allocation tests pass in a predictable V8',
+  { v8Flags = [] } = {},
 ) {
   const names = [];
   if (!PREDICTABLE)
@@ -131,6 +136,7 @@ export function predictableTests(
         process.execPath,
         [
           '--predictable',
+          ...v8Flags,
           ...loadingFlags(),
           '--test',
           // The file in a process of its own, so a test's output reaches
@@ -151,19 +157,19 @@ export function predictableTests(
           env: childEnv(),
         },
       );
-      const report = `${run.stdout}\n${run.stderr}`;
-      assert.equal(run.status, 0, report);
-      // The child ran the named tests, each once, and nothing else: a name
-      // the pattern missed would not run, and any other result (Node's for
-      // a file none of whose tests ran, say) is another file's.
       let written = '';
       try {
         written = readFileSync(resultsFile, 'utf8');
       } catch {
         // No results written: the names will not match.
       }
-      const results = topLevelResults(written);
+      const report = `${run.stdout}\n${run.stderr}`;
       const detail = `${report}\n${written}`;
+      assert.equal(run.status, 0, detail);
+      // The child ran the named tests, each once, and nothing else: a name
+      // the pattern missed would not run, and any other result (Node's for
+      // a file none of whose tests ran, say) is another file's.
+      const results = topLevelResults(written);
       assert.deepEqual(
         results
           .map((result) =>
