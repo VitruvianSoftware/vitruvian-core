@@ -2,7 +2,7 @@
 
 - **Upstream repository:** https://github.com/tinkerglass-org/tinkerglass
 - **License:** AGPL-3.0-or-later (`LICENSE` preserved verbatim)
-- **Pinned commit:** `8a8686f282c089e816d9dfa0ae4c3e485abd0ec9` (2026-12-21)
+- **Pinned commit:** `a46851175a16e9b1bed8e7032f50c9a7c409bd9e` (2026-12-28)
 - **Local changes ledger:** [`local-changes.tsv`](./local-changes.tsv)
 - **Sync runbook:** [`SYNC.md`](./SYNC.md)
 - **Daily watch workflow:** [`.github/workflows/tinkerglass-upstream-watch.yaml`](../../../.github/workflows/tinkerglass-upstream-watch.yaml)

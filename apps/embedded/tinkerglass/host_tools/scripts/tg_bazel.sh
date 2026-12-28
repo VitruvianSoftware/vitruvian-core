@@ -164,7 +164,7 @@ cmd="${1:?usage: tg_bazel.sh <bundle|web|release_zip|test|tg> ...}"
 shift
 
 NODE_DIR="$(resolve_node)"
-export PATH="$NODE_DIR:$PATH"
+export PATH="$NODE_DIR:$PATH:/sbin"
 
 case "$cmd" in
 bundle)
