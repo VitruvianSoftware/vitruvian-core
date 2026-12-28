@@ -89,6 +89,7 @@ import {
   NUM_STRIDE,
   OUT_HALF_HEIGHT,
   OUT_HALF_WIDTH,
+  PARAM_HORIZON_COUNTS,
   PARAM_HORIZON_CULLS,
   PARAM_HORIZON_LIFT_M,
   PARAM_TAKE_FIRST,
@@ -731,6 +732,11 @@ let _orbitalKeptAt = new Uint32Array(256);
  * no rows at all paints otherwise.
  */
 let _orbitalRowsElided = false;
+/**
+ * Whether the last collection left out a contact past the horizon whose
+ * source counts it all the same (`PARAM_HORIZON_COUNTS`).
+ */
+let _farRowsElided = false;
 
 /** Nothing of a paint's satellites' source kept. */
 function _releaseOrbitalSlots() {
@@ -1361,6 +1367,7 @@ function _endRows() {
 
 function _beginRowsKept() {
   _rowCount = 0;
+  _farRowsElided = false;
   for (let s = 0; s < _spanCount; s++) {
     _spanIds[s] = undefined;
     _spanMods[s] = undefined;
@@ -1572,7 +1579,10 @@ function _slotPastHorizon(source, slot, occluder) {
     (source.flags[slot] & (FLAG_TRACKED | FLAG_UNCULLED)) !== 0
   )
     return false;
-  if (!_liftedVisible(source, occluder)) return true;
+  if (!_liftedVisible(source, occluder)) {
+    if (source.params[PARAM_HORIZON_COUNTS] === 1) _farRowsElided = true;
+    return true;
+  }
   // Kept by the pass's numbers at its own point (`horizonPoint` copies it
   // with no lift): the sweep's first horizon test of the row.
   _slotSeenAbove =
@@ -8231,8 +8241,9 @@ function _drawOverlay(frame) {
   _collectOccluder = null;
   const rowCount = _rowCount;
   // Whether collecting every row would have made one: the satellites' rows
-  // not made between solves count (`_orbitalRowsElided`).
-  const hasRows = rowCount > 0 || _orbitalRowsElided;
+  // not made between solves count (`_orbitalRowsElided`), as do contacts
+  // left out past the horizon that their source counts (`_farRowsElided`).
+  const hasRows = rowCount > 0 || _orbitalRowsElided || _farRowsElided;
   const sampledCount =
     shouldSolve || allGlyphs
       ? rowCount
@@ -8242,6 +8253,7 @@ function _drawOverlay(frame) {
   // active/fading BoxStates so the final contact completes its 120 ms lost fade.
   if (
     rowCount === 0 &&
+    !_farRowsElided &&
     _boxStatesByLayer.size === 0 &&
     _labelArbiter.states.size === 0
   ) {
