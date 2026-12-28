@@ -158,6 +158,32 @@ export function createRecords({ state, parts }) {
     };
   }
 
+  // Reused iteration state for eachShown so read paths allocate zero closures.
+  let shownLimit = 0;
+  let shownTaken = 0;
+  let shownTracked = null;
+  let shownTake = null;
+  let shownOpen = true;
+
+  function emitShown(noradId) {
+    if (shownTaken >= shownLimit) return false;
+    if (!isVisible(noradId)) return true;
+    if (shownTake(noradId, state._catalog.get(noradId))) shownTaken++;
+    return shownTaken < shownLimit;
+  }
+
+  function visitCoreShown(sat, noradId) {
+    if (!shownOpen || noradId === shownTracked || sat?.group === 'dense')
+      return;
+    shownOpen = emitShown(noradId);
+  }
+
+  function visitDenseShown(sat, noradId) {
+    if (!shownOpen || noradId === shownTracked || sat?.group !== 'dense')
+      return;
+    shownOpen = emitShown(noradId);
+  }
+
   /**
    * Visit the shown satellites, the tracked one first, then the core
    * catalog, then the dense extras, until `take(noradId, sat)` has said
@@ -165,33 +191,35 @@ export function createRecords({ state, parts }) {
    * visibility check (which reads the catalog), and is valid only during it.
    */
   function eachShown(maxCount, take) {
-    const limit = analystRecordLimit(maxCount, { fallback: 2000, min: 1 });
-    let taken = 0;
-    const emit = (noradId) => {
-      if (taken >= limit) return false;
-      if (!isVisible(noradId)) return true;
-      if (take(noradId, state._catalog.get(noradId))) taken++;
-      return taken < limit;
-    };
-    const trackedId = state._trackedNorad;
-    if (
-      trackedId !== null &&
-      trackedId !== undefined &&
-      state._catalog.has(trackedId)
-    )
-      emit(trackedId);
-    // forEach, not for...of: an entry pair a satellite was made on each read.
-    let open = true;
-    state._catalog.forEach((sat, noradId) => {
-      if (!open || noradId === trackedId || sat?.group === 'dense') return;
-      open = emit(noradId);
-    });
-    if (taken < limit) {
-      open = true;
-      state._catalog.forEach((sat, noradId) => {
-        if (!open || noradId === trackedId || sat?.group !== 'dense') return;
-        open = emit(noradId);
-      });
+    const prevLimit = shownLimit;
+    const prevTaken = shownTaken;
+    const prevTracked = shownTracked;
+    const prevTake = shownTake;
+    const prevOpen = shownOpen;
+    shownLimit = analystRecordLimit(maxCount, { fallback: 2000, min: 1 });
+    shownTaken = 0;
+    shownTracked = state._trackedNorad;
+    shownTake = take;
+    try {
+      if (
+        shownTracked !== null &&
+        shownTracked !== undefined &&
+        state._catalog.has(shownTracked)
+      )
+        emitShown(shownTracked);
+      // forEach, not for...of: an entry pair a satellite was made on each read.
+      shownOpen = true;
+      state._catalog.forEach(visitCoreShown);
+      if (shownTaken < shownLimit) {
+        shownOpen = true;
+        state._catalog.forEach(visitDenseShown);
+      }
+    } finally {
+      shownLimit = prevLimit;
+      shownTaken = prevTaken;
+      shownTracked = prevTracked;
+      shownTake = prevTake;
+      shownOpen = prevOpen;
     }
   }
 
