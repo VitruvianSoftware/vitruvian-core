@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-28T19:12:38Z",
+  "generated": "2026-12-28T21:15:21Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -546,14 +546,14 @@
       "summary": {
         "en": "Build touch dashboards and cast them to Google Nest Hub and Cast displays over your local network (powered by DashHub)."
       },
-      "version": "0.1.22",
+      "version": "0.1.23",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-hub",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-hub-v0.1.22/VitruvianHub-0.1.22-tool.zip",
-        "sha256": "591eab72798bde4d1a478281ccd9e847a5365892615853ee1df19ecb5d5984a0",
-        "size": 12453947
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-hub-v0.1.23/VitruvianHub-0.1.23-tool.zip",
+        "sha256": "40f98bec5fc30a080a5971be40986aa3194a7409ff546208dc7177750fb201f7",
+        "size": 12457747
       },
       "uses": ["notify", "open", "storage"],
       "commands": [
@@ -599,14 +599,14 @@
       "summary": {
         "en": "Offline macOS speech-to-text: dictation with live preview and auto-paste, and meeting transcription (your microphone and the call, speakers told apart, notes, Markdown, MCP) powered by transcribe.cpp."
       },
-      "version": "0.1.9",
+      "version": "0.1.10",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-scribe",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-scribe-v0.1.9/VitruvianScribe-0.1.9-tool.zip",
-        "sha256": "41bea0f140bb56674c395873bb789e2fb5b6b133a18ccb76d0e2de33f4a8f571",
-        "size": 3092540
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-scribe-v0.1.10/VitruvianScribe-0.1.10-tool.zip",
+        "sha256": "e8bb74eee7367d3b405825dbf35ee0072ab925700931a0933273afac1d0559ef",
+        "size": 3093093
       },
       "uses": ["clipboard.write", "keystrokes", "notify", "open", "storage"],
       "commands": [
