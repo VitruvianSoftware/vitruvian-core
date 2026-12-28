@@ -33,7 +33,7 @@ const STOP_ORDER = ['tools', 'controls', 'data', 'scene'];
  * `./application.js` for the default views).
  * Constructors receive earlier components, an AbortSignal and defer(cleanup).
  * Register cleanup immediately after acquiring each resource, before any await.
- * @param {{createScene:Function,createControls:Function,createData:Function,createTools:Function,omitViews?:string[],viewProps?:Object<string, object>,views?:Object<string, object>}} constructors
+ * @param {{createScene:Function,createControls:Function,createData:Function,createTools:Function,omitViews?:string[],viewProps?:Object<string, object>,views?:Object<string, object>,viewProvide?:Record<PropertyKey, unknown>|null}} constructors
  * @returns {{start:Function,destroy:Function,subscribe:Function,getState:Function,getComponents:Function}}
  */
 export function createApplicationCore({
@@ -44,12 +44,14 @@ export function createApplicationCore({
   omitViews = [],
   viewProps = {},
   views = null,
+  viewProvide = null,
 }) {
   // A host's page needs its views before any phase reads the markup.
   mountApplicationViews(globalThis.document, {
     omit: omitViews,
     props: viewProps,
     views,
+    provide: viewProvide,
   });
   const factories = {
     scene: createScene,

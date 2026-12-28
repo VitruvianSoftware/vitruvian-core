@@ -833,6 +833,7 @@ pub fn is_portable_export(key: &str) -> bool {
             | "./tools"
             | "./tools/mcp"
             | "./tools/services"
+            | "./tools/services/core"
             | "./view"
             | "./voice/action-schemas"
             | "./voice/session"

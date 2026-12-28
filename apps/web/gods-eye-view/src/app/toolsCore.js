@@ -140,6 +140,7 @@ export function createApplicationToolsCore({
   startChrome,
   onSceneDirector,
   sceneDataPacks,
+  sceneFileFormat = null,
   drawMarkActions = [],
   areaPageSection = null,
   areaLayerDetail = null,
@@ -166,6 +167,7 @@ export function createApplicationToolsCore({
   const { dataManager } = data;
   const sceneDirector = new SceneDirector(viewer, styleManager, dataManager, {
     dataPacks: { overlayHost, ...sceneDataPacks },
+    fileFormat: sceneFileFormat,
     isMapStackAvailable: (id) =>
       mapStackController?.isStackAvailable(id) === true,
   });
