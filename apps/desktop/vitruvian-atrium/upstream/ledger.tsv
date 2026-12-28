@@ -681,7 +681,7 @@ bdbbb473b4d2c1a5d44a18de8d0276d3b5c4c71d	9ffd41bf1d166e46e4e27efea1067afc99f815f
 2836b29e4fdbcfa5636264c510a7c152cec9257a	bd14b8798de929a3084d1ff7f41b378cc5d2e08f	2026-11-23	pending	-	fix(mic-mute): honor confirmed input changes before reasserting silence (#4365)
 0c46688aabfc9d53f694d3f97ba84b438069aef2	21b3a82d3be6d3316ab4fe19d8a42ea80037c6a4	2026-11-23	pending	-	fix(display): recheck the current speaker endpoint before feedback (#4366)
 75f2e3be510f78fcb61b12a7c26a102fb64ce737	8189415a07478f4b0446e7441a21ef37e8600626	2026-11-23	pending	-	fix(mic-mute): rearm stable controls after verified silence (#4367)
-21682edaac2958577267ab7d0940a7b2d1662eb7	d7f4b72e19a98eea6d04c0c907e848e16b2cee4e	2026-11-23	pending	-	fix(cleaner): preserve Swift 6.0 compatibility for cleanup checks (#4369)
+21682edaac2958577267ab7d0940a7b2d1662eb7	d7f4b72e19a98eea6d04c0c907e848e16b2cee4e	2026-11-23	skipped	works around Swift 6.0; this fork builds with Swift 6.4, where the shared lazy inventory compiles	fix(cleaner): preserve Swift 6.0 compatibility for cleanup checks (#4369)
 2a2636bc080183791cc02506f49a5fd22e7bd9f0	a04098e50b5fb822b3231cba9e2c12127c4c14e1	2026-11-24	pending	-	fix(agents): qualify Cursor costs in the trend caption (#4387)
 3d9b1a8b567cd40a8f0c6c24e2621bf5b6ba5028	e100b3ff71a7486fdc141fe7aa25e385c4ba16a7	2026-11-24	pending	-	fix(cleaner): recheck login items before removal (#4388)
 0bdd40d94bca6318c3672223ec47a44c8f58d060	3999148d10936578a26b397f81d7633bd725dbe1	2026-11-24	pending	-	fix(notch): retry incomplete menu bar measurements (#4394)
