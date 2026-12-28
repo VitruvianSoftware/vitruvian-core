@@ -9,6 +9,7 @@
   },
   "pnpm": {
     "overrides": {
+      "hono@4": "^4.13.26",
       "cross-spawn": "7.1.2",
       "node-forge": "1.4.4",
       "glob@10": "14.0.6",
