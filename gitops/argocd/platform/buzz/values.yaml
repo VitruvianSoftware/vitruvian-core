@@ -26,7 +26,7 @@
 # from source 2's directory-recurse render (`directory.exclude`) so it isn't
 # also applied as a raw manifest.
 image:
-  tag: "main@sha256:0333fa7e633501a621482581811539f0af7408f2294ef8305caf67889b3c4bd0"
+  tag: "main@sha256:ff7190ad51513ebe37d30fb2c46a27c662d472b5a1c3d77ffc05eff9f726b820"
   repository: ghcr.io/block/buzz
 relayUrl: wss://buzz.ipv1337.dev
 ownerPubkey: "d6a7b951e82471bc01094ba399a484e48b66d2b208cc3261ae6365b8b7d90814"
