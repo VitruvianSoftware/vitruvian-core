@@ -156,7 +156,7 @@ package final class FanControlLifecycle {
 
     /// The manual speed or curve to bring back when the app opens or the Mac
     /// wakes, while resume is on and the user has not returned to System.
-    private var resumableConfiguration: FanControlConfiguration? {
+    package var resumableConfiguration: FanControlConfiguration? {
         // Picking System in the card is a return to System too, even when a
         // safety stop had already handed the fans back and left no button.
         guard defaults.string(forKey: DefaultsKey.fanControlInterruptedStop) == nil,

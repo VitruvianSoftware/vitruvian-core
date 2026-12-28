@@ -473,6 +473,7 @@ package enum DefaultsKey {
     // automatic fan control before this marker can be cleared.
     package static let fanControlRecoveryNeeded = "fanControlRecoveryNeeded"
     package static let fanControlInterruptedStop = "fanControlInterruptedStop"
+    package static let fanControlDismissedStop = "fanControlDismissedStop"
     package static let fanControlHelperVersion = "fanControlHelperVersion"
     // System monitor — per-metric history graphs (each independently toggleable).
     package static let monitorGraphCPU = "monitorGraphCPU"

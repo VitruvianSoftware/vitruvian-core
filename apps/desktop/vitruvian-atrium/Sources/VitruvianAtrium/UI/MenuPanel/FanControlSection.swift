@@ -30,7 +30,8 @@ package struct FanControlSection: View {
                                   accessState: service.accessState,
                                   error: service.error,
                                   isWorking: service.isWorking,
-                                  resumeFailed: service.resumeFailed,
+                                  systemControlUnconfirmed: service.awaitingSystemControl,
+                                  interruption: service.interruption,
                                   mode: modeBinding,
                                   coolingLevel: $coolingLevel,
                                   curves: curvesBinding,
@@ -47,11 +48,16 @@ package struct FanControlSection: View {
     }
 
     private var modeBinding: Binding<FanControlMode> {
+        Self.modeBinding(modeRaw: $modeRaw, forgetResume: service.forgetResume)
+    }
+
+    package static func modeBinding(modeRaw: Binding<String>,
+                                    forgetResume: @escaping () -> Void) -> Binding<FanControlMode> {
         Binding(
-            get: { FanControlMode(rawValue: modeRaw) ?? .system },
+            get: { FanControlMode(rawValue: modeRaw.wrappedValue) ?? .system },
             set: { selection in
-                modeRaw = selection.rawValue
-                if selection == .system { service.forgetResume() }
+                modeRaw.wrappedValue = selection.rawValue
+                if selection == .system { forgetResume() }
             }
         )
     }
@@ -83,7 +89,8 @@ package struct FanControlCardContent: View {
     package let accessState: FanControlService.AccessState
     package let error: FanControlErrorCode?
     package let isWorking: Bool
-    package var resumeFailed = false
+    package let systemControlUnconfirmed: Bool
+    package let interruption: FanControlInterruption?
     @Binding package var mode: FanControlMode
     @Binding package var coolingLevel: Int
     @Binding package var curves: [FanControlCurve]
@@ -92,6 +99,42 @@ package struct FanControlCardContent: View {
     package let authorize: () -> Void
     package let applyConfiguration: (FanControlConfiguration) -> Void
     package let stopCooling: () -> Void
+
+    package init(strings: FanControlFeatureStrings,
+                 betaLabel: String,
+                 snapshot: FanControlSnapshot,
+                 fallbackFanSpeeds: [Double],
+                 accessState: FanControlService.AccessState,
+                 error: FanControlErrorCode?,
+                 isWorking: Bool,
+                 systemControlUnconfirmed: Bool,
+                 interruption: FanControlInterruption?,
+                 mode: Binding<FanControlMode>,
+                 coolingLevel: Binding<Int>,
+                 curves: Binding<[FanControlCurve]>,
+                 resume: Binding<Bool>,
+                 temperatureUnit: TemperatureUnit,
+                 authorize: @escaping () -> Void,
+                 applyConfiguration: @escaping (FanControlConfiguration) -> Void,
+                 stopCooling: @escaping () -> Void) {
+        self.strings = strings
+        self.betaLabel = betaLabel
+        self.snapshot = snapshot
+        self.fallbackFanSpeeds = fallbackFanSpeeds
+        self.accessState = accessState
+        self.error = error
+        self.isWorking = isWorking
+        self.systemControlUnconfirmed = systemControlUnconfirmed
+        self.interruption = interruption
+        _mode = mode
+        _coolingLevel = coolingLevel
+        _curves = curves
+        _resume = resume
+        self.temperatureUnit = temperatureUnit
+        self.authorize = authorize
+        self.applyConfiguration = applyConfiguration
+        self.stopCooling = stopCooling
+    }
 
     package var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -217,13 +260,13 @@ package struct FanControlCardContent: View {
     }
 
     private var statusHeader: some View {
-        HStack(spacing: 8) {
-            Image(systemName: snapshot.isCooling ? "fanblades.fill" : "fanblades")
+        let cooling = snapshot.isCooling && !systemControlUnconfirmed
+        return HStack(spacing: 8) {
+            Image(systemName: cooling ? "fanblades.fill" : "fanblades")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(snapshot.isCooling ? AnyShapeStyle(Color.cyan)
-                                                     : AnyShapeStyle(Color.secondary))
+                .foregroundStyle(cooling ? AnyShapeStyle(Color.cyan) : AnyShapeStyle(Color.secondary))
                 .symbolEffect(.variableColor.iterative, options: .repeating,
-                              isActive: snapshot.isCooling)
+                              isActive: cooling)
                 .frame(width: 24)
 
             VStack(alignment: .leading, spacing: 1) {
@@ -239,7 +282,8 @@ package struct FanControlCardContent: View {
                 }
                 Text(statusText)
                     .font(.system(size: 10).monospacedDigit())
-                    .foregroundStyle(snapshot.isCooling ? Color.cyan : Color.secondary)
+                    .foregroundStyle(cooling ? Color.cyan : Color.secondary)
+                    .accessibilityIdentifier("fanControl.status")
             }
             Spacer()
             if isWorking { ProgressView().controlSize(.small) }
@@ -334,6 +378,7 @@ package struct FanControlCardContent: View {
     }
 
     private var statusText: String {
+        if systemControlUnconfirmed { return strings.controlUnconfirmed }
         guard snapshot.isCooling else { return strings.systemControl }
         let level = snapshot.coolingLevel ?? FanControlPolicy.defaultCoolingLevel
         switch snapshot.configuration?.mode ?? .manual {
@@ -360,16 +405,24 @@ package struct FanControlCardContent: View {
         case .alreadyControlled: return strings.alreadyControlled
         case .unsupportedHardware: return strings.unsupported
         case .helperUnavailable: return strings.helperUnavailable
-        case .controlFailed: return strings.failed
+        case .controlFailed where !systemControlUnconfirmed: return strings.failed
         case .authorizationRequired: return strings.approvalCaption
-        case .noFans, .none: break
+        case .controlFailed, .noFans, .none: break
         }
         if accessState == .notRegistered, !snapshot.fans.isEmpty { return strings.approvalCaption }
         if accessState == .requiresApproval { return strings.approvalCaption }
-        // The kept curve or speed could not be brought back after a wake or a
-        // safety stop. Without this the card reads as if it were still running.
-        if resumeFailed, !snapshot.isCooling { return strings.failed }
-        switch snapshot.stopReason {
+        if systemControlUnconfirmed { return strings.awaitingSystemControl }
+        guard !snapshot.isCooling else { return nil }
+        let stopReason: FanControlStopReason?
+        switch interruption {
+        case .dismissed: return nil
+        case .applyFailed: return strings.applyFailed
+        case .resumeFailed, .stopped(nil): return strings.failed
+        case .stopped(let reason): stopReason = reason
+        case nil:
+            stopReason = snapshot.stopReason
+        }
+        switch stopReason {
         case .temperatureUnavailable: return strings.temperatureUnavailable
         case .timeLimit, .appDisconnected, .heartbeatLost, .hardwareChanged,
              .thermalPressure, .recovery:
@@ -380,12 +433,15 @@ package struct FanControlCardContent: View {
     }
 
     private var messageIsError: Bool {
-        if resumeFailed, !snapshot.isCooling { return true }
         switch error {
         case .alreadyControlled, .unsupportedHardware, .helperUnavailable, .controlFailed:
             return true
         default:
-            return false
+            break
+        }
+        switch interruption {
+        case .stopped, .applyFailed, .resumeFailed: return !snapshot.isCooling
+        case .dismissed, .none: return false
         }
     }
 
