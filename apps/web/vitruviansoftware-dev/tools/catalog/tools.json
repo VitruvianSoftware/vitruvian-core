@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-28T21:15:21Z",
+  "generated": "2026-12-28T21:29:20Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -226,14 +226,14 @@
       "summary": {
         "en": "Pairs your Android phone with this Mac's Vitruvian Remote helper over Tailscale, manages push notifications and Claude Code permission prompts, and exposes the phone's MCP bridge."
       },
-      "version": "0.1.95",
+      "version": "0.1.96",
       "protocol": "2",
       "minimumAppVersion": "3.48.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mobile/vitruvian-remote",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.95/VitruvianRemote-0.1.95-tool.zip",
-        "sha256": "ba65eb54cb9646889f43312c2ef6a322efb0b535c40de35f36f4767d8ef1762c",
-        "size": 9195166
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.96/VitruvianRemote-0.1.96-tool.zip",
+        "sha256": "fc17d288df5906508c49187729f763f68488d74c0f4758dcc2dac3bfb8052e61",
+        "size": 9254274
       },
       "uses": ["notify", "clipboard.write", "open"],
       "commands": [
