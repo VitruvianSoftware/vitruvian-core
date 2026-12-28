@@ -191,6 +191,35 @@ vulnerability.ignore = true
 effectiveUntil = 2027-03-12
 reason = "Build-time only: upstream-violentmonkey/pnpm-lock.yaml reaches semver 7.8.5 only through devDependencies (webpack/babel/eslint/jest/gulp/sharp), never imported in upstream-violentmonkey/src/ or shipped in the extension. Keeping the vendored lockfile verbatim per UPSTREAM.md; root pnpm-lock.yaml overrides semver@7 to ^7.8.6. Comes up to date with a Violentmonkey sync."
 
+# TinkerGlass's upstream desktop wrapper (apps/embedded/tinkerglass/host/desktop/)
+# keeps its own lockfile verbatim so upstream syncs carry zero local drift (UPSTREAM.md).
+# The monorepo's Bazel targets (:release_zip, :bundle, :web) never build or ship host/desktop/.
+# These overrides name exact versions so newer versions in future syncs are scanned afresh.
+
+[[PackageOverrides]]
+name = "minimatch"
+version = "9.0.9"
+ecosystem = "npm"
+vulnerability.ignore = true
+effectiveUntil = 2027-03-12
+reason = "Unused wrapper / build-time only: apps/embedded/tinkerglass/host/desktop/pnpm-lock.yaml reaches minimatch 9.0.9 only through @electron/universal (devDependencies of electron-builder). Neither host/desktop/ nor electron-builder is built or shipped by //apps/embedded/tinkerglass:release_zip; kept verbatim per UPSTREAM.md."
+
+[[PackageOverrides]]
+name = "minimatch"
+version = "10.2.6"
+ecosystem = "npm"
+vulnerability.ignore = true
+effectiveUntil = 2027-03-12
+reason = "Unused wrapper / build-time only: apps/embedded/tinkerglass/host/desktop/pnpm-lock.yaml reaches minimatch 10.2.6 only through app-builder-lib (devDependencies of electron-builder). Neither host/desktop/ nor electron-builder is built or shipped by //apps/embedded/tinkerglass:release_zip; kept verbatim per UPSTREAM.md."
+
+[[PackageOverrides]]
+name = "semver"
+version = "7.7.4"
+ecosystem = "npm"
+vulnerability.ignore = true
+effectiveUntil = 2027-03-12
+reason = "Unused wrapper / build-time only: apps/embedded/tinkerglass/host/desktop/pnpm-lock.yaml reaches semver 7.7.4 through app-builder-lib, builder-util, node-abi, node-api-version, and electron-updater (host/desktop/package.json devDependencies only; updates.ts compares GitHub releases/latest tag_name strings). host/desktop/ is not built or shipped by //apps/embedded/tinkerglass:release_zip; kept verbatim per UPSTREAM.md."
+
 # osv-scan backlog, 2026-12-12: what an in-major upgrade (package.json pnpm.overrides) could not clear.
 
 [[IgnoredVulns]]
