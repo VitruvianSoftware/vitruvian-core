@@ -43,6 +43,13 @@ export function createLifecycle({
 }) {
   const { resetFlowTileCache } = source;
 
+  function endCameraMove() {
+    layerState._cameraMoving = false;
+    clearTimeout(layerState._movingLoadTimer);
+    layerState._movingLoadTimer = null;
+    layerState._movingLoadWanted = false;
+  }
+
   const methods = {
     /**
      * One-time initialisation. Makes the dots' draw set (hidden; it is
@@ -186,11 +193,16 @@ export function createLifecycle({
         () => parts.viewport.onCameraChanged(),
         { threshold: CAMERA_CHANGED_THRESHOLD },
       );
+      layerState._departureRemover = camera.on('moveStart', () => {
+        layerState._cameraMoving = true;
+        parts.viewport.holdMovingLoads();
+      });
       // Always inspect the final view, even when the last flight step is below
       // the changed threshold.
-      layerState._arrivalRemover = camera.on('moveEnd', () =>
-        parts.viewport.onCameraChanged({ immediate: true }),
-      );
+      layerState._arrivalRemover = camera.on('moveEnd', () => {
+        endCameraMove();
+        parts.viewport.onCameraChanged({ immediate: true });
+      });
 
       // Enabling is explicit intent, not a camera gesture that needs settling.
       parts.viewport.onCameraChanged({ immediate: true });
@@ -228,6 +240,7 @@ export function createLifecycle({
       layerState._enabled = false;
       parts.animation.syncRenderDemand();
       clearTimeout(layerState._fetchTimeout);
+      endCameraMove();
       clearInterval(layerState._enableKickTimer);
       layerState._enableKickTimer = null;
       clearTimeout(layerState._retryTimer);
@@ -265,6 +278,8 @@ export function createLifecycle({
 
       layerState._cameraRemover?.();
       layerState._cameraRemover = null;
+      layerState._departureRemover?.();
+      layerState._departureRemover = null;
       layerState._arrivalRemover?.();
       layerState._arrivalRemover = null;
       if (layerState._dotSet) layerState._dotSet.show = false;
@@ -333,6 +348,7 @@ export function createLifecycle({
       if (layerState._enabled) return false;
       parts.rendering.removeHeatLines();
       layerState._tileCache.clear();
+      layerState._roadPieces = null;
       resetFlowTileCache();
       source.releaseSharedRoadTiles?.();
       layerState._count = 0;
@@ -356,6 +372,7 @@ export function createLifecycle({
       layerState._heatOverSet?.dispose();
       layerState._heatOverSet = null;
       layerState._tileCache.clear();
+      layerState._roadPieces = null;
       resetFlowTileCache();
       layerState._count = 0;
       layerState._lastUpdate = null;

@@ -609,9 +609,51 @@ function shownLayerLabel(result) {
 
 /* ---------------- per-tool builders ---------------- */
 
+/** set_layer_visibility for "all": what turned off, then what did not. */
+function clearedLayers(result) {
+  if (result.requestedEnabled)
+    return {
+      say: 'I can only turn everything off. Name the layers you want on.',
+      display: { title: t('Data layers') },
+    };
+  if (!result.changed)
+    return {
+      say: "Couldn't turn the layers off.",
+      display: { title: t('Selected data layers could not be cleared') },
+    };
+  const { changed, failed } = result;
+  // A long list is counted; the result itself names every layer.
+  const names = (rows) =>
+    rows.length > 3
+      ? `${rows.length} layers`
+      : listPhrase(rows.map(layerLabel));
+  const say = [
+    changed.length ? `Turned off ${names(changed)}.` : null,
+    failed.length ? `Couldn't turn off ${names(failed)}.` : null,
+  ].filter(Boolean);
+  return {
+    say: say.join(' ') || 'No layers were on.',
+    display: {
+      title: changed.length
+        ? tn(
+            changed.length,
+            'Cleared {count} data layer',
+            'Cleared {count} data layers',
+          )
+        : failed.length
+          ? t('Selected data layers could not be cleared')
+          : t('No selected data layers'),
+      lines: failed.map(
+        (row) => `${shownLayerLabel(row)}: ${shownError(row.error)}`,
+      ),
+    },
+  };
+}
+
 function setLayerVisibility(result, args = {}) {
-  const label = layerLabel(result);
   if (result?.cancelled) return null;
+  if (result?.all) return clearedLayers(result);
+  const label = layerLabel(result);
   if (!result?.ok) {
     const wanted = args.enabled === false ? 'off' : 'on';
     return {
@@ -642,8 +684,16 @@ function flyToLocation(result) {
     t('there');
   if (result?.cancelled) return null;
   if (!result?.ok) {
+    // A miss and an outage are said apart; an outage never claims there is
+    // no such place.
+    const say =
+      result?.code === 'PLACE_SEARCH_UNAVAILABLE'
+        ? "Place search isn't answering right now; try again in a moment."
+        : result?.code === 'PLACE_NOT_FOUND'
+          ? `No place called ${label} was found.`
+          : sentence(`Couldn't find ${label}`);
     return {
-      say: sentence(`Couldn't find ${label}`),
+      say,
       display: { title, lines: errorLines(result) },
     };
   }
@@ -672,6 +722,10 @@ function frameOverhead(result) {
     const error = result?.error || '';
     let say;
     if (/not enabled/i.test(error)) say = `The ${noun} layer is off.`;
+    else if (result?.code === 'NOT_READY')
+      say = `The ${noun} layer is still loading.`;
+    else if (result?.code === 'OUTSIDE_COVERAGE' && result.coverageNote)
+      say = sentence(spokenLabel(result.coverageNote, 240));
     else if (result?.count === 0 && radius)
       say = `No ${noun} within ${radius}.`;
     else if (/unknown target/i.test(error)) say = "I can't frame that layer.";
@@ -1042,13 +1096,16 @@ function annotateMap(result) {
   const drawn = (Array.isArray(result?.items) ? result.items : []).filter(
     (item) => item?.ok,
   );
-  const referents = drawn.map((item, index) => ({
+  const marks = drawn.map((item, index) => ({
     n: index + 1,
     id: item.id || null,
     label: spokenLabel(item.label || item.target || `Mark ${index + 1}`),
     latitude: item.latitude,
     longitude: item.longitude,
   }));
+  // Marking items of the last list keeps that list: "the second one" is still
+  // its second item, so these marks are lines, not a new numbered list.
+  const fromList = result?.resolvedFrom?.source === 'referent';
   const parts = [];
   if (failed.length)
     parts.push(`Couldn't place ${listPhrase(failed.slice(0, 3))}.`);
@@ -1079,7 +1136,7 @@ function annotateMap(result) {
         ? tn(drawn.length, 'Marked {count} place', 'Marked {count} places')
         : t('Nothing marked'),
       // The numbered referents list the marks; lines stay for extra facts.
-      lines: [],
+      lines: fromList ? marks.map(({ label }) => label) : [],
       notes: [
         ...(failed.length
           ? [t('Not found: {places}', { places: failed.join(', ') })]
@@ -1087,7 +1144,7 @@ function annotateMap(result) {
         ...(result?.outlinePending ? [t('Tracing outlines')] : []),
       ],
     },
-    referents,
+    referents: fromList ? [] : marks,
   };
 }
 
@@ -1335,6 +1392,8 @@ export function planStepLabel(name, args = {}) {
     }
     case 'set_layer_visibility': {
       const on = args.enabled !== false;
+      if (args.layerId === 'all')
+        return t(on ? 'Data layers' : 'Clear all layers');
       const label =
         layerNameForId(args.layerId) ||
         (args.layerId ? displayName(args.layerId, 32) : '');
@@ -1354,6 +1413,10 @@ export function planStepLabel(name, args = {}) {
       const place = args.query
         ? shownPlace(args.query, args.around ? 32 : 36)
         : '';
+      if (args.reach)
+        return place
+          ? t('Flight time from {place}', { place })
+          : t('Flight time');
       if (args.around)
         return place
           ? t('Area around {place}', { place })

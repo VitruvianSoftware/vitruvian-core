@@ -189,7 +189,7 @@ export class LocationNavigation {
     this._worldJumpActive = false;
     this._trafficTransitionTimer = null;
     trafficLayer.endWorldJump?.();
-    resumeDetection();
+    resumeDetection('intercity');
     this._updateTrafficSyncChip(true);
   }
 

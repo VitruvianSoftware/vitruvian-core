@@ -171,15 +171,20 @@ fn feature_01_source_tree(ctx: &mut TestContext) {
     let idx = format!("{}/index.html", APP);
     if ctx.file_exists(&idx) {
         let content = ctx.read_file(&idx).unwrap_or_default();
-        // The viewer container moved into the scene-chrome Vue view, which
-        // index.html mounts at its data-gev-view slot.
+        // The viewer container is in SceneChromeBase.vue, which the
+        // scene-chrome Vue view wraps; index.html mounts that view at its
+        // data-gev-view slot.
         let scene_chrome = ctx
             .read_file(&format!("{}/src/ui/views/SceneChromeView.vue", APP))
+            .unwrap_or_default();
+        let scene_chrome_base = ctx
+            .read_file(&format!("{}/src/ui/views/SceneChromeBase.vue", APP))
             .unwrap_or_default();
         let has_container = content.contains("id=\"cesiumContainer\"")
             || content.contains("gev:template")
             || (content.contains("data-gev-view=\"scene-chrome\"")
-                && scene_chrome.contains("cesiumContainer"));
+                && scene_chrome.contains("<SceneChromeBase")
+                && scene_chrome_base.contains("id=\"cesiumContainer\""));
         if has_container && content.contains("type=\"module\"")
         {
             ctx.pass("F002", "index.html contains #cesiumContainer and ES module entry");
@@ -442,23 +447,26 @@ fn feature_03_engine_deps(ctx: &mut TestContext) {
         let content = ctx.read_file(&pkg).unwrap_or_default();
         let geo = [
             "@mapbox/vector-tile",
-            "egm96-universal",
             "mgrs",
             "pbf",
+            "proj4",
             "satellite.js",
         ];
+        // The EGM96 geoid ships as a grid file, not as a runtime package.
+        let geoid_grid = format!("{}/src/data/local_data/egm96/egm96_15.grid", APP);
         if geo
             .iter()
             .all(|dep| super::runner::json_has_key(&content, "dependencies", dep))
+            && ctx.file_exists(&geoid_grid)
         {
             ctx.pass(
                 "F014",
-                "Required geospatial dependencies (@mapbox/vector-tile, egm96, mgrs, pbf, satellite.js) declared",
+                "Required geospatial dependencies (@mapbox/vector-tile, mgrs, pbf, proj4, satellite.js) declared, EGM96 grid shipped",
             );
         } else {
             ctx.fail(
                 "F014",
-                "Missing one or more required geospatial dependencies in package.json",
+                "Missing a required geospatial dependency in package.json, or the EGM96 grid file",
             );
         }
     } else {

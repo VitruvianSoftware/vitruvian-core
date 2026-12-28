@@ -612,9 +612,21 @@ mod tests {
         let result = dev_helpers::check_catalog_wiring(
             true,
             "function init() { return createApplicationCatalog(config) }",
-            "  createApplicationCctv({ sources })\n  other()",
+            "  cctv: createApplicationCctv,\n  other,",
         );
         assert!(result.is_ok());
+    }
+
+    /// The launcher refuses to start when this check fails, so it must follow
+    /// how upstream's own files wire the layer.
+    #[test]
+    fn catalog_wiring_check_accepts_the_real_catalog() {
+        let result = dev_helpers::check_catalog_wiring(
+            true,
+            include_str!("../../src/standalone/catalog.js"),
+            include_str!("../../src/app/constructCatalog.js"),
+        );
+        assert_eq!(result, Ok(()));
     }
 
     #[test]
@@ -629,7 +641,7 @@ mod tests {
         let result = dev_helpers::check_catalog_wiring(
             true,
             "function init() { /* no catalog */ }",
-            "  createApplicationCctv({ sources })",
+            "  cctv: createApplicationCctv,",
         );
         assert!(result.is_err());
     }

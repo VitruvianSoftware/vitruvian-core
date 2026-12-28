@@ -52,7 +52,8 @@ export function createGeocodePlaceService({
   timeoutMs = 15_000,
   now = () => Date.now(),
   // Asked when the app's route has no geocoder configured: `geocode(name,
-  // { bias, signal })` gives `{ place, answered }` (createPhotonGeocoder).
+  // { bias, signal })` gives `{ place, answered }` (createPhotonGeocoder), and
+  // `provisional: true` for a place to answer with but not to cache.
   keylessGeocoder = null,
   // () => the page's language ("sv"); "en" or null sends no `lang`.
   language = () => null,
@@ -60,28 +61,32 @@ export function createGeocodePlaceService({
   // Recent answers by name, so tools that combine others resolve a place to
   // the same point once instead of once per section. A pending lookup is
   // shared by its callers: it has its own deadline, is cancelled when every
-  // caller has given up, and only a successful answer stays cached.
+  // caller has given up, and only a successful, final answer stays cached.
   const cache = new Map();
-  async function lookup(name, near, lang, signal) {
+  async function lookup(name, near, lang, signal, forget) {
     const query = new URLSearchParams({ q: name });
     if (near) query.set('bounds', near);
     if (lang) query.set('lang', lang);
     const response = await fetchImpl(`/api/geocode?${query}`, { signal });
     if (keylessGeocoder && (await saysNoGeocoder(response.clone()))) {
-      const { place, answered } = await keylessGeocoder.geocode(name, {
-        bias: near,
-        signal,
-      });
+      const { place, answered, provisional } = await keylessGeocoder.geocode(
+        name,
+        { bias: near, signal },
+      );
       // An outage is not "no such place": thrown, it is not cached.
       if (!answered) throw new Error('The keyless geocoder did not answer');
+      if (provisional) forget();
       return place ? placeFromKeylessResult(place) : null;
     }
-    if (!response.ok) throw new Error(`Geocode HTTP ${response.status}`);
+    if (!response.ok) throw await geocodeFailure(response);
     const payload = await response.json();
     return placeFromGeocodeResult(payload?.results?.[0]);
   }
   function start(key, name, near, lang) {
     const controller = new AbortController();
+    const forget = () => {
+      if (cache.get(key) === entry) cache.delete(key);
+    };
     const entry = {
       at: now(),
       controller,
@@ -92,6 +97,7 @@ export function createGeocodePlaceService({
         near,
         lang,
         AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]),
+        forget,
       ),
     };
     entry.place.then(
@@ -100,7 +106,7 @@ export function createGeocodePlaceService({
       },
       () => {
         entry.settled = true;
-        if (cache.get(key) === entry) cache.delete(key);
+        forget();
       },
     );
     cache.set(key, entry);
@@ -160,11 +166,29 @@ async function saysNoGeocoder(response) {
   );
 }
 
+/**
+ * A failed `/api/geocode` answer as an error that says why: the reason the
+ * route put in its body (`code`, `reason` or the geocoder's `status`), also
+ * kept as `reason`, with the HTTP `status`.
+ */
+async function geocodeFailure(response) {
+  const payload = await response.json().catch(() => null);
+  const reason =
+    [payload?.code, payload?.reason, payload?.status].find(
+      (value) => typeof value === 'string' && value.trim(),
+    ) || null;
+  return Object.assign(
+    new Error(`Geocode HTTP ${response.status}${reason ? `: ${reason}` : ''}`),
+    { status: response.status, reason },
+  );
+}
+
 /** A keyless (Photon) answer in the same shape as a geocode result's. */
-function placeFromKeylessResult({ lat, lng, label, name, viewport }) {
+function placeFromKeylessResult({ lat, lng, label, name, viewport, types }) {
   return placeFromGeocodeResult({
     formatted_address: label || name || null,
     geometry: { location: { lat, lng }, ...(viewport ? { viewport } : {}) },
+    types,
   });
 }
 
@@ -198,6 +222,14 @@ export function placeFromGeocodeResult(result) {
     name: result.formatted_address || null,
     bounds,
     point: { lat: location.lat, lon: location.lng },
+    // What the geocoder says the place is, in Google's type names
+    // ("country", "locality"), when it says.
+    ...(Array.isArray(result.types) && result.types.length
+      ? { types: [...result.types] }
+      : {}),
+    // Only a partial match for the name asked (Google's mark): a caller
+    // acting on it alone may treat it as no match.
+    ...(result.partial_match === true ? { partial_match: true } : {}),
   };
 }
 

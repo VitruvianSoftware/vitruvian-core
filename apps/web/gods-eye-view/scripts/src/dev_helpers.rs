@@ -406,9 +406,7 @@ pub fn check_catalog_wiring(
         return Err("expected CCTV layer file missing: src/data/cctv.js".into());
     }
     let has_catalog_call = catalog_content.contains("return createApplicationCatalog(");
-    let has_cctv_wire = construct_catalog_content
-        .lines()
-        .any(|line| line.trim_start().starts_with("createApplicationCctv({"));
+    let has_cctv_wire = construct_catalog_content.contains("cctv: createApplicationCctv");
     if !has_catalog_call || !has_cctv_wire {
         return Err("CCTV layer not wired in src/standalone/catalog.js".into());
     }

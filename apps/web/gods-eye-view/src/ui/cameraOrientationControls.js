@@ -46,7 +46,7 @@ import {
   findQuery,
   rendererOf,
 } from '../render/rendererOf.js';
-import { placeFollowEye } from './shareFollow.js';
+import { ownCameraPose, placeFollowEye } from './shareFollow.js';
 
 function trackedTarget(viewer) {
   // The visual's sample first: sampling a flight CallbackProperty twice can
@@ -155,7 +155,8 @@ export function pickViewTarget(viewer) {
 
 /** Describe the camera as an orbit around the current viewport center. */
 export function readCameraTargetFrame(viewer) {
-  const pose = poseOf(findCamera(viewer));
+  const camera = findCamera(viewer);
+  const pose = poseOf(camera) && ownCameraPose(camera);
   const target = isFollowing(viewer)
     ? trackedTarget(viewer)
     : pickViewTarget(viewer);
