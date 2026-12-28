@@ -16,8 +16,10 @@ import time
 from .. import i18n
 from ..activity_native import IdleProbe
 from ..api import action, control, field
+from ..deck import all_actions
 from ..mqtt import MqttClient
 from . import bridge, controls, sensors
+from .windowing import WIDGET as OPEN_WINDOWS, Windowing
 
 DEVICE_EVERY = 6
 LABELS = {
@@ -35,6 +37,11 @@ PROBLEMS = {
 SENSOR_CHOICES = [[key, LABELS[key]] for key in bridge.SENSORS]
 BUTTON_CHOICES = [[key, LABELS[key]] for key in bridge.BUTTONS]
 APP = field("app", "core.pc_app", kind="remote", url="/p/windows/apps", custom=True, help="core.pc_app_help")
+TARGET = field("target", "core.pc_app_target", kind="select", default="app",
+               choices=[["app", "core.pc_one_app"], ["group", "core.pc_app_group"], ["others", "core.pc_other_apps"]], help="core.pc_app_target_help")
+APPS = field("apps", "core.pc_apps", kind="remote", url="/p/windows/apps", custom=True, multi=True, default=[], when="target=group",
+             help="core.pc_apps_help")
+SKIP = field("skip", "core.pc_apps", kind="hidden")
 SETTINGS = [
     field("away_after", "core.pc_away_after", kind="number", default=300, min=15, max=3600, help="core.pc_away_after_help"),
     field("commands", "core.pc_commands", kind="textarea", default="", help="core.pc_commands_help"),
@@ -64,19 +71,25 @@ def _int(value, low, high, default):
         return default
 
 
-class PcIntegration:
+class PcIntegration(Windowing):
     """Mixed into the Computer extension of each system: `pc_start`, `pc_poll`, `pc_stop` and `pc_routes` run from its own
     start, poll, stop and routes."""
 
+    shown_only = True
+    audio_deck = audio_used = None
+
     widgets = [dict(type="windows.mixer", label="core.pc_app_mixer", icon="sliders", w=6, h=6, may=["windows.app_volume", "windows.app_mute"],
-                    keywords=["mixer", "volume", "app", "mixeur", "son"], fields=[])]
+                    keywords=["mixer", "volume", "app", "mixeur", "son"], fields=[]),
+               dict(type=OPEN_WINDOWS, label="core.win_open", icon="window", w=6, h=6, may=["windows.window_tap"],
+                    keywords=["window", "taskbar", "switch", "app", "fenêtre", "barre des tâches"], fields=[])]
 
     async def pc_start(self):
         self.probe = IdleProbe()
         self.data = {"locked": None, "idle": None, "away": False, "slept_at": None, "woke_at": None,
                      "mic": None, "mic_apps": [], "camera": None, "camera_apps": [], "commands": {}, "apps": {}, "app_muted": {},
-                     "mixer": [], "ha": None}
+                     "mixer": [], "playing": [], "ha": None}
         self.latest = {}
+        self.mixes = {}
         self.next_device = 0
         self.next_commands = 0
         self.commands_task = None
@@ -86,7 +99,15 @@ class PcIntegration:
         self.commands = {}
         await self.configure()
 
+    def audio_wanted(self):
+        if self.host.deck is not self.audio_deck:
+            self.audio_deck = self.host.deck
+            self.audio_used = any(a.get("do") == "windows.audio_device" for a in all_actions(self.audio_deck))
+        reads = self.host.usage.reads
+        return reads("windows", "volume", "muted", "mute"), reads("windows", "mic_muted", "mic_mute"), self.audio_used
+
     async def pc_stop(self):
+        self.windowing_stop()
         await self._disconnect()
         if self.commands_task:
             self.commands_task.cancel()
@@ -114,7 +135,7 @@ class PcIntegration:
                 for part in bridge.SENSORS[key][0].split(".")]
 
     def pc_routes(self):
-        return [("GET", "apps", self._apps), ("GET", "app_icon", self._app_icon)]
+        return [("GET", "apps", self._apps), ("GET", "app_icon", self._app_icon), *self.windowing_routes()]
 
     async def _apps(self, req):
         from aiohttp import web
@@ -123,12 +144,15 @@ class PcIntegration:
         return web.json_response([{"value": key, "label": entry["name"]} for key, entry in sorted(found.items())])
 
     async def _app_icon(self, req):
-        from aiohttp import web
-
         from ..apps import app_icon
 
         entry = (await controls.apps()).get(req.query.get("app", ""))
-        data = entry and await asyncio.to_thread(app_icon, entry["exe"], os.path.basename(entry["exe"]) or entry["name"])
+        return self._icon_reply(entry and await asyncio.to_thread(app_icon, entry["exe"], os.path.basename(entry["exe"]) or entry["name"]))
+
+    @staticmethod
+    def _icon_reply(data):
+        from aiohttp import web
+
         if not data:
             raise web.HTTPNotFound()
         kind = "image/svg+xml" if b"<svg" in data[:2048] else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/png"
@@ -147,6 +171,7 @@ class PcIntegration:
 
     async def pc_poll(self, out):
         """Adds the PC's presence, devices, commands and app volumes to `out`, the rest of the extension's state."""
+        self.windowing_sync()
         away_after = _int(self.config.get("away_after"), 15, 3600, 300)
         sample = await self.probe.read(threshold=away_after)
         d = self.data
@@ -183,6 +208,7 @@ class PcIntegration:
         d = self.data
         d["apps"] = {key: entry["volume"] / 100 for key, entry in found.items()}
         d["app_muted"] = {key: entry["muted"] for key, entry in found.items()}
+        d["playing"] = sorted(key for key, entry in found.items() if entry["playing"])
         d["mixer"] = None if sys.platform == "darwin" else [
             {"app": key, "name": entry["name"], "volume": entry["volume"] / 100, "muted": entry["muted"]}
             for key, entry in sorted(found.items(), key=lambda item: item[1]["name"].lower()) if entry["playing"]]
@@ -231,9 +257,39 @@ class PcIntegration:
         self.refresh()
 
     @control("app_level", "core.pc_app_volume", icon="volume", value="windows.apps.{app}", muted="windows.app_muted.{app}",
-             tap="windows.app_mute", fields=[APP])
-    async def app_level(self, value, app=""):
-        await self.app_volume(app, float(value) * 100)
+             tap="windows.app_mute", pool="windows.playing", fields=[TARGET, {**APP, "when": "target=app"}, APPS, SKIP])
+    async def app_level(self, value, app="", target="app", apps=(), skip=()):
+        if target not in ("group", "others"):
+            return await self.app_volume(app, float(value) * 100)
+        if sys.platform == "darwin":
+            raise RuntimeError(self.t("core.pc_not_on_mac"))
+        found = await self._do(controls.apps())
+        if target == "group":
+            members = [a for a in apps if isinstance(a, str) and a in found] if isinstance(apps, list) else []
+        else:
+            members = [key for key, entry in found.items() if entry["playing"] and key not in set(skip or ())]
+        if not members:
+            raise RuntimeError(self.t("core.pc_no_app_to_set"))
+        now = {key: found[key]["volume"] for key in members}
+        # The mix is remembered while the volumes are the ones this slider set: an app pushed to 0 or 100 gets its distance back.
+        kept = self.mixes.get(tuple(sorted(members)))
+        spread = kept[0] if kept and kept[1] == now else controls.spread(now)
+        levels = controls.shifted(spread, float(value) * 100)
+        if len(self.mixes) > 50:
+            self.mixes.clear()
+        self.mixes[tuple(sorted(members))] = (spread, levels)
+        failed = []
+        for key, level in levels.items():
+            if level == found[key]["volume"]:
+                continue
+            # An app that stopped meanwhile is skipped: the others still move.
+            try:
+                await self._do(controls.set_app_volume(key, level))
+                self.data["apps"][key] = level / 100
+            except RuntimeError as e:
+                failed.append(e)
+        if failed and len(failed) == sum(level != found[key]["volume"] for key, level in levels.items()):
+            raise failed[0]
 
     # Home Assistant
 

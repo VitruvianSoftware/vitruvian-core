@@ -3,7 +3,7 @@ import ipaddress
 import socket
 import time
 
-from ..companion import clean_text
+from ..companion import BLUETOOTH, clean_text
 
 
 def _reverse_name(ip):
@@ -53,6 +53,7 @@ def known_names(app, addresses, wifi=None):
     service = app.get("companion")
     wifi = (service.wifi_devices() if service else {}) if wifi is None else wifi
     names = {ip: service.devices[uid]["name"] for ip, uid in wifi.items()}
+    names.update((ip, service.devices[uid]["name"]) for ip in addresses if ip.startswith(BLUETOOTH) and (uid := service.uid_at(ip)))
     for row in (*settings["clients"], *settings["casts"]):
         if isinstance(row, dict) and row.get("ip") and row.get("name"):
             names[row["ip"]] = row["name"]
@@ -64,4 +65,6 @@ def known_names(app, addresses, wifi=None):
 
 def address_label(ip, names):
     name = names.get(ip)
+    if ip.startswith(BLUETOOTH):
+        return name or "Bluetooth"
     return f"{ip} ({name})" if name and name != ip else ip

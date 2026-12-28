@@ -7,12 +7,14 @@ import hashlib
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 from dashhub.net import urlopen as net_urlopen
@@ -35,6 +37,12 @@ def _epoch(value):
         return int(datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp())
     except ValueError:
         return 0
+
+
+# Loading the system's certificates takes about 50 ms of CPU, so every quota request shares one context.
+@lru_cache(maxsize=1)
+def tls():
+    return ssl.create_default_context()
 
 
 def _call(url, headers, body=None):

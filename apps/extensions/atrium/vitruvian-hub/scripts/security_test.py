@@ -109,6 +109,13 @@ def _load_routes_modules():
     quartz_mod.kCGEventFlagMaskShift = 0x20000
     quartz_mod.kCGEventFlagMaskAlternate = 0x80000
     quartz_mod.kCGEventFlagMaskCommand = 0x100000
+    quartz_mod.kCGEventLeftMouseUp = 2
+    quartz_mod.kCGEventRightMouseUp = 4
+    quartz_mod.kCGEventOtherMouseUp = 26
+    quartz_mod.kCGScrollEventUnitLine = 0
+    quartz_mod.kCGMouseEventClickState = 1
+    quartz_mod.kCGEventMouseMoved = 5
+    quartz_mod.kCGMouseButtonLeft = 0
     appservices_mod = types.ModuleType("ApplicationServices")
     appservices_mod.AXIsProcessTrusted = lambda: False
 

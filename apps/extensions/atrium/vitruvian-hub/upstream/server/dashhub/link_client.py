@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import aiohttp
 
-from . import deck, devices, i18n, market, permissions, photos, pki
+from . import deck, devices, i18n, market, permissions, photos, pki, screens
 from .mirror import filled
 from .paths import DATA, read_json, write_json
 
@@ -41,8 +41,8 @@ MAX_COMMANDS = 30
 EXT_EVERY = 1.0
 PAGE_EVERY = 0.3
 PAGE_PLUGIN = ("id", "name", "icon", "category", "builtin", "enabled", "version", "actions", "controls", "widgets")
-EXT_WIDGET = ("type", "label", "icon", "w", "h", "fields", "needs", "keywords", "may")
-EXT_PRESET = ("label", "icon", "kind", "keywords", "widget")
+EXT_WIDGET = ("type", "label", "icon", "w", "h", "fields", "needs", "keywords", "section", "may")
+EXT_PRESET = ("label", "icon", "kind", "keywords", "section", "widget")
 
 
 def parse_link(text):
@@ -236,6 +236,19 @@ class LinkClient:
         if self.host.mirror:
             self.host.mirror.apply()
 
+    def renamed(self, old, new):
+        """A screen of this PC changed address: the server keeps the rules it set for it, told now or at the next link."""
+        screens = self.config["screens"]
+        if old in screens:
+            screens[new] = screens.pop(old)
+        if self.linked:
+            self.config["moved"] = [*self.config.get("moved", []), [old, new]][-devices.MAX:]
+            self.sent_devices = self.devices()
+            asyncio.get_running_loop().create_task(self._send({"t": "devices", "devices": self.sent_devices, "moved": self.config["moved"]}))
+        self.save()
+        if self.host.mirror:
+            self.host.mirror.apply()
+
     def after_done(self):
         if self.config.pop("after", None) is not None:
             self.save()
@@ -247,7 +260,7 @@ class LinkClient:
         return answer
 
     def pages_of(self, device):
-        return "pc" if device == devices.SERVER_SCREEN else self.config["screens"].get(device) or self.config["pages"]
+        return "pc" if device in (devices.SERVER_SCREEN, devices.DESKTOP) else self.config["screens"].get(device) or self.config["pages"]
 
     def devices(self):
         listed = devices.listed(self.app) if self.app is not None else []
@@ -352,7 +365,8 @@ class LinkClient:
                 plugin = self.host.plugins.get(name.partition(".")[0])
                 shown = Host._meta(meta, plugin.folder / "locales" if plugin and plugin.folder else None)
                 out.append({"id": name, "label": shown["label"], "icon": meta.get("icon") or (plugin.icon if plugin else None),
-                            "value": meta.get("value"), "muted": meta.get("muted"), "tap": meta.get("tap"), "fields": shown["fields"]})
+                            "value": meta.get("value"), "muted": meta.get("muted"), "tap": meta.get("tap"), "pool": meta.get("pool"),
+                            "fields": shown["fields"]})
             return out
 
     def start(self):
@@ -417,7 +431,7 @@ class LinkClient:
                                     "version": self._version(), "catalog": self.catalog(), "levels": self.levels(), **self._rights_message(),
                                     "extensions": self.sent_extensions,
                                     "state": self._state(), "pending": self.pending, "devices": self.sent_devices,
-                                    "pages": self.config["pages"]})
+                                    "moved": self.config.get("moved", []), "pages": self.config["pages"]})
                 self.viewing = None
                 self.viewers_changed()
                 watcher = asyncio.get_running_loop().create_task(self._watch_devices(ws))
@@ -445,7 +459,7 @@ class LinkClient:
             now = self.devices()
             if now != self.sent_devices:
                 self.sent_devices = now
-                await self._send({"t": "devices", "devices": now})
+                await self._send({"t": "devices", "devices": now, "moved": self.config.get("moved", [])})
 
     def _received(self, data):
         kind = data.get("t")
@@ -492,6 +506,13 @@ class LinkClient:
             self._extensions_changed()
             with contextlib.suppress(RuntimeError):
                 asyncio.get_running_loop().create_task(self._send({"t": "permissions", **self._rights_message(), "catalog": self.catalog(), "levels": self.levels()}))
+        elif kind == "moved":
+            # Kept until the server confirms them: a rule lost on the way would let the screen control a PC it may not.
+            done = data.get("moved")
+            left = [pair for pair in self.config.get("moved", []) if not isinstance(done, list) or pair not in done]
+            if left != self.config.get("moved", []):
+                self.config["moved"] = left
+                self.save()
         elif kind == "watched":
             self.watched = data.get("on") is not False
             self._share_status()
@@ -716,7 +737,8 @@ class LinkClient:
                 widgets = (i18n.translate_widget(w, loc) for w in p.widgets)
                 presets = (i18n.translate_widget(x, loc) for x in Host._presets(p))
                 out.append({"id": p.id, "version": market.installed_tag(p.folder) if p.folder else None, "name": i18n.t(p.name, loc),
-                            "icon": p.icon, "description": i18n.t(p.description, loc), "category": p.category or p.id, "missing": p.missing_settings(),
+                            "icon": p.icon, "description": i18n.t(p.description, loc), "category": p.category or p.id,
+                            "keywords": [i18n.t(k, loc) for k in p.keywords], "missing": p.missing_settings(),
                             "widgets": [{k: w[k] for k in EXT_WIDGET if k in w} for w in widgets],
                             "presets": [{k: x[k] for k in EXT_PRESET if k in x} for x in presets]})
             return out
@@ -770,9 +792,10 @@ class LinkClient:
             plugins = [{**{k: p[k] for k in PAGE_PLUGIN if k in p}, "script": bool(p.get("script")), "style": bool(p.get("style"))}
                        for p in self.host.manifest(False)["plugins"]]
         # Like a screen, the server gets the API requests without their URL, headers and body, and no automation.
-        return {"deck": {**{k: v for k, v in cfg.items() if k != "automations"},
+        return {"deck": {**{k: v for k, v in cfg.items() if k not in ("automations", "desktop")},
                          "apis": [{k: a[k] for k in ("id", "name", "every", "open", "enabled") if k in a} for a in cfg.get("apis") or [] if isinstance(a, dict)],
-                         "pages": [{**page, "widgets": [activity_share(w) for w in page.get("widgets") or []]} for page in cfg.get("pages") or []]},
+                         "pages": [{**deck.only_layouts(page, lambda key: key.startswith("server/")), "widgets": [activity_share(w) for w in page.get("widgets") or []]}
+                                   for page in cfg.get("pages") or []]},
                 "plugins": plugins, "bound": sorted(self.host.bound())}
 
     def _pages_changed(self):
@@ -801,7 +824,7 @@ class LinkClient:
         if not self.sent_pages:
             return
         private = self.host.private_state_ids
-        data = {k: v for k, v in (self.host.state if full else pending).items() if k.partition("_")[0] not in private}
+        data = screens.others({k: v for k, v in (self.host.state if full else pending).items() if k.partition("_")[0] not in private})
         looks = self.host.visible(data, "view", False)
         if not self.config["permissions"].get("control"):
             # Without the right to control, the server's screens only look: what a screen that only looks gets, whatever the server says of them.
@@ -834,16 +857,19 @@ class LinkClient:
         body = data.get("body") if isinstance(data.get("body"), dict) else {}
         if op == "press":
             only = data.get("only")
-            return await host.press(widget, str(data.get("gesture") or "tap"), only if isinstance(only, int) and only > 0 else 0, data.get("pin"))
+            return await host.press(widget, str(data.get("gesture") or "tap"), only if isinstance(only, int) and only > 0 else 0, data.get("pin"),
+                                    data.get("value"))
         if op == "do":
             return await host.run([body]) if host.widget_may(widget, str(body.get("do") or "")) else {"refused": True}
         if widget.get("review"):
             return {"refused": True}
         if op == "control":
+            wid = widget.get("id")
             if data.get("hold") is True:
                 widget = deck.hold_slider(widget)
                 if not widget:
                     return {"missing": True}
+            widget = deck.with_others(host.deck, wid, widget)
             if not rights.get(permissions.page_right(widget.get("control"))):
                 return {"refused": True}
             try:

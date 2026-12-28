@@ -1,5 +1,4 @@
 import asyncio
-import configparser
 import glob
 import locale
 import os
@@ -33,6 +32,11 @@ def clean_env():
             env[key] = original
         elif key in env and getattr(sys, "frozen", False):
             del env[key]
+        # The AppImage launcher sets its own libraries before PyInstaller does, so the restored value still points at them.
+        if key in env and (appdir := env.get("APPDIR")):
+            env[key] = os.pathsep.join(p for p in env[key].split(os.pathsep) if p and not p.startswith(appdir))
+            if not env[key]:
+                del env[key]
     for key in ("PYTHONHOME", "PYTHONPATH", "_MEIPASS2", "_PYI_APPLICATION_HOME_DIR", "_PYI_ARCHIVE_FILE", "_PYI_PARENT_PROCESS_LEVEL"):
         env.pop(key, None)
     if sys.platform == "darwin":
@@ -59,7 +63,7 @@ def spawn(args, shell=False, cwd=None):
 
 
 def run(args, timeout=5):
-    out = subprocess.run(args, env=clean_env(), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+    out = subprocess.run(args, env=clean_env(), stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=timeout)
     if out.returncode:
         raise RuntimeError((out.stderr or out.stdout).strip() or f"{args[0]}: exit {out.returncode}")
     return out.stdout
@@ -93,6 +97,8 @@ def _lang_keys(key):
 
 
 def read_entry(path):
+    import configparser
+
     parser = configparser.RawConfigParser(interpolation=None, strict=False)
     parser.optionxform = str
     try:
@@ -179,6 +185,8 @@ def applications():
 
 
 def icon_theme():
+    import configparser
+
     for file, section, key in ((HOME / ".config" / "kdeglobals", "Icons", "Theme"),
                                (HOME / ".config" / "gtk-3.0" / "settings.ini", "Settings", "gtk-icon-theme-name")):
         parser = configparser.RawConfigParser(strict=False)
@@ -212,7 +220,7 @@ def find_icon(name):
                 found += glob.glob(os.path.join(root, "**", f"{glob.escape(name)}.png"), recursive=True)
                 found += glob.glob(os.path.join(root, "**", f"{glob.escape(name)}.svg"), recursive=True)
         if found:
-            png = sorted((p for p in found if p.endswith(".png")), key=lambda p: (_size_of(p) < 32, abs(_size_of(p) - 64)))
+            png = sorted((p for p in found if p.endswith(".png")), key=lambda p: (_size_of(p) < 32, abs(_size_of(p) - 128)))
             return png[0] if png else found[0]
     for base in ("/usr/share/pixmaps", str(HOME / ".local/share/pixmaps")):
         for ext in ("png", "svg", "xpm"):
@@ -233,7 +241,7 @@ def pick_file(title):
     else:
         return None
     try:
-        out = subprocess.run(cmd, env=clean_env(), capture_output=True, text=True, timeout=600)
+        out = subprocess.run(cmd, env=clean_env(), capture_output=True, text=True, errors="replace", timeout=600)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return out.stdout.strip() or None if out.returncode == 0 else None

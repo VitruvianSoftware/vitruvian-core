@@ -1,19 +1,20 @@
 import asyncio
+import contextlib
 import json
 import re
+import statistics
 import sys
 import time
-import xml.etree.ElementTree as ET
 
 from aiohttp import web
 
-from dashhub.api import LYRICS_STYLE, Plugin, action, field, player
+from dashhub.api import LYRICS_COLORS, LYRICS_NO_CREDIT, LYRICS_STYLE, Plugin, action, field, player
 
-def make_backend(http):
+def make_backend(http, changed):
     if sys.platform == "win32":
         from .gsmtc import Backend
 
-        return Backend()
+        return Backend(changed)
     if sys.platform == "darwin":
         from .macos import Backend
     else:
@@ -21,8 +22,11 @@ def make_backend(http):
     return Backend(http)
 
 
-HEADERS = {"User-Agent": "DashHub (https://github.com/alexistb2904/DashHub; contact@alexitb.com)"}
+HEADERS = {"User-Agent": "DashHub (https://github.com/alexistb2904/DashHub; contact@alexitb.com)", "Accept-Language": "en"}
 LOOKUP_TIMEOUT = 8
+PROFILE_TIMEOUT = 3
+LYRICS_KEPT = 8
+LYRICS_SITES = [["lrclib", "LRCLIB"], ["unison", "Unison"], ["lrcred", "lrc.red"], ["lrcmux", "lrcmux"]]
 
 PLAIN, LINE_SYNC, WORD_SYNC = 0, 1, 2
 
@@ -142,6 +146,8 @@ def _seconds(clock):
     return seconds
 
 def parse_ttml(text, voices=None):
+    import xml.etree.ElementTree as ET
+
     out = []
     lead_singer = None
     paragraphs = list(ET.fromstring(text).iter(TTML + "p"))
@@ -245,17 +251,21 @@ def _first(items, key):
 
 class Media(Plugin):
     id = "media"
+    keywords = ["Spotify", "Apple Music"]
     opt_in = sys.platform == "darwin"
+    system = True
     name = "media.now_playing"
     icon = "music"
     description = "media.title_cover_art_and_playback_controls"
     interval = 1
-    on_demand = True
+    on_demand = shown_only = True
     credits = [
         ("LRCLIB", "https://lrclib.net"),
         ("Unison", "https://unison.betterlyrics.org"),
         ("lrc.red", "https://lrc.red"),
         ("lrcmux", "https://lrcmux.dev"),
+        ("ReccoBeats", "https://reccobeats.com"),
+        ("iTunes", "https://www.apple.com/itunes/"),
     ]
     settings = [
         field("prefer", "media.preferred_app", default="Music", kind="select", choices=[["Music", "Apple Music"], ["Spotify", "Spotify"]], quick=True, help="media.if_several_apps_are_playing_sound") if sys.platform == "darwin" else field("prefer", "media.preferred_app", default="Spotify", quick=True, help="media.if_several_apps_are_playing_sound"),
@@ -263,14 +273,13 @@ class Media(Plugin):
                  help="media.system_now_playing_helper_help")] if sys.platform == "darwin" else []),
         field("ambient", "media.tint_the_whole_interface_to_match", kind="bool", default=False, quick=True),
         field(
-            "offset",
+            "lead",
             "media.lyrics_lead_time",
-            kind="range",
-            default=0.5,
-            min=-2,
-            max=2,
+            kind="lead",
+            default={"all": 0.5},
+            min=-5,
+            max=5,
             step=0.1,
-            quick=True,
             plus="media.s_early",
             minus="media.s_late",
             zero="media.no_offset",
@@ -294,11 +303,15 @@ class Media(Plugin):
             quick=True,
             help="media.only_the_title_and_artist_are",
         ),
+        field("pick", "media.lyrics_pick", kind="select", default="auto", when="lyrics", quick=True, choices=[
+            ["auto", "media.lyrics_pick_auto"], ["order", "media.lyrics_pick_order"]]),
+        field("sites", "media.lyrics_sites", kind="order", default=[site for site, _ in LYRICS_SITES], choices=LYRICS_SITES,
+              when="pick=order", quick=True, help="media.lyrics_sites_help"),
     ]
     widgets = [
         player("media.player", "media.now_playing_any_app", may=["media.toggle", "media.next", "media.prev", "media.seek"],
                keywords=["musique", "music", "lecture", "titre", "morceau", "song", "player", "média", "media", "spotify"]),
-        dict(type="media.lyrics", may=[], label="media.lyrics_text", icon="type", w=6, h=4, fields=[LYRICS_STYLE]),
+        dict(type="media.lyrics", may=[], label="media.lyrics_text", icon="type", w=6, h=4, lyrics=True, fields=[LYRICS_STYLE, LYRICS_COLORS, LYRICS_NO_CREDIT]),
     ]
 
     def wanted(self):
@@ -308,12 +321,31 @@ class Media(Plugin):
         self._backend = None
         self.last = {}
         self.sent_at = 0
+        self.searches = {}
+        before = self.config.pop("offset", None)
+        if before is not None and self.config["lead"] == {"all": 0.5}:
+            self.config["lead"] = {"all": before}
+        await self.configure()
+
+    async def stop(self):
+        if self._backend and hasattr(self._backend, "reset"):
+            self._backend.reset()
+
+    async def configure(self):
         self.lyrics_cache = {}
+        self.publish(self.preferred_sites, part="sites")
+        self.publish(self.config["lead"], part="lead")
+
+    def screen_moved(self, old, new):
+        lead = self.config["lead"]
+        if old in lead.get("screens", {}):
+            screens = {new if key == old else key: seconds for key, seconds in lead["screens"].items() if key != new}
+            asyncio.get_running_loop().create_task(self.host.set_config(self.id, {"lead": {**lead, "screens": screens}}))
 
     @property
     def backend(self):
         if self._backend is None:
-            self._backend = make_backend(self.http)
+            self._backend = make_backend(self.http, self.refresh)
             if hasattr(self._backend, "options"):
                 self._backend.options = lambda: self.config
         return self._backend
@@ -321,6 +353,10 @@ class Media(Plugin):
     @property
     def prefer(self):
         return self.config.get("prefer") or ""
+
+    def _look_again(self):
+        # The player takes a moment to load the song: the reading that follows the action still finds the old one.
+        asyncio.get_running_loop().call_later(0.4, self.refresh)
 
     async def poll(self):
         try:
@@ -343,7 +379,7 @@ class Media(Plugin):
                 "app": found.get("app") or "",
                 "at": round(time.time(), 2),
                 "ambient": bool(self.config.get("ambient")),
-                "offset": float(self.config.get("offset") or 0),
+                "offset": self.config["lead"].get("all", 0.5),
                 "whole": bool(self.config.get("words", True) and self.config.get("whole")),
                 "pos": round(min(pos, dur) if dur else pos, 1),
                 "dur": round(dur, 1),
@@ -369,16 +405,33 @@ class Media(Plugin):
         if not self.config.get("lyrics", True) or not m.get("title"):
             return web.json_response(_lyrics([], synced=False))
         key = f"{m['title']}|{m.get('artist')}"
-        if key not in self.lyrics_cache:
-            self.lyrics_cache = {key: await self._find_lyrics(m["title"], m.get("artist") or "", float(m.get("dur") or 0))}
-        answer = self.lyrics_cache[key]
+        answer = await self.lyrics_of(key, m["title"], m.get("artist") or "", float(m.get("dur") or 0))
         selected = answer.get("dynamic", answer) if req.query.get("style") == "dynamic" else answer
         return web.json_response({**{k: v for k, v in selected.items() if k != "dynamic"}, "key": key})
 
+    async def lyrics_of(self, key, title, artist, duration):
+        if key not in self.lyrics_cache:
+            # Several screens ask for a new song at once: one search answers them all.
+            if key not in self.searches:
+                self.searches[key] = asyncio.create_task(self._find_lyrics(title, artist, duration))
+                self.searches[key].add_done_callback(lambda _: self.searches.pop(key, None))
+            answer = await asyncio.shield(self.searches[key])
+            # A song without lyrics is only kept until the next one, a service may have been down.
+            kept = [(k, found) for k, found in self.lyrics_cache.items() if found["lines"] and k != key]
+            self.lyrics_cache = {**dict(kept[1 - LYRICS_KEPT:]), key: answer}
+        return self.lyrics_cache[key]
+
+    @property
+    def preferred_sites(self):
+        return list(self.config.get("sites") or []) if self.config.get("pick") == "order" else []
+
     async def _find_lyrics(self, title, artist, duration):
-        sources = (self._from_lrclib, self._from_unison, self._from_lrcred, self._from_lrcmux)
-        answers = await asyncio.gather(
+        preferred = self.preferred_sites
+        sites = sorted((site for site, _ in LYRICS_SITES), key=lambda site: preferred.index(site) if site in preferred else len(preferred))
+        sources = [getattr(self, f"_from_{site}") for site in sites]
+        *answers, profile = await asyncio.gather(
             *(asyncio.wait_for(source(title, artist, duration), LOOKUP_TIMEOUT) for source in sources),
+            self._profile(title, artist, duration),
             return_exceptions=True,
         )
         found = [answer for answer in answers if isinstance(answer, dict) and answer["lines"]]
@@ -392,6 +445,8 @@ class Media(Plugin):
             self._sync_level(answer),
             bool(answer.get("voices")),
         ))
+        if preferred:
+            best = dynamic = max(found, key=lambda answer: self._sync_level(answer) > PLAIN)
 
         def playback(answer):
             word_sync = self._sync_level(answer) == WORD_SYNC
@@ -399,12 +454,43 @@ class Media(Plugin):
             return {**{k: v for k, v in answer.items() if k != "voices"}, "lines": lines, "words": word_sync}
 
         result = playback(best)
+        if isinstance(profile, dict):
+            result["profile"] = profile
         if dynamic.get("voices"):
             voices = dynamic["voices"]
             if not self.config.get("words", True):
                 voices = [[start, end, text, [], *voice] for start, end, text, _, *voice in voices]
-            result["dynamic"] = {**playback(dynamic), "voices": voices}
+            result["dynamic"] = {**playback(dynamic), "voices": voices, **{k: v for k, v in result.items() if k == "profile"}}
         return result
+
+    async def _profile(self, title, artist, duration):
+        """The genre and the tempo set the look of the dynamic lyrics, whatever plays the song."""
+        bpm, genre = await asyncio.gather(*(asyncio.wait_for(ask(title, artist, duration), PROFILE_TIMEOUT) for ask in (self._bpm, self._genre)), return_exceptions=True)
+        found = {"bpm": bpm if isinstance(bpm, (int, float)) else 0, "genre": genre if isinstance(genre, str) else ""}
+        return found if any(found.values()) else None
+
+    async def _bpm(self, title, artist, duration):
+        spotify, now = self.host.plugins.get("spotify"), self.host.state.get("spotify") or {}
+        uri, song = str(now.get("uri") or ""), ""
+        if spotify and now.get("track") == title and uri.startswith("spotify:track:"):
+            song = uri.rpartition(":")[2]
+            if spotify.desktop_mode:
+                with contextlib.suppress(Exception):
+                    if bpm := await spotify.local.bpm(uri):
+                        return bpm
+        song = song or next((hit["isrc"] for hit in await self._lrcred_hits(title, artist, duration)), "")
+        features = song and await self._get("https://api.reccobeats.com/v1/audio-features", {"ids": song})
+        # One code covers every release of the recording, and a few of them are measured at half or twice the tempo.
+        tempos = [t["tempo"] for t in (features or {}).get("content", []) if t.get("tempo")]
+        return statistics.median_low(tempos) if tempos else 0
+
+    async def _genre(self, title, artist, duration):
+        found = await self._get("https://itunes.apple.com/search", {"term": f"{_main_artist(artist)} {_simplify(title)}", "entity": "song", "limit": 10}) or {}
+        genres = [hit.get("primaryGenreName", "").lower() for hit in found.get("results", [])
+                  if _same_track({"title": hit.get("trackName"), "artist": hit.get("artistName")}, title, artist)
+                  and (not duration or abs(hit.get("trackTimeMillis", 0) / 1000 - duration) <= 4)]
+        # Apple files every R&B song under this name, and most of them are not soul.
+        return " ".join(dict.fromkeys(genres)).replace("r&b/soul", "r&b")
 
     def _sync_level(self, lyrics):
         if self.config.get("words", True) and any(line[2] for line in lyrics["lines"]):
@@ -462,12 +548,16 @@ class Media(Plugin):
             return _lyrics(parse_lrc(text), True, credit)
         return _plain(text, credit)
 
-    async def _from_lrcred(self, title, artist, duration):
+    async def _lrcred_hits(self, title, artist, duration):
         answer = await self._get("https://lrc.red/search.json", {"q": f"{title} {artist}"})
         hits = [hit for hit in (answer or {}).get("hits", []) if _same_track(hit, title, artist)]
         if duration:
             hits = [hit for hit in hits if abs((hit.get("duration") or duration) - duration) <= 4]
             hits.sort(key=lambda hit: abs((hit.get("duration") or duration) - duration))
+        return hits
+
+    async def _from_lrcred(self, title, artist, duration):
+        hits = await self._lrcred_hits(title, artist, duration)
         if not hits:
             return None
         isrc = hits[0]["isrc"]
@@ -508,10 +598,12 @@ class Media(Plugin):
     @action("next", "shared.player_next_track", icon="next", short="media.next_text")
     async def next(self):
         await self.backend.next(self.prefer)
+        self._look_again()
 
     @action("prev", "shared.player_previous_track", icon="prev", short="media.previous")
     async def prev(self):
         await self.backend.prev(self.prefer)
+        self._look_again()
 
     @action(
         "seek",

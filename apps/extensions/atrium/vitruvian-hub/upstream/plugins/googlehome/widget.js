@@ -228,7 +228,6 @@ function rooms() {
     const r = known(`room_${rk}`);
     room.lights = lights.map(([k]) => k);
     room.lit = lights.length ? on.length : r.on ? 1 : 0;
-    room.assumed = true;
     room.level = on.length ? Math.round(on.reduce((sum, [, th]) => sum + (th.level?.value ?? 100), 0) / on.length) : r.on ? r.level ?? 100 : 0;
   }
   return out;
@@ -267,8 +266,10 @@ function send(w, k, intent, value) {
 }
 
 function roomSend(w, rk, intent, value) {
-  const room = rooms()[rk]?.name;
-  if (room) act(w, "room", { room, command: intent, ...(value === undefined ? {} : { value: String(value) }) });
+  const room = rooms()[rk];
+  if (!room) return;
+  const command = intent === "toggle" ? (room.lit ? "off" : "on") : intent;
+  act(w, "room", { room: room.name, command, ...(value === undefined ? {} : { value: String(value) }) });
 }
 
 const provider = {
@@ -336,6 +337,7 @@ player.register("googlehome.player", {
     return c && { has: c.has, title: c.title, artist: c.artist, playing: c.playing, pos: c.pos, dur: c.dur, at: c.at, app: c.app ?? "googlehome" };
   },
   path: (w) => ["googlehome_casts", w.device],
+  volume: (m, w) => ({ control: "googlehome.volume", level: casts()[w.device]?.volume }),
   art: (m, w) => casts()[w.device]?.art ?? "",
   actions: { toggle: "googlehome.media", next: "googlehome.media", prev: "googlehome.media", seek: "googlehome.seek" },
   params: (w, name) => ({ device: w.device, command: { toggle: "toggle", next: "next", prev: "previous" }[name] }),

@@ -1,7 +1,7 @@
 --- a/plugins/agents/accounts.py
 +++ b/plugins/agents/accounts.py
-@@ -15,7 +15,9 @@
- from datetime import datetime
+@@ -17,7 +17,9 @@
+ from functools import lru_cache
  from pathlib import Path
  
 +from dashhub.net import urlopen as net_urlopen
@@ -10,60 +10,64 @@
  class Stale(Exception):
      pass
  
-@@ -39,7 +41,7 @@
+@@ -47,7 +49,7 @@
      data = json.dumps(body).encode() if body is not None else None
      request = urllib.request.Request(url, data, {**headers, **({"Content-Type": "application/json"} if data else {})})
      try:
--        with urllib.request.urlopen(request, timeout=15) as response:
+-        with urllib.request.urlopen(request, timeout=15, context=tls()) as response:
 +        with net_urlopen(request, timeout=15) as response:
              return json.load(response)
      except urllib.error.HTTPError as error:
          if error.code in (401, 403):
 --- a/plugins/agents/quotas.py
 +++ b/plugins/agents/quotas.py
-@@ -20,6 +20,8 @@
+@@ -20,8 +20,10 @@
  from datetime import datetime, timezone
  from pathlib import Path
  
+-from .accounts import Later, Stale, tls
 +from dashhub.net import urlopen as net_urlopen
-+
- from .accounts import Later, Stale
  
++from .accounts import Later, Stale
++
  GROK = "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
+ VIBE = "https://api.mistral.ai/v1/billing/"
+ ZAI = "https://api.z.ai/api/monitor/usage/quota/limit"
 @@ -56,7 +58,7 @@
      data = json.dumps(body).encode() if body is not None else None
      request = urllib.request.Request(url, data, headers={"Accept": "application/json", "User-Agent": "DashHub", **headers})
      try:
--        with urllib.request.urlopen(request, timeout=15) as response:
+-        with urllib.request.urlopen(request, timeout=15, context=tls()) as response:
 +        with net_urlopen(request, timeout=15) as response:
              return json.load(response)
      except urllib.error.HTTPError as error:
          if error.code in (429, 503):
 --- a/plugins/agents/statusline.py
 +++ b/plugins/agents/statusline.py
-@@ -1,10 +1,10 @@
- import base64
+@@ -1,3 +1,4 @@
 +import http.client
  import json
  import os
- import shutil
- import subprocess
- import sys
--import urllib.request
- from pathlib import Path
- 
- 
-@@ -40,11 +40,16 @@
+ import socket
+@@ -46,17 +47,18 @@
          body = json.dumps({**json.loads(raw), "config_dir": os.environ["CLAUDE_CONFIG_DIR"][:1024]})
      except (ValueError, TypeError):
          pass
 +conn = None
  try:
--    request = urllib.request.Request(f"http://127.0.0.1:{port}/p/agents/statusline", body.encode("utf-8"), {"Content-Type": "application/json"})
--    urllib.request.urlopen(request, timeout=1)
+-    # A plain socket: urllib loads the whole email package, and Claude Code runs this at every change of the line.
+-    data = body.encode("utf-8")
+-    head = f"POST /p/agents/statusline HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {len(data)}\r\n\r\n"
+-    with socket.create_connection(("127.0.0.1", int(port)), 1) as link:
+-        link.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+-        link.sendall(head.encode("ascii") + data)
+-        answer = b"".join(iter(lambda: link.recv(65536), b""))
+-    answered = json.loads(answer.partition(b"\r\n\r\n")[2])
 +    conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=1)
 +    conn.request("POST", "/p/agents/statusline", body=body.encode("utf-8"), headers={"Content-Type": "application/json"})
-+    conn.getresponse().read()
++    raw_answered = conn.getresponse().read()
++    if raw_answered:
++        answered = json.loads(raw_answered)
  except Exception:
      pass
 +finally:
@@ -74,81 +78,119 @@
      try:
 --- a/plugins/googlehome/plugin.py
 +++ b/plugins/googlehome/plugin.py
-@@ -2,7 +2,6 @@
- import html
+@@ -4,9 +4,7 @@
+ import math
  import re
  import secrets
 -import ssl
  import time
+-from functools import lru_cache
  from urllib.parse import unquote, urlencode
  
-@@ -17,6 +16,7 @@
- from dashhub import i18n, keyart
+ import aiohttp
+@@ -17,6 +15,7 @@
+ from dashhub.cast import chromecast
  from dashhub.interfaces import interface_of, networks, refresh_allowed
  from dashhub.api import Plugin, action, button, control, field, player, slider
 +from dashhub.net import ssl_context
  
  AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
  PCM = "https://nestservices.google.com/partnerconnections/{project}/auth"
-@@ -189,8 +189,7 @@
+@@ -188,20 +187,13 @@
+     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", body))).strip()[:400]
  
  
- async def grpc(host, path, message, token, timeout=25):
--    context = ssl.create_default_context(cafile=certifi.where())
+-# Loading these certificates takes 30 ms of CPU as text and half a second as a file, so every command shares one context.
+-@lru_cache(maxsize=1)
+-def tls():
+-    context = ssl.create_default_context(cadata=certifi.contents())
 -    context.set_alpn_protocols(["h2"])
+-    return context
+-
+-
+ async def grpc(host, path, message, token, timeout=25):
+     import h2.config
+     import h2.connection
+     import h2.events
+ 
+-    reader, writer = await asyncio.wait_for(asyncio.open_connection(host, 443, ssl=tls(), server_hostname=host), 10)
 +    context = ssl_context(cafile=certifi.where(), alpn=("h2",))
-     reader, writer = await asyncio.wait_for(asyncio.open_connection(host, 443, ssl=context, server_hostname=host), 10)
++    reader, writer = await asyncio.wait_for(asyncio.open_connection(host, 443, ssl=context, server_hostname=host), 10)
      conn = h2.connection.H2Connection(h2.config.H2Configuration(client_side=True, header_encoding="utf-8"))
      conn.initiate_connection()
+     sid = conn.get_next_available_stream_id()
 --- a/plugins/homeassistant/plugin.py
 +++ b/plugins/homeassistant/plugin.py
-@@ -10,6 +10,7 @@
+@@ -12,6 +12,7 @@
  
- from dashhub import keyart
- from dashhub.api import Plugin, action, button, control, field, player, preset, slider
+ from dashhub import keyart, tiles
+ from dashhub.api import Plugin, action, button, control, field, player, preset, read_capped, slider
 +from dashhub.net import client_session
  
  MODES = [["toggle", "homeassistant.toggle"], ["on", "homeassistant.turn_on"], ["off", "homeassistant.turn_off"]]
  DEVICES = ("light", "switch", "fan", "input_boolean", "scene", "script", "automation", "lock", "cover", "valve", "alarm_control_panel",
-@@ -489,7 +490,7 @@
+@@ -765,7 +766,7 @@
          token = str(self.config.get("token") or "")
          if not token:
-             raise AuthFailed()
+             raise Trouble("auth")
 -        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=5)) as session, \
 +        async with client_session(timeout=aiohttp.ClientTimeout(total=None, connect=5)) as session, \
-                 session.ws_connect(url, heartbeat=30, max_msg_size=0) as ws:
-             first = await ws.receive_json(timeout=10)
-             if first.get("type") != "auth_required":
+                 session.ws_connect(url, heartbeat=30, max_msg_size=0, ssl=self._tls()) as ws:
+             landed = getattr(getattr(ws, "_response", None), "url", None)
+             if landed is not None and landed.host != urlsplit(url).hostname:
 --- a/plugins/mail/plugin.py
 +++ b/plugins/mail/plugin.py
-@@ -10,6 +10,7 @@
+@@ -6,10 +6,10 @@
+ import socket
+ import ssl
+ import time
+-from functools import lru_cache
  
  from dashhub import keyart
  from dashhub.api import Plugin, action, field, preset
 +from dashhub.net import ssl_context
  
- # Looked up at call time, so the tests can put fake servers in their place.
- IMAP4 = imaplib.IMAP4
-@@ -76,7 +77,7 @@
+ # The tests put fake servers here, None is the real one.
+ IMAP4 = IMAP4_SSL = None
+@@ -74,16 +74,15 @@
+     return {k.upper(): int(v) for k, v in zip(words[::2], words[1::2]) if v.isdigit()}
+ 
+ 
+-# Loading the system's certificates takes about 50 ms of CPU, so every check shares one context.
+-@lru_cache(maxsize=1)
++# Cached SSLContext shared across every mail check via dashhub.net.
+ def tls():
+-    return ssl.create_default_context()
++    return ssl_context()
  
  
  def connect(host, port):
--    context = ssl.create_default_context()
+     import imaplib
+ 
+-    context = tls()
 +    context = ssl_context()
      try:
          if port == 143:
-             box = IMAP4(host, port, timeout=TIMEOUT)
+             box = (IMAP4 or imaplib.IMAP4)(host, port, timeout=TIMEOUT)
+@@ -100,7 +99,6 @@
+             return box
+         return (IMAP4_SSL or imaplib.IMAP4_SSL)(host, port, ssl_context=context, timeout=TIMEOUT)
+     except ssl.SSLCertVerificationError:
+-        tls.cache_clear()
+         raise Failure("mail.bad_certificate") from None
+     except socket.gaierror:
+         raise Failure("mail.server_not_found") from None
 --- a/plugins/obs/plugin.py
 +++ b/plugins/obs/plugin.py
 @@ -17,6 +17,7 @@
  
- from dashhub import keyart
+ from dashhub import keyart, shots
  from dashhub.api import Plugin, action, button, control, field, preset, slider
 +from dashhub.net import client_session
  
  LOCAL = {"127.0.0.1", "localhost", "::1"}
  EVENTS = 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 1024
-@@ -343,7 +344,7 @@
+@@ -333,7 +334,7 @@
              wait = min(wait * 2, 30)
  
      async def _session(self):
@@ -197,7 +239,7 @@
  
  ALERTS = {"Follow", "Cheer", "Sub", "ReSub", "GiftSub", "GiftBomb", "Raid", "HypeChat", "CharityDonation", "Donation", "Tip", "Merch",
            "Merchandise", "Subscription", "Resubscription", "GiftSubscription", "MassGiftSubscription", "KicksGifted", "ShopOrder",
-@@ -112,7 +113,7 @@
+@@ -113,7 +114,7 @@
      async def _session(self):
          host = str(self.config.get("host") or "127.0.0.1").strip()
          url = f"ws://{'[' + host + ']' if ':' in host else host}:{int(self.config.get('port') or 8080)}/"
@@ -208,15 +250,15 @@
              reader = asyncio.create_task(self._read(ws))
 --- a/plugins/streamlabs/plugin.py
 +++ b/plugins/streamlabs/plugin.py
-@@ -9,6 +9,7 @@
+@@ -10,6 +10,7 @@
  
- from dashhub import keyart
+ from dashhub import keyart, shots, virtualcam
  from dashhub.api import Plugin, action, button, control, field, preset, slider
 +from dashhub.net import client_session
  
  MODES = [["toggle", "streamlabs.toggle"], ["start", "streamlabs.start"], ["stop", "streamlabs.stop"]]
  LIVE = {"live", "starting", "reconnecting"}
-@@ -237,7 +238,7 @@
+@@ -259,7 +260,7 @@
      async def _session(self):
          if not self.config.get("token"):
              raise AuthFailed()
@@ -225,7 +267,7 @@
                  session.ws_connect(self._url(), heartbeat=20) as ws:
              self.ws = ws
              reader = asyncio.create_task(self._read(ws))
-@@ -520,7 +521,7 @@
+@@ -556,7 +557,7 @@
      async def _socket(self, token):
          if self.feed_status != "auth":
              self._feed("connecting")
@@ -236,7 +278,7 @@
              every, patience = opened.get("pingInterval", 25000) / 1000, opened.get("pingTimeout", 20000) / 1000
 --- a/plugins/websites/plugin.py
 +++ b/plugins/websites/plugin.py
-@@ -9,6 +9,7 @@
+@@ -10,6 +10,7 @@
  
  from dashhub import keyart
  from dashhub.api import Plugin, action, button, field, preset, read_capped
@@ -244,7 +286,7 @@
  
  # Injected in the tests: `clock` paces the checks, `wall` dates the changes shown to the user.
  clock = time.monotonic
-@@ -25,7 +26,7 @@
+@@ -26,7 +27,7 @@
  
  
  def tls_context():
@@ -260,10 +302,10 @@
  
  from .companion import digest
 +from .net import client_session
+ from .xdg import clean_env
  
  SCREEN_PREFIX = "android-usb:"
- COOKIE = "dashhub_usb"
-@@ -134,7 +135,7 @@
+@@ -173,7 +174,7 @@
          path = None
          try:
              timeout = aiohttp.ClientTimeout(total=600, connect=15, sock_read=30)
@@ -272,9 +314,28 @@
                  async with http.get(RELEASE, headers={"Accept": "application/vnd.github+json"}) as res:
                      if res.status != 200:
                          raise AdbError("download")
+--- a/server/dashhub/feedback.py
++++ b/server/dashhub/feedback.py
+@@ -11,6 +11,7 @@
+ 
+ from . import i18n, overlay
+ from .market import MARKET
++from .net import client_session
+ from .paths import DATA, read_json
+ 
+ FILE = DATA / "feedback-inbox.json"
+@@ -57,7 +58,7 @@
+ 
+ 
+ async def request(path, payload):
+-    async with aiohttp.ClientSession(timeout=TIMEOUT) as http:
++    async with client_session(timeout=TIMEOUT) as http:
+         async with http.post(f"{MARKET}/api/v1/feedback{path}", json=payload, allow_redirects=False) as response:
+             if response.status != 200:
+                 return response.status, {}
 --- a/server/dashhub/vision_packs.py
 +++ b/server/dashhub/vision_packs.py
-@@ -17,6 +17,7 @@
+@@ -16,6 +16,7 @@
  import aiohttp
  from yarl import URL
  
@@ -282,7 +343,7 @@
  from .paths import BUNDLE, FROZEN
  
  _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?")
-@@ -317,7 +318,7 @@
+@@ -318,7 +319,7 @@
  
      @staticmethod
      def http():
@@ -293,15 +354,7 @@
      def status(self):
 --- a/server/dashhub/whatsnew.py
 +++ b/server/dashhub/whatsnew.py
-@@ -6,6 +6,7 @@
- import aiohttp
- 
- from .market import MARKET
-+from .net import client_session
- from .paths import FROZEN
- 
- REPO = os.getenv("DASHHUB_RELEASES_REPO", "alexistb2904/DashHub")
-@@ -38,7 +39,7 @@
+@@ -37,7 +37,7 @@
  async def release(tag):
      if tag not in _notes:
          url = f"https://api.github.com/repos/{REPO}/releases/tags/{tag}"
@@ -310,11 +363,3 @@
              async with http.get(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "DashHub"}) as r:
                  r.raise_for_status()
                  _notes[tag] = highlights((await r.json()).get("body") or "")
-@@ -71,6 +72,6 @@
- 
- 
- async def send_feedback(payload):
--    async with aiohttp.ClientSession(timeout=TIMEOUT) as http:
-+    async with client_session(timeout=TIMEOUT) as http:
-         async with http.post(f"{MARKET}/api/v1/feedback", json=payload) as r:
-             return r.status

@@ -12,7 +12,7 @@
   "media.word_by_word_lyrics_when_available": "Пословный текст, если он есть",
   "media.whole_line_without_word_timing": "Показывать строку целиком, если у песни нет разметки по словам",
   "media.whole_line_help": "Без этого DashHub угадывает, когда поётся каждое слово, по длине строки. С этим строка без разметки по словам появляется сразу целиком во всех стилях текста. Песни с пословной разметкой сохраняют анимацию.",
-  "media.only_the_title_and_artist_are": "В LRCLIB, Unison, lrc.red и lrcmux отправляются только название и исполнитель и только когда экран показывает текст песни.",
+  "media.only_the_title_and_artist_are": "В LRCLIB, Unison, lrc.red, ReccoBeats, iTunes и lrcmux отправляются только название и исполнитель и только когда экран показывает текст песни.",
   "media.now_playing_any_app": "Сейчас играет (любое приложение)",
   "media.lyrics_text": "Текст песни",
   "media.next_text": "Далее",
@@ -22,6 +22,11 @@
   "media.play_something_on_spotify_or_in": "Включите что-нибудь в Spotify или в браузере. Это появится здесь вместе с текстом песни.",
   "media.play_something_on_spotify_or_in_2": "Включите что-нибудь в Spotify или в браузере.",
   "media.look_up_lyrics_online": "Искать текст песни в интернете",
+  "media.lyrics_pick": "Выбор текста песни",
+  "media.lyrics_pick_auto": "Автоматически: самая точная синхронизация",
+  "media.lyrics_pick_order": "Мой порядок: первый сайт, где есть песня",
+  "media.lyrics_sites": "Сайты с текстами, любимый первым",
+  "media.lyrics_sites_help": "Тексты без синхронизации показываются, только если ни на одном сайте нет синхронизированных.",
   "media.system_now_playing_helper": "Читать «Сейчас играет» из всех приложений",
   "media.system_now_playing_helper_help": "Показывает, что играет в любом приложении, включая браузеры и «Подкасты», через небольшой помощник, работающий внутри Perl, встроенного в macOS. Он использует закрытый интерфейс Apple, который может сломаться после обновления macOS. Иначе DashHub использует nowplaying-cli, если он установлен, или «Музыку» и Spotify."
 }

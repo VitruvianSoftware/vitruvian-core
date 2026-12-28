@@ -1,10 +1,12 @@
 import asyncio
 import datetime as dt
+import functools
 import json
 import os
 import re
 import shutil
 import sys
+import time
 from pathlib import Path
 
 
@@ -51,7 +53,14 @@ def detect():
     else:
         candidates = []
     found = next((p for p in candidates if p.is_absolute() and p.is_file()), None)
-    return found or (Path(shutil.which("spotify_cli")) if shutil.which("spotify_cli") else None)
+    return found or on_path(time.monotonic() // 60)
+
+
+# The minute only makes the answer expire: a search of a long PATH takes 50 ms and every status asks for it.
+@functools.lru_cache(maxsize=1)
+def on_path(minute):
+    found = shutil.which("spotify_cli")
+    return Path(found) if found else None
 
 
 async def run(path, *args, timeout=10):
@@ -230,7 +239,7 @@ class Desktop:
                 if info.playback_status == 4:
                     pos += (dt.datetime.now(dt.timezone.utc) - t.last_updated_time).total_seconds()
                 repeat = info.auto_repeat_mode
-                return {"title": p.title, "pos": pos, "shuffle": info.is_shuffle_active,
+                return {"title": p.title, "pos": pos, "at": time.time(), "shuffle": info.is_shuffle_active,
                         "repeat": REPEAT.get(int(repeat)) if repeat is not None else None}
             except (ImportError, OSError, RuntimeError):
                 self.manager = None
@@ -238,7 +247,7 @@ class Desktop:
         m = self.media() or {}
         if m.get("has") and "spotify" in str(m.get("app") or "").lower():
             moved = dt.datetime.now().timestamp() - m["at"] if m.get("playing") and m.get("at") else 0
-            return {"title": m.get("title"), "pos": (m.get("pos") or 0) + moved, "shuffle": None, "repeat": None}
+            return {"title": m.get("title"), "pos": (m.get("pos") or 0) + moved, "at": time.time(), "shuffle": None, "repeat": None}
         return None
 
     async def player(self):
@@ -252,11 +261,13 @@ class Desktop:
             return {"is_playing": False, "device": device} if device else None
         title, _, artist = str(current.get("description") or "").partition(" — ")
         item = (await self.lookup([uri])).get(uri) or basic({"uri": uri, "name": title, "artist": artist})
+        playing = current.get("is_playing") is True
         same = live and str(live.get("title") or "").casefold() == item["name"].casefold()
         return {
-            "is_playing": current.get("is_playing") is True,
+            "is_playing": playing,
             "item": item,
-            "progress_ms": round(max(0, live["pos"]) * 1000) if same else None,
+            # The song went on while the CLI answered.
+            "progress_ms": round(max(0, live["pos"] + (time.time() - live["at"] if playing else 0)) * 1000) if same else None,
             "shuffle_state": live.get("shuffle") if same else None,
             "repeat_state": live.get("repeat") if same else None,
             "device": device,
@@ -448,6 +459,10 @@ class Desktop:
             while len(self.facts_seen) > 200:
                 self.facts_seen.pop(next(iter(self.facts_seen)))
         return self.facts_seen[uri]
+
+    async def bpm(self, uri):
+        found = await self.facts(uri, SONG_FIELDS)
+        return float((found or {}).get("meta", {}).get("bpm") or 0)
 
     async def taste(self):
         body = await self.cli("taste")

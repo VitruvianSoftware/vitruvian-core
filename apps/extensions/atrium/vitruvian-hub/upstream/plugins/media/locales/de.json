@@ -12,7 +12,7 @@
   "media.word_by_word_lyrics_when_available": "Songtexte Wort für Wort, wenn verfügbar",
   "media.whole_line_without_word_timing": "Ganze Zeile anzeigen, wenn ein Song kein Wort-Timing hat",
   "media.whole_line_help": "Ohne diese Option schätzt DashHub anhand der Zeilenlänge, wann jedes Wort gesungen wird. Mit ihr erscheint eine Zeile ohne Wort-Timing auf einmal, in jedem Songtext-Stil. Songs mit Timing pro Wort behalten ihre Animation.",
-  "media.only_the_title_and_artist_are": "Nur Titel und Interpret werden an LRCLIB, Unison, lrc.red und lrcmux gesendet, und nur, wenn ein Bildschirm den Songtext zeigt.",
+  "media.only_the_title_and_artist_are": "Nur Titel und Interpret werden an LRCLIB, Unison, lrc.red, ReccoBeats, iTunes und lrcmux gesendet, und nur, wenn ein Bildschirm den Songtext zeigt.",
   "media.now_playing_any_app": "Läuft gerade (jede App)",
   "media.lyrics_text": "Songtext",
   "media.next_text": "Weiter",
@@ -22,6 +22,11 @@
   "media.play_something_on_spotify_or_in": "Spiel etwas auf Spotify oder in deinem Browser ab. Es erscheint hier, mit Songtext.",
   "media.play_something_on_spotify_or_in_2": "Spiel etwas auf Spotify oder in deinem Browser ab.",
   "media.look_up_lyrics_online": "Songtexte online suchen",
+  "media.lyrics_pick": "Auswahl der Songtexte",
+  "media.lyrics_pick_auto": "Automatisch: das genaueste Timing",
+  "media.lyrics_pick_order": "Meine Reihenfolge: die erste Seite, die den Song hat",
+  "media.lyrics_sites": "Songtext-Seiten, Favorit zuerst",
+  "media.lyrics_sites_help": "Songtexte ohne Timing erscheinen nur, wenn keine Seite welche mit Timing hat.",
   "media.system_now_playing_helper": "„Läuft gerade“ aus jeder App lesen",
   "media.system_now_playing_helper_help": "Zeigt, was eine beliebige App abspielt, auch Browser und Podcasts, über ein kleines Hilfsprogramm, das im mit macOS gelieferten Perl läuft. Es nutzt eine private Schnittstelle von Apple, die ein macOS-Update kaputt machen kann. DashHub nutzt dann nowplaying-cli, falls installiert, oder Musik und Spotify."
 }

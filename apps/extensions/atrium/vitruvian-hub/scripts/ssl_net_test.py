@@ -370,17 +370,18 @@ class PluginAndClientSessionTests(unittest.TestCase):
             h2_conn = types.ModuleType("h2.connection")
             h2_ev = types.ModuleType("h2.events")
             h2_exc = types.ModuleType("h2.exceptions")
+            h2_stubs = {
+                "certifi": certifi_mod,
+                "h2": h2_mod,
+                "h2.config": h2_cfg,
+                "h2.connection": h2_conn,
+                "h2.events": h2_ev,
+                "h2.exceptions": h2_exc,
+            }
             googlehome = _load_plugin_module(
                 "dashhub_test_googlehome",
                 _PLUGINS_DIR / "googlehome" / "plugin.py",
-                extra_stubs={
-                    "certifi": certifi_mod,
-                    "h2": h2_mod,
-                    "h2.config": h2_cfg,
-                    "h2.connection": h2_conn,
-                    "h2.events": h2_ev,
-                    "h2.exceptions": h2_exc,
-                },
+                extra_stubs=h2_stubs,
             )
             seen_ssl = []
 
@@ -396,6 +397,7 @@ class PluginAndClientSessionTests(unittest.TestCase):
                         )
 
             with (
+                mock.patch.dict(sys.modules, h2_stubs),
                 mock.patch.object(
                     googlehome.certifi, "where", return_value=fake_ca.name
                 ),
@@ -472,8 +474,18 @@ class PluginAndClientSessionTests(unittest.TestCase):
             )
             with (
                 mock.patch.object(sys, "argv", ["statusline.py", str(srv.server_port)]),
-                mock.patch.object(sys, "stdin", io.StringIO(payload)),
-                mock.patch.object(sys, "stdout", io.StringIO()),
+                mock.patch.object(
+                    sys,
+                    "stdin",
+                    io.TextIOWrapper(
+                        io.BytesIO(payload.encode("utf-8")), encoding="utf-8"
+                    ),
+                ),
+                mock.patch.object(
+                    sys,
+                    "stdout",
+                    io.TextIOWrapper(io.BytesIO(), encoding="utf-8"),
+                ),
                 mock.patch(
                     "urllib.request.urlopen",
                     side_effect=AssertionError(

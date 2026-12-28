@@ -1,0 +1,1 @@
+.desk{--glass:max(var(--t-glass,.78), .55);--blur:none}.desk>.tile{position:absolute}

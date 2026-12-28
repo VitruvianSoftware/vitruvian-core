@@ -1,4 +1,4 @@
-const { effect, state, ambient, player, t } = window.DashHub;
+const { effect, live: state = window.DashHub.state, ambient, player, t } = window.DashHub;
 
 const art = (m) => `/p/media/art?t=${encodeURIComponent(`${m.title}|${m.artist}`)}`;
 
@@ -6,9 +6,10 @@ const source = {
 	read: () => state.value.media,
 	localAudio: true,
 	path: () => ["media"],
+	volume: () => ({ control: "windows.volume", level: state.value.windows?.volume }),
 	art,
 	actions: { toggle: "media.toggle", next: "media.next", prev: "media.prev", seek: "media.seek" },
-	lyrics: () => "/p/media/lyrics",
+	lyrics: (m) => `/p/media/lyrics?${new URLSearchParams({ title: m.title, artist: m.artist ?? "", dur: m.dur ?? 0 })}`,
 	hint: (big) => t(big ? "media.play_something_on_spotify_or_in" : "media.play_something_on_spotify_or_in_2"),
 };
 

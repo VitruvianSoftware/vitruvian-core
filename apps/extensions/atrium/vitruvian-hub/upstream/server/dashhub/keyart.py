@@ -9,20 +9,18 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
-
-from . import i18n, logic
+from . import deck, i18n, logic
 from .paths import ICONS, read_json
 
 SUPPORT = {"button": "full", "dial": "full", "timer": "timer", "pomodoro": "timer", "slider": "slider",
            **dict.fromkeys(("clock", "worldclock", "value", "text", "gauge", "goal", "rings", "graph", "stat", "linechart", "barchart", "piechart",
                             "ranking", "funnel", "heatmap"), "simple")}
-SUPPORT.update({"media.player": "keys", "discord.controls": "keys", "discord.lobby": "keys", "discord.soundboard": "keys",
+SUPPORT.update({"media.player": "keys", "discord.controls": "keys", "discord.lobby": "keys", "discord.soundboard": "keys", "soundboard.board": "keys",
                 "discord.voice": "simple", "discord.channel": "simple", "media.lyrics": "lyrics"})
 CARD_ICONS, CARD_NAMES = {"web": "globe", "html": "window"}, {"web": "Web", "html": "HTML"}
 
 SS = 3
-GROUND, TILE, TRACK, ACCENT, ALERT, LIVE = "#000000", "#1f1e25", "#3a3842", "#6b1a22", "#c0392b", "#5fd38d"
+GROUND, TILE, TRACK, ACCENT, ALERT, LIVE = "#000000", "#1f1e25", "#3a3842", "#86393f", "#c0392b", "#5fd38d"
 LATIN = ("seguisb.ttf", "segoeui.ttf", "SFNS.ttf", "Helvetica.ttc", "DejaVuSans-Bold.ttf", "DejaVuSans.ttf", "NotoSans-Regular.ttf")
 WIDE = ("msyh.ttc", "YuGothM.ttc", "malgun.ttf", "PingFang.ttc", "NotoSansCJK-Regular.ttc")
 SERIES = ("#5aa9e6", "#f2c14e", "#7bd389", "#c58af9", "#f28482")
@@ -37,6 +35,12 @@ NUMBER = re.compile(r"[\s,]*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)")
 FLAG = re.compile(r"[\s,]*([01])")
 ARGS = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2, "A": 7, "Z": 0}
 CURVE = 12
+
+
+def pillow():
+    # The pictures weigh 1.3 MB: they come with the first key drawn, and most people have no Stream Deck.
+    global Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+    from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 
 @functools.cache
@@ -177,6 +181,8 @@ def rgb(value, fallback=TILE):
         linear = (4.0767416621 * l - 3.3077115913 * m_ + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m_ - 0.3413193965 * s,
                   -0.0041960863 * l - 0.7034186147 * m_ + 1.7076147010 * s)
         return tuple(round(255 * min(max(12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055, 0), 1)) for v in linear)
+    from PIL import ImageColor
+
     try:
         return ImageColor.getrgb(str(value))[:3]
     except ValueError:
@@ -239,9 +245,14 @@ def _icon(canvas, icon, box, fill, cover=False):
 
 
 def _lookup(state, template, params):
+    def filled(m):
+        value = params.get(m[1])
+        value = "" if value is None or value is False else str(value)
+        return value.lower() if m[2] == "lower" else value
+
     node = state
     for seg in str(template).split("."):
-        seg = re.sub(r"\{(\w+)(?:\|(\w+))?\}", lambda m: str(params.get(m[1]) or "").lower() if m[2] == "lower" else str(params.get(m[1]) or ""), seg)
+        seg = re.sub(r"\{(\w+)(?:\|(\w+))?\}", filled, seg)
         node = node.get(seg) if isinstance(node, dict) else node[int(seg)] if isinstance(node, list) and seg.isdigit() and int(seg) < len(node) else None
     return node
 
@@ -381,14 +392,29 @@ HELD = {}
 
 def level_of(host, w):
     state, meta = host.state, (host.controls.get(w.get("control")) or ({},))[0]
+    params = _defaults(meta, w)
+    muted = bool(_lookup(state, meta["muted"], params)) if meta.get("muted") else False
     if w.get("control") == "brightness.level":
         level = ((state.get("brightness") or {}).get("levels") or {}).get(w.get("display") or "all")
+    elif meta.get("pool") and meta.get("value") and params.get("target") in ("group", "others"):
+        # A group or the other apps show the loudest of them, muted only when every one is. Same as the slider on a screen.
+        if params["target"] == "group":
+            members = [a for a in params.get("apps") or () if isinstance(a, str)]
+        else:
+            real = getattr(host, "_host", host)
+            decks = (getattr(real, "deck", None), getattr(getattr(real, "mirror", None), "deck", None))
+            cfg = next((d for d in decks if d and deck.find(d, w.get("id"))), {})
+            skip = set(deck.with_others(cfg, w.get("id"), w)["skip"])
+            members = [a for a in _lookup(state, meta["pool"], params) or () if isinstance(a, str) and a not in skip]
+        found = [m for m in members if isinstance(_lookup(state, meta["value"], {**params, "app": m}), (int, float))]
+        level = max((_lookup(state, meta["value"], {**params, "app": m}) for m in found), default=None)
+        muted = bool(found) and all(_lookup(state, meta["muted"], {**params, "app": m}) for m in found) if meta.get("muted") else False
     else:
-        level = _lookup(state, meta["value"], _defaults(meta, w)) if meta.get("value") else 0
+        level = _lookup(state, meta["value"], params) if meta.get("value") else 0
     held = HELD.get(w.get("id"))
     if held and held[1] > time.monotonic():
         level = held[0]
-    return _part(_number(level)), bool(_lookup(state, meta["muted"], _defaults(meta, w))) if meta.get("muted") else False, meta
+    return _part(_number(level)), muted, meta
 
 
 def _axis(w):
@@ -525,9 +551,13 @@ def _city(zone):
     return str(zone or "").rpartition("/")[2].replace("_", " ")
 
 
+def _half(w):
+    return str(w["hours"]) == "12" if w.get("hours") else i18n.half_day()
+
+
 def _clock(host, w, wide, high):
     keys, now, design = wide * high, _now(w.get("zone")), w.get("design") or "digital"
-    half, seconds = str(w.get("hours")) == "12", bool(w.get("seconds"))
+    half, seconds = _half(w), bool(w.get("seconds"))
     hour, minute, second = str(now.hour % 12 or 12) if half else f"{now.hour:02}", f"{now.minute:02}", f"{now.second:02}"
     place, day = w.get("label") or _city(w.get("zone")), _date(now) if w.get("date", True) is not False else ""
     if design == "words":
@@ -546,7 +576,7 @@ def _clock(host, w, wide, high):
         return {"faces": [_big(f"{hour}:{minute}", place or (day if seconds else ""), foot=f":{second}" if seconds else day)]}
     more = [text for text in (second if seconds else "", day, place) if text][:keys - 2]
     faces = [_big(hour, "" if place in more else place, foot="" if day in more else day),
-             _big(minute, now.strftime("%p") if half else "", foot=f":{second}" if seconds and second not in more[:1] else "")]
+             _big(minute, ("PM" if now.hour >= 12 else "AM") if half else "", foot=f":{second}" if seconds and second not in more[:1] else "")]
     faces += [face for text in more for face in _say(text, 1)]
     for row in ("top", "foot"):
         if any(face.get(row) for face in faces):
@@ -563,7 +593,7 @@ def _world(host, w, wide, high):
             continue
         gap = round((at.utcoffset() - here).total_seconds() / 60)
         shift = f"{'+' if gap > 0 else '−'}{abs(gap) // 60}{f':{abs(gap) % 60:02}' if abs(gap) % 60 else ''} h" if gap else ""
-        time_ = at.strftime("%I:%M").lstrip("0") if str(w.get("hours")) == "12" else at.strftime("%H:%M")
+        time_ = at.strftime("%I:%M").lstrip("0") if _half(w) else at.strftime("%H:%M")
         faces.append(_big(time_, _city(zone), foot=shift, icon="moon" if at.hour < 7 or at.hour >= 20 else "sun"))
     return {"faces": faces or [{"t": "icon", "icon": "globe", "off": True}]}
 
@@ -866,8 +896,10 @@ def _discord_controls(host, w, wide, high):
         return _away("discord")
     faces = [{"t": "icon", "icon": "mic-off" if d.get("mute") else "mic", "fill": ALERT if d.get("mute") else None, "do": [{"do": "discord.mute"}]},
              {"t": "icon", "icon": "headphones-off" if d.get("deaf") else "headphones", "fill": ALERT if d.get("deaf") else None, "do": [{"do": "discord.deafen"}]},
+             *({"t": "icon", "icon": icon, "fill": "on" if d.get(live) else None, "do": [{"do": do}]}
+               for key, icon, live, do in (("camera", "webcam", "camera", "discord.camera"), ("share", "monitor", "sharing", "discord.screenshare")) if w.get(key)),
              {"t": "icon", "icon": "phone-off", "off": not d.get("channel"), "do": [{"do": "discord.leave"}] if d.get("channel") else None}]
-    return {"faces": faces + [{**face, "off": True} for face in _say(d.get("channel") or "", max(wide * high - 3, 1))]}
+    return {"faces": faces + [{**face, "off": True} for face in _say(d.get("channel") or "", max(wide * high - len(faces), 1))]}
 
 
 def _discord_voice(host, w, wide, high):
@@ -917,8 +949,20 @@ def _discord_sounds(host, w, wide, high):
     return {"faces": [{"t": "words", "text": s.get("name") or "", "icon": "music", "do": [{"do": "discord.play_sound", "sound": s["key"]}]} for s in sounds]}
 
 
+def _soundboard(host, w, wide, high):
+    picked = [s.get("value") for s in w.get("sounds") or [] if isinstance(s, dict)]
+    sounds = [s for s in host.state.get("soundboard_files") or [] if not picked or s["name"] in picked]
+    if not sounds:
+        return _away("megaphone")
+    if picked:
+        sounds.sort(key=lambda s: picked.index(s["name"]))
+    playing = (host.state.get("soundboard") or {}).get("playing") or {}
+    return {"faces": [{"t": "words", "text": s["label"], "icon": "music", "fill": "on" if s["name"] in playing else None,
+                       "do": [{"do": "soundboard.play", "sound": s["name"], "volume": w.get("volume", 100)}]} for s in sounds]}
+
+
 VIEWS = {"media.player": _player, "discord.controls": _discord_controls, "discord.voice": _discord_voice, "discord.lobby": _discord_lobby,
-         "discord.channel": _discord_channel, "discord.soundboard": _discord_sounds, "media.lyrics": _lyrics,
+         "discord.channel": _discord_channel, "discord.soundboard": _discord_sounds, "soundboard.board": _soundboard, "media.lyrics": _lyrics,
          "button": _button, "slider": _slider, "timer": _timer, "pomodoro": _timer, "clock": _clock, "worldclock": _world, "gauge": _gauge,
          "goal": _goal, "rings": _rings, "graph": _graph, "stat": _stat, "linechart": _linechart, "barchart": _barchart, "piechart": _piechart,
          "ranking": _ranks, "funnel": _ranks, "heatmap": _heatmap, "value": _value, "text": _note}
@@ -1160,7 +1204,7 @@ def _face_words(P, c, r, f):
         P.text(c, r, 0.5, low + room / 2 + (i + 0.5 - len(lines) / 2) * size * 1.2, line, size, P.dim if f.get("off") else None, smallest=size)
 
 
-@functools.lru_cache(maxsize=96)
+@functools.lru_cache(maxsize=4)
 def _record(src, angle, d, accent):
     disc, image = Image.new("RGB", (d, d), (16, 16, 18)), COVERS.get(src)
     pen = ImageDraw.Draw(disc)
@@ -1422,8 +1466,8 @@ def _turned(v, face, keys_wide, keys_high, px):
     return still
 
 
-@functools.lru_cache(maxsize=256)
-def draw(signature, keys_wide, keys_high, px):
+def _drawn(signature, keys_wide, keys_high, px):
+    pillow()
     v = json.loads(signature)
     face = next((f for f in v.get("faces") or [] if f.get("spin")), None) if v.get("look") == "styled" else None
     if face:
@@ -1431,6 +1475,14 @@ def draw(signature, keys_wide, keys_high, px):
     canvas = Image.new("RGB", (keys_wide * px * SS, keys_high * px * SS), GROUND)
     (_draw_button if v["kind"] == "button" else _draw_keys)(Pad(canvas, px * SS, v), v)
     return canvas.resize((keys_wide * px, keys_high * px), Image.LANCZOS)
+
+
+# A picture over several keys takes up to 1 MB, and a graph or a player makes a new one every second or two.
+_single, _wide = functools.lru_cache(maxsize=256)(_drawn), functools.lru_cache(maxsize=16)(_drawn)
+
+
+def draw(signature, keys_wide, keys_high, px):
+    return (_single if keys_wide * keys_high == 1 else _wide)(signature, keys_wide, keys_high, px)
 
 
 def signature(host, w):

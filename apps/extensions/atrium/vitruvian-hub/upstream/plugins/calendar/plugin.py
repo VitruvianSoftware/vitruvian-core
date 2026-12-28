@@ -1,21 +1,23 @@
 import asyncio
+import contextlib
 import datetime as dt
 import hashlib
 import io
 import math
 import re
+import secrets
 import time
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 from urllib.request import url2pathname
 
 import aiohttp
 from aiohttp import web
-from dateutil import tz
-from dateutil.rrule import rrulestr
 
-from dashhub import keyart
+from dashhub import i18n, keyart, setup_page
 from dashhub.api import Plugin, field
+
+from .accounts import EVENTS, FETCH, LISTS, MAX_BYTES, Problem, google_token
 
 try:
     from zoneinfo import ZoneInfo
@@ -25,9 +27,12 @@ except ImportError:  # pragma: no cover
 UTC = dt.timezone.utc
 SHOWN = 8
 MAX_OCCURRENCES = 2000
-MAX_BYTES = 20 * 1024 * 1024
 FAST = re.compile(r"FREQ=(SECONDLY|MINUTELY)", re.I)  # too many steps from a start years ago: shown once
-FETCH = aiohttp.ClientTimeout(total=30)
+STAMP = re.compile(r"\nDTSTAMP[^\r\n]*")  # Google writes the time of the download there: no sign of a change
+SIGN_IN = "https://accounts.google.com"
+SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
+# All that build() reads: notes and guest lists would only fill the memory.
+USED = {"UID", "SUMMARY", "LOCATION", "STATUS", "TRANSP", "DTSTART", "DTEND", "DURATION", "RECURRENCE-ID", "RRULE", "RDATE", "EXDATE"}
 
 # The Windows names Outlook and Exchange put in TZID, for the most common zones.
 WINDOWS = {
@@ -120,10 +125,12 @@ def parse(text):
                 events.append(current)
                 current = None
             if kind == "VTIMEZONE" and zone_lines is not None:
-                zones.append(["BEGIN:VTIMEZONE", *zone_lines, "END:VTIMEZONE"])
+                block = ["BEGIN:VTIMEZONE", *zone_lines, "END:VTIMEZONE"]
+                if block not in zones:  # an account answers with one calendar per event, each with its own copy
+                    zones.append(block)
                 zone_lines = None
                 continue
-        elif current is not None and stack and stack[-1] == "VEVENT":
+        elif current is not None and stack and stack[-1] == "VEVENT" and key in USED:
             current.setdefault(key, []).append((params, value))
         elif key == "X-WR-CALNAME" and stack == ["VCALENDAR"]:
             name = unescape(value).strip()
@@ -157,6 +164,8 @@ class Zones:
         if self.blocks:
             try:
                 if self._ical is None:
+                    from dateutil import tz
+
                     self._ical = tz.tzical(io.StringIO("\n".join("\n".join(b) for b in self.blocks)))
                 found = self._ical.get(name)
                 if found:
@@ -306,6 +315,8 @@ def occurrences(ev, lo, hi, local):
     found = []
     if ev["rrule"] and not FAST.search(ev["rrule"]):
         try:
+            from dateutil.rrule import rrulestr
+
             rule = rrulestr(_until(ev["rrule"], zone, all_day), dtstart=naive)
             for n, occ in enumerate(rule.xafter(lo_w, inc=True)):
                 if occ > hi_w or n > MAX_OCCURRENCES:
@@ -411,8 +422,8 @@ def sources(lines):
     return out
 
 
-def is_file(where):
-    return not where.lower().startswith(("http://", "https://"))
+def is_file(src):
+    return "account" not in src and not src["address"].lower().startswith(("http://", "https://"))
 
 
 def clamp(value, lo, hi, default):
@@ -424,11 +435,12 @@ def clamp(value, lo, hi, default):
 
 class Calendar(Plugin):
     id = "calendar"
+    keywords = ["Google Calendar", "Outlook", "iCloud", "Apple Calendar", "Notion", "Nextcloud", "CalDAV"]
+    private_storage = True
     scope = "network"
     name = "calendar.name"
     description = "calendar.description"
     icon = "calendar"
-    opt_in = True
     setup_help = "calendar.setup_help"
     # Checked every minute, with no screen too, so "calendar.now" drives automations and the banner
     # before an event reaches the notification list. The calendars are downloaded every `refresh` minutes only.
@@ -436,6 +448,7 @@ class Calendar(Plugin):
     always = True
 
     settings = [
+        field("connect", "calendar.connect", kind="link", url="/p/calendar/setup", quick=True, setup=True, help="calendar.connect_help"),
         field("calendars", "calendar.calendars", kind="entries", default=[], quick=True, required=True, help="calendar.rows_help",
               choices=[["name", "calendar.entry_name"], ["url", "calendar.link"]]),
         field("days", "calendar.days_ahead", kind="number", default=7, quick=True, min=1, max=31),
@@ -462,8 +475,11 @@ class Calendar(Plugin):
     stream_deck_support = {"calendar.agenda": "simple", "calendar.next": "simple", "calendar.month": "simple"}
 
     clock = staticmethod(time.time)
+    accounts = ()
 
     async def start(self):
+        from dateutil import tz
+
         self.zone = getattr(self, "zone", None) or tz.tzlocal()
         self.parsed = {}
         self.digests = {}
@@ -475,6 +491,11 @@ class Calendar(Plugin):
         self.timer = None
         self.upcoming = []
         self.notified = await self.storage.get("notified", {})
+        self.accounts = await self.storage.get("accounts", [])
+        self.google = await self.storage.get("google_client", ["", ""])
+        self.pending, self.said = {}, ("", "")
+        kept = {self._upload(a["id"]) for a in self.accounts}
+        self._erase(*(path for path in self.data_dir.glob("calendar-upload-*.ics") if path not in kept))
 
     async def stop(self):
         if self.timer:
@@ -485,20 +506,183 @@ class Calendar(Plugin):
         self.expanded = None
 
     def routes(self):
-        return [("GET", "calendars", self._calendars_route)]
+        return [("GET", "calendars", self._calendars_route), ("GET", "setup", self.setup_get), ("POST", "setup", self.setup_post),
+                ("GET", "login", self.login), ("GET", "callback", self.callback)]
+
+    def missing_settings(self):
+        return [] if self.accounts else super().missing_settings()
+
+    def remote(self):
+        # Google sends the browser back to this very machine, which a DashHub Server's editor never runs on.
+        return bool(getattr(self.host, "hub", None))
+
+    def _url(self, name):
+        return f"http://127.0.0.1:{self.host.settings['port']}/p/calendar/{name}"
+
+    def _sources(self):
+        out = sources(self.config.get("calendars"))
+        for a in self.accounts:
+            for c in a["calendars"]:
+                if c["on"]:
+                    src = {"key": self._key(a, c), "name": c["name"], "address": ""}
+                    out.append({**src, "address": str(self._upload(a["id"]))} if a["kind"] == "file" else {**src, "account": a, "calendar": c})
+        return out
+
+    @staticmethod
+    def _key(account, calendar):
+        return hashlib.sha1(f"{account['id']}|{calendar['id']}".encode()).hexdigest()[:16]
+
+    def _upload(self, ident):
+        return self.data_dir / f"calendar-upload-{ident}.ics"
+
+    def trouble(self, account):
+        return [self.problems[k] for k in (self._key(account, c) for c in account["calendars"]) if k in self.problems]
+
+    async def _pull(self, src):
+        _, _, _, lo, hi = self._window(self.clock())
+        lo, hi = (lo - dt.timedelta(days=1)).astimezone(UTC), (hi + dt.timedelta(days=31)).astimezone(UTC)
+        try:
+            return await EVENTS[src["account"]["kind"]](self.http, src["account"], src["calendar"], lo, hi)
+        except Problem as e:
+            raise RuntimeError(self.t(e.key, **e.values)) from None
+
+    async def _keep(self):
+        await self.storage.set("accounts", self.accounts)
+        await self.configure()
+        self.refresh()
+        self.host.publish("manifest", {})
+
+    async def _connect(self, account, renewed=None):
+        """Asks the account for its calendars, then adds it, or renews the one it already is with the ticks it had."""
+        account["owner"], account["name"], found = await LISTS[account["kind"]](self.http, account)
+        if not found:
+            raise Problem("calendar.no_server")
+        if renewed and not any(a is renewed for a in self.accounts):
+            return  # removed, or signed in again, while it answered
+        old = next((a for a in self.accounts if (a["kind"], a["owner"]) == (account["kind"], account["owner"])), None)
+        ticked = {c["id"]: c["on"] for c in old["calendars"]} if old else {}
+        account["id"] = old["id"] if old else secrets.token_hex(6)
+        account["calendars"] = [{**c, "on": ticked.get(c["id"], c["on"])} for c in found]
+        self.accounts = [account if a is old else a for a in self.accounts] if old else [*self.accounts, account]
+        await self._keep()
+        self._erase(*(self._cache({"key": self._key(account, {"id": i})}) for i in ticked.keys() - {c["id"] for c in found}))
+
+    async def _add_file(self, upload):
+        data = await asyncio.to_thread(upload.file.read) if isinstance(upload, web.FileField) else b""
+        text = data.decode("utf-8-sig", errors="replace")
+        if "BEGIN:VCALENDAR" not in text[:2000].upper():
+            raise Problem("calendar.not_ics")
+        ident = secrets.token_hex(6)
+        name = (await asyncio.to_thread(parse, text))["name"] or Path(upload.filename).stem or "ICS"
+        await asyncio.to_thread(self._upload(ident).write_bytes, data)
+        self.accounts = [*self.accounts, {"id": ident, "kind": "file", "owner": ident, "name": name, "calendars": [{"id": "file", "name": name, "on": True}]}]
+        await self._keep()
+
+    async def _remove(self, account):
+        self.accounts = [a for a in self.accounts if a is not account]
+        await self._keep()
+        self._erase(self._upload(account["id"]), *(self._cache({"key": self._key(account, c)}) for c in account["calendars"]))
+
+    @staticmethod
+    def _erase(*paths):
+        for path in paths:
+            with contextlib.suppress(OSError):  # Windows refuses while a download writes it: _fetch and start() erase it then
+                path.unlink(missing_ok=True)
+
+    @staticmethod
+    def _owner(req):
+        if req.get("role") != "admin":
+            raise web.HTTPForbidden()
+
+    async def setup_get(self, req):
+        self._owner(req)
+        from .setup import SCRIPT, STYLE, main
+
+        body = main(self)
+        # Saving the client goes on to Google's sign-in, and a browser holds the pages a form leads to against its policy.
+        return setup_page.response(body if req.query.get("part") else setup_page.document(self.t("calendar.connect"), body, SCRIPT, STYLE), SIGN_IN)
+
+    async def setup_post(self, req):
+        self._owner(req)
+        if req.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+            raise web.HTTPForbidden()
+        try:
+            form = await req.clone(client_max_size=MAX_BYTES).post()
+        except web.HTTPRequestEntityTooLarge:
+            self.said = "file", self.t("calendar.too_large")
+            raise web.HTTPSeeOther("/p/calendar/setup") from None
+        text = lambda key: str(form.get(key) or "").strip()[:2000]  # noqa: E731
+        do, account = text("do"), next((a for a in self.accounts if a["id"] == text("account")), None)
+        self.said = "", ""
+        try:
+            if do == "client":
+                self.google = [text("client_id"), text("client_secret") or self.google[1]]
+                await self.storage.set("google_client", self.google)
+                raise web.HTTPSeeOther("/p/calendar/login")
+            if do == "caldav":
+                server = text("server")
+                await self._connect({"kind": do, "server": (server if "://" in server else f"https://{server}").rstrip("/"),
+                                     "user": text("user"), "password": text("password")})
+            elif do == "notion":
+                await self._connect({"kind": do, "token": text("token")})
+            elif do == "file":
+                await self._add_file(form.get("file"))
+            elif account and do == "refresh":
+                do = account["kind"]
+                await self._connect(dict(account), account)
+            elif account and do == "remove":
+                await self._remove(account)
+            elif account and do == "tick":
+                ticked = form.getall("calendar", [])
+                for c in account["calendars"]:
+                    c["on"] = c["id"] in ticked
+                await self._keep()
+        except Problem as e:
+            self.said = do, self.t(e.key, **e.values)
+        raise web.HTTPSeeOther("/p/calendar/setup")
+
+    async def login(self, req):
+        self._owner(req)
+        if self.remote() or not all(self.google):
+            raise web.HTTPSeeOther("/p/calendar/setup")
+        (verifier, challenge), state = setup_page.pkce(), secrets.token_urlsafe(16)
+        self.pending = {state: verifier}
+        raise web.HTTPFound(f"{SIGN_IN}/o/oauth2/v2/auth?" + urlencode({
+            "client_id": self.google[0], "redirect_uri": self._url("callback"), "response_type": "code", "scope": SCOPE, "state": state,
+            "code_challenge": challenge, "code_challenge_method": "S256", "access_type": "offline", "prompt": "consent select_account",
+        }))
+
+    async def callback(self, req):
+        self._owner(req)
+        verifier, problem = self.pending.pop(req.query.get("state", ""), None), None
+        if verifier is None or not req.query.get("code"):
+            problem = Problem("calendar.sign_in_expired" if verifier is None else "calendar.sign_in_canceled")
+        else:
+            account = {"kind": "google", "client": self.google[0], "secret": self.google[1]}
+            try:
+                data = await google_token(self.http, account, grant_type="authorization_code", code=req.query["code"], code_verifier=verifier,
+                                          redirect_uri=self._url("callback"))
+                if SCOPE not in str(data.get("scope") or SCOPE).split():
+                    raise Problem("calendar.google_scope")
+                await self._connect(account)
+            except Problem as e:
+                problem = e
+        self.said = ("google", self.t(problem.key, **problem.values)) if problem else ("", "")
+        raise web.HTTPSeeOther("/p/calendar/setup")
 
     async def _calendars_route(self, _):
         out = [{"value": "", "label": self.t("calendar.calendars")}]
         out.extend({"value": s["key"], "label": s["name"] or
                     self.parsed.get(s["key"], {}).get("name") or self.t("calendar.calendar_n", n=i + 1)}
-                   for i, s in enumerate(sources(self.config.get("calendars"))))
+                   for i, s in enumerate(self._sources()))
         return web.json_response(out)
 
     def status(self):
-        if not sources(self.config.get("calendars")):
+        if not self._sources():
             return "warn", self.t("calendar.add_a_calendar")
         if self.problems:
-            return "error", " ".join(self.problems.values()), "calendars"
+            text = " ".join(self.problems.values())
+            return ("error", text) if any(self.trouble(a) for a in self.accounts) else ("error", text, "calendars")
         return ("error", self.t("calendar.error", error=self.error)) if self.error else None
 
     def redact(self, key, value):
@@ -513,7 +697,9 @@ class Calendar(Plugin):
 
     async def _read(self, src):
         where = src["address"]
-        if is_file(where):
+        if "account" in src:
+            return await self._pull(src)
+        if is_file(src):
             path = Path(url2pathname(urlparse(where).path) if where.lower().startswith("file://") else where).expanduser()
             try:
                 data = await asyncio.to_thread(path.read_bytes)
@@ -544,12 +730,12 @@ class Calendar(Plugin):
         return self.data_dir / f"calendar-{src['key']}.ics"
 
     async def _load(self, src, text, save):
-        digest = hashlib.sha1(text.encode()).hexdigest()
+        digest = await asyncio.to_thread(lambda: hashlib.sha1(STAMP.sub("", text).encode()).hexdigest())
         if self.digests.get(src["key"]) == digest:
             return False
         self.parsed[src["key"]] = await asyncio.to_thread(parse, text)
         self.digests[src["key"]] = digest
-        if save and not is_file(src["address"]):
+        if save and not is_file(src):
             await asyncio.to_thread(self._cache(src).write_text, text, "utf-8")
         return True
 
@@ -561,21 +747,27 @@ class Calendar(Plugin):
             label = src["name"] or self.t("calendar.calendar_n", n=srcs.index(src) + 1)
             try:
                 text = await self._read(src)
-                changed |= await self._load(src, text, save=True)
+                # Not `changed |= await`: it would forget the change another calendar found meanwhile.
+                if await self._load(src, text, save=True):
+                    changed = True
                 self.problems.pop(src["key"], None)
                 self.offline.discard(src["key"])
             except Exception as e:
                 saved = self._cache(src)
-                if src["key"] not in self.parsed and not is_file(src["address"]) and saved.exists():
-                    changed |= await self._load(src, await asyncio.to_thread(saved.read_text, "utf-8"), save=False)
-                shown = src["key"] in self.parsed and not is_file(src["address"])
+                if src["key"] not in self.parsed and not is_file(src) and saved.exists():
+                    if await self._load(src, await asyncio.to_thread(saved.read_text, "utf-8"), save=False):
+                        changed = True
+                shown = src["key"] in self.parsed and not is_file(src)
                 if shown:
                     self.offline.add(src["key"])
                 self.problems[src["key"]] = self.t("calendar.failed_kept" if shown else "calendar.failed",
                                                    name=label, error=str(e) or type(e).__name__)
 
         await asyncio.gather(*(one(s) for s in srcs))
+        now = {s["key"] for s in self._sources()}
+        self._erase(*(self._cache(s) for s in srcs if "account" in s and s["key"] not in now))
         keys = {s["key"] for s in srcs}
+        self.offline &= keys
         for old in [k for k in self.parsed if k not in keys]:
             del self.parsed[old]
             self.digests.pop(old, None)
@@ -595,9 +787,10 @@ class Calendar(Plugin):
 
     async def poll(self):
         now = self.clock()
-        srcs = sources(self.config.get("calendars"))
+        srcs = self._sources()
         if not srcs:
             self.parsed.clear()
+            self.digests.clear()
             self.problems.clear()
             self.publish([], part="events")
             return {"configured": False, "events": [], "next": None, "current": None, "now": False, "today_count": 0,
@@ -674,7 +867,7 @@ class Calendar(Plugin):
 
         def at(ts, e, hour=False):
             moment = dt.datetime.fromtimestamp(ts, dt.timezone(dt.timedelta(seconds=e.get("offset") or 0)))
-            return moment.strftime("%H:%M") if hour or moment.date() == today else f"{moment.day}/{moment.month:02}"
+            return i18n.hour_minute(moment.hour, moment.minute) if hour or moment.date() == today else f"{moment.day}/{moment.month:02}"
 
         if w.get("type") == "calendar.agenda":
             return {"faces": [{"t": "words", "text": e["title"] or "…", "fill": "on" if e["now"] else None,

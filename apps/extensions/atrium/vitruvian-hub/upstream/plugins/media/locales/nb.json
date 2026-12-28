@@ -12,7 +12,7 @@
   "media.word_by_word_lyrics_when_available": "Ord-for-ord-tekster når tilgjengelig",
   "media.whole_line_without_word_timing": "Vis hele linjen når en sang ikke har noen ordtiming",
   "media.whole_line_help": "Uten dette gjetter DashHub når hvert ord synges fra linjens lengde. Med den dukker en linje som kommer uten ordtiming opp på en gang, i alle tekststiler. Sanger timet ord for ord beholder animasjonen.",
-  "media.only_the_title_and_artist_are": "Kun tittelen og artisten sendes til LRCLIB, Unison, lrc.red og lrcmux, og kun når en skjerm viser tekstene.",
+  "media.only_the_title_and_artist_are": "Kun tittelen og artisten sendes til LRCLIB, Unison, lrc.red, ReccoBeats, iTunes og lrcmux, og kun når en skjerm viser tekstene.",
   "media.now_playing_any_app": "Spiller nå (en hvilken som helst app)",
   "media.lyrics_text": "Tekster",
   "media.next_text": "Neste",
@@ -22,6 +22,11 @@
   "media.play_something_on_spotify_or_in": "Spill noe på Spotify eller i nettleseren din. Den vil dukke opp her, med tekstene.",
   "media.play_something_on_spotify_or_in_2": "Spill noe på Spotify eller i nettleseren din.",
   "media.look_up_lyrics_online": "Slå opp tekster på nettet",
+  "media.lyrics_pick": "Valg av sangtekst",
+  "media.lyrics_pick_auto": "Automatisk: den mest presise timingen",
+  "media.lyrics_pick_order": "Min rekkefølge: det første nettstedet som har sangen",
+  "media.lyrics_sites": "Nettsteder for sangtekster, favoritten først",
+  "media.lyrics_sites_help": "Sangtekster uten timing vises bare når ingen nettsteder har tekst med timing.",
   "media.system_now_playing_helper": "Les nå Spiller fra alle apper",
   "media.system_now_playing_helper_help": "Viser hva enhver app spiller, inkludert nettlesere og podcaster, gjennom en liten hjelper som kjører inne i Perl-en som følger med macOS. Den er avhengig av et privat Apple-grensesnitt som en macOS-oppdatering kan bryte. DashHub bruker deretter nowplaying-cli hvis den er installert, eller Music og Spotify."
 }

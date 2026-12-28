@@ -1,16 +1,18 @@
 import asyncio
 import io
 import json
-from urllib.parse import urlencode
+import re
+import socket
+from urllib.parse import urlencode, urlsplit
 
 from aiohttp import web
 
-from ..companion import clean_screen, clean_settings, integer
+from ..companion import TICKET_TTL, clean_screen, clean_settings, integer, with_screen
 from ..paths import page_url, save_settings
 
 routes = web.RouteTableDef()
 NO_STORE = {"Cache-Control": "no-store"}
-NATIVE = {"/api/companion/pair", "/api/companion/sync", "/api/companion/sensors"}
+NATIVE = {"/api/companion/pair", "/api/companion/sync", "/api/companion/sensors", "/api/companion/find", "/api/companion/hardware"}
 
 
 def reply(body, status=200):
@@ -56,6 +58,15 @@ async def pair(req):
     return reply(result)
 
 
+@routes.post("/api/companion/find")
+async def find(req):
+    """A phone that lost this PC's address asks who answers here, before it sends its token."""
+    body = await json_body(req)
+    # The address asked is part of the proof, so a machine that passes the question on gets an answer the phone refuses.
+    proof = None if _link(req) else req.app["companion"].prove(body.get("id"), body.get("nonce"), req.host.lower())
+    return reply({"proof": proof}) if proof else reply({"error": "not_paired"}, 404)
+
+
 def _device(req):
     service = req.app["companion"]
     auth = req.headers.get("Authorization", "")
@@ -76,13 +87,21 @@ async def sync(req):
     if uid is None:
         return reply({"error": "not_paired"}, 401)
     body = await json_body(req)
+    known = service.wifi_devices().get(req.remote) == uid
     result = service.sync(uid, body, _link(req), req.remote)
+    if not known and service.wifi_devices().get(req.remote) == uid and (host := req.app.get("host")):
+        # Its page may have opened before this check-in said which phone it is: the layouts are kept by phone.
+        host.publish("deck", host.deck, {req.remote})
     # A waiting device gets nothing new now: hold the answer until the PC changes something for it.
     if integer(body.get("wait"), 1, 60) and result["revision"] == body.get("ack") and "action" not in result:
         await service.wait(uid, body["wait"])
         if uid in service.devices:
             # The settings this request carried may be stale by now: a newer sync could have sent fresher ones.
             result = service.sync(uid, {k: v for k, v in body.items() if k != "settings"}, _link(req), req.remote)
+    # Switched off for a moment, it stays known. Turned off in DashHub, the phone forgets it.
+    if not _link(req) and (radio := req.app.get("bluetooth")) and (radio.address or not req.app["settings"].get("bluetooth")):
+        # Where to find this PC when the network does not lead to it any more.
+        result["bluetooth"] = radio.address
     return reply(result)
 
 
@@ -99,14 +118,38 @@ async def sensors(req):
     return reply({"ok": True})
 
 
+@routes.post("/api/companion/hardware")
+async def hardware(req):
+    """What a phone can do with its emitter and its Bluetooth, and the commands for them."""
+    uid = _device(req)
+    if uid is None:
+        return reply({"error": "not_paired"}, 401)
+    body, phones = await json_body(req), req.app["host"].phones
+    if body.get("bye") is True:
+        phones.gone(uid)
+        return reply({"commands": []})
+    phones.report(uid, body)
+    return reply({"commands": await phones.take(uid, body.get("wait"))})
+
+
 def _url(req, ticket):
-    return page_url(req.app["settings"], req.query.get("ip"), req.url.host) + "?" + urlencode({"companion_pair": ticket["ticket"]})
+    settings, query = req.app["settings"], "?" + urlencode({"companion_pair": ticket["ticket"]})
+    url = page_url(settings, req.query.get("ip"), req.url.host)
+    if ticket["transport"] != "bluetooth":
+        return url + query
+    if urlsplit(url).hostname.startswith("127."):
+        # No network at all: the phone refuses this address, and finds the PC by its name the day there is one.
+        url = f"http://{re.sub('[^A-Za-z0-9-]+', '-', socket.gethostname()).strip('-') or 'dashhub'}:{settings['port']}/"
+    return url + query + "&bt=" + req.app["bluetooth"].address.replace(":", "")
 
 
 @routes.post("/api/admin/companion/pair")
 async def ticket(req):
-    ticket = req.app["companion"].issue()
-    return reply({"url": _url(req, ticket), "expires": ticket["expires"]})
+    by_radio = req.query.get("way") == "bluetooth"
+    if by_radio and not req.app["bluetooth"].address:
+        return reply({"error": "bluetooth"}, 409)
+    ticket = req.app["companion"].issue(transport="bluetooth" if by_radio else "wifi")
+    return reply({"url": _url(req, ticket), "expires": ticket["expires"], "left": TICKET_TTL})
 
 
 @routes.get("/api/admin/companion/qr")
@@ -121,7 +164,7 @@ async def qr(req):
     return web.Response(body=out.getvalue(), content_type="image/svg+xml", headers=NO_STORE)
 
 
-RELEASES = "https://github.com/alexistb2904/DashHub/releases/latest"
+DOWNLOAD = "https://github.com/alexistb2904/DashHub/releases/latest/download/DashHub-Companion.apk"
 
 
 @routes.get("/api/admin/companion/download-qr")
@@ -129,7 +172,7 @@ async def download_qr(req):
     import segno
 
     out = io.BytesIO()
-    segno.make(RELEASES, error="m").save(out, kind="svg", scale=4, border=2, dark="#141012", light="#fff7f4", xmldecl=False)
+    segno.make(DOWNLOAD, error="m").save(out, kind="svg", scale=4, border=2, dark="#141012", light="#fff7f4", xmldecl=False)
     return web.Response(body=out.getvalue(), content_type="image/svg+xml", headers={"Cache-Control": "max-age=86400"})
 
 
@@ -163,7 +206,7 @@ async def patch(req):
     settings = app["settings"]
     client = service.browser_client(uid, settings["clients"]) if screen else None
     if client is not None:
-        clients = [{**c, **screen} if c is client else c for c in settings["clients"]]
+        clients = [with_screen(c, screen) if c is client else c for c in settings["clients"]]
         settings["clients"] = save_settings({"clients": clients})["clients"]
     if native or (screen and client is None):
         service.patch(uid, native, None if client is not None else screen)
@@ -183,6 +226,9 @@ async def forget(req):
     if uid not in service.devices:
         raise web.HTTPNotFound()
     service.forget(uid)
+    if radio := req.app.get("bluetooth"):
+        radio.drop(uid)
+    req.app["host"].phones.gone(uid)
     return reply({"ok": True})
 
 

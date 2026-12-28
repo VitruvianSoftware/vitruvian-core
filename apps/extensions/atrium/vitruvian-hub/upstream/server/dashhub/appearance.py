@@ -1,4 +1,3 @@
-import configparser
 import re
 import subprocess
 import sys
@@ -16,7 +15,7 @@ def hex_color(r, g, b):
 
 def _run(*args):
     try:
-        out = subprocess.run(args, capture_output=True, text=True, timeout=3)
+        out = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=3)
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout if out.returncode == 0 else None
@@ -77,6 +76,8 @@ def _portal(key):
 
 
 def kde_accent(text):
+    import configparser
+
     parser = configparser.ConfigParser(interpolation=None, strict=False)
     try:
         parser.read_string(text)
