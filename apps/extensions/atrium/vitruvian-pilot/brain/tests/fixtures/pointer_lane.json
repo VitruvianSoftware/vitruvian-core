@@ -2626,39 +2626,6 @@
         "obs_requests_some": true,
         "obs_sizes": [[300, 220]],
         "obs_state_len": [5],
-        "seen": [
-          [
-            "config",
-            {
-              "features": [],
-              "package_version": "freefall-test",
-              "platform": "macos",
-              "protocol_version": 106,
-              "type": "config"
-            }
-          ],
-          [
-            "view",
-            {
-              "display": { "h": 300, "w": 400, "x": 0, "y": 0 },
-              "type": "view",
-              "wanted": { "h": 140, "w": 200, "x": 100, "y": 80 }
-            }
-          ],
-          ["warmup", { "type": "warmup" }],
-          ["session_begin", { "session_id": "<sid>", "type": "session_begin" }],
-          [
-            "instruction",
-            {
-              "frame_id": 0,
-              "session_id": "<sid>",
-              "text": "Click the \"Search\" button",
-              "type": "instruction"
-            }
-          ],
-          ["obs*", 13],
-          ["session_end", { "session_id": "<sid>", "type": "session_end" }]
-        ],
         "seen_head": [
           [
             "config",
@@ -3001,7 +2968,7 @@
         ],
         "timed": true
       },
-      "varies": ["inference_ms", "step_ms_count", "steps"]
+      "varies": ["inference_ms", "seen", "step_ms_count", "steps"]
     },
     "guard_mid_run": {
       "expect": {

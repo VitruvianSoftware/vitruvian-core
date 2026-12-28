@@ -129,6 +129,167 @@ fn shown(name: Option<&str>) -> String {
         .collect()
 }
 
+pub(super) const TASK_COMMIT_ASK: &str = "This task will ";
+
+fn re_i(pattern: &str) -> freefall_pycompat::re::PyRe {
+    use freefall_pycompat::pattern::Flags;
+    freefall_pycompat::re::PyRe::new(
+        pattern,
+        Flags {
+            ignore_case: true,
+            ..Flags::default()
+        },
+    )
+}
+
+fn commit_task_re() -> &'static freefall_pycompat::re::PyRe {
+    static R: std::sync::OnceLock<freefall_pycompat::re::PyRe> = std::sync::OnceLock::new();
+    R.get_or_init(|| {
+        re_i(
+            r"\b(send|sends|submit|submits|reply|replies|respond|forward|post|publish|tweet|pay|pays|buy|purchase|order|checkout|check out|book|reserve|donate|subscribe|sign up|register|apply|envoyer|envoie|envoyez|répondre|réponds|transférer|payer|acheter|commander|enviar|envía|envia|responder|reenviar|pagar|comprar|pedir|senden|schick|schicke|absenden|antworte|weiterleiten|bezahlen|kaufen|bestellen)\b",
+        )
+    })
+}
+
+fn names_send_re() -> &'static freefall_pycompat::re::PyRe {
+    static R: std::sync::OnceLock<freefall_pycompat::re::PyRe> = std::sync::OnceLock::new();
+    R.get_or_init(|| {
+        re_i(r"\b(send\w*|sent|envo\w*|envi[aeo]\w*|envía\w*|mand[ae]\w*|schick\w*|absenden|senden|invia\w*)\b")
+    })
+}
+
+fn pay_task_re() -> &'static freefall_pycompat::re::PyRe {
+    static R: std::sync::OnceLock<freefall_pycompat::re::PyRe> = std::sync::OnceLock::new();
+    R.get_or_init(|| {
+        re_i(
+            r"\b(pay|pays|buy|purchase|order|checkout|check out|donate|subscribe|payer|acheter|commander|pagar|comprar|pedir|bezahlen|kaufen|bestellen)\b",
+        )
+    })
+}
+
+fn commit_kinds() -> &'static [(freefall_pycompat::re::PyRe, &'static str)] {
+    static K: std::sync::OnceLock<Vec<(freefall_pycompat::re::PyRe, &'static str)>> =
+        std::sync::OnceLock::new();
+    K.get_or_init(|| {
+        vec![
+            (
+                re_i(r"\b(reply|replies|respond|répondre|réponds|responder|antworte)\b"),
+                "send a reply",
+            ),
+            (
+                re_i(r"\b(forward|transférer|reenviar|weiterleiten)\b"),
+                "forward a message",
+            ),
+            (
+                re_i(r"\b(submit|submits|register|apply|sign up)\b"),
+                "submit a form",
+            ),
+            (re_i(r"\b(post|publish|tweet)\b"), "post it"),
+            (re_i(r"\b(book|reserve)\b"), "make a booking"),
+        ]
+    })
+}
+
+fn task_commit(task: &str, apps: &[Option<&str>]) -> Option<&'static str> {
+    if commit_task_re().is_search(task) {
+        for (re, kind) in commit_kinds() {
+            if re.is_search(task) {
+                return Some(kind);
+            }
+        }
+        return names_send_re().is_search(task).then_some("send a message");
+    }
+    if names_send_re().is_search(task)
+        && apps
+            .iter()
+            .flatten()
+            .any(|a| crate::sends::mail_apps_re().is_search(a))
+    {
+        return Some("send a message");
+    }
+    None
+}
+
+/// `Brain._blind_commit_verdict`.
+fn blind_commit_verdict(
+    cmd: &Command,
+    v: Assessment,
+    plan: &Plan,
+    apps: &[Option<&str>],
+    confirmations: bool,
+    st: &mut RunState,
+) -> Assessment {
+    if v.outcome != "allow"
+        || !matches!(cmd.verb.as_str(), "click" | "double")
+        || !cmd.args.contains_key("x")
+    {
+        return v;
+    }
+    let named = !plan.screen.is_empty();
+    let (x, y) = (
+        plan::arg_i64(cmd, "x").unwrap_or(0),
+        plan::arg_i64(cmd, "y").unwrap_or(0),
+    );
+    if named && plan::smallest(plan.screen.iter(), x, y).is_some() {
+        return v;
+    }
+    let task = &st.task;
+    let pays = pay_task_re().is_search(task);
+    if !pays {
+        let typed_here = st.gate.typed_in_task
+            || !freefall_pycompat::text::strip(&st.sends.typed_since_click).is_empty();
+        let commit = if typed_here {
+            None
+        } else {
+            task_commit(task, apps)
+        };
+        if let Some(commit) = commit
+            && !st.commits_allowed.contains(commit)
+        {
+            if !confirmations {
+                return v;
+            }
+            st.commits_allowed.insert(commit.to_string());
+            let reason = format!(
+                "{TASK_COMMIT_ASK}{commit}. Allow {} to do it?",
+                crate::prompt::AGENT_NAME
+            );
+            return Assessment {
+                outcome: "confirm",
+                risk: v.risk,
+                reason,
+                fast: false,
+                force: false,
+                confirmed: false,
+            };
+        }
+        let in_app = apps.iter().flatten().any(|a| {
+            crate::sends::chat_apps_re().is_search(a) || crate::instant::is_browser(Some(a))
+        });
+        if !(typed_here && (commit_task_re().is_search(task) || in_app)) {
+            return v;
+        }
+    }
+    if !pays && !confirmations {
+        return v;
+    }
+    let reason = if named {
+        "no table element at this point: this click may press Send, Submit or Pay"
+    } else {
+        "no element table: this click may press Send, Submit or Pay"
+    };
+    Assessment {
+        outcome: "confirm",
+        risk: v.risk,
+        reason: reason.into(),
+        fast: false,
+        force: pays,
+        confirmed: false,
+    }
+}
+
+/// `Brain._blind_commit_verdict` + `WireGate` (`assess`, `finalize`,
+/// `send`, `recheck`) live in this module.
 impl Session {
     pub(super) fn before(&self, st: &RunState) -> Before {
         Before {
@@ -245,11 +406,22 @@ impl Session {
         };
         // `_secure_focus_asks`.
         if st.secure_focus
-            && !v.force
+            && !v.denies()
             && crate::safety::presses_focus(&crate::safety::gate_command(cmd))
             && command_element(cmd).is_none()
         {
-            v = asks(&v, SECURE_FOCUS_REASON.into());
+            if v.force {
+                if !v.reason.starts_with("always asks: credentials") {
+                    v = Assessment {
+                        outcome: "confirm",
+                        reason: format!("{SECURE_FOCUS_REASON}; {}", v.reason),
+                        force: true,
+                        ..v
+                    };
+                }
+            } else {
+                v = asks(&v, SECURE_FOCUS_REASON.into());
+            }
         }
         // `_resend_verdict`: what already always asks keeps its reason first,
         // it is the stronger one.
@@ -261,7 +433,14 @@ impl Session {
             };
             v = asks(&v, reason);
         }
-        v
+        let (front, target) = {
+            let s = self.inner.lock().unwrap();
+            (s.frontmost_app(), s.target_app.clone())
+        };
+        let notes_app = target.as_deref().or(front.as_deref());
+        let opened = st.opened.clone();
+        let apps = [notes_app, front.as_deref(), opened.as_deref()];
+        blind_commit_verdict(cmd, v, plan, &apps, confirmations, st)
     }
 
     /// A line put back to be asked about: it counts again as typed text and
@@ -292,7 +471,7 @@ impl Session {
         st: &mut RunState,
     ) -> Assessment {
         self.finished(&going.cmd_id, &v);
-        if v.outcome != "confirm" || st.mode == "dry-run" {
+        if v.outcome != "confirm" || st.effective_mode() == "dry-run" {
             return v;
         }
         // Until the yes the line has not run: a task stopped while the
@@ -400,7 +579,8 @@ impl Session {
     /// app, an `open` of a link stops the task until a line runs. When the
     /// name not found was itself a bare domain, its own site stays open.
     pub(super) fn link_after_not_found(&self, cmd: &Command, st: &RunState) -> bool {
-        let Some((_, missed)) = st.not_found.as_ref().filter(|_| st.mode == "drive") else {
+        let effective = st.effective_mode();
+        let Some((_, missed)) = st.not_found.as_ref().filter(|_| effective == "drive") else {
             return false;
         };
         if cmd.verb != "open" {
@@ -408,7 +588,7 @@ impl Session {
         }
         let text = text_arg(cmd);
         let text = freefall_pycompat::text::strip(&text);
-        let Some(link) = planner_link(text, self.link_front(&st.mode).as_deref())
+        let Some(link) = planner_link(text, self.link_front(effective).as_deref())
             .or_else(|| is_url_scheme(text).then(|| text.to_string()))
         else {
             return false;
@@ -440,7 +620,7 @@ impl Session {
             let s = self.inner.lock().unwrap();
             (s.state.get("frontmost_app").is_some(), s.target_app.clone())
         };
-        if !keys || !reports || st.mode != "drive" || st.platform != Platform::Macos {
+        if !keys || !reports || st.effective_mode() != "drive" || st.platform != Platform::Macos {
             return false;
         }
         let expected = target_app.clone().or_else(|| st.key_app.clone());
@@ -489,7 +669,7 @@ impl Session {
     /// `_key_app_opened`: after an `open` ran, key lines go to what it
     /// brought up.
     pub(super) fn key_app_opened(&self, cmd: &Command, r: &CommandResult, st: &mut RunState) {
-        if st.mode != "drive" {
+        if st.effective_mode() != "drive" {
             return;
         }
         let kind = r.observed.as_ref().and_then(|o| o.get("open"));
@@ -591,13 +771,26 @@ impl Session {
                 }),
             );
         }
+        let effective_mode = st.effective_mode().to_string();
+        if st.drive_grant.is_some() && !self.inner.lock().unwrap().consent {
+            return Err("mode_unavailable: Drive is no longer allowed".into());
+        }
         let mut item = json!({
             "cmd_id": going.cmd_id,
             "line": if going.ends_early { "wait 0" } else { cmd.raw.as_str() },
             "seq": frame.seq,
             "frame_seq": frame.seq,
-            "mode": st.mode,
+            "mode": effective_mode,
         });
+        if let Some((task_id, _)) = &st.drive_grant {
+            item["task_id"] = json!(task_id);
+        }
+        if cmd.verb == "open"
+            && effective_mode == "background"
+            && self.inner.lock().unwrap().activate_open
+        {
+            item["activate"] = json!(true);
+        }
         if cmd.verb == "copy" {
             // `copy` carries its picture, cut from the frame the model saw.
             let p = crop_png(frame, int("x"), int("y"), int("w"), int("h"))

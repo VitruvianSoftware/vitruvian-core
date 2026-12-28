@@ -417,6 +417,7 @@ rust_test(
 ) for name in [
     "parity",
     "backtracking",
+    "config_parity",
 ]]
 
 # Pilot's brain: the session around upstream's crates.

@@ -40,7 +40,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_6acaecfd6a0a4f1ca7270d4cb90d6f2a",
+      "session": "s_63d75e2f600449dc8143529acdba2fd3",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -54,7 +54,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_6acaecfd6a0a4f1ca7270d4cb90d6f2a",
+      "session": "s_63d75e2f600449dc8143529acdba2fd3",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -68,7 +68,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_6acaecfd6a0a4f1ca7270d4cb90d6f2a",
+      "session": "s_63d75e2f600449dc8143529acdba2fd3",
       "ts": 0.1,
       "data": {
         "text": "click the button"
@@ -78,12 +78,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_0e335ccb725048e9b888d89d250bfdd7",
-      "session": "s_6acaecfd6a0a4f1ca7270d4cb90d6f2a",
-      "ts": 0.000726875034160912,
+      "id": "evt_c6fc854ff8b54bf88cf65f45044a947f",
+      "session": "s_63d75e2f600449dc8143529acdba2fd3",
+      "ts": 0.00033312500454485416,
       "data": {
-        "session": "s_6acaecfd6a0a4f1ca7270d4cb90d6f2a",
-        "brain": "freefall/0.2",
+        "session": "s_63d75e2f600449dc8143529acdba2fd3",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -93,18 +93,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_ce3772faed2e472d937e38815f5cabfe",
-      "session": "s_6acaecfd6a0a4f1ca7270d4cb90d6f2a",
-      "ts": 0.0011592500377446413,
+      "id": "evt_ec19ef15dfee45618d0b69696c7d113f",
+      "session": "s_63d75e2f600449dc8143529acdba2fd3",
+      "ts": 0.0005361249204725027,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_82ff5052854649b889cb936d7ecdb96d",
-      "session": "s_6acaecfd6a0a4f1ca7270d4cb90d6f2a",
-      "ts": 0.003581458004191518,
+      "id": "evt_6135bbb52dc1428a813d1cd9a02d7450",
+      "session": "s_63d75e2f600449dc8143529acdba2fd3",
+      "ts": 0.0014706249348819256,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -115,18 +115,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_b1d69dd4d1714bb9a547661e3227bf89",
-      "session": "s_6acaecfd6a0a4f1ca7270d4cb90d6f2a",
-      "ts": 0.003988000098615885,
+      "id": "evt_baaaa41ecc6e45c59928a12cc7dd523d",
+      "session": "s_63d75e2f600449dc8143529acdba2fd3",
+      "ts": 0.0016132500022649765,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "error",
-      "id": "evt_247a094a9d1c4c41bb84c4999c140684",
-      "session": "s_6acaecfd6a0a4f1ca7270d4cb90d6f2a",
-      "ts": 0.006430625100620091,
+      "id": "evt_8b54cdb09d304bbcb55edf6a4764ffd1",
+      "session": "s_63d75e2f600449dc8143529acdba2fd3",
+      "ts": 0.00306637492030859,
       "data": {
         "code": "error",
         "message": "Model call failed (fake:script): Anthropic stream ended before message_stop"
@@ -134,9 +134,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_6bd6c2464c914a9285739a715de669f3",
-      "session": "s_6acaecfd6a0a4f1ca7270d4cb90d6f2a",
-      "ts": 0.006700458005070686,
+      "id": "evt_8f4a69626afe466a959cacc06cfaea41",
+      "session": "s_63d75e2f600449dc8143529acdba2fd3",
+      "ts": 0.003321500029414892,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -149,9 +149,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_5a6cbf1b867e48b185e88babe11481b9",
-      "session": "s_6acaecfd6a0a4f1ca7270d4cb90d6f2a",
-      "ts": 0.006861875066533685,
+      "id": "evt_37a21344cab34782b2aa6f468f2a12c4",
+      "session": "s_63d75e2f600449dc8143529acdba2fd3",
+      "ts": 0.003468958893790841,
       "data": {
         "label": "Listening"
       }

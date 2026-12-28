@@ -51,7 +51,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -65,7 +65,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -79,7 +79,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
       "ts": 0.1,
       "data": {
         "text": "send the reply"
@@ -88,10 +88,10 @@
     {
       "type": "ax.result",
       "id": "evt_c5",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
       "ts": 0.1,
       "data": {
-        "query_id": "ax_758331dc93c845839d69cfdf741d61d8",
+        "query_id": "ax_cf3b783bd06844f5822ef76980cf1c67",
         "app": null,
         "elements": []
       },
@@ -100,10 +100,10 @@
     {
       "type": "confirm.reply",
       "id": "evt_c6",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
       "ts": 0.1,
       "data": {
-        "confirm_id": "9a0f5d54afcc4d78baa52b9f5fc110a6",
+        "confirm_id": "346befa820644c60bde20bff20bf4b27",
         "approved": true
       },
       "after_brain": 9
@@ -111,7 +111,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c7",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
       "ts": 0.1,
       "data": {
         "results": [
@@ -140,7 +140,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c9",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
       "ts": 0.1,
       "data": {
         "seq": 18,
@@ -156,10 +156,10 @@
     {
       "type": "ax.result",
       "id": "evt_c10",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
       "ts": 0.1,
       "data": {
-        "query_id": "ax_cf2d68608635424d995eccc0612a21fe",
+        "query_id": "ax_b935cab7fcfc4dd7b08d77f59a4c519a",
         "app": null,
         "elements": []
       },
@@ -168,10 +168,10 @@
     {
       "type": "confirm.reply",
       "id": "evt_c11",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
       "ts": 0.1,
       "data": {
-        "confirm_id": "32be4208f5b84342a7330f27522d920c",
+        "confirm_id": "8ac3d7aef30840b4b54987d3dd5356ba",
         "approved": false
       },
       "after_brain": 17
@@ -180,12 +180,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_9a8920e80e824269a77355c4f941e572",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.00037750008050352335,
+      "id": "evt_c66dea4f29fd4a38b5a2289899540f4f",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.0003657920751720667,
       "data": {
-        "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-        "brain": "freefall/0.2",
+        "session": "s_fdb6b57e17e147549aee415210a13194",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -195,18 +195,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_05e9557e186a438c9ffd681cf91b2b1d",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.003704249975271523,
+      "id": "evt_ad8c03aaeca841119cb55a00ed2c585b",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.0005865839775651693,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_7365a1b6c0014d60b32d23c15836ca85",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.00952787499409169,
+      "id": "evt_aaa59f940f69479095db8c78e728e70b",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.001617959002032876,
       "data": {
         "task_id": 1,
         "title": "send the reply",
@@ -217,37 +217,37 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_b8a504a50eff48db9dbc73e5ed733c5d",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.009679291979409754,
+      "id": "evt_898408cc30ee457a9f4b61abc1e95d4b",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.0017514170613139868,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_f1fc37eddeb44e019b089f6d42c04970",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.010212625027634203,
+      "id": "evt_15c5f31244fc4084b7b10655be87568b",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.002144542057067156,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "ax.query",
-      "id": "evt_88a6761a22b5489199ee47456eee736e",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.010272250045090914,
+      "id": "evt_e58673ba6061436ea9d96847d1ff01e2",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.002193709136918187,
       "data": {
-        "query_id": "ax_758331dc93c845839d69cfdf741d61d8",
+        "query_id": "ax_cf3b783bd06844f5822ef76980cf1c67",
         "windows_only": true
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_9d632b1a92634eafbb561fa752d2dd93",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.010370249976404011,
+      "id": "evt_88f16c0e210d4241ac1ff7053faa6375",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.002283042063936591,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "confirm",
@@ -257,39 +257,39 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_1e6840a280bd431aaeea95a45390af43",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.010516125010326505,
+      "id": "evt_956f3df11f3d44e397238f80cb9fa355",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.0027952920645475388,
       "data": {
         "label": "Waiting for you"
       }
     },
     {
       "type": "confirm.request",
-      "id": "evt_028f2ef4f50c4b72be539c39590966e0",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.010532042011618614,
+      "id": "evt_3f2407f46ee04ed4b0946dc5cb39aed2",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.002811291953548789,
       "data": {
-        "confirm_id": "9a0f5d54afcc4d78baa52b9f5fc110a6",
+        "confirm_id": "346befa820644c60bde20bff20bf4b27",
         "cmd_id": "c_000000000001",
-        "summary": "press cmd+return",
+        "summary": "press cmd+return (sends: cmd+return)",
         "countdown_s": 60
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_009b1ec1a94046fc910a83ffa512e328",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.010757375042885542,
+      "id": "evt_8967b5ab35984841951d6af8951f88b1",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.002968000015243888,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_3c949261c5484acbb5e8de8bee9d5751",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.01080266700591892,
+      "id": "evt_6bc313f2ad2f476580ad8da1b86e1a77",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.0030061251018196344,
       "data": {
         "cmds": [
           {
@@ -305,102 +305,102 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_ceb2eab4517c419aac9ebfd1d2e1168b",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.011082499986514449,
+      "id": "evt_b8d01a9895c249b4a4f3b8b1907388e0",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.003217250108718872,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 2.3,
+        "obs": 1.2,
         "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 1.0,
+        "disp": 1.1,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "ax.query",
-      "id": "evt_10d8c5fea19d45f6b4cfd12a7f1bc70e",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.011532292002812028,
+      "id": "evt_5326ba5d914044a383b6051ad5d52f12",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.0035945840645581484,
       "data": {
-        "query_id": "ax_cf2d68608635424d995eccc0612a21fe",
+        "query_id": "ax_b935cab7fcfc4dd7b08d77f59a4c519a",
         "windows_only": true
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_140118059528429887339826eaef02f4",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.011709916987456381,
+      "id": "evt_e14fb18806fd465088d0d38b4697adf0",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.003731959033757448,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_d3b5058a770147598825870a89f0a401",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.011758708977140486,
+      "id": "evt_67966d7f3a3d4ba7a2fa150aa451b9a2",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.0037683751434087753,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "confirm",
         "risk": null,
-        "reason": "sends again: the same message to the same place was already sent in turn 1"
+        "reason": "sends: cmd+return; sends again: the same message to the same place was already sent in turn 1"
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_5c6885c5cdda42adb7713c1188443db7",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.0119043750455603,
+      "id": "evt_5b1135ac184944bd8b43bec64b995101",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.0038877499755471945,
       "data": {
         "label": "Waiting for you"
       }
     },
     {
       "type": "confirm.request",
-      "id": "evt_aeb182f40e3443e1a9c67c1965471346",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.011917166993953288,
+      "id": "evt_e97d78b87a144ff4914741e94b121303",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.003909500082954764,
       "data": {
-        "confirm_id": "32be4208f5b84342a7330f27522d920c",
+        "confirm_id": "8ac3d7aef30840b4b54987d3dd5356ba",
         "cmd_id": "c_000000000002",
-        "summary": "press cmd+return (sends again: the same message to the same place was already sent in turn 1)",
+        "summary": "press cmd+return (sends: cmd+return; sends again: the same message to the same place was already sent in turn 1)",
         "countdown_s": 60
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_9034ca49f4cf4ab6bb66b0da17479e18",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.012125791981816292,
+      "id": "evt_ef23d6b000064240a8ae50ca617e8018",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.004050208954140544,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "clock.report",
-      "id": "evt_a4ace4d324f14dc88ae0eb2ba1a8f41f",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.012160583981312811,
+      "id": "evt_b5fe5a374c1146aca2e97401382bb42b",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.0040703341364860535,
       "data": {
         "cmd_id": "c_000000000002",
         "obs": 0.3,
         "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.7,
+        "disp": 0.5,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "error",
-      "id": "evt_aadc93afd18c47a8893a28ff531a1f14",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.012678249971941113,
+      "id": "evt_18e9467c88fd4b7c81c71950639346bc",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.004457500064745545,
       "data": {
         "code": "stopped",
         "message": "Task stopped: not sent again: the user did not confirm a second send"
@@ -408,9 +408,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_1efdbb8093c7491c886bd756950b4ea9",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.01287262502592057,
+      "id": "evt_fddbe1e50abe448ba9cac94e47cd4454",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.004641042090952396,
       "data": {
         "task_id": 1,
         "title": "send the reply",
@@ -423,9 +423,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_2400903e70bd46869e662e65bdc7c4cb",
-      "session": "s_c5a181d831c54b62a51e595bacdaf3e2",
-      "ts": 0.012973458971828222,
+      "id": "evt_641764de0f8343cdb80562f593f0b56e",
+      "session": "s_fdb6b57e17e147549aee415210a13194",
+      "ts": 0.00473191705532372,
       "data": {
         "label": "Listening"
       }
@@ -440,7 +440,7 @@
         },
         {
           "role": "user",
-          "content": "Task: send the reply\nTasks:\n#1 [active] send the reply\nScreenshot: 128x96 px, captured at t=0.01s\nHeld modifiers: none\nConfirmed commands: none\nMode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, Mission Control) do nothing: open an app with open \"Name\", and click inside a window before typing or pressing keys there. An app you open stays behind the window in front in this mode (it never comes to the front), and keys go to it all the same: never open it again to bring it forward.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nTurn 1 of 6. Reply with command lines only."
+          "content": "Task: send the reply\nTasks:\n#1 [active] send the reply\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nMode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, Mission Control) do nothing: open an app with open \"Name\", and click inside a window before typing or pressing keys there. An app you open stays behind the window in front in this mode (it never comes to the front), and keys go to it all the same: never open it again to bring it forward.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nTurn 1 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -460,7 +460,7 @@
         },
         {
           "role": "user",
-          "content": "Task: send the reply\nTasks:\n#1 [active] send the reply\nScreenshot: 128x96 px, captured at t=0.01s\nHeld modifiers: none\nConfirmed commands: press cmd+return (ok)\nMode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, Mission Control) do nothing: open an app with open \"Name\", and click inside a window before typing or pressing keys there. An app you open stays behind the window in front in this mode (it never comes to the front), and keys go to it all the same: never open it again to bring it forward.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nTurn 2 of 6. Reply with command lines only."
+          "content": "Task: send the reply\nTasks:\n#1 [active] send the reply\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: press cmd+return (ok)\nMode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, Mission Control) do nothing: open an app with open \"Name\", and click inside a window before typing or pressing keys there. An app you open stays behind the window in front in this mode (it never comes to the front), and keys go to it all the same: never open it again to bring it forward.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nTurn 2 of 6. Reply with command lines only."
         }
       ],
       "images": [

@@ -37,7 +37,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_45af683136494089be7b8b07d28418ce",
+      "session": "s_06c8c349389e4613b6c6fa564a2d89d7",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -51,7 +51,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_45af683136494089be7b8b07d28418ce",
+      "session": "s_06c8c349389e4613b6c6fa564a2d89d7",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -65,7 +65,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_45af683136494089be7b8b07d28418ce",
+      "session": "s_06c8c349389e4613b6c6fa564a2d89d7",
       "ts": 0.1,
       "data": {
         "text": "drag the box to the right"
@@ -75,12 +75,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_d0d0b6e6bc864497a96782093c4d363c",
-      "session": "s_45af683136494089be7b8b07d28418ce",
-      "ts": 0.00044829200487583876,
+      "id": "evt_fb5da410e32346c585240bb5f9539c5f",
+      "session": "s_06c8c349389e4613b6c6fa564a2d89d7",
+      "ts": 0.00033920793794095516,
       "data": {
-        "session": "s_45af683136494089be7b8b07d28418ce",
-        "brain": "freefall/0.2",
+        "session": "s_06c8c349389e4613b6c6fa564a2d89d7",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -90,18 +90,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_4bc1c7dc3f684183be5da666e7504587",
-      "session": "s_45af683136494089be7b8b07d28418ce",
-      "ts": 0.000903083011507988,
+      "id": "evt_21f847ced95241cd9c2ed234779ad4bf",
+      "session": "s_06c8c349389e4613b6c6fa564a2d89d7",
+      "ts": 0.0005552079528570175,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_924d14a05b774799bf735e4915085454",
-      "session": "s_45af683136494089be7b8b07d28418ce",
-      "ts": 0.003412917023524642,
+      "id": "evt_2726e0e39a3c4cdf91287f3cfa3e7849",
+      "session": "s_06c8c349389e4613b6c6fa564a2d89d7",
+      "ts": 0.0014902499970048666,
       "data": {
         "task_id": 1,
         "title": "drag the box to the right",
@@ -112,43 +112,43 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_229a3475093645fab6ebf5eed4c4f2dd",
-      "session": "s_45af683136494089be7b8b07d28418ce",
-      "ts": 0.0036372500471770763,
+      "id": "evt_5f651eb84d594cbab2f732450ad6419d",
+      "session": "s_06c8c349389e4613b6c6fa564a2d89d7",
+      "ts": 0.0016310829669237137,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_2067234a0f0741a0a1b00e1508212856",
-      "session": "s_45af683136494089be7b8b07d28418ce",
-      "ts": 0.004080375074408948,
+      "id": "evt_dfc5d7ecdd6b4976b588bb81880e1fd9",
+      "session": "s_06c8c349389e4613b6c6fa564a2d89d7",
+      "ts": 0.0019547080155462027,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "clock.report",
-      "id": "evt_dcc5dcb0466a41e8b11ef72b3856386d",
-      "session": "s_45af683136494089be7b8b07d28418ce",
-      "ts": 0.004120166995562613,
+      "id": "evt_8fed066a6fb8494ebbaf9bec416bf1bb",
+      "session": "s_06c8c349389e4613b6c6fa564a2d89d7",
+      "ts": 0.0019990410655736923,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 2.4,
-        "net": 0.2,
+        "obs": 1.0,
+        "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.1,
+        "disp": 0.2,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "error",
-      "id": "evt_c2357bcd0fa0455ca1fc40abc0ef1153",
-      "session": "s_45af683136494089be7b8b07d28418ce",
-      "ts": 0.004593542078509927,
+      "id": "evt_52476d8b3d6e471d84e9c6562d72ec88",
+      "session": "s_06c8c349389e4613b6c6fa564a2d89d7",
+      "ts": 0.0023943749256432056,
       "data": {
         "code": "stopped",
         "message": "Task stopped: command failed or denied"
@@ -156,9 +156,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_2b7df51915db4255873b9c306adcea5d",
-      "session": "s_45af683136494089be7b8b07d28418ce",
-      "ts": 0.004857833031564951,
+      "id": "evt_c74e20003e0b46a7aaa9fa3bd7c37998",
+      "session": "s_06c8c349389e4613b6c6fa564a2d89d7",
+      "ts": 0.0026026659179478884,
       "data": {
         "task_id": 1,
         "title": "drag the box to the right",
@@ -169,9 +169,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_09bb086aa73b42c69100a63ca0b21bd4",
-      "session": "s_45af683136494089be7b8b07d28418ce",
-      "ts": 0.005016292096115649,
+      "id": "evt_9067e87a5020461685956e576d62bbe9",
+      "session": "s_06c8c349389e4613b6c6fa564a2d89d7",
+      "ts": 0.002721457974985242,
       "data": {
         "label": "Listening"
       }

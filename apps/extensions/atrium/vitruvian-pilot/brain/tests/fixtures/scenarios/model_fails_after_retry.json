@@ -41,7 +41,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_a8368e8a6ce544069dc557b8dbe6ae4e",
+      "session": "s_1599d4a775db443593e8abd42d94422e",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -55,7 +55,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_a8368e8a6ce544069dc557b8dbe6ae4e",
+      "session": "s_1599d4a775db443593e8abd42d94422e",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -69,7 +69,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_a8368e8a6ce544069dc557b8dbe6ae4e",
+      "session": "s_1599d4a775db443593e8abd42d94422e",
       "ts": 0.1,
       "data": {
         "text": "click the button"
@@ -79,12 +79,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_336b49e09331447da2554b31104ee9bc",
-      "session": "s_a8368e8a6ce544069dc557b8dbe6ae4e",
-      "ts": 0.00045141694135963917,
+      "id": "evt_bf29f22d0c0945c89d9512edee5e93dd",
+      "session": "s_1599d4a775db443593e8abd42d94422e",
+      "ts": 0.00034695910289883614,
       "data": {
-        "session": "s_a8368e8a6ce544069dc557b8dbe6ae4e",
-        "brain": "freefall/0.2",
+        "session": "s_1599d4a775db443593e8abd42d94422e",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -94,18 +94,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_8ccf7879d1314042bdab32d916d64284",
-      "session": "s_a8368e8a6ce544069dc557b8dbe6ae4e",
-      "ts": 0.0009429999627172947,
+      "id": "evt_cfa3cfbe76aa4c77b8e5c7c35ad4552f",
+      "session": "s_1599d4a775db443593e8abd42d94422e",
+      "ts": 0.0005784172099083662,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_8eeed89a2b264c39affec076a82886fc",
-      "session": "s_a8368e8a6ce544069dc557b8dbe6ae4e",
-      "ts": 0.0031138339545577765,
+      "id": "evt_090c4aac4efe4ff0a03f56738906d8d6",
+      "session": "s_1599d4a775db443593e8abd42d94422e",
+      "ts": 0.0015815000515431166,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -116,18 +116,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_f6b896f8f3d34b1e89eb388856f71100",
-      "session": "s_a8368e8a6ce544069dc557b8dbe6ae4e",
-      "ts": 0.0034929169341921806,
+      "id": "evt_c7db2c531d1e4707a796e750a55a9d16",
+      "session": "s_1599d4a775db443593e8abd42d94422e",
+      "ts": 0.0016900841146707535,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "error",
-      "id": "evt_ba0a043273454e7bb783571c660050bf",
-      "session": "s_a8368e8a6ce544069dc557b8dbe6ae4e",
-      "ts": 1.0097064999863505,
+      "id": "evt_8482bb60fd5543ce8e36c118094dcf9b",
+      "session": "s_1599d4a775db443593e8abd42d94422e",
+      "ts": 1.0041423751972616,
       "data": {
         "code": "error",
         "message": "Model call failed (fake:script): Try again in a minute or pick another model. (the model call failed after one retry: HTTP 503 from api.example.com: overloaded)"
@@ -135,9 +135,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_daa0e82735be40f9a23d40388bce5d3d",
-      "session": "s_a8368e8a6ce544069dc557b8dbe6ae4e",
-      "ts": 1.0104492499958724,
+      "id": "evt_8630f99b531e4f829cd57a76a8fc1828",
+      "session": "s_1599d4a775db443593e8abd42d94422e",
+      "ts": 1.0044070000294596,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -150,9 +150,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_4fb02004f0704c17b152f3488a5b6fa5",
-      "session": "s_a8368e8a6ce544069dc557b8dbe6ae4e",
-      "ts": 1.0108758750138804,
+      "id": "evt_9f1a34a3f6e948ad8c6127b61ac70e89",
+      "session": "s_1599d4a775db443593e8abd42d94422e",
+      "ts": 1.0045080841518939,
       "data": {
         "label": "Listening"
       }

@@ -207,7 +207,11 @@ fn recovery_hints_error_codes_and_not_installed_match_python() {
                 .as_str()
                 .unwrap()
                 .replace("Freefall", "Vitruvian Pilot");
-            assert_eq!(not_installed(name), want, "not_installed({name:?})");
+            assert_eq!(
+                not_installed(name, c.get("guess").and_then(Value::as_str)),
+                want,
+                "not_installed({name:?})"
+            );
         }
     }
 }

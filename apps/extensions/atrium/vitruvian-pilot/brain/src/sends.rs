@@ -124,7 +124,7 @@ fn re_i(pattern: &str) -> PyRe {
     )
 }
 
-fn chat_apps_re() -> &'static PyRe {
+pub(crate) fn chat_apps_re() -> &'static PyRe {
     static R: OnceLock<PyRe> = OnceLock::new();
     R.get_or_init(|| {
         re_i(
@@ -147,7 +147,7 @@ fn send_target_re() -> &'static PyRe {
     R.get_or_init(|| re_i(r"\b(send|submit|post|reply|envoyer|enviar|senden|invia)\b"))
 }
 
-fn mail_apps_re() -> &'static PyRe {
+pub(crate) fn mail_apps_re() -> &'static PyRe {
     static R: OnceLock<PyRe> = OnceLock::new();
     R.get_or_init(|| {
         re_i(r"\b(?:mail|outlook|olk|thunderbird|spark|superhuman|mimestream|airmail|mailspring)\b")
@@ -281,6 +281,26 @@ pub fn show_task(task: &str) -> bool {
 /// Whether the task asks a question (for `draw_only_done`).
 pub fn question_task(task: &str) -> bool {
     question_task_re().is_search(task)
+}
+
+/// `dispatch.question_task`: English question words or a trailing question mark
+/// in any language; quiet runs show its answers as they arrive.
+pub fn is_question_request(task: &str) -> bool {
+    let t = strip(task);
+    question_task_re().is_search(t) || t.ends_with(['?', '\u{ff1f}'])
+}
+
+/// `dispatch.must_say`: a say line the user sees even in a quiet turn that
+/// acts because it asks a question.
+pub fn must_say(text: &str) -> bool {
+    text.contains(['?', '\u{00bf}', '\u{ff1f}'])
+}
+
+/// `dispatch.demo_planner`: the scripted Demo model (`fake:demo`), whose say
+/// line is the first run's own disclosure.
+pub fn demo_planner(spec: &str) -> bool {
+    let (vendor, model) = crate::live::split_spec(spec);
+    vendor == "fake" && model.eq_ignore_ascii_case("demo")
 }
 
 fn str_field<'a>(el: &'a Element, key: &str) -> &'a str {

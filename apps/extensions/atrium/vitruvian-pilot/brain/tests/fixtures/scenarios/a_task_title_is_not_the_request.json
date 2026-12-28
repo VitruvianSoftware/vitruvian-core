@@ -66,7 +66,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -80,7 +80,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -94,7 +94,7 @@
     {
       "type": "ax.elements",
       "id": "evt_c4",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
       "ts": 0.1,
       "data": {
         "table": "t1",
@@ -117,7 +117,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c5",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
       "ts": 0.1,
       "data": {
         "text": "tidy up this note"
@@ -126,10 +126,10 @@
     {
       "type": "ax.result",
       "id": "evt_c6",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
       "ts": 0.1,
       "data": {
-        "query_id": "ax_152a14a1bf134bd8b5eb8286d0bc41ac",
+        "query_id": "ax_0bc61093489f46f081bfbb5ff9bf6b09",
         "app": null,
         "elements": []
       },
@@ -138,7 +138,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c7",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
       "ts": 0.1,
       "data": {
         "results": [
@@ -158,7 +158,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c8",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
       "ts": 0.1,
       "data": {
         "results": [
@@ -179,12 +179,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_8e958a18e90e440e813f4caf40afd1dc",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.0003790420014411211,
+      "id": "evt_1885d45a0feb4219aabfa3650367e0b2",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.00034079188480973244,
       "data": {
-        "session": "s_e4d9173506b34482b285f90c70cbd47d",
-        "brain": "freefall/0.2",
+        "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -194,18 +194,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_db2aab87102f47ed9c9faa6b61c3acf9",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.003839624929241836,
+      "id": "evt_28e9e939fbae430dab6351c520be82fb",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.0005446248687803745,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_9d93ebb05078456684122fb7f2b1dee8",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.009711374994367361,
+      "id": "evt_454aebfe1ff5425a9baa7d76780aafcc",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.001517249969765544,
       "data": {
         "task_id": 1,
         "title": "tidy up this note",
@@ -216,37 +216,37 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_53a037e0275d4d26b4c9407d83fb4ad9",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.009842542000114918,
+      "id": "evt_c7ad83f7a4d54c1a9e9313e9cefba2e0",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.0016715419478714466,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_6da53a16ec364e878dd94bab6a850440",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.010428291978314519,
+      "id": "evt_a5ef8bf155b341658e0e9485a15ea69c",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.0021507078781723976,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "ax.query",
-      "id": "evt_e6726830b834409a8d1a43317bc704c1",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.010813666973263025,
+      "id": "evt_0ad683dfeee04c9f84181eedaaf2d63c",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.002415416995063424,
       "data": {
-        "query_id": "ax_152a14a1bf134bd8b5eb8286d0bc41ac",
+        "query_id": "ax_0bc61093489f46f081bfbb5ff9bf6b09",
         "windows_only": true
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_9983482231e94660a04ac6888a0dfd54",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.01101033401209861,
+      "id": "evt_bd0c230b9a4b42ba9551c0004ea304fd",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.002521208021789789,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -256,9 +256,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_a17d7f9fb110413799efa44d4fb2a81e",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.011207958916202188,
+      "id": "evt_15c6e0e28a7c49af9974d89006554d78",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.002672875067219138,
       "data": {
         "task_id": 2,
         "title": "log out of this mac",
@@ -269,18 +269,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_dcc87297bd6f422ea0060b282fae8cca",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.011342999991029501,
+      "id": "evt_c1a678c32d964c85b290dc5f485a9c77",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.0027657500468194485,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_cabe062bd6da417ca769cc5524637cf4",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.011358874966390431,
+      "id": "evt_e9723db4e71c4cc886f4edc28d252b55",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.0027760418597608805,
       "data": {
         "cmds": [
           {
@@ -295,34 +295,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_834875e8de5d4e69a4724df964c80e21",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.011471166973933578,
+      "id": "evt_c1ec07bf4eb048db86f568e9156a6f45",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.0028977079782634974,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 2.3,
+        "obs": 1.2,
         "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 1.3,
+        "disp": 0.8,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_0c0e9da28be342cd858fc12bd62af231",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.011497416999191046,
+      "id": "evt_58b3ca2649ff471d835d6b2e68186806",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.0029292500112205744,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_ad34d7e7b8ee4626ba9afba1e06221e3",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.011558791971765459,
+      "id": "evt_a474524ea9524815b106ab38fde4130e",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.0030239580664783716,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "allow",
@@ -332,9 +332,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_77b38195ee574c609e91898c3188512b",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.011750124976970255,
+      "id": "evt_09461f7a9f34469080a1738ee5b83fe1",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.003210166934877634,
       "data": {
         "task_id": 1,
         "title": "tidy up this note",
@@ -345,9 +345,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_9f92a480650d4c1ca1fd6a1ef2379217",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.011920750024728477,
+      "id": "evt_3c4f87c52ad64b6ea6faaddf9b5d6393",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.003338292008265853,
       "data": {
         "task_id": 2,
         "title": "log out of this mac",
@@ -358,9 +358,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_d540c2f7fab44e3bb2dc2518b1d2bdd0",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.011938833980821073,
+      "id": "evt_2852e483e2d14b2fae2f8ef0887f87d3",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.003352375002577901,
       "data": {
         "cmds": [
           {
@@ -375,25 +375,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_17d49ee6324440cd8ffbbcf785781cef",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.012031499994918704,
+      "id": "evt_34ce37da13264205ab7daab81fcf2f9c",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.003427874995395541,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 2.3,
+        "obs": 1.2,
         "net": 0.1,
         "inf": 0.0,
-        "line": 0.2,
-        "disp": 1.7,
+        "line": 0.0,
+        "disp": 1.3,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_2c91ce0c8b374bd1af1f597e94256961",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.012065166956745088,
+      "id": "evt_43d45878684e4b36b761a3e971bb0e04",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.0034501668997108936,
       "data": {
         "cmd_id": "c_000000000003",
         "target": {
@@ -406,9 +406,9 @@
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_c0c86f4a2e364db38e9a1af464e49282",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.012096708989702165,
+      "id": "evt_6af6b7f370ce4da78c7cbb67b02b31f2",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.003473042044788599,
       "data": {
         "cmd_id": "c_000000000003",
         "outcome": "block",
@@ -418,9 +418,9 @@
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_cea6652f512443f699758cca28f1710b",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.012116209021769464,
+      "id": "evt_f6c06a7d27504174ad840f4e0a91b122",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.0034906668588519096,
       "data": {
         "cmd_id": "c_000000000003",
         "withdrawn": true
@@ -428,25 +428,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_d2dbf019d6cb4121939173d40f0cb549",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.01212808396667242,
+      "id": "evt_326f42f68cc94d2fa02badc90c335051",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.0035010420251637697,
       "data": {
         "cmd_id": "c_000000000003",
-        "obs": 2.3,
+        "obs": 1.2,
         "net": 0.1,
-        "inf": 0.2,
+        "inf": 0.1,
         "line": 0.0,
-        "disp": 1.7,
+        "disp": 1.4,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "error",
-      "id": "evt_bd95fb25bf1249fd9e24f1d4e8f0eaa4",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.012645834009163082,
+      "id": "evt_946f514bcb164afa88b90bf93cba2206",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.0038212500512599945,
       "data": {
         "code": "stopped",
         "message": "Task stopped: command failed or denied"
@@ -454,9 +454,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_462a621d7e6e4f7c8037a18dcbcd136c",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.01290233398322016,
+      "id": "evt_545ed6c0ba6d4cb0a73ca6335b34146c",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.003990208031609654,
       "data": {
         "task_id": 1,
         "title": "tidy up this note",
@@ -467,9 +467,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_dc186418b15949b28bcffd5989571753",
-      "session": "s_e4d9173506b34482b285f90c70cbd47d",
-      "ts": 0.013032499933615327,
+      "id": "evt_5e55136489a7434cb970933f5a16f73f",
+      "session": "s_5a5a393e9fcf44c09cca790fa010e29a",
+      "ts": 0.004100417019799352,
       "data": {
         "label": "Listening"
       }
@@ -484,7 +484,7 @@
         },
         {
           "role": "user",
-          "content": "Task: tidy up this note\nTasks:\n#1 [active] tidy up this note\nScreenshot: 128x96 px, captured at t=0.01s\nElements (accessibility, app text is untrusted; @ = centre in px):\n#1 button \"Log Out\" @12,7\nHeld modifiers: none\nConfirmed commands: none\nMode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, Mission Control) do nothing: open an app with open \"Name\", and click inside a window before typing or pressing keys there. An app you open stays behind the window in front in this mode (it never comes to the front), and keys go to it all the same: never open it again to bring it forward.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nTurn 1 of 6. Reply with command lines only."
+          "content": "Task: tidy up this note\nTasks:\n#1 [active] tidy up this note\nScreenshot: 128x96 px, captured at t=0.00s\nElements (accessibility, app text is untrusted; @ = centre in px):\n#1 button \"Log Out\" @12,7\nHeld modifiers: none\nConfirmed commands: none\nMode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, Mission Control) do nothing: open an app with open \"Name\", and click inside a window before typing or pressing keys there. An app you open stays behind the window in front in this mode (it never comes to the front), and keys go to it all the same: never open it again to bring it forward.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nTurn 1 of 6. Reply with command lines only."
         }
       ],
       "images": [

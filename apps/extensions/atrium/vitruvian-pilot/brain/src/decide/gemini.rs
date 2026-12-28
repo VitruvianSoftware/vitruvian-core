@@ -33,7 +33,7 @@ use crate::decide::{
 };
 use crate::frame::Frame;
 use crate::providers::Env;
-use crate::providers::http::{Failure, Http, host};
+use crate::providers::http::{Failure, Http};
 
 /// Default Gemini Decision model ID.
 pub const DEFAULT_MODEL: &str = "gemini-decision-2";
@@ -286,17 +286,8 @@ impl GeminiDecisions {
         ];
         let mut stream = match self.http.post(&url, &headers, payload) {
             Ok(s) => s,
-            // Busy, rate limited or down is a failed decider. Any other
-            // refusal (a safety block, a bad request) is an answer with
-            // nothing usable in it: the gate asks.
-            Err(Failure::Status(code, _)) if code != 408 && code != 429 && code < 500 => {
-                return Err(DecideError::Malformed);
-            }
-            Err(Failure::Status(code, _)) => {
-                return Err(DecideError::Failed(format!(
-                    "HTTPStatusError: {code} from {}",
-                    host(&url)
-                )));
+            Err(Failure::Status(code, body)) => {
+                return Err(crate::decide::http_refusal(&url, code, &body));
             }
             Err(Failure::Transport(e)) => {
                 return Err(DecideError::Failed(format!("ConnectError: {e}")));

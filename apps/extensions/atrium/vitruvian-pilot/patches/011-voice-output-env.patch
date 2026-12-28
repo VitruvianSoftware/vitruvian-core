@@ -1,13 +1,14 @@
 diff --git a/app/Sources/FreefallCore/Protocol.swift b/app/Sources/FreefallCore/Protocol.swift
+index b1fa1d0..57e8c0a 100644
 --- a/app/Sources/FreefallCore/Protocol.swift
 +++ b/app/Sources/FreefallCore/Protocol.swift
-@@ -760,7 +760,8 @@
+@@ -848,7 +848,8 @@ public enum Freefall {
      /// answers are written on screen only. With it off the client never
      /// claims voice.out, never asks Live for its voice, and makes no speaker
      /// (no SystemSpeech, OpenAISpeech or VoicePlayer).
 -    public static let voiceOutput = false
 +    /// Patch 011: `FREEFALL_VOICE_OUTPUT=1` turns it on. Unset, as upstream.
 +    public static let voiceOutput = ProcessInfo.processInfo.environment["FREEFALL_VOICE_OUTPUT"] == "1"
-     public static let capabilities = ["ax.query", "ax.elements", "live"] + (voiceOutput ? ["voice.out"] : [])
+     /// `focus.bundle`: every `ax_focus` names the app it was read in.
+     public static let capabilities = ["ax.query", "ax.elements", "live", "focus.bundle"] + (voiceOutput ? ["voice.out"] : [])
      /// Instant commands that need no model or key (src/freefall/instant.py).
-     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]

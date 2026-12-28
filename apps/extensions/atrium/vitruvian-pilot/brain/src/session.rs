@@ -205,6 +205,10 @@ const DONE_THRESHOLD: f64 = 0.5;
 /// `_decide`'s time limit for a decision off the gate's path.
 const DECIDE_TIMEOUT: Duration = Duration::from_secs(8);
 const NO_FRAMES: &str = "no frames captured (Screen Recording permission? The Mac app also holds frames while Accessibility is off or a focused password field cannot be hidden)";
+const DRIVE_TURNED_OFF: &str =
+    "Drive was turned off before this task was done. Left undone: the rest of the task.";
+const INSTANT_FRONT_WAIT: Duration = Duration::from_secs(4);
+const NAMED_WINDOW_TIMEOUT: Duration = Duration::from_secs(1);
 
 struct Inner {
     id: String,
@@ -226,10 +230,13 @@ struct Inner {
     target_app: Option<String>,
     /// The client's accessibility element tables (`ax.elements`).
     elements: ElementStore,
+    /// Whole-screen table's named app, keyed by table id (`ElementTable.app`).
+    elements_app: Option<(String, String)>,
     /// Off-screen elements from the latest `ax.elements`, keyed by table id.
     offscreen: Option<(String, Vec<Element>)>,
     /// When the last client.state arrived (session.py `state_t`).
     state_t: Option<Instant>,
+    front_changed_t: Option<Instant>,
     /// When the last line that may move keyboard focus ran, and the serial
     /// of the last command sent then (`focus_moved_t`, `focus_moved_serial`).
     focus_moved: Option<Instant>,
@@ -242,8 +249,8 @@ struct Inner {
     /// Tasks that ended without done (shown as stopped), and the user's own.
     stopped: BTreeSet<i64>,
     user_tasks: BTreeSet<i64>,
-    /// What was last published of each task: (status, stopped, user's).
-    published: HashMap<i64, (Status, bool, bool)>,
+    /// What was last published of each task: (status, stopped, user's, active).
+    published: HashMap<i64, (Status, bool, bool, bool)>,
     last_note_id: i64,
     serial: u64,
     /// The last command that went out to the client (`sent_cmd_id`).
@@ -350,6 +357,20 @@ struct Inner {
     last_pointer: Option<(f64, f64)>,
     /// Telemetry metadata for the currently running task.
     task_meta: Option<TaskRunMeta>,
+    /// Set while an instant Background open (or open-only task) runs: bring it forward once.
+    activate_open: bool,
+    /// `observed.open` of the last `open` the client ran.
+    opened_kind: Option<String>,
+    /// Open `drive.request` id while waiting for the user's answer.
+    drive_open: Option<String>,
+    /// How the user answered a `drive.request` ("voice", "text", "button").
+    drive_by: HashMap<String, String>,
+    drive_serial: u64,
+    drive_replies: HashMap<String, oneshot::Sender<bool>>,
+    /// `(task_id, request_id)` while a Drive ask's yes holds for the running task.
+    drive_grant: Option<(String, String)>,
+    drive_revoked: bool,
+    drive_extra_ms: u64,
 }
 
 /// Telemetry metadata attached to an active task.
@@ -479,6 +500,7 @@ const TABLE_WAIT: Duration = Duration::from_millis(300);
 struct Carried {
     sends: crate::sends::Sends,
     not_found: Option<(u32, String)>,
+    guess: Option<String>,
 }
 
 /// A routine's step could not be run: the model finishes the request.
@@ -618,6 +640,16 @@ impl Inner {
             || mode == "guide"
             || (mode == "background" && self.target_app.is_some() && !demo)
     }
+
+    fn takes_tables(&self) -> bool {
+        self.target_app.is_some()
+            || (self.capture_mode == "screen"
+                && self.capabilities.iter().any(|c| c == "ax.elements"))
+    }
+
+    fn private_capture(&self) -> bool {
+        self.target_app.is_some() && self.capture_mode == "app"
+    }
 }
 
 /// Why `start` took no task: busy (another runs), an event Python answers
@@ -686,6 +718,8 @@ pub struct RunResult {
     pub failed_model: String,
     /// The routine this finished task may be saved as (`candidate`).
     pub routine: Option<Routine>,
+    /// Open-only Background task target `(name, opened, kind)` for `front_after_open_only`.
+    open_only: Option<(String, String, String)>,
 }
 
 impl RunResult {
@@ -698,6 +732,7 @@ impl RunResult {
             turns: 0,
             failed_model: String::new(),
             routine: None,
+            open_only: None,
         }
     }
 }
@@ -965,6 +1000,9 @@ struct RunState {
     /// A line planned this turn may have moved focus: the client's report,
     /// read before the turn, no longer says where it is (`_client_stale`).
     client_stale: bool,
+    focus_planned_t: Option<Instant>,
+    quiet: bool,
+    held_says: Vec<String>,
     /// The bundle id of the app keys go to, until a planned line may have
     /// sent them elsewhere (`_plan_app`; None: unknown).
     plan_app: Option<String>,
@@ -993,6 +1031,12 @@ struct RunState {
     mode: String,
     /// Drive in Private mode: one shared app (`private_drive`).
     private_drive: bool,
+    /// App client sharing the whole screen (`BrainConfig::whole_screen`).
+    whole_screen: bool,
+    /// Instant command at the user's pointer (`_user_pointed`).
+    user_pointed: bool,
+    /// Commits allowed at the task-level confirmation (`_commits_allowed`).
+    commits_allowed: BTreeSet<String>,
     /// A line of this turn was refused in Background or Private Drive: the
     /// rest of the turn is skipped (`_refused_turn`).
     refused_turn: bool,
@@ -1026,6 +1070,18 @@ struct RunState {
     replan: Arc<Mutex<ReplanView>>,
     /// Mid-task fast-lane tool calls already executed in this task (capped at 2).
     fastlane_calls: u32,
+    /// Task id while planning (`ask_drive`, `drive.task`).
+    task_id: Option<i64>,
+    /// Client's `did_you_mean` guess for a Drive `open_not_found`.
+    guess: Option<String>,
+    /// Background: whether this task has already asked for Drive, and its grant.
+    drive_asked: bool,
+    drive_grant: Option<(String, String)>,
+    drive_end_why: Option<&'static str>,
+    no_effect: u32,
+    last_mutating_via: Option<String>,
+    acted_non_open: bool,
+    last_ran_open: Option<(String, String, String)>,
 }
 
 /// What the replan watch reads while a turn runs (it runs beside it).
@@ -1158,6 +1214,9 @@ impl RunState {
             focus: None,
             pointer_at: None,
             client_stale: false,
+            focus_planned_t: None,
+            quiet: false,
+            held_says: vec![],
             plan_app: None,
             plan_app_lost: false,
             direct: false,
@@ -1171,6 +1230,9 @@ impl RunState {
             recording: None,
             mode: "dry-run".into(),
             private_drive: false,
+            whole_screen: false,
+            user_pointed: false,
+            commits_allowed: BTreeSet::new(),
             refused_turn: false,
             showed: false,
             inspected: false,
@@ -1185,6 +1247,15 @@ impl RunState {
             platform,
             replan: Arc::default(),
             fastlane_calls: 0,
+            task_id: None,
+            guess: None,
+            drive_asked: false,
+            drive_grant: None,
+            drive_end_why: None,
+            no_effect: 0,
+            last_mutating_via: None,
+            acted_non_open: false,
+            last_ran_open: None,
             gate: GateState::new(),
             rules: Rules::new(match platform {
                 Platform::Macos => GatePlatform::Macos,
@@ -1192,6 +1263,31 @@ impl RunState {
                 Platform::Linux => GatePlatform::Linux,
             }),
         }
+    }
+
+    pub(super) fn effective_mode(&self) -> &str {
+        if self.drive_grant.is_some() {
+            "drive"
+        } else {
+            &self.mode
+        }
+    }
+
+    fn open_only_target(&self, s: &Inner) -> Option<(String, String, String)> {
+        if s.mode != "background"
+            || self.drive_asked
+            || self.acted_non_open
+            || s.platform != Platform::Macos
+            || s.target_app.is_some()
+            || !s
+                .state
+                .get("frontmost_app")
+                .and_then(Ordered::as_str)
+                .is_some_and(|f| !f.is_empty())
+        {
+            return None;
+        }
+        self.last_ran_open.clone()
     }
 
     /// `_note_element`: adds a line to `confirmed` as written, with its
@@ -1395,11 +1491,13 @@ pub struct Session {
     /// An accessibility table arrived (`ax.elements`): a live lookup waits on it.
     table_arrived: Notify,
     /// Gated fast-lane configuration (headless web research, allow-listed Shortcuts, MCP tools).
+    /// Gated fast-lane configuration (headless web research, allow-listed Shortcuts, MCP tools).
     fastlane: Mutex<crate::fastlane::FastLaneConfig>,
     /// Parameterized multi-app workflows (`FREEFALL_PILOT_WORKFLOWS`).
     workflows: Mutex<crate::workflows::WorkflowCatalog>,
     /// Local metrics.jsonl + optional OTLP telemetry sink.
     telemetry: Mutex<crate::telemetry::TelemetryConfig>,
+    drive_revoked_notify: Notify,
 }
 
 /// A spawned task that ends with its owner: a stopped run takes its pointer
@@ -1503,8 +1601,10 @@ impl Session {
                 typed: TypedLine::default(),
                 target_app: None,
                 elements: ElementStore::default(),
+                elements_app: None,
                 offscreen: None,
                 state_t: None,
+                front_changed_t: None,
                 focus_moved: None,
                 focus_moved_serial: 0,
                 state: Ordered::Object(vec![]),
@@ -1558,6 +1658,15 @@ impl Session {
                 displays: vec![],
                 last_pointer: None,
                 task_meta: None,
+                activate_open: false,
+                opened_kind: None,
+                drive_open: None,
+                drive_by: HashMap::new(),
+                drive_serial: 0,
+                drive_replies: HashMap::new(),
+                drive_grant: None,
+                drive_revoked: false,
+                drive_extra_ms: 0,
             }),
             out,
             decider,
@@ -1574,6 +1683,7 @@ impl Session {
             fastlane: Mutex::default(),
             workflows: Mutex::default(),
             telemetry: Mutex::default(),
+            drive_revoked_notify: Notify::new(),
         })
     }
 
@@ -1814,7 +1924,7 @@ impl Session {
                     return Ok(());
                 }
                 let now = self.now();
-                let revoked = {
+                let (revoked_drive_mode, revoked_grant) = {
                     let mut s = self.inner.lock().unwrap();
                     if s.frames_held.is_none() && state.frames_held.is_some() {
                         s.holds += 1;
@@ -1825,6 +1935,12 @@ impl Session {
                         .map(|why| (why, s.frames_held.as_ref().map_or(now, |(_, since)| *since)));
                     s.held = state.held;
                     s.last_pointer = Some((state.pointer.x, state.pointer.y));
+                    let front_before = s.state_t.map(|_| {
+                        (
+                            s.state.get("frontmost_app").cloned(),
+                            s.state.get("frontmost_bundle").cloned(),
+                        )
+                    });
                     s.state = s.state.without(&[
                         "ax_focus",
                         "frontmost_bundle",
@@ -1833,20 +1949,34 @@ impl Session {
                     ]);
                     s.state.update(&data);
                     s.state_t = Some(Instant::now());
+                    let front_now = (
+                        s.state.get("frontmost_app").cloned(),
+                        s.state.get("frontmost_bundle").cloned(),
+                    );
+                    if front_before.is_some_and(|before| before != front_now) {
+                        s.front_changed_t = s.state_t;
+                    }
                     match data.get("drive_consent") {
                         Some(asked) => {
                             let asked = matches!(asked, Ordered::Bool(true)).then_some(true);
                             s.consent = Inner::drive_consent(&s, asked);
-                            !s.consent && s.mode == "drive"
+                            let mode_off = !s.consent && s.mode == "drive";
+                            let grant_off = !s.consent && s.drive_grant.is_some();
+                            if grant_off {
+                                s.drive_revoked = true;
+                            }
+                            (mode_off, grant_off)
                         }
-                        None => false,
+                        None => (false, false),
                     }
                 };
-                if revoked {
+                if revoked_drive_mode {
                     // Consent withdrawn while driving: stop, and plan no more
                     // real input until a new session asks again.
                     self.stop();
                     self.inner.lock().unwrap().mode = "dry-run".into();
+                } else if revoked_grant {
+                    self.drive_revoked_notify.notify_waiters();
                 }
                 Ok(())
             }
@@ -1864,6 +1994,9 @@ impl Session {
                     }
                 }
                 // A History replay's title may be model text: never a user task.
+                if !replay && self.answers_drive(&input.text, "text") {
+                    return Ok(());
+                }
                 let spoken = input.spoken == Some(true);
                 match self.start_with(input.text, !replay, spoken) {
                     Ok(()) => Ok(()),
@@ -1908,6 +2041,20 @@ impl Session {
                 }
                 Ok(())
             }
+            ClientEvent::DriveReply(reply) => {
+                let tx = {
+                    let mut s = self.inner.lock().unwrap();
+                    if s.drive_open.as_deref() == Some(reply.request_id.as_str()) {
+                        s.drive_replies.remove(&reply.request_id)
+                    } else {
+                        None
+                    }
+                };
+                if let Some(tx) = tx {
+                    let _ = tx.send(reply.approved);
+                }
+                Ok(())
+            }
             ClientEvent::CommandResults(results) => {
                 let mut s = self.inner.lock().unwrap();
                 for r in results.results {
@@ -1918,12 +2065,13 @@ impl Session {
                 Ok(())
             }
             ClientEvent::AxElements(table) => {
-                // Only from a client bound to one target app: its tables hold
-                // that app's elements and nothing else. A table refused here
-                // is a bad event, as Python's server answers it.
+                // From a client bound to one target app, or one on screen capture
+                // that advertises `ax.elements` (`takes_tables`). A table refused
+                // here is a bad event, as Python's server answers it.
                 let accepted = {
                     let mut s = self.inner.lock().unwrap();
-                    s.target_app.is_some()
+                    s.takes_tables()
+                        && crate::element_gate::valid_covered(&table)
                         && match serde_json::to_value(&table) {
                             Ok(Value::Object(m)) if table.unchanged == Some(true) => {
                                 s.elements.receive(&m).is_ok()
@@ -1932,6 +2080,10 @@ impl Session {
                             Ok(Value::Object(m)) => {
                                 match crate::element_gate::parse_offscreen(&table) {
                                     Some(els) if s.elements.receive(&m).is_ok() => {
+                                        let app = s.elements.latest.as_mut().and_then(|latest| {
+                                            crate::element_gate::apply_elements_meta(latest, &table)
+                                        });
+                                        s.elements_app = app.map(|a| (table.table.clone(), a));
                                         s.offscreen = Some((table.table.clone(), els));
                                         true
                                     }
@@ -2129,11 +2281,13 @@ impl Session {
             (
                 s.id.clone(),
                 s.capabilities.iter().any(|c| c == "routines"),
+                s.capabilities.iter().any(|c| c == "drive.ask"),
+                s.capabilities.iter().any(|c| c == "target.switch"),
                 s.owner_proof.clone(),
                 s.stt.clone(),
             )
         };
-        let (session, routines_on, owner_proof, stt) = session;
+        let (session, routines_on, drive_ask, target_switch, owner_proof, stt) = session;
         let mut created = json!({
             "session": session,
             "brain": BRAIN,
@@ -2151,6 +2305,12 @@ impl Session {
         });
         if routines_on {
             created["routines"] = json!(true);
+        }
+        if drive_ask {
+            created["drive_ask"] = json!(true);
+        }
+        if target_switch {
+            created["target_switch"] = json!(true);
         }
         if let Some(proof) = owner_proof {
             created["owner_proof"] = json!(proof);
@@ -2331,6 +2491,8 @@ impl Session {
         let t = s.tasks.get(id).expect("a known task");
         let state = if s.stopped.contains(&id) {
             "stopped"
+        } else if t.status.as_str() == "done" && s.current == Some(id) {
+            "active"
         } else {
             t.status.as_str()
         };
@@ -2367,6 +2529,7 @@ impl Session {
                     t.status,
                     s.stopped.contains(&t.id),
                     s.user_tasks.contains(&t.id),
+                    s.current == Some(t.id),
                 );
                 let routine = completed == Some(t.id) && candidate.is_some();
                 if !routine && s.published.get(&t.id) == Some(&version) {
@@ -2506,7 +2669,9 @@ impl Session {
         loop {
             {
                 let s = self.inner.lock().unwrap();
-                s.target_app.as_ref()?;
+                if !s.takes_tables() {
+                    return None;
+                }
                 let newest = s.elements.latest.as_ref();
                 let fresh = newest.is_some_and(|t| t.frame_seq >= seq as i64);
                 if fresh || s.elements.received == 0 || tokio::time::Instant::now() >= deadline {
@@ -2532,7 +2697,9 @@ impl Session {
             arrived.as_mut().enable();
             {
                 let s = self.inner.lock().unwrap();
-                s.target_app.as_ref()?;
+                if !s.takes_tables() {
+                    return None;
+                }
                 let table = s
                     .elements
                     .for_frame(i64::from(width), i64::from(height))
@@ -2560,6 +2727,380 @@ impl Session {
         }
     }
 
+    /// How an open Drive ask was answered when the user said or typed yes/no.
+    fn answers_drive(&self, text: &str, by: &str) -> bool {
+        let Some(approved) = crate::modes::drive_answer(text) else {
+            return false;
+        };
+        let (rid, tx) = {
+            let mut s = self.inner.lock().unwrap();
+            let Some(rid) = s.drive_open.as_ref().cloned() else {
+                return false;
+            };
+            s.drive_by.insert(rid.clone(), by.to_string());
+            let tx = s.drive_replies.remove(&rid);
+            (rid, tx)
+        };
+        if let Some(tx) = tx {
+            let _ = tx.send(approved);
+        }
+        self.emit(
+            "drive.answered",
+            json!({ "request_id": rid, "approved": approved, "by": by }),
+        );
+        true
+    }
+
+    fn drive_can_ask(&self, st: &RunState) -> bool {
+        if st.mode != "background"
+            || st.drive_asked
+            || st.drive_grant.is_some()
+            || st.task_id.is_none()
+        {
+            return false;
+        }
+        let s = self.inner.lock().unwrap();
+        s.capabilities.iter().any(|c| c == "drive.ask") && !s.private_capture()
+    }
+
+    async fn wait_drive_revoked(&self) {
+        loop {
+            let notified = self.drive_revoked_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.inner.lock().unwrap().drive_revoked {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    fn end_drive_grant(&self, why: &str) {
+        let _ = why;
+        let grant = self.inner.lock().unwrap().drive_grant.take();
+        if let Some((task_id, rid)) = grant {
+            self.emit(
+                "drive.task",
+                json!({ "task_id": task_id, "request_id": rid, "active": false }),
+            );
+        }
+    }
+
+    /// Ask once whether this Background task may run in Drive.
+    async fn ask_drive(
+        &self,
+        reason: &str,
+        cmd: &Command,
+        st: &mut RunState,
+    ) -> Result<(), RunResult> {
+        st.drive_asked = true;
+        let task_id = st.task_id.unwrap_or(0).to_string();
+        let (rid, rx) = {
+            let mut s = self.inner.lock().unwrap();
+            s.drive_serial += 1;
+            let rid = format!("d_{:04}", s.drive_serial);
+            s.drive_open = Some(rid.clone());
+            let (tx, rx) = oneshot::channel();
+            s.drive_replies.insert(rid.clone(), tx);
+            (rid, rx)
+        };
+        let asked_at = Instant::now();
+        let summary = crate::modes::drive_ask_summary(reason).unwrap_or("");
+        self.emit(
+            "drive.request",
+            json!({
+                "request_id": rid,
+                "task_id": task_id,
+                "reason": reason,
+                "summary": summary,
+                "countdown_s": crate::modes::DRIVE_ASK_TIMEOUT_S,
+            }),
+        );
+        let answer =
+            tokio::time::timeout(Duration::from_secs(crate::modes::DRIVE_ASK_TIMEOUT_S), rx).await;
+        let elapsed_ms = asked_at.elapsed().as_millis() as u64;
+        let consent = {
+            let mut s = self.inner.lock().unwrap();
+            s.drive_open = None;
+            s.drive_replies.remove(&rid);
+            s.drive_by.remove(&rid);
+            s.drive_extra_ms = s.drive_extra_ms.saturating_add(elapsed_ms);
+            s.consent && s.modes.iter().any(|m| m == "drive")
+        };
+        let approved = matches!(answer, Ok(Ok(true))) && consent;
+        if !approved {
+            let mut r = RunResult::new("stopped");
+            r.summary = crate::modes::drive_refused(cmd, consent);
+            return Err(r);
+        }
+        let grant = (task_id, rid);
+        st.drive_grant = Some(grant.clone());
+        self.inner.lock().unwrap().drive_grant = Some(grant.clone());
+        self.emit(
+            "drive.task",
+            json!({ "task_id": grant.0, "request_id": grant.1, "active": true }),
+        );
+        st.feedback.push(
+            "The user allowed Drive for this task: your lines now move the real pointer and keyboard, \
+             in the app in front. The screen may have changed while they answered: look at it again \
+             and do that step."
+                .into(),
+        );
+        Ok(())
+    }
+
+    async fn asks_drive_first(
+        &self,
+        cmd: &Command,
+        frame: &Frame,
+        st: &mut RunState,
+        out: &mut TurnOutcome,
+    ) -> bool {
+        if !self.drive_can_ask(st) {
+            return false;
+        }
+        let held = {
+            let s = self.inner.lock().unwrap();
+            st.rules.held_keys(&s.held_now())
+        };
+        let held_refs: Vec<&str> = held.iter().map(String::as_str).collect();
+        if !crate::modes::global_shortcut_held(cmd, st.platform, &held_refs) {
+            return false;
+        }
+        st.not_run(cmd);
+        st.refused_turn = true;
+        self.release_held_keys(st, frame).await;
+        st.interrupted = true;
+        if let Err(stop) = self.ask_drive("keys", cmd, st).await {
+            out.end = Some(stop);
+        }
+        true
+    }
+
+    fn checks_front(&self) -> bool {
+        let s = self.inner.lock().unwrap();
+        s.platform == Platform::Macos
+            && s.target_app.is_none()
+            && s.state
+                .get("frontmost_app")
+                .and_then(Ordered::as_str)
+                .is_some_and(|f| !f.is_empty())
+    }
+
+    fn front_after_open(&self) -> Option<String> {
+        let s = self.inner.lock().unwrap();
+        let after = s
+            .state
+            .get("ax_focus")
+            .and_then(|f| f.get("after_cmd"))
+            .and_then(Ordered::as_str);
+        let fresh = if s
+            .state
+            .get("ax_focus")
+            .is_some_and(|f| matches!(f, Ordered::Object(_)) && f.get("after_cmd").is_some())
+        {
+            let a = cmd_serial(after);
+            s.focus_moved_serial <= a && a <= s.serial
+        } else {
+            match (s.state_t, s.focus_moved) {
+                (Some(st), Some(fm)) => st >= fm + FOCUS_REPORT_LAG,
+                (Some(_), None) => true,
+                _ => false,
+            }
+        };
+        fresh
+            .then(|| s.frontmost_app())
+            .flatten()
+            .filter(|f| !f.is_empty())
+    }
+
+    async fn instant_in_front(&self, opened: &str, kind: Option<&str>) -> Option<String> {
+        if !self.checks_front() {
+            return None;
+        }
+        let norm = |name: &str| -> String {
+            let t = freefall_pycompat::text::strip(name).to_lowercase();
+            let t = t.strip_suffix(".app").unwrap_or(&t);
+            freefall_pycompat::text::strip(t).to_string()
+        };
+        let matches_app = |opened: &str, front: &str| -> bool {
+            let (a, b) = (norm(opened), norm(front));
+            if a.is_empty() || b.is_empty() {
+                return false;
+            }
+            if b == "finder" && a != "finder" {
+                return kind == Some("folder");
+            }
+            a.contains(&b) || b.contains(&a)
+        };
+        let end = Instant::now() + INSTANT_FRONT_WAIT;
+        loop {
+            if let Some(front) = self.front_after_open() {
+                if matches_app(opened, &front) {
+                    return None;
+                }
+                if Instant::now() >= end {
+                    return Some(format!(
+                        "\u{201c}{opened}\u{201d} opened, but \u{201c}{front}\u{201d} is in front"
+                    ));
+                }
+            } else if Instant::now() >= end {
+                let last = self.inner.lock().unwrap().frontmost_app();
+                if last.as_deref().is_some_and(|l| matches_app(opened, l)) {
+                    return None;
+                }
+                return Some(format!(
+                    "\u{201c}{opened}\u{201d} did not come to the front"
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    async fn site_in_front(&self, site: &str, seq0: u64, changes0: u64) -> Option<String> {
+        if !self.checks_front() {
+            return None;
+        }
+        let end = Instant::now() + INSTANT_FRONT_WAIT;
+        while Instant::now() < end {
+            if let Some(front) = self.front_after_open()
+                && !front.trim().eq_ignore_ascii_case("freefall")
+                && !front.trim().eq_ignore_ascii_case("vitruvian pilot")
+            {
+                let s = self.inner.lock().unwrap();
+                let moved = s.changes > changes0 || s.frames.last().is_some_and(|f| f.seq > seq0);
+                if moved {
+                    return None;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let host = site.split("://").nth(1).unwrap_or(site);
+        Some(format!(
+            "\u{201c}{host}\u{201d} was sent to the browser, but no browser window came to the front"
+        ))
+    }
+
+    async fn front_after_open_only(
+        &self,
+        name: &str,
+        opened: &str,
+        kind: &str,
+        result: &mut RunResult,
+    ) {
+        let frame = match self.inner.lock().unwrap().frames.last().cloned() {
+            Some(f) => f,
+            None => return,
+        };
+        let intent = Intent {
+            text: name.to_string(),
+            ..Intent::named("open")
+        };
+        {
+            let mut s = self.inner.lock().unwrap();
+            s.activate_open = true;
+            s.opened_kind = None;
+        }
+        let run = self
+            .instant_lines_with_frame(&intent, false, Some(frame))
+            .await;
+        self.inner.lock().unwrap().activate_open = false;
+        let opened_kind = self.inner.lock().unwrap().opened_kind.clone();
+        let why = match run {
+            Err(e) => {
+                let code = crate::modes::error_code(&e);
+                let code = if code.is_empty() { "error" } else { code };
+                let shown: String = opened.chars().take(80).collect();
+                Some(format!(
+                    "bringing \u{201c}{shown}\u{201d} forward failed ({code})"
+                ))
+            }
+            Ok((_, Some(err), _)) => {
+                let code = crate::modes::error_code(&err);
+                let code = if code.is_empty() { "denied" } else { code };
+                let shown: String = opened.chars().take(80).collect();
+                Some(format!(
+                    "bringing \u{201c}{shown}\u{201d} forward did not run ({code})"
+                ))
+            }
+            Ok((confirmed, None, _)) if confirmed.is_empty() => {
+                let shown: String = opened.chars().take(80).collect();
+                Some(format!(
+                    "bringing \u{201c}{shown}\u{201d} forward did not run (not sent)"
+                ))
+            }
+            Ok(_) => {
+                self.instant_in_front(opened, opened_kind.as_deref().or(Some(kind)))
+                    .await
+            }
+        };
+        if let Some(why) = why {
+            result.status = "unverified";
+            result.error = format!(
+                "{why}. Background mode brings an app forward only when its open can; switch to Drive."
+            );
+        }
+    }
+
+    async fn run_planned_task(
+        &self,
+        task: i64,
+        title: &str,
+        extra_hints: Vec<String>,
+        record: Option<Recording>,
+        carried: Carried,
+    ) {
+        {
+            let mut s = self.inner.lock().unwrap();
+            s.drive_revoked = false;
+            s.drive_extra_ms = 0;
+        }
+        let run_fut = self.run(title, extra_hints, record, carried);
+        tokio::pin!(run_fut);
+        let mut deadline = tokio::time::Instant::now() + MAX_SECONDS;
+        let mut result = loop {
+            tokio::select! {
+                r = &mut run_fut => break r,
+                _ = self.wait_drive_revoked() => {
+                    let platform = self.inner.lock().unwrap().platform;
+                    let mut st = self.run_state(platform);
+                    self.let_go_bounded(&mut st).await;
+                    let mut r = RunResult::new("stopped");
+                    r.summary = DRIVE_TURNED_OFF.into();
+                    break r;
+                }
+                _ = tokio::time::sleep_until(deadline) => {
+                    let (extra, ask_open) = {
+                        let mut s = self.inner.lock().unwrap();
+                        (std::mem::take(&mut s.drive_extra_ms), s.drive_open.is_some())
+                    };
+                    if extra > 0 {
+                        deadline += Duration::from_millis(extra);
+                        continue;
+                    }
+                    if ask_open {
+                        deadline += Duration::from_millis(250);
+                        continue;
+                    }
+                    let platform = self.inner.lock().unwrap().platform;
+                    let mut st = self.run_state(platform);
+                    self.let_go_bounded(&mut st).await;
+                    break RunResult::new("timeout");
+                }
+            }
+        };
+        self.end_drive_grant("task_ended");
+        if result.status == "done"
+            && let Some((name, opened, kind)) = result.open_only.take()
+        {
+            self.front_after_open_only(&name, &opened, &kind, &mut result)
+                .await;
+        }
+        // Draw reports from now on are the next task's hints.
+        self.inner.lock().unwrap().planning = false;
+        self.finish(task, &result);
+    }
+
     /// One task: Python's `Session.plan` around `Brain._run`.
     async fn plan(self: Arc<Self>, task: i64, title: String, record: Option<Recording>) {
         self.publish_tasks();
@@ -2577,25 +3118,8 @@ impl Session {
         } else {
             None
         };
-        let result = match tokio::time::timeout(
-            MAX_SECONDS,
-            self.run(&title, vec![], record, Carried::default()),
-        )
-        .await
-        {
-            Ok(r) => r,
-            Err(_) => {
-                // The run was cut off mid-line: let go of a held mouse
-                // button where it went down, bounded (`_let_go_bounded`).
-                let platform = self.inner.lock().unwrap().platform;
-                let mut st = self.run_state(platform);
-                self.let_go_bounded(&mut st).await;
-                RunResult::new("timeout")
-            }
-        };
-        // Draw reports from now on are the next task's hints.
-        self.inner.lock().unwrap().planning = false;
-        self.finish(task, &result);
+        self.run_planned_task(task, &title, vec![], record, Carried::default())
+            .await;
     }
 
     /// `Brain._run`: up to MAX_TURNS planner turns.
@@ -2667,6 +3191,10 @@ impl Session {
         st.task = title.to_string();
         st.sends.carry(&carried.sends);
         st.not_found = carried.not_found;
+        st.guess = carried.guess;
+        st.quiet = mode != "guide"
+            && !crate::sends::is_question_request(title)
+            && !crate::sends::demo_planner(self.planner.provider());
         self.decision_failed.store(false, Ordering::SeqCst);
         let max_turns = turns_for(&mode);
         let start = self.now();
@@ -2682,7 +3210,8 @@ impl Session {
         // ready for it.
         let mut early_waits = 0;
         while turn < max_turns {
-            if self.now() - start > MAX_SECONDS.as_secs_f64() {
+            let extra_s = self.inner.lock().unwrap().drive_extra_ms as f64 / 1000.0;
+            if self.now() - start > MAX_SECONDS.as_secs_f64() + extra_s {
                 result.status = "timeout";
                 break;
             }
@@ -2751,7 +3280,21 @@ impl Session {
             // planned again after a model blip gets them back.
             let (feedback_before, images_before) = (st.feedback.clone(), st.extra_images.clone());
             st.may_wait = early_waits < crate::settle::MAX_EARLY_WAITS;
-            let out = self.turn(turn, title, &hints, &mut st, &mut early).await;
+            if st.quiet {
+                st.held_says.clear();
+            }
+            let turn_hints: Vec<String> = if st.drive_grant.is_some() {
+                hints
+                    .iter()
+                    .filter(|h| h.as_str() != crate::prompt::BACKGROUND_HINT)
+                    .cloned()
+                    .collect()
+            } else {
+                hints.clone()
+            };
+            let out = self
+                .turn(turn, title, &turn_hints, &mut st, &mut early)
+                .await;
             self.report_updates(&mut st);
             if let Some(a) = out.early_done {
                 let by = if a.by_table {
@@ -2943,27 +3486,36 @@ impl Session {
                 // Live, the screen settles first: a done whose own action
                 // changed nothing on screen is not done (public #624). In
                 // dry-run nothing settles.
-                if self.settle(&mut st).await {
-                    st.feedback.push(
-                        "You wrote done, but your last action changed nothing on screen, so it did \
-                         not take effect. If the task was already complete before it, reply with \
-                         done alone; otherwise try another way."
-                            .into(),
-                    );
-                    if let Some(stuck) = self.after_repeat(&mut st, &out, changes0, table0.as_ref())
-                    {
-                        result = stuck;
+                match self.settle_or_drive(&mut st).await {
+                    Err(stop) => {
+                        result = stop;
                         break;
                     }
-                    if turn < max_turns {
-                        continue;
+                    Ok(true) => {
+                        st.feedback.push(
+                            "You wrote done, but your last action changed nothing on screen, so it did \
+                             not take effect. If the task was already complete before it, reply with \
+                             done alone; otherwise try another way."
+                                .into(),
+                        );
+                        if let Some(stuck) =
+                            self.after_repeat(&mut st, &out, changes0, table0.as_ref())
+                        {
+                            result = stuck;
+                            break;
+                        }
+                        if turn < max_turns {
+                            continue;
+                        }
+                        result.status = "unverified";
+                        result.summary = summary;
+                        result.error =
+                            "model said done but its last action changed nothing on screen \
+                             (no turns left)"
+                                .into();
+                        break;
                     }
-                    result.status = "unverified";
-                    result.summary = summary;
-                    result.error = "model said done but its last action changed nothing on screen \
-                                    (no turns left)"
-                        .into();
-                    break;
+                    Ok(false) => {}
                 }
                 let mut held;
                 let mut asked_again = dry_run;
@@ -3041,7 +3593,10 @@ impl Session {
                 break;
             }
             // Let the screen react before the next observation.
-            self.settle(&mut st).await;
+            if let Err(stop) = self.settle_or_drive(&mut st).await {
+                result = stop;
+                break;
+            }
             if let Some(stuck) = self.after_repeat(&mut st, &out, changes0, table0.as_ref()) {
                 result = stuck;
                 break;
@@ -3050,6 +3605,22 @@ impl Session {
         // `_let_go_before_exit(f"run ended: {status}")`: done, max turns, a
         // timeout, a stop or an error, with the mouse button still down.
         self.let_go(&mut st, None).await;
+        if st.quiet {
+            let held = std::mem::take(&mut st.held_says);
+            let blocked = matches!(result.status, "stuck" | "max_turns" | "timeout" | "error");
+            let shown: &[String] = if result.status == "asked" {
+                &held
+            } else if blocked {
+                held.last().map(std::slice::from_ref).unwrap_or(&[])
+            } else if result.status == "done" && !st.ran_action && !st.answered {
+                &held
+            } else {
+                &[]
+            };
+            for text in shown {
+                self.emit("say", json!({ "text": text }));
+            }
+        }
         self.report_updates(&mut st);
         if mode == "guide" {
             let shown: String = st.confirmed.join("; ").chars().take(600).collect();
@@ -3082,7 +3653,33 @@ impl Session {
             .recording
             .as_ref()
             .and_then(|r| r.candidate(result.status));
+        if result.status == "done" {
+            let s = self.inner.lock().unwrap();
+            result.open_only = st.open_only_target(&s);
+        }
         result
+    }
+
+    async fn settle_or_drive(&self, st: &mut RunState) -> Result<bool, RunResult> {
+        let cmd_and_via = st
+            .last_mutation
+            .as_ref()
+            .map(|m| (m.cmd.clone(), st.last_mutating_via.clone()));
+        let no_change = self.settle(st).await;
+        if no_change
+            && let Some((cmd, Some(via))) = cmd_and_via
+            && via == "pid-events"
+            && st.effective_mode() == "background"
+        {
+            st.no_effect += 1;
+            if st.no_effect >= crate::modes::NO_EFFECT_ASKS
+                && st.turn_no < turns_for(&st.mode)
+                && self.drive_can_ask(st)
+            {
+                self.ask_drive("pointer", &cmd, st).await?;
+            }
+        }
+        Ok(no_change)
     }
 
     /// `_after_repeat`: a repeat counts only when the screen did not change
@@ -3125,6 +3722,18 @@ impl Session {
             && !self.moved_since(&m)
         {
             let written = m.cmd.as_written();
+            let held = {
+                let s = self.inner.lock().unwrap();
+                s.frames_held_now().then(|| s.frames_held.clone())
+            };
+            if let Some(held) = held {
+                let why = held.map_or(String::new(), |(w, _)| format!(" ({w})"));
+                st.feedback.push(format!(
+                    "The app stopped sending the screen after {written}{why}, so its effect is \
+                     not known. Check the new picture before doing it again."
+                ));
+                return false;
+            }
             let keys = m.cmd.args.get("keys").and_then(Value::as_array);
             if m.cmd.verb == "press" && keys.is_some_and(|k| k.iter().any(|k| k == "return")) {
                 no_change = true;
@@ -3173,7 +3782,8 @@ impl Session {
     /// X in front, or None. Unknown (no report, dry run, Background) is None.
     fn app_check(&self, st: &RunState) -> Option<String> {
         let opened = st.opened.as_ref()?;
-        if st.mode == "dry-run" || st.mode == "background" {
+        let effective = st.effective_mode();
+        if effective == "dry-run" || effective == "background" {
             return None;
         }
         let front = {
@@ -3595,14 +4205,14 @@ impl Session {
             let frame = s.frames.last().ok_or(false)?.clone();
             // `_app_state`: element names and values, so the decider can read
             // the result label; never a table read before this frame.
-            let state = match &s.target_app {
-                Some(_) => s
-                    .elements
+            let state = if s.takes_tables() {
+                s.elements
                     .for_frame(i64::from(frame.width), i64::from(frame.height))
                     .filter(|t| t.frame_seq >= frame.seq as i64)
                     .map(|t| t.state_text(40))
-                    .unwrap_or_default(),
-                None => String::new(),
+                    .unwrap_or_default()
+            } else {
+                String::new()
             };
             (frame, state)
         };
@@ -3670,8 +4280,17 @@ impl Session {
         self.anchor_keys(st);
         let element_lines = table
             .as_ref()
-            .map(|t| t.lines(space, MAX_ELEMENTS))
+            .map(|t| crate::element_gate::table_lines(t, space, MAX_ELEMENTS))
             .unwrap_or_default();
+        let elements_app = {
+            let s = self.inner.lock().unwrap();
+            table.as_ref().and_then(|t| {
+                s.elements_app
+                    .as_ref()
+                    .filter(|(id, _)| id == &t.table)
+                    .map(|(_, a)| a.clone())
+            })
+        };
         let (frame, platform, draw, draw_visible, held, tasks_summary, notes) = {
             let s = self.inner.lock().unwrap();
             // The active task's notes, unless it is done (Python: notes(a.id)).
@@ -3739,7 +4358,7 @@ impl Session {
         let fastlane_midtask_enabled = fl_cfg.enabled
             && (!scripted(self.planner.provider()) || fl_cfg.allow_scripted_planner_for_tests);
         let system = if fastlane_midtask_enabled {
-            match crate::fastlane::prompt_section(&fl_cfg, &st.mode) {
+            match crate::fastlane::prompt_section(&fl_cfg, st.effective_mode()) {
                 Some(section) => system + &section,
                 None => system,
             }
@@ -3762,6 +4381,7 @@ impl Session {
             hints,
             elements: &element_lines,
             elements_truncated: table.as_ref().is_some_and(|t| t.truncated),
+            elements_app: elements_app.as_deref(),
             dry_run: st.mode == "dry-run",
             guide: st.mode == "guide",
             turn,
@@ -3854,7 +4474,7 @@ impl Session {
         let mut line_start: Option<f64> = None;
         let mut failed: Option<String> = None;
         let mut rx = Some(rx);
-        let mut say = say_stream::SayStream::new(self);
+        let mut say = say_stream::SayStream::new(self, st.quiet);
         // The last line of a reply cut at the token limit.
         let mut cut = false;
         // The early check, until its answer lets this turn's lines run.
@@ -4267,6 +4887,9 @@ impl Session {
             };
             // The move back and release that let go of the mouse are never
             // refused by the mode (`refuses` with `_releasing`).
+            if !st.let_go && self.asks_drive_first(cmd, frame, st, out).await {
+                return;
+            }
             let refused_before = st.refused_turn;
             if !st.let_go && self.refuse_in_mode(cmd, st) {
                 out.lines.push(cmd.as_written().to_string());
@@ -4353,7 +4976,7 @@ impl Session {
             }
             // `refuses_long_type`: too long for Windows Drive, refused before
             // it gets a command id; the model is told to split it.
-            if let Some(why) = crate::modes::type_too_long(cmd, &st.mode, st.platform) {
+            if let Some(why) = crate::modes::type_too_long(cmd, st.effective_mode(), st.platform) {
                 st.not_run(cmd);
                 st.confirmed.push(format!(
                     "type ({} characters) (refused: too long for Windows Drive)",
@@ -4381,7 +5004,8 @@ impl Session {
                 st.rejected = true;
                 let name = st.not_found.take().map(|(_, name)| name);
                 let mut r = RunResult::new("stopped");
-                r.summary = crate::modes::not_installed(&name.unwrap_or_default());
+                r.summary =
+                    crate::modes::not_installed(&name.unwrap_or_default(), st.guess.as_deref());
                 out.end = Some(r);
                 return;
             }
@@ -4392,7 +5016,8 @@ impl Session {
             }
             // From here on the line is what the client runs: a bare domain
             // as its link (`as_sent`).
-            let link = crate::open_links::as_sent(cmd, self.link_front(&st.mode).as_deref());
+            let link =
+                crate::open_links::as_sent(cmd, self.link_front(st.effective_mode()).as_deref());
             let cmd = link.as_ref().unwrap_or(cmd);
             // A `wait` may end before its time only when every line after it
             // is known and aims at no screen point or key; then the brain
@@ -4600,7 +5225,11 @@ impl Session {
             }
             if cmd.verb == "say" {
                 let text = text_arg(cmd);
-                self.emit("say", json!({ "text": text }));
+                if st.quiet && !crate::sends::must_say(&text) {
+                    st.held_says.push(text.clone());
+                } else {
+                    self.emit("say", json!({ "text": text }));
+                }
                 st.said.push(text);
             }
             if cmd.verb == "answer" || cmd.verb == "el_answer" {
@@ -4674,7 +5303,7 @@ impl Session {
             let nothing_posted = outcome
                 .as_ref()
                 .err()
-                .is_some_and(|e| self.posted_nothing(e, &st.mode));
+                .is_some_and(|e| self.posted_nothing(e, st.effective_mode()));
             let ring0 = going.ring0.unwrap_or_default();
             if MUTATING.contains(&cmd.verb.as_str()) && !nothing_posted {
                 // The settle wait is for the last line sent, failed or not,
@@ -4737,31 +5366,74 @@ impl Session {
             }
             match outcome {
                 Ok(result) => {
+                    if MUTATING.contains(&cmd.verb.as_str()) {
+                        st.last_mutating_via = result
+                            .observed
+                            .as_ref()
+                            .and_then(|o| o.get("via"))
+                            .and_then(Value::as_str)
+                            .map(|v| v.chars().take(32).collect());
+                        if cmd.verb != "open" {
+                            st.acted_non_open = true;
+                        }
+                    }
                     if cmd.verb == "open" {
                         self.key_app_opened(cmd, &result, st);
                         let address = text_arg(cmd);
                         if is_url_scheme(freefall_pycompat::text::strip(&address)) {
                             st.last_open_url = Some((rules::open_address(&address), self.now()));
                         }
-                        // A URL names a resource, not the browser or mail app
-                        // that handles it. In Drive the client says which app
-                        // came up.
-                        let text = text_arg(cmd);
-                        st.opened = if is_url_scheme(freefall_pycompat::text::strip(&text)) {
-                            None
-                        } else {
-                            let shown = (st.mode == "drive")
-                                .then_some(&result)
-                                .and_then(wire::opened_app);
-                            Some(shown.unwrap_or(text))
-                        };
-                        let opened_app = result
+                        let opened_kind = result
                             .observed
                             .as_ref()
                             .and_then(|o| o.get("open"))
                             .and_then(Value::as_str)
-                            == Some("app");
-                        if st.mode == "background" && opened_app {
+                            .map(str::to_string);
+                        let (switches, brought) = {
+                            let mut s = self.inner.lock().unwrap();
+                            s.opened_kind = opened_kind.clone();
+                            let sw = st.mode == "background"
+                                && s.capabilities.iter().any(|c| c == "target.switch")
+                                && !s.private_capture();
+                            let br = st.mode == "background" && s.activate_open;
+                            (sw, br)
+                        };
+                        let text = text_arg(cmd);
+                        let drive_mode = st.effective_mode() == "drive";
+                        let bg_mode = !drive_mode && st.effective_mode() == "background";
+                        let shown = (drive_mode || switches || brought)
+                            .then_some(&result)
+                            .and_then(wire::opened_app);
+                        if switches
+                            && let Some(ref next_app) = shown
+                            && result
+                                .observed
+                                .as_ref()
+                                .and_then(|o| o.get("retargeted"))
+                                .and_then(Value::as_bool)
+                                == Some(true)
+                        {
+                            self.inner.lock().unwrap().target_app = Some(next_app.clone());
+                        }
+                        if matches!(opened_kind.as_deref(), Some("app" | "folder")) {
+                            st.last_ran_open = Some((
+                                text.clone(),
+                                shown.clone().unwrap_or_else(|| text.clone()),
+                                opened_kind.clone().unwrap(),
+                            ));
+                        } else {
+                            st.acted_non_open = true;
+                        }
+                        // A URL names a resource, not the browser or mail app
+                        // that handles it. In Drive the client says which app
+                        // came up.
+                        st.opened = if is_url_scheme(freefall_pycompat::text::strip(&text)) {
+                            None
+                        } else {
+                            Some(shown.filter(|_| drive_mode).unwrap_or(text))
+                        };
+                        let opened_app = opened_kind.as_deref() == Some("app");
+                        if bg_mode && opened_app {
                             // Background never brings an app forward, so the
                             // next screenshot still shows the old app in front.
                             // Without this a model opened the app again and
@@ -4898,19 +5570,62 @@ impl Session {
                             out.end = Some(stop("no fresh frame".into()));
                             return;
                         }
-                    } else if let Some(hint) = crate::modes::recoverable(&error, &st.mode) {
+                    } else if {
+                        let effective = st.effective_mode();
+                        effective == "drive"
+                            && crate::modes::DRIVE_RECOVERABLE
+                                .contains(&crate::modes::error_code(&error))
+                    } {
                         let code = crate::modes::error_code(&error).to_string();
-                        let drive = st.mode == "drive";
-                        if drive && st.not_found.is_some() || st.count_refusal() >= MAX_RECOVERIES {
-                            if drive {
-                                // One recovery turn per name not found.
-                                let name = st
-                                    .not_found
-                                    .take()
-                                    .map_or_else(|| text_arg(cmd), |(_, name)| name);
-                                out.end = Some(stop(crate::modes::not_installed(&name)));
+                        if st.not_found.is_none() && st.count_refusal() < MAX_RECOVERIES {
+                            let hint = crate::modes::recoverable(&error, "drive").unwrap_or("");
+                            let guess = crate::modes::did_you_mean(&error);
+                            st.not_found = Some((st.turn_no, text_arg(cmd)));
+                            st.guess = guess.clone();
+                            st.recoveries += 1;
+                            st.feedback.push(format!(
+                                "{} did not run ({code}): {hint}{}",
+                                cmd.raw,
+                                crate::modes::guess_hint(guess.as_deref())
+                            ));
+                        } else {
+                            let name = st
+                                .not_found
+                                .take()
+                                .map_or_else(|| text_arg(cmd), |(_, name)| name);
+                            let guess =
+                                crate::modes::did_you_mean(&error).or_else(|| st.guess.take());
+                            out.end =
+                                Some(stop(crate::modes::not_installed(&name, guess.as_deref())));
+                            return;
+                        }
+                    } else if let Some(reason) = self
+                        .drive_can_ask(st)
+                        .then(|| crate::modes::drive_need(crate::modes::error_code(&error)))
+                        .flatten()
+                    {
+                        st.interrupted = true;
+                        match self.ask_drive(reason, cmd, st).await {
+                            Ok(()) => return,
+                            Err(ended) => {
+                                out.end = Some(ended);
                                 return;
                             }
+                        }
+                    } else if st.drive_grant.is_some()
+                        && crate::modes::error_code(&error) == "mode_unavailable"
+                    {
+                        st.drive_end_why = Some("mode_unavailable");
+                        out.end = Some(stop(format!(
+                            "Drive for this task ended before it was done. Left undone: {} and the rest of the task.",
+                            crate::modes::drive_step(cmd)
+                        )));
+                        return;
+                    } else if let Some(hint) =
+                        crate::modes::recoverable(&error, st.effective_mode())
+                    {
+                        let code = crate::modes::error_code(&error).to_string();
+                        if st.count_refusal() >= MAX_RECOVERIES {
                             if out.blocked.is_empty() {
                                 out.end = Some(failed());
                                 return;
@@ -4920,9 +5635,6 @@ impl Session {
                         } else {
                             // The client posted nothing: the planner may try
                             // another way next turn.
-                            if drive {
-                                st.not_found = Some((st.turn_no, text_arg(cmd)));
-                            }
                             st.recoveries += 1;
                             st.feedback
                                 .push(format!("{} did not run ({code}): {hint}", cmd.raw));
@@ -5133,7 +5845,7 @@ impl Session {
             None if v.reason.starts_with("the focused element") => v.reason.clone(),
             None => String::new(),
         };
-        let what = if !target.is_empty() {
+        let mut what = if !target.is_empty() {
             format!("{} ({target})", cmd.raw)
         } else {
             match command_element(cmd) {
@@ -5145,6 +5857,9 @@ impl Session {
                 None => cmd.raw.clone(),
             }
         };
+        if v.reason.starts_with(wire::TASK_COMMIT_ASK) {
+            what = v.reason.clone();
+        }
         // Credentials, a signature, a payment or a second send: say which, it
         // asks even with confirmations off.
         let what = if v.force && v.reason != target {
@@ -5962,8 +6677,10 @@ impl Session {
     fn run_state(&self, platform: Platform) -> RunState {
         let mut st = RunState::new(platform);
         let s = self.inner.lock().unwrap();
+        st.task_id = s.current;
         st.mode = s.mode.clone();
         st.private_drive = s.mode == "drive" && s.capture_mode == "app" && s.target_app.is_some();
+        st.whole_screen = !(s.target_app.is_some() && s.capture_mode == "app");
         st.gate.target_app = s.target_app.clone();
         st
     }
@@ -6066,7 +6783,8 @@ impl Session {
         let shortcut = if st.private_drive {
             crate::modes::private_drive_shortcut_held(cmd, st.platform, &held)
         } else {
-            st.mode == "background" && crate::modes::global_shortcut_held(cmd, st.platform, &held)
+            st.effective_mode() == "background"
+                && crate::modes::global_shortcut_held(cmd, st.platform, &held)
         };
         if !st.refused_turn && !shortcut {
             return false;
@@ -6496,6 +7214,82 @@ impl Session {
         }
     }
 
+    fn named_press(&self, s: &Inner, name: &str) -> Option<Intent> {
+        if s.target_app.is_none() || !s.capabilities.iter().any(|c| c == "ax.query") {
+            return None;
+        }
+        let frame = s.frames.last()?;
+        let table = s
+            .elements
+            .for_frame(i64::from(frame.width), i64::from(frame.height))?;
+        if table.frame_seq < frame.seq as i64 {
+            return None;
+        }
+        let offscreen = s
+            .offscreen
+            .as_ref()
+            .filter(|(id, _)| *id == table.table)
+            .map(|(_, els)| els.as_slice())
+            .unwrap_or(&[]);
+        let n = instant::named_control(Some(table), offscreen, name)?;
+        Some(Intent {
+            text: name.to_string(),
+            element: n,
+            ..Intent::named("element")
+        })
+    }
+
+    async fn named_confirm(&self, intent: &Intent) -> bool {
+        let Some(reply) = self.query_client(true, NAMED_WINDOW_TIMEOUT).await else {
+            return false;
+        };
+        let wins: Vec<Value> = reply
+            .windows
+            .unwrap_or_default()
+            .into_iter()
+            .map(|w| json!(w))
+            .collect();
+        let s = self.inner.lock().unwrap();
+        let Some(frame) = s.frames.last() else {
+            return false;
+        };
+        let Some(table) = s
+            .elements
+            .for_frame(i64::from(frame.width), i64::from(frame.height))
+        else {
+            return false;
+        };
+        if table.frame_seq < frame.seq as i64 {
+            return false;
+        }
+        let offscreen = s
+            .offscreen
+            .as_ref()
+            .filter(|(id, _)| *id == table.table)
+            .map(|(_, els)| els.as_slice())
+            .unwrap_or(&[]);
+        if instant::named_control(Some(table), offscreen, &intent.text) != Some(intent.element) {
+            return false;
+        }
+        instant::app_windows(&wins, table) == Some(1)
+    }
+
+    fn switch_fallback_ok(&self) -> bool {
+        let provider = self.planner.provider();
+        let mode = self.mode();
+        !scripted(provider) || self.inner.lock().unwrap().scripted_ok(&mode, provider)
+    }
+
+    fn plain_open_name(intent: &Intent) -> bool {
+        let name = intent.text.as_str();
+        intent.kind == "open"
+            && !name.is_empty()
+            && !name.contains("://")
+            && !name.to_lowercase().starts_with("mailto:")
+            && !name.contains('/')
+            && !name.starts_with('~')
+    }
+
     /// `instant.match` for a new task's text, in this session: browser
     /// shortcuts need the app input goes to (the target, else the app the
     /// client reports in front), "again" the last scroll.
@@ -6520,7 +7314,10 @@ impl Session {
             .instant_languages
             .then(|| instant::i18n::to_english(text))
             .flatten();
-        instant::match_intent(
+        let home = (s.platform == Platform::Macos)
+            .then(|| std::env::var_os("HOME").map(std::path::PathBuf::from))
+            .flatten();
+        let matched = instant::match_intent_with_home(
             english.unwrap_or(text),
             &instant::Context {
                 last_scroll: s.last_scroll,
@@ -6528,7 +7325,12 @@ impl Session {
                 platform: s.platform,
                 app: app.as_deref(),
             },
-        )
+            home.as_deref(),
+        );
+        if matched.is_some() {
+            return matched;
+        }
+        instant::button_name(text).and_then(|name| self.named_press(&s, &name))
     }
 
     /// Converts the client's last reported global pointer into pixels of `frame`
@@ -6614,15 +7416,143 @@ impl Session {
         } else {
             None
         };
-        let failed = match self.instant_lines(&intent, spoken).await {
+        if intent.kind == "element" && !self.named_confirm(&intent).await {
+            if self.switch_fallback_ok() {
+                self.inner.lock().unwrap().tasks.note_for(
+                    Some(task),
+                    &format!(
+                        "instant open found no unchanged control named {}: planning it",
+                        freefall_lines::commands::quote(&intent.text)
+                    ),
+                );
+                self.run_planned_task(task, &title, vec![], None, Carried::default())
+                    .await;
+                return;
+            }
+            let message = format!(
+                "\u{201c}{}\u{201d} changed on the screen before it was pressed. Nothing was pressed.",
+                intent.text.chars().take(60).collect::<String>()
+            );
+            self.emit("error", json!({ "code": "instant", "message": message }));
+            {
+                let mut s = self.inner.lock().unwrap();
+                s.tasks.note_for(Some(task), &message);
+                s.stopped.insert(task);
+                s.tasks.done(task);
+                s.current = None;
+            }
+            self.publish_tasks();
+            self.label("Listening");
+            return;
+        }
+        let opens_app = Self::plain_open_name(&intent);
+        let (seq0, changes0) = {
+            let mut s = self.inner.lock().unwrap();
+            s.activate_open = opens_app && s.mode == "background";
+            s.opened_kind = None;
+            (s.frames.last().map_or(0, |f| f.seq), s.changes)
+        };
+        let initial = self.instant_lines(&intent, spoken).await;
+        self.inner.lock().unwrap().activate_open = false;
+        let failed = match initial {
             Err(message) => {
                 self.emit("error", json!({ "code": "instant", "message": message }));
                 Some(message)
             }
-            Ok((confirmed, failure, moved)) => {
+            Ok((mut confirmed, mut failure, mut moved)) => {
+                let mut site: Option<&'static str> = None;
+                if opens_app
+                    && failure
+                        .as_deref()
+                        .is_some_and(|w| crate::modes::error_code(w) == "open_not_found")
+                {
+                    let err_text = failure.clone().unwrap_or_default();
+                    if intent.switch && self.switch_fallback_ok() {
+                        self.inner.lock().unwrap().tasks.note_for(
+                            Some(task),
+                            &format!(
+                                "instant open found no app named {}: planning it",
+                                freefall_lines::commands::quote(&intent.text)
+                            ),
+                        );
+                        self.run_planned_task(task, &title, vec![], None, Carried::default())
+                            .await;
+                        return;
+                    } else if let Some(url) = crate::open_links::site_for(&intent.text) {
+                        site = Some(url);
+                        let site_intent = Intent {
+                            text: url.to_string(),
+                            ..intent.clone()
+                        };
+                        if let Ok((c2, f2, m2)) = self.instant_lines(&site_intent, spoken).await {
+                            confirmed = c2;
+                            failure = f2;
+                            moved = m2;
+                        }
+                    } else if self.mode() == "drive" && self.switch_fallback_ok() {
+                        let guess = crate::modes::did_you_mean(&err_text);
+                        let drive_hint =
+                            crate::modes::recoverable("open_not_found", "drive").unwrap_or("");
+                        let title_short: String = title.chars().take(200).collect();
+                        let hint = format!(
+                            "The user asked: \u{201c}{title_short}\u{201d}. open {} found no app or folder by that name \
+                             on this computer. {drive_hint} If the name is a kind of app (a code editor, \
+                             a browser, a music app), write open with the real name of the installed app of that kind.{}",
+                            freefall_lines::commands::quote(&intent.text),
+                            crate::modes::guess_hint(guess.as_deref())
+                        );
+                        self.inner.lock().unwrap().tasks.note_for(
+                            Some(task),
+                            &format!(
+                                "instant open found no app named {}: planning it",
+                                freefall_lines::commands::quote(&intent.text)
+                            ),
+                        );
+                        let carried = Carried {
+                            not_found: Some((0, intent.text.clone())),
+                            guess,
+                            ..Carried::default()
+                        };
+                        self.run_planned_task(task, &title, vec![hint], None, carried)
+                            .await;
+                        return;
+                    }
+                }
+                let mut not_front: Option<String> = None;
+                if failure.is_none() && opens_app && site.is_none() {
+                    let kind = self.inner.lock().unwrap().opened_kind.clone();
+                    not_front = self.instant_in_front(&intent.text, kind.as_deref()).await;
+                    if not_front.is_some()
+                        && self.mode() == "drive"
+                        && let Ok((_, None, _)) = self.instant_lines(&intent, spoken).await
+                    {
+                        let kind = self.inner.lock().unwrap().opened_kind.clone();
+                        not_front = self.instant_in_front(&intent.text, kind.as_deref()).await;
+                    }
+                } else if failure.is_none()
+                    && let Some(url) = site
+                    && self.mode() == "drive"
+                {
+                    not_front = self.site_in_front(url, seq0, changes0).await;
+                }
                 let note = format!("instant: {}", confirmed.join("; "));
                 self.inner.lock().unwrap().tasks.note_for(Some(task), &note);
-                if failure.is_none() && moved != Some(true) {
+                if let Some(why) = not_front {
+                    let suffix = if self.mode() == "background" {
+                        ". Background mode brings an app forward only when its open can; switch to Drive to bring it up."
+                    } else {
+                        "."
+                    };
+                    let full = format!("{why}{suffix}");
+                    self.inner.lock().unwrap().tasks.note_for(Some(task), &full);
+                    let title: String = title.chars().take(80).collect();
+                    let message: String = format!("\u{201c}{title}\u{201d} is not done: {full}")
+                        .chars()
+                        .take(300)
+                        .collect();
+                    self.emit("error", json!({ "code": "instant", "message": message }));
+                    Some(String::new())
+                } else if failure.is_none() && moved != Some(true) {
                     // A scroll the client accepted can still move nothing:
                     // it is done only when the screen shows it.
                     let why = if moved == Some(false) {
@@ -6642,15 +7572,27 @@ impl Session {
                         } else {
                             why
                         };
-                        let code = why.split(':').next().unwrap_or("");
-                        let why = INSTANT_ERRORS
-                            .iter()
-                            .find(|(c, _)| *c == code)
-                            .map_or(why.clone(), |(_, m)| m.to_string());
-                        let why = (code == "open_not_found")
-                            .then(|| open_not_found_hint(&intent))
-                            .flatten()
-                            .unwrap_or(why);
+                        let code = crate::modes::error_code(&why);
+                        let guess = (code == "open_not_found")
+                            .then(|| crate::modes::did_you_mean(&why))
+                            .flatten();
+                        let why = if let Some(g) = guess {
+                            let name: String =
+                                freefall_pycompat::text::strip(&intent.text).chars().take(80).collect();
+                            format!("I could not find an app called \u{201c}{name}\u{201d}; did you mean \u{201c}{g}\u{201d}?")
+                        } else if code == "open_not_found" {
+                            open_not_found_hint(&intent).unwrap_or_else(|| {
+                                INSTANT_ERRORS
+                                    .iter()
+                                    .find(|(c, _)| *c == code)
+                                    .map_or(why.clone(), |(_, m)| m.to_string())
+                            })
+                        } else {
+                            INSTANT_ERRORS
+                                .iter()
+                                .find(|(c, _)| *c == code)
+                                .map_or(why.clone(), |(_, m)| m.to_string())
+                        };
                         let title: String = title.chars().take(80).collect();
                         let message: String = format!("“{title}” did not run: {why}")
                             .chars()
@@ -6685,10 +7627,22 @@ impl Session {
         intent: &Intent,
         spoken: bool,
     ) -> Result<(Vec<String>, Option<String>, Option<bool>), String> {
-        let frame = self
-            .first_frame()
-            .await
-            .ok_or("No screen frame yet: Vitruvian Pilot needs Screen Recording to act.")?;
+        self.instant_lines_with_frame(intent, spoken, None).await
+    }
+
+    async fn instant_lines_with_frame(
+        &self,
+        intent: &Intent,
+        spoken: bool,
+        known_frame: Option<Frame>,
+    ) -> Result<(Vec<String>, Option<String>, Option<bool>), String> {
+        let frame = match known_frame {
+            Some(f) => f,
+            None => self
+                .first_frame()
+                .await
+                .ok_or("No screen frame yet: Vitruvian Pilot needs Screen Recording to act.")?,
+        };
         let numbered = match intent.kind {
             "numbers-show" => Some(crate::numbers::Ask::Show),
             "numbers-hide" => Some(crate::numbers::Ask::Hide),
@@ -6722,7 +7676,7 @@ impl Session {
         let needs_table = numbered
             .as_ref()
             .is_some_and(|a| *a != crate::numbers::Ask::Hide);
-        let has_app = self.inner.lock().unwrap().target_app.is_some();
+        let has_app = self.inner.lock().unwrap().takes_tables();
         if needs_table && table.is_none() && has_app {
             table = self
                 .table_within(frame.width, frame.height, NUMBERS_TABLE_WAIT)
@@ -6788,6 +7742,7 @@ impl Session {
         }
         let mut st = self.run_state(platform);
         st.table_for = Some(frame.seq);
+        st.user_pointed = true;
         st.one_by_one();
         let draw = {
             let s = self.inner.lock().unwrap();
@@ -7127,6 +8082,7 @@ mod tests {
             failed_model: String::new(),
             routine: None,
             stuck_reason: String::new(),
+            open_only: None,
         }
     }
 

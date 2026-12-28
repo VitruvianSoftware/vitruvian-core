@@ -41,7 +41,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_ab8ec1facd414470a222212253123660",
+      "session": "s_ad26afa1e747441793d0e61d6e230caa",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -55,7 +55,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_ab8ec1facd414470a222212253123660",
+      "session": "s_ad26afa1e747441793d0e61d6e230caa",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -69,7 +69,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_ab8ec1facd414470a222212253123660",
+      "session": "s_ad26afa1e747441793d0e61d6e230caa",
       "ts": 0.1,
       "data": {
         "text": "click the button"
@@ -79,12 +79,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_fd13f1079abd4391879637ff8b5c0581",
-      "session": "s_ab8ec1facd414470a222212253123660",
-      "ts": 0.0005080000264570117,
+      "id": "evt_ea9cb1926d3d476e914ccc2b07c0f5c1",
+      "session": "s_ad26afa1e747441793d0e61d6e230caa",
+      "ts": 0.00035208300687372684,
       "data": {
-        "session": "s_ab8ec1facd414470a222212253123660",
-        "brain": "freefall/0.2",
+        "session": "s_ad26afa1e747441793d0e61d6e230caa",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -94,18 +94,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_652baf7958614e439d557fe28d93673c",
-      "session": "s_ab8ec1facd414470a222212253123660",
-      "ts": 0.0009373330976814032,
+      "id": "evt_120d0d7534a742ea86b606c938102760",
+      "session": "s_ad26afa1e747441793d0e61d6e230caa",
+      "ts": 0.0006245828699320555,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_38cd8f4af2ae4addad53b52912398494",
-      "session": "s_ab8ec1facd414470a222212253123660",
-      "ts": 0.002877958002500236,
+      "id": "evt_a657152f432d48098a87261394881587",
+      "session": "s_ad26afa1e747441793d0e61d6e230caa",
+      "ts": 0.0021795418579131365,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -116,18 +116,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_c81aaf888bb44005acc9c5873ca7aae0",
-      "session": "s_ab8ec1facd414470a222212253123660",
-      "ts": 0.0032243330497294664,
+      "id": "evt_91068ef210ce40918e329e47e7bc50ab",
+      "session": "s_ad26afa1e747441793d0e61d6e230caa",
+      "ts": 0.0023227499332278967,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "error",
-      "id": "evt_3d59457618b74336851226e311f2d34a",
-      "session": "s_ab8ec1facd414470a222212253123660",
-      "ts": 0.007178541040048003,
+      "id": "evt_5d774d1eb00048fcbecf83c99121331e",
+      "session": "s_ad26afa1e747441793d0e61d6e230caa",
+      "ts": 0.004953416995704174,
       "data": {
         "code": "error",
         "message": "Model call failed (fake:script): the model server could not read the model's reply twice in a row, so the task stopped (XML syntax error on line 3: unexpected EOF while reading the model's reply <tool_call0> <tool_call1> <tool_call2> <tool_call3> <tool_call4> <tool_call5> <tool_call6> <tool_call7> <"
@@ -135,9 +135,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_739dd8058c224ec3847aabdf5a1d7015",
-      "session": "s_ab8ec1facd414470a222212253123660",
-      "ts": 0.007430375088006258,
+      "id": "evt_1228cfae19ce4a90939351ea4d30e251",
+      "session": "s_ad26afa1e747441793d0e61d6e230caa",
+      "ts": 0.005325292004272342,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -150,9 +150,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_d9279c3e06594b88b257bad599231a1b",
-      "session": "s_ab8ec1facd414470a222212253123660",
-      "ts": 0.007587915984913707,
+      "id": "evt_46d6f5c5c8904798a5d1df1e6506c1ea",
+      "session": "s_ad26afa1e747441793d0e61d6e230caa",
+      "ts": 0.005469375057145953,
       "data": {
         "label": "Listening"
       }

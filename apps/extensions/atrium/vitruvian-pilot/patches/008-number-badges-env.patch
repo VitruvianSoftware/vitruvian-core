@@ -1,7 +1,8 @@
 diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/FreefallClient/ClientSession.swift
+index ae85483..36d9eae 100644
 --- a/app/Sources/FreefallClient/ClientSession.swift
 +++ b/app/Sources/FreefallClient/ClientSession.swift
-@@ -331,6 +331,11 @@
+@@ -341,6 +341,11 @@ public final class ClientSession {
      /// (`setRoutines`). Unset, as upstream (the Mac app keeps none).
      public var keepsRoutines: Bool = ProcessInfo.processInfo.environment["FREEFALL_ROUTINES"] == "1"
  
@@ -13,7 +14,7 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
      /// What this client tells the brain it can do.
      var capabilities: [String] {
          var c = Freefall.capabilities
-@@ -338,6 +343,7 @@
+@@ -348,6 +353,7 @@ public final class ClientSession {
          if overlay != nil {
              c.append("say.stream")  // the bubble shows a say line's words as they stream
              c.append("draw")
@@ -21,15 +22,15 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
              if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
          }
          return c
-@@ -1016,6 +1022,7 @@
+@@ -1188,6 +1194,7 @@ public final class ClientSession {
          }
          let id = tables.add(entries)
-         lastTable = (id, entries, size)
+         lastTable = (id, entries, size, app, covered)
 +        if let o = overlay, o.drawing.store.badgeTable != nil { o.drawing.store.clearBadges() }  // patch 008
          send(EventType.axElements, AXElements(table: id, frameSeq: seq, frame: size, elements: entries.map(\.info),
-                                               truncated: truncated ? true : nil))
+                                               truncated: truncated ? true : nil, app: app, covered: covered))
      }
-@@ -1318,6 +1325,7 @@
+@@ -1521,6 +1528,7 @@ public final class ClientSession {
      }
  
      func ink(_ i: InkDraw) {
@@ -37,12 +38,10 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
          guard let o = overlay, let m = latest else { return }
          let x = i.params["x"]?.double ?? 0, y = i.params["y"]?.double ?? 0
          let w = i.params["w"]?.double ?? i.params["r"].map { ($0.double ?? 10) * 2 } ?? 40
-@@ -1327,6 +1335,37 @@
-         o.model.draw(.init(shape: i.shape, rect: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y), color: color,
-                            until: BuddyModel.now + Double(i.ttl_ms ?? 1200) / 1000, text: i.params["text"]?.string,
+@@ -1532,6 +1540,37 @@ public final class ClientSession {
                             clip: inkClip(m)))
-+    }
-+
+     }
+ 
 +    /// Patch 008: `ink.draw` shape `numbers`, params `table` and `ns`: a badge
 +    /// on each of those controls in that element table, every one at once and
 +    /// none over a password field, for `ttl_ms` (default 60 s). No `ns` takes
@@ -72,13 +71,16 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
 +                store.showBadges(items, table: table)
 +            }
 +        }
-     }
- 
++    }
++
      /// A `say` line: the bubble. Spoken too only with `Freefall.voiceOutput`
+     /// on, and never while Live is talking itself.
+     func say(_ text: String) {
 diff --git a/app/Sources/FreefallClient/UI/DrawOverlay.swift b/app/Sources/FreefallClient/UI/DrawOverlay.swift
+index 23914e3..61fd6a4 100644
 --- a/app/Sources/FreefallClient/UI/DrawOverlay.swift
 +++ b/app/Sources/FreefallClient/UI/DrawOverlay.swift
-@@ -16,6 +16,12 @@
+@@ -16,6 +16,12 @@ public final class DrawingStore: ObservableObject {
      var elements: [String: AXNode] = [:]
      /// What the brain should hear: cleared, dismissed, moved, paused.
      public var onEvent: ((DrawEvent) -> Void)?
@@ -91,7 +93,7 @@ diff --git a/app/Sources/FreefallClient/UI/DrawOverlay.swift b/app/Sources/Freef
  
      public init() {}
  
-@@ -53,8 +59,23 @@
+@@ -53,8 +59,23 @@ public final class DrawingStore: ObservableObject {
          return gone.count
      }
  
@@ -115,7 +117,7 @@ diff --git a/app/Sources/FreefallClient/UI/DrawOverlay.swift b/app/Sources/Freef
          let names = board.items.compactMap(\.name)
          guard board.clear() > 0 else { return }
          elements.removeAll()
-@@ -122,6 +143,9 @@
+@@ -122,6 +143,9 @@ public final class DrawingStore: ObservableObject {
      /// One frame: advance the clock, drop faded drawings.
      func tick(_ t: Double) {
          settleMoves(at: t)
@@ -125,7 +127,7 @@ diff --git a/app/Sources/FreefallClient/UI/DrawOverlay.swift b/app/Sources/Freef
          guard !board.items.isEmpty else { return }
          let before = board.items.count
          board.expire(at: t)
-@@ -451,7 +475,8 @@
+@@ -451,7 +475,8 @@ struct DrawLayerView: View {
      weak var controller: DrawOverlayController?
  
      var body: some View {
@@ -135,12 +137,10 @@ diff --git a/app/Sources/FreefallClient/UI/DrawOverlay.swift b/app/Sources/Freef
                           pointer: Displays.pointer,
                           onDismiss: { [weak store] id in store?.dismiss(id: id) },
                           onCardFrame: { [weak store] id, r in store?.cardFrames[id] = r })
-@@ -478,6 +503,43 @@
- 
-     required init(coder: NSCoder) { fatalError("not used") }
+@@ -480,6 +505,43 @@ final class BlockMenuItem: NSMenuItem {
      @objc func run() { block() }
-+}
-+
+ }
+ 
 +/// Patch 008: the badges for "show numbers": one numbered step on each
 +/// control, for `life` seconds, none over a password field and, where there
 +/// is room, none over another badge: a badge sits on its control's left edge
@@ -176,13 +176,16 @@ diff --git a/app/Sources/FreefallClient/UI/DrawOverlay.swift b/app/Sources/Freef
 +        }
 +        return out
 +    }
- }
- 
++}
++
  /// Password fields of an app: their frames only (never their values), so
+ /// nothing is drawn over one.
+ public enum SecureFields {
 diff --git a/protocol/freefall-protocol.v1.json b/protocol/freefall-protocol.v1.json
+index 9269953..e806d3a 100644
 --- a/protocol/freefall-protocol.v1.json
 +++ b/protocol/freefall-protocol.v1.json
-@@ -470,7 +470,7 @@
+@@ -516,7 +516,7 @@
        "x-events": ["ink.draw"], "x-direction": "brain-to-client", "x-swift": "InkDraw",
        "type": "object", "required": ["shape", "params"], "additionalProperties": false,
        "properties": {

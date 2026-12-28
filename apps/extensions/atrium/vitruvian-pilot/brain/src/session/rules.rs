@@ -246,6 +246,7 @@ impl RunState {
             carried: super::Carried {
                 sends: std::mem::take(&mut self.sends),
                 not_found: self.not_found.take(),
+                guess: self.guess.take(),
             },
         }
     }

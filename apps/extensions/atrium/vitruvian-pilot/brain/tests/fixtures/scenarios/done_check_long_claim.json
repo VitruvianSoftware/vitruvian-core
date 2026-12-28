@@ -42,7 +42,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_04119dac898841a68477de2b0f714c48",
+      "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -56,7 +56,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_04119dac898841a68477de2b0f714c48",
+      "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -70,7 +70,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_04119dac898841a68477de2b0f714c48",
+      "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
       "ts": 0.1,
       "data": {
         "text": "rename the work notes"
@@ -79,7 +79,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_04119dac898841a68477de2b0f714c48",
+      "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
       "ts": 0.1,
       "data": {
         "results": [
@@ -100,12 +100,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_5b69192033734a088def2ba24c5d7b54",
-      "session": "s_04119dac898841a68477de2b0f714c48",
-      "ts": 0.000408999971114099,
+      "id": "evt_b6db057b32b44c8dac6882a8a528c02e",
+      "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
+      "ts": 0.00033333292230963707,
       "data": {
-        "session": "s_04119dac898841a68477de2b0f714c48",
-        "brain": "freefall/0.2",
+        "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -115,18 +115,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_00d299ce035c419f985759369f705b4e",
-      "session": "s_04119dac898841a68477de2b0f714c48",
-      "ts": 0.0008937920210883021,
+      "id": "evt_a42e0d060e334ab0a2550613b83e03da",
+      "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
+      "ts": 0.0036964579485356808,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_496c424ff6dc4fe9be4b407ec5acd2e9",
-      "session": "s_04119dac898841a68477de2b0f714c48",
-      "ts": 0.003045625053346157,
+      "id": "evt_645fc96d0448463eb01d3694e0850652",
+      "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
+      "ts": 0.006932791089639068,
       "data": {
         "task_id": 1,
         "title": "rename the work notes",
@@ -137,27 +137,27 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_661f69b5bc304061a94071590d92df2d",
-      "session": "s_04119dac898841a68477de2b0f714c48",
-      "ts": 0.0033322919625788927,
+      "id": "evt_d83da553c54942ca9f15c29c75b00f44",
+      "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
+      "ts": 0.007069207960739732,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_b768030389024f468c86821b43f877f4",
-      "session": "s_04119dac898841a68477de2b0f714c48",
-      "ts": 0.004369499976746738,
+      "id": "evt_a33a3b8fa6a44d9887abf87cd9507362",
+      "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
+      "ts": 0.008437874959781766,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_ef1afd41742e4e21a945b9191a9a3c37",
-      "session": "s_04119dac898841a68477de2b0f714c48",
-      "ts": 0.004503250005654991,
+      "id": "evt_4cc709ae38fb4d14bfa8c6c205340d37",
+      "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
+      "ts": 0.010721500031650066,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -167,18 +167,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_089d2b4c749549068e9ccd7727c96d67",
-      "session": "s_04119dac898841a68477de2b0f714c48",
-      "ts": 0.00485808402299881,
+      "id": "evt_40e5c4d3fbd3404caff33145e62c1c2a",
+      "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
+      "ts": 0.01249433308839798,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_c1d8eec6ad6945dc8bff065ac24a8515",
-      "session": "s_04119dac898841a68477de2b0f714c48",
-      "ts": 0.004892208962701261,
+      "id": "evt_44d8dcdec9a2477db5801a473f2bd957",
+      "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
+      "ts": 0.012525457888841629,
       "data": {
         "cmds": [
           {
@@ -193,25 +193,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_61daa5e9528342aea57e9992f0b660f8",
-      "session": "s_04119dac898841a68477de2b0f714c48",
-      "ts": 0.005071250023320317,
+      "id": "evt_7eeea9500e5947e8b768d34ecf47507d",
+      "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
+      "ts": 0.012675165897235274,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 2.3,
+        "obs": 3.6,
         "net": 0.2,
         "inf": 0.0,
         "line": 0.3,
-        "disp": 1.0,
+        "disp": 4.6,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "error",
-      "id": "evt_ae5bdbac32cd4e8ea645c0b53c4ac99a",
-      "session": "s_04119dac898841a68477de2b0f714c48",
-      "ts": 0.00677191698923707,
+      "id": "evt_ca979536c7734b989b602b8bbb169be4",
+      "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
+      "ts": 0.01529512507840991,
       "data": {
         "code": "unverified",
         "message": "Task ended without verification: model said done but step_done p=0.10 < 0.5 (the latest screenshot does not show the claimed effect; dry-run: the screen never changes)"
@@ -219,9 +219,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_b5c88c3b41f9457ca2b208a56ae256b0",
-      "session": "s_04119dac898841a68477de2b0f714c48",
-      "ts": 0.007066125050187111,
+      "id": "evt_be735d29e4b84b87a2b7ebf2222d476f",
+      "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
+      "ts": 0.01574749988503754,
       "data": {
         "task_id": 1,
         "title": "rename the work notes",
@@ -234,9 +234,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_ce4320dfb1c24aff9869dd846a261b72",
-      "session": "s_04119dac898841a68477de2b0f714c48",
-      "ts": 0.007211333955638111,
+      "id": "evt_c609a888d80a4a43b3a8dfd9998acead",
+      "session": "s_9c3782bbee894f28a56cdb7fd543ebeb",
+      "ts": 0.016027583042159677,
       "data": {
         "label": "Listening"
       }

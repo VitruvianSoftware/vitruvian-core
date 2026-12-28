@@ -793,9 +793,9 @@ impl AxSource for SessionAx {
     fn table(&self) -> Option<freefall_lines::elements::ElementTable> {
         let s = self.session.upgrade()?;
         let i = s.inner.lock().unwrap();
-        // Only a client bound to one app pushes tables (session.create
-        // target_app); they wake a pending lookup.
-        i.target_app.as_ref()?;
+        if !i.takes_tables() {
+            return None;
+        }
         i.elements.latest.clone()
     }
 

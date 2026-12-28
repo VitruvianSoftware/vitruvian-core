@@ -23,9 +23,16 @@
 //! `client_focus`, `front_bundle`, `plan_app_now`, `await_focus`).
 
 use super::*;
+use crate::decide::local::risky;
 use crate::element_gate::{self as gate, REPORTED_FOCUS};
+use crate::permission_prompts::{PROMPT_APPS, SETTINGS_APPS, privacy_pane};
 use crate::sends::{RETURN_KEYS, is_search_field};
+use crate::system_items::host_names;
 use freefall_gate::rules::has_line_break;
+use freefall_pycompat::pattern::Flags;
+use freefall_pycompat::re::PyRe;
+use gate::element_names;
+use std::sync::OnceLock;
 
 /// `FOCUS_SETTLED_S`: the client's settled focus report has come by then.
 const FOCUS_SETTLED: Duration = Duration::from_millis(1800);
@@ -122,18 +129,45 @@ fn is_text(el: &Element) -> bool {
 }
 
 /// The smallest of `els` that holds a point, the first one on a tie: its
-/// place among them.
-fn smallest<'a>(els: impl Iterator<Item = &'a Element>, x: i64, y: i64) -> Option<usize> {
+/// place among them. Covered elements (`covered: true`) are skipped.
+pub(super) fn smallest<'a>(
+    els: impl Iterator<Item = &'a Element>,
+    x: i64,
+    y: i64,
+) -> Option<usize> {
     let at = |el: &Element, k: &str| el.get(k).and_then(Value::as_i64).unwrap_or(0);
     els.enumerate()
         .filter(|(_, el)| {
-            at(el, "x") <= x
+            el.get("covered").and_then(Value::as_bool) != Some(true)
+                && at(el, "x") <= x
                 && x < at(el, "x") + at(el, "w")
                 && at(el, "y") <= y
                 && y < at(el, "y") + at(el, "h")
         })
         .min_by_key(|(i, el)| (at(el, "w") * at(el, "h"), *i))
         .map(|(i, _)| i)
+}
+
+const UNNAMED_POINT: &str = "no element names what this click lands on";
+const VALUE_NAMED_ROLES: &[&str] = &["AXStaticText", "AXTextField"];
+const VALUE_NAME_CHARS: usize = 80;
+
+fn value_commits_re() -> &'static PyRe {
+    static R: OnceLock<PyRe> = OnceLock::new();
+    R.get_or_init(|| {
+        PyRe::new(
+            r"\b(allow\w*|permit\w*|grant\w*|approve\w*|accept\w*|agree\w*|authori[sz]\w*|trust\w*|confirm\w*|continue|proceed|ok|okay|yes|install\w*|update|upgrade|enable\w*|disable\w*|turn on|turn off|sign\w*|log ?(in|out|off|on)|quit|close|discard|replace|reset|restore|erase|clear|revoke|block|unblock|unlock|lock|share|publish|post|upload|save|done|archive|move|eject|restart|shut ?down|sleep|subscribe|unsubscribe|order|checkout|check out|donate|renew|join|leave|invite|call|answer|decline|reject|deny|report|mark|apply|register|book|reserve|transfer|withdraw|deposit|send\w*|reply|respond|forward|submit|delete|remove|trash|pay|buy|purchase|autoriser|accepter|envoyer|supprimer|payer|confirmer|valider|permitir|aceptar|enviar|eliminar|borrar|pagar|confirmar|erlauben|zulassen|akzeptieren|senden|löschen|bezahlen|bestätigen)\b",
+            Flags {
+                ignore_case: true,
+                ..Flags::default()
+            },
+        )
+    })
+}
+
+fn value_money_re() -> &'static PyRe {
+    static R: OnceLock<PyRe> = OnceLock::new();
+    R.get_or_init(|| PyRe::new(r"[$€£¥₹₩₽¢]", Flags::default()))
 }
 
 /// `_hit`: the smallest element of this turn's table under a point.
@@ -159,6 +193,18 @@ pub(super) struct Around {
     pub clicks_keep_app: bool,
     /// The app keys go to, as reported since the last line sent.
     pub app_now: Option<String>,
+    /// Whole-screen session: unnamed pixel clicks ask (`UNNAMED_POINT`).
+    pub whole_screen: bool,
+    /// Instant command at the user's pointer: `UNNAMED_POINT` does not ask it.
+    pub user_pointed: bool,
+    /// Newer table from the client for a later frame of the same size (`_newer_table`).
+    pub newer_table: Option<ElementTable>,
+    pub elements_app: Option<String>,
+    pub newer_app: Option<String>,
+    pub task: String,
+    pub notes_app: Option<String>,
+    pub front_app: Option<String>,
+    pub target_app: Option<String>,
 }
 
 impl Around {
@@ -183,6 +229,245 @@ impl Around {
     fn hit(&self, (x, y): (i64, i64)) -> Option<Element> {
         smallest(self.screen.iter(), x, y).map(|i| self.screen[i].clone())
     }
+}
+
+fn releases_mouse(cmd: &Command, held: &BTreeSet<String>) -> bool {
+    let key = cmd.args.get("key").and_then(Value::as_str);
+    key == Some("mouse") || (key == Some("all") && held.contains("mouse"))
+}
+
+fn fires_at(
+    cmd: &Command,
+    pointer_at: Option<(i64, i64)>,
+    held: &BTreeSet<String>,
+) -> Option<(i64, i64)> {
+    match cmd.verb.as_str() {
+        "click" | "double" if cmd.args.contains_key("x") => Some(point_at(cmd, "x", "y")),
+        "drag" => Some(point_at(cmd, "x2", "y2")),
+        "release" if releases_mouse(cmd, held) => pointer_at,
+        _ => None,
+    }
+}
+
+fn clears(
+    cmd: &Command,
+    own_idx: Option<usize>,
+    named: &Element,
+    names: &[String],
+    (x, y): (i64, i64),
+    screen: &[Element],
+    listed_app: Option<&str>,
+    around: &Around,
+    plan_app: Option<&str>,
+) -> bool {
+    let task = &around.task;
+    let clear = |t: &str| -> bool {
+        let t = t.trim();
+        if t.is_empty() {
+            return true;
+        }
+        let mut btn = Element::new();
+        btn.insert("role".into(), json!("AXButton"));
+        btn.insert("title".into(), json!(t));
+        !(risky(t)
+            || value_commits_re().is_search(t)
+            || value_money_re().is_search(t)
+            || privacy_pane(t)
+            || !gate::always_ask_target(&btn, &[], task, true).is_empty())
+    };
+    let screen_refs: Vec<&Element> = screen.iter().collect();
+    if !gate::floor(cmd, std::slice::from_ref(named)).is_empty()
+        || !gate::always_ask_target(named, &screen_refs, task, true).is_empty()
+    {
+        return false;
+    }
+    if !names.iter().all(|n| clear(n)) {
+        return false;
+    }
+    let backs_out = gate::backs_out(&freefall_lines::commands::element_name(&Value::Object(
+        named.clone(),
+    )));
+    let around_keys: &[&str] = if backs_out {
+        &["value", "ancestor"]
+    } else {
+        &["value", "dialog", "layer", "context", "ancestor"]
+    };
+    for k in around_keys {
+        if let Some(v) = named.get(*k).and_then(Value::as_str)
+            && !clear(v)
+        {
+            return false;
+        }
+    }
+    let at = |el: &Element, k: &str| el.get(k).and_then(Value::as_i64).unwrap_or(0);
+    for (idx, el) in screen.iter().enumerate() {
+        if Some(idx) == own_idx
+            || el.get("covered").and_then(Value::as_bool) == Some(true)
+            || !(at(el, "x") <= x
+                && x < at(el, "x") + at(el, "w")
+                && at(el, "y") <= y
+                && y < at(el, "y") + at(el, "h"))
+        {
+            continue;
+        }
+        for n in element_names(el) {
+            if !clear(&n) {
+                return false;
+            }
+        }
+        for k in ["value", "dialog"] {
+            if let Some(v) = el.get(k).and_then(Value::as_str)
+                && !clear(v)
+            {
+                return false;
+            }
+        }
+    }
+    let hosts = host_names(&[
+        listed_app,
+        around.front_app.as_deref(),
+        around.notes_app.as_deref(),
+        plan_app,
+        around.target_app.as_deref(),
+    ]);
+    if PROMPT_APPS.iter().any(|h| hosts.contains(*h)) {
+        return false;
+    }
+    if SETTINGS_APPS.iter().any(|h| hosts.contains(*h)) {
+        for e in screen {
+            for n in element_names(e) {
+                if privacy_pane(&n) {
+                    return false;
+                }
+            }
+            if let Some(v) = e.get("value").and_then(Value::as_str)
+                && privacy_pane(v)
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn value_name(
+    cmd: &Command,
+    own_idx: Option<usize>,
+    hit: &Element,
+    point: (i64, i64),
+    screen: &[Element],
+    listed_app: Option<&str>,
+    around: &Around,
+    plan_app: Option<&str>,
+) -> String {
+    let role = hit.get("role").and_then(Value::as_str).unwrap_or("");
+    let Some(value) = hit.get("value").and_then(Value::as_str) else {
+        return String::new();
+    };
+    if !VALUE_NAMED_ROLES.contains(&role) || gate::secure_field(hit) {
+        return String::new();
+    }
+    let trimmed = value.trim();
+    if value.contains(['\n', '\r'])
+        || trimmed.is_empty()
+        || trimmed.chars().count() > VALUE_NAME_CHARS
+    {
+        return String::new();
+    }
+    let mut named = hit.clone();
+    named.insert("title".into(), json!(trimmed));
+    let names = vec![trimmed.to_string()];
+    if clears(
+        cmd, own_idx, &named, &names, point, screen, listed_app, around, plan_app,
+    ) {
+        trimmed.to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn late_hit(cmd: &Command, around: &Around, pointer_at: Option<(i64, i64)>) -> Option<Element> {
+    let newer = around.newer_table.as_ref()?;
+    let pt = fires_at(cmd, pointer_at, &around.held)?;
+    hit(Some(newer), pt.0, pt.1)
+}
+
+fn late_name(cmd: &Command, point: (i64, i64), around: &Around, plan_app: Option<&str>) -> String {
+    let Some(newer) = around.newer_table.as_ref() else {
+        return String::new();
+    };
+    let screen: Vec<Element> = newer.elements.iter().map(|(_, e)| e.clone()).collect();
+    let Some(idx) = smallest(screen.iter(), point.0, point.1) else {
+        return String::new();
+    };
+    let el = &screen[idx];
+    let own = freefall_lines::commands::element_name(&Value::Object(el.clone()));
+    if own.is_empty() {
+        return value_name(
+            cmd,
+            Some(idx),
+            el,
+            point,
+            &screen,
+            around.newer_app.as_deref(),
+            around,
+            plan_app,
+        );
+    }
+    let names = element_names(el);
+    if clears(
+        cmd,
+        Some(idx),
+        el,
+        &names,
+        point,
+        &screen,
+        around.newer_app.as_deref(),
+        around,
+        plan_app,
+    ) {
+        own
+    } else {
+        String::new()
+    }
+}
+
+fn unnamed_point(
+    cmd: &Command,
+    around: &Around,
+    pointer_at: Option<(i64, i64)>,
+    plan_app: Option<&str>,
+) -> &'static str {
+    let Some(point) = fires_at(cmd, pointer_at, &around.held) else {
+        return if cmd.verb == "release" && releases_mouse(cmd, &around.held) {
+            UNNAMED_POINT
+        } else {
+            ""
+        };
+    };
+    if let Some(idx) = smallest(around.screen.iter(), point.0, point.1) {
+        let hit = &around.screen[idx];
+        let own = freefall_lines::commands::element_name(&Value::Object(hit.clone()));
+        if !own.is_empty()
+            || !value_name(
+                cmd,
+                Some(idx),
+                hit,
+                point,
+                &around.screen,
+                around.elements_app.as_deref(),
+                around,
+                plan_app,
+            )
+            .is_empty()
+        {
+            return "";
+        }
+    }
+    if !late_name(cmd, point, around, plan_app).is_empty() {
+        return "";
+    }
+    UNNAMED_POINT
 }
 
 impl RunState {
@@ -279,7 +564,19 @@ pub(super) fn plan_line(cmd: &Command, around: &Around, st: &mut RunState) -> Pl
             blind = table;
         } else if (presses || (v == "type" && spaced(text))) && targets.is_empty() {
             blind = "the focused element is unknown";
+        } else if v == "type" && focused.is_empty() {
+            blind = table;
         }
+    }
+    if blind.is_empty() && around.whole_screen && !around.user_pointed {
+        blind = unnamed_point(cmd, around, st.pointer_at, app.as_deref());
+    }
+    let mut gate_targets = targets.clone();
+    if around.whole_screen
+        && let Some(late) = late_hit(cmd, around, st.pointer_at)
+        && !gate_targets.contains(&late)
+    {
+        gate_targets.push(late);
     }
 
     // Planned state after this line.
@@ -290,6 +587,7 @@ pub(super) fn plan_line(cmd: &Command, around: &Around, st: &mut RunState) -> Pl
     }
     if moves_focus(cmd) {
         st.client_stale = true;
+        st.focus_planned_t = Some(Instant::now());
         if typed && gate::leaves_field(text) {
             // A typed Tab or Escape can move focus where the brain cannot name it.
             st.focus = None;
@@ -360,7 +658,7 @@ pub(super) fn plan_line(cmd: &Command, around: &Around, st: &mut RunState) -> Pl
         }
     }
     Plan {
-        targets,
+        targets: gate_targets,
         app,
         focus,
         blind: blind.into(),
@@ -409,7 +707,14 @@ impl Session {
         table: Option<&ElementTable>,
         st: &mut RunState,
     ) -> Plan {
-        let client = self.client_focus();
+        let switched = self.focus_unknown_after_switch(st);
+        if switched {
+            st.plan_app = None;
+            st.plan_app_lost = true;
+        }
+        let client_stale_before = st.client_stale;
+        let client = if switched { None } else { self.client_focus() };
+        let saved_focus = switched.then(|| st.focus.take()).flatten();
         let app_now = {
             let sent = self.inner.lock().unwrap().sent_serial;
             self.reported_app(sent)
@@ -417,7 +722,7 @@ impl Session {
         let (around, target_app) = {
             let s = self.inner.lock().unwrap();
             // `reads_tables`: a frame without a table is a failed read.
-            let table_blind = (s.target_app.is_some() && s.elements.received > 0).then(|| {
+            let table_blind = (s.takes_tables() && s.elements.received > 0).then(|| {
                 match table {
                     None => "the element table for this frame could not be read",
                     Some(t) if st.table_for.is_some_and(|seq| t.frame_seq < seq as i64) => {
@@ -426,6 +731,23 @@ impl Session {
                     Some(_) => "",
                 }
             });
+            let newer_table = table.and_then(|turn| {
+                let newest = s.elements.latest.as_ref()?;
+                (newest.frame_seq > turn.frame_seq
+                    && newest.fits(turn.width, turn.height)
+                    && (newest.table != turn.table || newest.elements != turn.elements))
+                    .then(|| newest.clone())
+            });
+            let app_of = |t: Option<&ElementTable>| {
+                t.and_then(|tbl| {
+                    s.elements_app
+                        .as_ref()
+                        .filter(|(id, _)| id == &tbl.table)
+                        .map(|(_, a)| a.clone())
+                })
+            };
+            let front_app = s.frontmost_app();
+            let notes_app = s.target_app.clone().or_else(|| front_app.clone());
             let around = Around {
                 screen: table
                     .map(|t| t.elements.iter().map(|(_, el)| el.clone()).collect())
@@ -442,12 +764,53 @@ impl Session {
                 // Background with a target app, or Private capture. In Drive
                 // with Screen capture they follow the app in front.
                 clicks_keep_app: s.target_app.is_some()
-                    && (st.mode == "background" || s.capture_mode == "app"),
+                    && (st.effective_mode() == "background" || s.capture_mode == "app"),
                 app_now,
+                whole_screen: st.whole_screen,
+                user_pointed: st.user_pointed,
+                newer_app: app_of(newer_table.as_ref()),
+                elements_app: app_of(table),
+                newer_table,
+                task: st.task.clone(),
+                notes_app,
+                front_app,
+                target_app: s.target_app.clone(),
             };
             (around, s.target_app.clone())
         };
         let mut plan = plan_line(cmd, &around, st);
+        if switched {
+            if !moves_focus(cmd) {
+                st.focus = saved_focus.clone();
+            }
+            let text = arg_str(cmd, "text");
+            if (cmd.verb == "type" && !spaced(text)) || paste(cmd) {
+                let all_screen: Vec<&Element> = around
+                    .screen
+                    .iter()
+                    .chain(around.offscreen.iter())
+                    .collect();
+                for el in [saved_focus, self.report_element()].into_iter().flatten() {
+                    if !gate::always_ask_target(&el, &all_screen, "", true).is_empty()
+                        && !plan.targets.contains(&el)
+                    {
+                        plan.targets.push(el);
+                    }
+                }
+            }
+            if (cmd.verb == "type" || cmd.verb == "el_type")
+                && spaced(text)
+                && !client_stale_before
+                && let Some(raw) = self.report_element()
+                && !gate::focused_button(&[&raw]).is_empty()
+            {
+                let mut marked = raw;
+                marked.insert(REPORTED_FOCUS.into(), json!(true));
+                if !plan.targets.contains(&marked) {
+                    plan.targets.push(marked);
+                }
+            }
+        }
         plan.target_app = target_app;
         // The user's own request, never a task title: the model writes those
         // too (`task add`), and only the user's words can let a shut down or
@@ -458,28 +821,23 @@ impl Session {
         plan
     }
 
-    /// `client_focus`: the focused element of the target app (the frontmost
-    /// app without one) from the client's last client.state `ax_focus`, as
-    /// an element: role, title, and the dialog around it. Untrusted app text,
-    /// read only by the safety gate. None when the report may predate the
-    /// last line that moved focus: it arrived less than FOCUS_REPORT_LAG
-    /// after that line ran, or its `after_cmd` names an older command (or one
-    /// this session never sent).
-    pub(super) fn client_focus(&self) -> Option<Element> {
-        let s = self.inner.lock().unwrap();
-        if let Some(moved) = s.focus_moved
-            && s.state_t.is_none_or(|t| t < moved + FOCUS_REPORT_LAG)
-        {
-            return None;
+    const FRONT_STALE: Duration = Duration::from_millis(400);
+
+    fn same_bundle(read_in: Option<&str>, front: Option<&str>) -> bool {
+        match (read_in, front) {
+            (Some(a), Some(b))
+                if !a.is_empty()
+                    && !b.is_empty()
+                    && a.chars().count() <= 255
+                    && b.chars().count() <= 255 =>
+            {
+                freefall_pycompat::text::lower(a) == freefall_pycompat::text::lower(b)
+            }
+            _ => false,
         }
-        let f = s.state.get("ax_focus")?;
-        if !matches!(f, Ordered::Object(_)) {
-            return None;
-        }
-        let after = cmd_serial(f.get("after_cmd").and_then(Ordered::as_str));
-        if after < s.focus_moved_serial || after > s.serial {
-            return None;
-        }
+    }
+
+    fn report_element_from(f: &Ordered) -> Option<Element> {
         let text = |k: &str| {
             let v = f
                 .get(k)
@@ -500,6 +858,112 @@ impl Session {
             el.insert("dialog".into(), json!(context));
         }
         Some(el)
+    }
+
+    fn report_element(&self) -> Option<Element> {
+        let s = self.inner.lock().unwrap();
+        let f = s.state.get("ax_focus")?;
+        if !matches!(f, Ordered::Object(_)) {
+            return None;
+        }
+        Self::report_element_from(f)
+    }
+
+    fn read_in_another_app(s: &Inner) -> bool {
+        if s.capabilities.iter().any(|c| c == "focus.bundle") {
+            let Some(f) = s
+                .state
+                .get("ax_focus")
+                .filter(|v| matches!(v, Ordered::Object(_)))
+            else {
+                return false;
+            };
+            return !Self::same_bundle(
+                f.get("bundle").and_then(Ordered::as_str),
+                s.state.get("keys_bundle").and_then(Ordered::as_str),
+            );
+        }
+        match (s.state_t, s.front_changed_t) {
+            (Some(st_t), Some(fc_t)) => st_t < fc_t + Self::FRONT_STALE,
+            (None, Some(_)) => true,
+            _ => false,
+        }
+    }
+
+    fn report_held_back(&self, s: &Inner) -> bool {
+        if let Some(moved) = s.focus_moved
+            && s.state_t.is_none_or(|t| t < moved + FOCUS_REPORT_LAG)
+        {
+            return false;
+        }
+        let Some(f) = s
+            .state
+            .get("ax_focus")
+            .filter(|v| matches!(v, Ordered::Object(_)))
+        else {
+            return false;
+        };
+        if Self::report_element_from(f).is_none() {
+            return false;
+        }
+        let after = cmd_serial(f.get("after_cmd").and_then(Ordered::as_str));
+        if after < s.focus_moved_serial || after > s.serial {
+            return false;
+        }
+        Self::read_in_another_app(s)
+    }
+
+    fn focus_unknown_after_switch(&self, st: &RunState) -> bool {
+        let s = self.inner.lock().unwrap();
+        if self.report_held_back(&s) {
+            return true;
+        }
+        let Some(changed) = s.front_changed_t else {
+            return false;
+        };
+        if st.focus_planned_t.is_some_and(|p| changed <= p) {
+            return false;
+        }
+        if let Some(moved) = s.focus_moved {
+            let diff = if changed >= moved {
+                changed.duration_since(moved)
+            } else {
+                moved.duration_since(changed)
+            };
+            if diff < FOCUS_REPORT_LAG {
+                return false;
+            }
+        }
+        drop(s);
+        self.client_focus().is_none()
+    }
+
+    /// `client_focus`: the focused element of the target app (the frontmost
+    /// app without one) from the client's last client.state `ax_focus`, as
+    /// an element: role, title, and the dialog around it. Untrusted app text,
+    /// read only by the safety gate. None when the report may predate the
+    /// last line that moved focus: it arrived less than FOCUS_REPORT_LAG
+    /// after that line ran, or its `after_cmd` names an older command (or one
+    /// this session never sent).
+    pub(super) fn client_focus(&self) -> Option<Element> {
+        let s = self.inner.lock().unwrap();
+        if let Some(moved) = s.focus_moved
+            && s.state_t.is_none_or(|t| t < moved + FOCUS_REPORT_LAG)
+        {
+            return None;
+        }
+        if Self::read_in_another_app(&s) {
+            return None;
+        }
+        let f = s.state.get("ax_focus")?;
+        if !matches!(f, Ordered::Object(_)) {
+            return None;
+        }
+        let after = cmd_serial(f.get("after_cmd").and_then(Ordered::as_str));
+        if after < s.focus_moved_serial || after > s.serial {
+            return None;
+        }
+        Self::report_element_from(f)
     }
 
     /// `front_bundle`: the bundle id of the app input goes to as a turn

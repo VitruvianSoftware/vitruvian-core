@@ -9657,7 +9657,7 @@
       "reason": "multiline text presses Return",
       "risk": null,
       "fast": false,
-      "force": false
+      "force": true
     },
     {
       "platform": "linux",

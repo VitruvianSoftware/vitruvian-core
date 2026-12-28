@@ -49,7 +49,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_5f646e06c9354abcbe69817306d74a26",
+      "session": "s_338aa7ac83c9407685852c93aec2977c",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -63,7 +63,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_5f646e06c9354abcbe69817306d74a26",
+      "session": "s_338aa7ac83c9407685852c93aec2977c",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -78,7 +78,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_5f646e06c9354abcbe69817306d74a26",
+      "session": "s_338aa7ac83c9407685852c93aec2977c",
       "ts": 0.1,
       "data": {
         "text": "tidy the desktop"
@@ -87,10 +87,10 @@
     {
       "type": "ax.result",
       "id": "evt_c5",
-      "session": "s_5f646e06c9354abcbe69817306d74a26",
+      "session": "s_338aa7ac83c9407685852c93aec2977c",
       "ts": 0.1,
       "data": {
-        "query_id": "ax_197e4a40b7814aa0b35924c9c339ddc4",
+        "query_id": "ax_fd0b40aec5904899abeac3d83297130c",
         "app": null,
         "elements": []
       },
@@ -100,12 +100,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_77dfa0b57dee4bca8e971b2fdf9ed7f7",
-      "session": "s_5f646e06c9354abcbe69817306d74a26",
-      "ts": 0.000493000028654933,
+      "id": "evt_3a850209d7cc4052953ac44bf4ba9300",
+      "session": "s_338aa7ac83c9407685852c93aec2977c",
+      "ts": 0.00038275006227195263,
       "data": {
-        "session": "s_5f646e06c9354abcbe69817306d74a26",
-        "brain": "freefall/0.2",
+        "session": "s_338aa7ac83c9407685852c93aec2977c",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -116,18 +116,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_5e0a981caafb4bbc9b73a96baee43f3d",
-      "session": "s_5f646e06c9354abcbe69817306d74a26",
-      "ts": 0.0015268329298123717,
+      "id": "evt_f0683f9f3a2443e2b7d977aaa770cd96",
+      "session": "s_338aa7ac83c9407685852c93aec2977c",
+      "ts": 0.0006011249497532845,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_7f50585be40c4a81b55268b93e5fe3aa",
-      "session": "s_5f646e06c9354abcbe69817306d74a26",
-      "ts": 0.00544800003990531,
+      "id": "evt_f46fd6fd2f8f48788e5ef18f61088a76",
+      "session": "s_338aa7ac83c9407685852c93aec2977c",
+      "ts": 0.0016586249694228172,
       "data": {
         "task_id": 1,
         "title": "tidy the desktop",
@@ -138,37 +138,37 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_26fd257f591d4d1383976d0e3963e340",
-      "session": "s_5f646e06c9354abcbe69817306d74a26",
-      "ts": 0.00595283298753202,
+      "id": "evt_725b4284625a43a18cb65e7050912bf6",
+      "session": "s_338aa7ac83c9407685852c93aec2977c",
+      "ts": 0.0021102919708937407,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_c0084ef809294c9493ce32d55e5d6a55",
-      "session": "s_5f646e06c9354abcbe69817306d74a26",
-      "ts": 0.006878666928969324,
+      "id": "evt_1577341f48494095966f2c8f82245201",
+      "session": "s_338aa7ac83c9407685852c93aec2977c",
+      "ts": 0.0024653750006109476,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "ax.query",
-      "id": "evt_0cac4ff241444b2a9b682842a5181fe1",
-      "session": "s_5f646e06c9354abcbe69817306d74a26",
-      "ts": 0.006932749995030463,
+      "id": "evt_673f116161e94a6c9d67a91ac88c3e52",
+      "session": "s_338aa7ac83c9407685852c93aec2977c",
+      "ts": 0.0024976669810712337,
       "data": {
-        "query_id": "ax_197e4a40b7814aa0b35924c9c339ddc4",
+        "query_id": "ax_fd0b40aec5904899abeac3d83297130c",
         "windows_only": true
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_b438ebf7b12e4af99478d97c1c86eb67",
-      "session": "s_5f646e06c9354abcbe69817306d74a26",
-      "ts": 0.007053292007185519,
+      "id": "evt_c2f4dcc356af40ffa9ffd63ea1a87d6e",
+      "session": "s_338aa7ac83c9407685852c93aec2977c",
+      "ts": 0.002580542117357254,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "block",
@@ -178,25 +178,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_f5f69b934a3a4a95961c56464d5205fd",
-      "session": "s_5f646e06c9354abcbe69817306d74a26",
-      "ts": 0.007090167026035488,
+      "id": "evt_ec01a94c002f4450b5c2d51100f39a6e",
+      "session": "s_338aa7ac83c9407685852c93aec2977c",
+      "ts": 0.0026060419622808695,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 4.6,
-        "net": 0.2,
+        "obs": 1.5,
+        "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.3,
+        "disp": 0.2,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "error",
-      "id": "evt_888078f84adb4411981c6f88ffde56b6",
-      "session": "s_5f646e06c9354abcbe69817306d74a26",
-      "ts": 0.007636750000528991,
+      "id": "evt_8a07b1da045140ab91b9f09c9dc3296a",
+      "session": "s_338aa7ac83c9407685852c93aec2977c",
+      "ts": 0.002919750055298209,
       "data": {
         "code": "stopped",
         "message": "Task stopped: command failed or denied"
@@ -204,9 +204,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_fed62a28e43e44308bf068e03938c94e",
-      "session": "s_5f646e06c9354abcbe69817306d74a26",
-      "ts": 0.007942124968394637,
+      "id": "evt_d1c50052373e48bba351f2d5de6ef8d4",
+      "session": "s_338aa7ac83c9407685852c93aec2977c",
+      "ts": 0.0030922500882297754,
       "data": {
         "task_id": 1,
         "title": "tidy the desktop",
@@ -217,9 +217,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_f7a11a72b5e6436e9423e4ebedb3811d",
-      "session": "s_5f646e06c9354abcbe69817306d74a26",
-      "ts": 0.008094207965768874,
+      "id": "evt_bd6292ccefcf41f99db383c27aab17e2",
+      "session": "s_338aa7ac83c9407685852c93aec2977c",
+      "ts": 0.0031765829771757126,
       "data": {
         "label": "Listening"
       }

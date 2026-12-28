@@ -161,4 +161,53 @@ mod tests {
         assert_eq!(sent.as_written(), "open \"youtube.com\"");
         assert_eq!(as_sent(&sent, None), None, "already a link");
     }
+
+    #[test]
+    fn curated_sites_only() {
+        assert_eq!(site_for("YouTube"), Some("https://youtube.com"));
+        assert_eq!(site_for("the GitHub website"), Some("https://github.com"));
+        assert_eq!(
+            site_for("\"Google   Drive\""),
+            Some("https://drive.google.com")
+        );
+        assert_eq!(
+            site_for("Google   Drive site"),
+            Some("https://drive.google.com")
+        );
+        assert_eq!(site_for("Unknown App"), None);
+    }
+}
+
+/// Well-known sites an instant `open <name>` may mean when no app has that
+/// name (`open_sites.py`).
+const SITES: &[(&str, &str)] = &[
+    ("youtube", "https://youtube.com"),
+    ("github", "https://github.com"),
+    ("gmail", "https://mail.google.com"),
+    ("google drive", "https://drive.google.com"),
+    ("google docs", "https://docs.google.com"),
+    ("google maps", "https://maps.google.com"),
+    ("wikipedia", "https://wikipedia.org"),
+    ("reddit", "https://reddit.com"),
+    ("linkedin", "https://linkedin.com"),
+];
+
+pub fn site_for(name: &str) -> Option<&'static str> {
+    let trimmed = name
+        .trim()
+        .trim_matches(|c| {
+            matches!(
+                c,
+                '"' | '\'' | '\u{201c}' | '\u{201d}' | '\u{2018}' | '\u{2019}'
+            )
+        })
+        .to_lowercase();
+    let joined = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    let key = joined.strip_prefix("the ").unwrap_or(&joined);
+    let key = key
+        .strip_suffix(" website")
+        .or_else(|| key.strip_suffix(" web site"))
+        .or_else(|| key.strip_suffix(" site"))
+        .unwrap_or(key);
+    SITES.iter().find(|(k, _)| *k == key).map(|(_, u)| *u)
 }

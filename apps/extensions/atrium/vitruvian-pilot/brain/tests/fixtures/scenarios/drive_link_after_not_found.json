@@ -56,7 +56,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -70,7 +70,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -85,7 +85,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
       "ts": 0.1,
       "data": {
         "text": "ask Claude about rust"
@@ -94,10 +94,10 @@
     {
       "type": "ax.result",
       "id": "evt_c5",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
       "ts": 0.1,
       "data": {
-        "query_id": "ax_ea9ea6cd37c94e40b14abf92a77744f9",
+        "query_id": "ax_df272c696b0441e7967090a632b626f0",
         "app": null,
         "elements": []
       },
@@ -106,7 +106,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c6",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
       "ts": 0.1,
       "data": {
         "results": [
@@ -123,10 +123,10 @@
     {
       "type": "ax.result",
       "id": "evt_c7",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
       "ts": 0.1,
       "data": {
-        "query_id": "ax_b5612eaeb8b64959b5e607cd2acf6c35",
+        "query_id": "ax_827e8f08920543d69431b7b9a2b2e256",
         "app": null,
         "elements": []
       },
@@ -136,12 +136,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_4fe6e4c48c464c09bf638d41d145e9af",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
-      "ts": 0.0004628750029951334,
+      "id": "evt_58131fe036e34c9bbe590c4096ea7479",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
+      "ts": 0.0003349999897181988,
       "data": {
-        "session": "s_751856ffe0cb4eb18afce90540412028",
-        "brain": "freefall/0.2",
+        "session": "s_f631bf577f064c00ac5581eab2c057d1",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -152,18 +152,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_661d019f5e8147adba1c940b9a28fe5d",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
-      "ts": 0.000978791038505733,
+      "id": "evt_d82b68fc0fed46b89834388369699e01",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
+      "ts": 0.0005452921614050865,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_482c77314c7840b5a611e003a25c6dff",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
-      "ts": 0.003298791009001434,
+      "id": "evt_643528cc530d4ffca69359b1fd27bd69",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
+      "ts": 0.001495875185355544,
       "data": {
         "task_id": 1,
         "title": "ask Claude about rust",
@@ -174,37 +174,37 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_000b0746a6064ca190f18b0b2b7a4309",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
-      "ts": 0.003640000009909272,
+      "id": "evt_adad460cf29940bb934dd4fd3e2848b3",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
+      "ts": 0.001640375005081296,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_af13b69665ae4dc8b04457b6b4158f05",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
-      "ts": 0.004685249994508922,
+      "id": "evt_203844ac5f454c0185944abb962ce690",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
+      "ts": 0.002047042129561305,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "ax.query",
-      "id": "evt_8c0dd66231254061a5d905d0ff136c78",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
-      "ts": 0.004777790978550911,
+      "id": "evt_e639b115722e45e2b26f1de59fd1fd7c",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
+      "ts": 0.0020910000894218683,
       "data": {
-        "query_id": "ax_ea9ea6cd37c94e40b14abf92a77744f9",
+        "query_id": "ax_df272c696b0441e7967090a632b626f0",
         "windows_only": true
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_b534c85608da4921afc9280d505a3a11",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
-      "ts": 0.004944083048030734,
+      "id": "evt_c3232b3784234ebbbba5bb7316d7122c",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
+      "ts": 0.002181458054110408,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -214,18 +214,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_aacc0e7da9f24c6fabc0cc9fd9baf3eb",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
-      "ts": 0.005474040983244777,
+      "id": "evt_695188acf9214d84849bb7eb54f0dab2",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
+      "ts": 0.0023172921501100063,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_6aa80179e0364d4a9744969a96ecf4b5",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
-      "ts": 0.005680750007741153,
+      "id": "evt_47f252f0cfc7489181df9f5d0cd00e3d",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
+      "ts": 0.0023287921212613583,
       "data": {
         "cmds": [
           {
@@ -240,35 +240,35 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_f1103d55d0c7494cb2bead364d0e0850",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
-      "ts": 0.006172582972794771,
+      "id": "evt_402fde41ddde42d5ae3991f790a2e97d",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
+      "ts": 0.0024261251091957092,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 2.9,
-        "net": 0.2,
+        "obs": 1.1,
+        "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 1.6,
+        "disp": 0.4,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "ax.query",
-      "id": "evt_170938bc07f144438c4427740e06d9ce",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
-      "ts": 0.006650457973591983,
+      "id": "evt_a59a424b9d864ea6aab5ac7fce597d1c",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
+      "ts": 0.0027212921995669603,
       "data": {
-        "query_id": "ax_b5612eaeb8b64959b5e607cd2acf6c35",
+        "query_id": "ax_827e8f08920543d69431b7b9a2b2e256",
         "windows_only": true
       }
     },
     {
       "type": "error",
-      "id": "evt_b8c8001951754a55a9225d9c5025bb8c",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
-      "ts": 0.007189041003584862,
+      "id": "evt_cd3f27d100ce4941a1e129fb4a1aea8e",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
+      "ts": 0.003163082990795374,
       "data": {
         "code": "stopped",
         "message": "Task stopped: No app named “Claude” is on this Mac. Freefall does not search the web or download apps for it."
@@ -276,9 +276,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_27b532003822421291118e903040553f",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
-      "ts": 0.0074107910040766,
+      "id": "evt_fa0b85ea3aba4b418b767e8174503393",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
+      "ts": 0.0033680000342428684,
       "data": {
         "task_id": 1,
         "title": "ask Claude about rust",
@@ -291,9 +291,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_a9e95b1be0b44adca7b422606d396caa",
-      "session": "s_751856ffe0cb4eb18afce90540412028",
-      "ts": 0.007538791047409177,
+      "id": "evt_bcca8c11472a41bbbd84c8e0b871697a",
+      "session": "s_f631bf577f064c00ac5581eab2c057d1",
+      "ts": 0.003460583044216037,
       "data": {
         "label": "Listening"
       }

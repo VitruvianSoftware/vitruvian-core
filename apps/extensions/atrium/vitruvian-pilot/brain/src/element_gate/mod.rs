@@ -46,7 +46,9 @@ use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 use freefall_gate::Rules;
-use freefall_gate::rules::{CHECK_VERBS, FOCUS_KEYS, LINE_BREAKS, MODIFIER_KEYS, has_line_break};
+use freefall_gate::rules::{
+    CHECK_VERBS, FOCUS_KEYS, LINE_BREAKS, MODIFIER_KEYS, TEXT_VERBS, has_line_break, return_chord,
+};
 use freefall_lines::Command;
 use freefall_lines::commands::{element_name, quote};
 use freefall_lines::elements::{
@@ -210,6 +212,10 @@ pub fn describe_target(cmd: &Command, targets: &[Element]) -> String {
 static BACKS_OUT_RE: LazyLock<Regex> = LazyLock::new(|| re(BACKS_OUT));
 static DESCRIBED_RE: LazyLock<Regex> = LazyLock::new(|| re(r#"\A(\S+) "(.*)"\z"#));
 
+pub(crate) fn backs_out(text: &str) -> bool {
+    found(&BACKS_OUT_RE, text)
+}
+
 /// `_described`: `button "Pay now"` as an element with `role` and `title`.
 pub fn described(under: &str) -> Option<Element> {
     let caps = DESCRIBED_RE.captures(under.trim()).ok().flatten()?;
@@ -328,6 +334,63 @@ pub fn parse_offscreen(raw: &freefall_protocol::brain::AxElements) -> Option<Vec
     Some(out)
 }
 
+pub const MAX_APP_NAME: usize = 80;
+const COVERED_NOTE: &str = " (behind another window: press it by number, a click there misses)";
+
+/// Validates `raw.covered` against wire limits before mutating the store.
+pub fn valid_covered(raw: &freefall_protocol::brain::AxElements) -> bool {
+    raw.covered
+        .as_ref()
+        .is_none_or(|c| c.len() <= freefall_lines::elements::MAX_WIRE_ELEMENTS)
+}
+
+/// Applies `covered` flags and extracts the sanitized `app` name from a raw
+/// `ax.elements` wire event (`elements.py::parse_table`), without modifying the
+/// vendored `freefall_lines` crate.
+pub fn apply_elements_meta(
+    table: &mut freefall_lines::elements::ElementTable,
+    raw: &freefall_protocol::brain::AxElements,
+) -> Option<String> {
+    if let Some(covered) = &raw.covered {
+        let mut set: HashSet<i64> = HashSet::with_capacity(covered.len());
+        for &n in covered {
+            set.insert(i64::from(n));
+        }
+        for (n, el) in &mut table.elements {
+            if set.contains(n) {
+                el.insert("covered".into(), Value::Bool(true));
+            }
+        }
+    }
+    raw.app
+        .as_deref()
+        .and_then(|s| clean_text(Some(&Value::String(s.replace('"', "'")))))
+        .map(|s| freefall_pycompat::text::prefix(&s, MAX_APP_NAME).to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Prompt lines for `table`, adding the `covered` warning before `@cx,cy`.
+pub fn table_lines(
+    table: &freefall_lines::elements::ElementTable,
+    space: &str,
+    limit: usize,
+) -> Vec<String> {
+    table
+        .lines(space, limit)
+        .into_iter()
+        .zip(table.elements.iter().take(limit))
+        .map(|(line, (_, el))| {
+            if el.get("covered").and_then(Value::as_bool) == Some(true)
+                && let Some((prefix, coords)) = line.rsplit_once(" @")
+            {
+                format!("{prefix}{COVERED_NOTE} @{coords}")
+            } else {
+                line
+            }
+        })
+        .collect()
+}
+
 // ── Return into a field & line breaks ─────────────────────────────────────
 
 const TEXT_INPUT_ROLES: [&str; 7] = [
@@ -339,6 +402,93 @@ const TEXT_INPUT_ROLES: [&str; 7] = [
     "combobox",
     "document",
 ];
+pub const TERMINAL_ROLES: [&str; 1] = ["terminal"];
+const TERMINAL_APPS: [&str; 9] = [
+    "com.apple.terminal",
+    "com.googlecode.iterm2",
+    "dev.warp.warp-stable",
+    "net.kovidgoyal.kitty",
+    "org.alacritty",
+    "io.alacritty",
+    "com.github.wez.wezterm",
+    "co.zeit.hyper",
+    "com.mitchellh.ghostty",
+];
+const SHELL_LINE_APPS: [&str; 39] = [
+    // Terminal apps
+    "com.apple.terminal",
+    "com.googlecode.iterm2",
+    "dev.warp.warp-stable",
+    "net.kovidgoyal.kitty",
+    "org.alacritty",
+    "io.alacritty",
+    "com.github.wez.wezterm",
+    "co.zeit.hyper",
+    "com.mitchellh.ghostty",
+    // Editors and IDEs with a built-in terminal
+    "com.microsoft.vscode",
+    "com.microsoft.vscodeinsiders",
+    "com.vscodium",
+    "com.todesktop.230313mzl4w4u92",
+    "com.exafunction.windsurf",
+    "dev.zed.zed",
+    "com.panic.nova",
+    "com.jetbrains.intellij",
+    "com.jetbrains.intellij.ce",
+    "com.jetbrains.pycharm",
+    "com.jetbrains.pycharm.ce",
+    "com.jetbrains.webstorm",
+    "com.jetbrains.goland",
+    "com.jetbrains.clion",
+    "com.jetbrains.rider",
+    "com.jetbrains.phpstorm",
+    "com.jetbrains.rubymine",
+    "com.jetbrains.datagrip",
+    "com.google.android.studio",
+    "org.gnu.emacs",
+    "org.vim.macvim",
+    // Remote desktop, screen sharing and virtual machines
+    "com.apple.screensharing",
+    "com.microsoft.rdc.macos",
+    "com.microsoft.rdc.mac",
+    "com.realvnc.vncviewer",
+    "com.teamviewer.teamviewer",
+    "com.philandro.anydesk",
+    "com.p5sys.jump.mac.viewer",
+    "tv.parsec.www",
+    "com.parallels.desktop.console",
+];
+const SHELL_LINE_VM_APPS: [&str; 2] = ["com.vmware.fusion", "com.utmapp.utm"];
+const NO_LINE_ROLES: [&str; 26] = [
+    "list",
+    "outline",
+    "table",
+    "tree",
+    "browser",
+    "row",
+    "outlinerow",
+    "cell",
+    "listitem",
+    "list item",
+    "treeitem",
+    "tree item",
+    "menu",
+    "menubar",
+    "menubaritem",
+    "menuitem",
+    "menu item",
+    "button",
+    "push button",
+    "pushbutton",
+    "checkbox",
+    "check box",
+    "radiobutton",
+    "radio button",
+    "popupbutton",
+    "tab",
+];
+const NO_LINE_ROLES_EXTRA: [&str; 3] = ["tabgroup", "page tab", "page tab list"];
+const NO_LINE_LINK: &str = "link";
 const TEXT_FIELD_ROLES: [&str; 8] = [
     "AXTextField",
     "AXTextArea",
@@ -501,6 +651,46 @@ pub fn editor_text_area(el: &Element, app: Option<&str>) -> bool {
     true
 }
 
+/// `may_run_shell_line`: Return with unknown focus may run a shell line in `app`.
+pub fn may_run_shell_line(app: Option<&str>) -> bool {
+    let Some(app) = app.filter(|a| !a.is_empty()) else {
+        return true;
+    };
+    let folded = CaseMapper::new().fold_string(app).into_owned();
+    SHELL_LINE_APPS.contains(&folded.as_str()) || SHELL_LINE_VM_APPS.contains(&folded.as_str())
+}
+
+/// `terminal_view`: terminal role, or text input in a terminal app or surroundings.
+pub fn terminal_view(el: &Element, app: Option<&str>) -> bool {
+    let r = role(el);
+    if TERMINAL_ROLES.contains(&r) {
+        return true;
+    }
+    if !TEXT_INPUT_ROLES.contains(&r) && !MULTILINE_ROLES.contains(&r) {
+        return false;
+    }
+    if app.is_some_and(|a| TERMINAL_APPS.contains(&a.to_lowercase().as_str())) {
+        return true;
+    }
+    element_surroundings(el)
+        .iter()
+        .any(|n| found(&TERMINAL_LIKE, &n.replace('_', " ")))
+}
+
+/// `runs_line`: whether Return at `el` may run a line the gate did not see typed.
+pub fn runs_line(el: &Element, app: Option<&str>) -> bool {
+    if terminal_view(el, app) {
+        return true;
+    }
+    let r = role(el);
+    if SINGLE_LINE_ROLES.contains(&r) {
+        return false;
+    }
+    let low = r.to_lowercase().replace('_', " ");
+    let bare = low.strip_prefix("ax").unwrap_or(&low);
+    !NO_LINE_ROLES.contains(&bare) && !NO_LINE_ROLES_EXTRA.contains(&bare) && bare != NO_LINE_LINK
+}
+
 /// `return_may_send`: a text input whose Return can send or submit.
 pub fn return_may_send(el: &Element, app: Option<&str>) -> bool {
     TEXT_INPUT_ROLES.contains(&role(el))
@@ -508,17 +698,28 @@ pub fn return_may_send(el: &Element, app: Option<&str>) -> bool {
         && !editor_text_area(el, app)
 }
 
-/// `presses_return`: a press or hold of Return, with or without modifiers.
-pub fn presses_return(cmd: &Command) -> bool {
-    match cmd.verb.as_str() {
+/// `presses_return`: a press or hold of Return, or of a RETURN_CHORDS chord
+/// (also with Control already held).
+pub fn presses_return(cmd: &Command, held: &[String]) -> bool {
+    let mut keys: Vec<&str> = match cmd.verb.as_str() {
         "press" => cmd
             .args
             .get("keys")
             .and_then(Value::as_array)
-            .is_some_and(|k| k.iter().any(|v| v == "return")),
-        "hold" => cmd.args.get("key").is_some_and(|k| k == "return"),
-        _ => false,
-    }
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect(),
+        "hold" => cmd
+            .args
+            .get("key")
+            .and_then(Value::as_str)
+            .into_iter()
+            .collect(),
+        _ => return false,
+    };
+    keys.extend(held.iter().map(String::as_str));
+    return_chord(keys)
 }
 
 /// `fires_at_point`: pixel click/double, drag, or mouse release.
@@ -633,6 +834,7 @@ pub fn lands_blind(cmd: &Command) -> bool {
             cmd.args.get("key").and_then(Value::as_str),
             Some("mouse" | "all")
         ),
+        v if TEXT_VERBS.contains(&v) => command_element(cmd).is_none(),
         _ => {
             let g = crate::safety::gate_command(cmd);
             crate::safety::presses_focus(&g) && command_element(cmd).is_none()
@@ -902,10 +1104,14 @@ fn named_for_kind(el: &Element, kind: &str) -> (Vec<String>, Vec<&'static Regex>
                 .filter(|v| !v.is_empty())
                 .map(String::from)
                 .collect();
-            if element_role(el) == "searchfield" || own.iter().any(|n| found(&FREE_TEXT_RE, n)) {
+            if element_role(el) == "searchfield" {
                 (Vec::new(), Vec::new())
             } else {
-                (own, vec![&*PRESS_ONLY_RE])
+                let kept: Vec<String> = own
+                    .into_iter()
+                    .filter(|n| !found(&FREE_TEXT_RE, n))
+                    .collect();
+                (kept, vec![&*PRESS_ONLY_RE])
             }
         }
         "text" => (element_names(el), vec![&*NAV_NOUNS_RE, &*CREDENTIAL_RE]),

@@ -20,7 +20,7 @@ public struct ExecOutcome: Sendable {
     public var cursor: CGPoint?
     /// For the user only (client log, pill), never sent to the brain: may
     /// name other apps, e.g. "Blocked by Slack".
-    public var localNote: String?
+    public var localNote: LogLine?
     /// `point #N`: the element's frame now (global points), for the overlay.
     /// Local only, never sent.
     public var area: CGRect?
@@ -68,7 +68,7 @@ public final class Executor {
     /// Our own pid, never targeted.
     let ownPID = ProcessInfo.processInfo.processIdentifier
     /// Where the last pid-targeted command went (keyboard follows the last click).
-    public private(set) var lastPID: pid_t?
+    public internal(set) var lastPID: pid_t?
     /// Background mode tries AX before events. Off = always CGEventPostToPid.
     public var preferAX = true
     /// OS events actually posted (not planned), for proofs and tests.
@@ -234,13 +234,13 @@ public final class Executor {
     /// error says just "blocked by another app's window", and the owner's name
     /// (kCGWindowOwnerName; "Window Server" for the menu bar) goes into the
     /// local note for the client log and the pill.
-    static func offTarget(app: String, blocker: StackedWindow?) -> (error: String, localNote: String?) {
+    static func offTarget(app: String, blocker: StackedWindow?) -> (error: String, localNote: LogLine?) {
         guard let blocker else {
             return ("off_target_window: that point is not on a visible part of \(app)'s windows (a gap or the border "
                 + "around them); aim inside a visible part of the app", nil)
         }
         let name = blocker.owner.flatMap { $0.isEmpty ? nil : $0 }
-        return ("off_target_window: blocked by another app's window", name.map { "Blocked by \($0)" } ?? "Blocked by another window")
+        return ("off_target_window: blocked by another app's window", name.map { "Blocked by \($0)" as LogLine } ?? "Blocked by another window")
     }
 
     /// The real pointer (Quartz points), where a press without a point lands.
@@ -424,7 +424,9 @@ public final class Executor {
 
     /// `confirmed`: the user said yes to this line (`WireCommand.confirmed`).
     /// Without it, typing into a password field is refused (`secure_field`).
-    public func execute(_ cmd: Command, mapping: Mapping?, confirmed: Bool = false) -> ExecOutcome {
+    /// `activate` (`WireCommand.activate`): a Background `open` brings the
+    /// app or folder forward; ignored for every other line and mode.
+    public func execute(_ cmd: Command, mapping: Mapping?, confirmed: Bool = false, activate: Bool = false) -> ExecOutcome {
         injected.begin()
         defer { injected.end() }
         let selection = selectedAll
@@ -451,7 +453,7 @@ public final class Executor {
         if !confirmed, mode == .background || mode == .drive, Self.goesToFocusedField(cmd), typesIntoSecureField() {
             return Self.secureFieldRefusal
         }
-        if case .open(let name) = cmd { return open(name) }
+        if case .open(let name) = cmd { return open(name, activate: activate) }
         // The picture travels with the wire command; the session calls copyPicture.
         if case .copyRegion = cmd { return copyPicture(nil) }
         var planHeld = held
@@ -1340,7 +1342,8 @@ public final class Executor {
     /// Background opens without bringing anything forward; drive brings it
     /// forward. A session with a target app opens only that app. Drive
     /// reports only the opened app's display name for verification.
-    func open(_ name: String) -> ExecOutcome {
+    /// `activate`: Background brings an app or folder forward too (never a link).
+    func open(_ name: String, activate: Bool = false) -> ExecOutcome {
         func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none") }
         // execute() refuses this first in Guide; kept here too so no path opens an app.
         if mode == .guide { return fail(Self.guideRefusal) }
@@ -1379,7 +1382,13 @@ public final class Executor {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": kind])
         }
         let t = clock.now()
-        if let err = performOpen(target, mode == .drive) { return fail(err) }
+        let forward = mode == .drive || (mode == .background && activate && kind != "url" && kind != "draft")
+        if let err = performOpen(target, forward) { return fail(err) }
+        switch target {
+        case .app(let path): noteOpened(path)
+        case .link(let url, let browser): noteOpened((browser ?? defaultHandler(url))?.path)
+        case .folder: break
+        }
         // Background opens without bringing the app forward, so nothing says
         // where the next keys go: a `press cmd+l` straight after `open
         // "Safari"` came back as no_target_app, or went to the app used before.
@@ -1407,7 +1416,9 @@ public final class Executor {
             }
         }
         var observed = ["open": kind]
-        if mode == .drive, case .app(let path) = target, let pid = runningPID(path),
+        // Brought forward (Drive, or a Background `activate`): name the app,
+        // so the brain can check it is in front under a translated name.
+        if forward, case .app(let path) = target, let pid = runningPID(path),
            let app = NSRunningApplication(processIdentifier: pid), app.bundleURL?.path == path {
             observed["opened_app"] = app.localizedName
         }
@@ -1476,6 +1487,56 @@ public final class Executor {
     /// typed keys at the element's centre when AX focus or press fails;
     /// refuse with `ax_focus_failed` instead, so the brain checks the line
     /// the normal way before it is sent again.
+    /// The app element tables are read from and element lines act in: the
+    /// target app. With the whole screen shared and no target app, the app
+    /// commands go to: in Background and dry-run the app the last command
+    /// went to while it runs, else the app in front; in Drive and Guide the
+    /// app in front. Never Freefall, so with Freefall in front there is none.
+    public func elementApp() -> pid_t? {
+        if let name = targetApp { return Apps.find(name)?.processIdentifier }
+        if mode == .background || mode == .dryRun, let last = lastPID, last != ownPID, isRunning(last) { return last }
+        guard let f = frontmostPID(), f != ownPID else { return nil }
+        return f
+    }
+    /// Bundle paths of the apps an `open` line opened (a link: its browser)
+    /// since the task began: with the app the user named, the task's target
+    /// apps, the only ones whose covered elements a whole-screen table lists.
+    /// Written on the executor's queue, read on the main thread.
+    private let openedLock = NSLock()
+    private var opened: Set<String> = []
+    public var openedApps: Set<String> {
+        openedLock.lock()
+        defer { openedLock.unlock() }
+        return opened
+    }
+    func noteOpened(_ path: String?) {
+        guard let path else { return }
+        openedLock.lock()
+        opened.insert(path)
+        openedLock.unlock()
+    }
+    /// A new task: no app was opened for it yet.
+    public func resetOpenedApps() {
+        openedLock.lock()
+        opened.removeAll()
+        openedLock.unlock()
+    }
+    /// The process still runs. Replaceable in tests.
+    public var isRunning: (pid_t) -> Bool = { NSRunningApplication(processIdentifier: $0).map { !$0.isTerminated } ?? false }
+    /// The app whose window is on top at a global point (Freefall's own
+    /// windows left out). Replaceable in tests.
+    public var topPID: (CGPoint) -> pid_t? = { Apps.pidAt($0, excluding: [ProcessInfo.processInfo.processIdentifier]) }
+    /// The whole screen is shared and the element's app is under another
+    /// app's window at its centre: a click there would land in that app.
+    /// The other app is never named to the brain.
+    static let coveredByWindow = "covered_by_window: another app's window is over that element, so nothing was clicked"
+    /// With no target app, another app's window is on top at `p`. A point
+    /// with no window on top is not covered.
+    static func covered(at p: CGPoint, pid: pid_t, hasTarget: Bool, top: (CGPoint) -> pid_t?) -> Bool {
+        guard !hasTarget, let owner = top(p) else { return false }
+        return owner != pid
+    }
+
     public func executeElement(_ cmd: Command, node: AXNode, expected: ElementSnapshot, mapping: Mapping?,
                                axOnly: Bool = false, confirmed: Bool = false) -> ExecOutcome {
         injected.begin()
@@ -1486,7 +1547,9 @@ public final class Executor {
             ExecOutcome(ok: false, error: why, via: "none", observed: detail.map { ["detail": $0] } ?? [:])
         }
         if mode == .guide && !cmd.isGuideSafe { return fail(Self.guideRefusal) }
-        guard let name = targetApp, let pid = Apps.find(name)?.processIdentifier else { return fail("no_target_app") }
+        // With no target app the table is that of elementApp(): an element
+        // from another app (the app commands go to changed) is refused.
+        guard let pid = elementApp() else { return fail("no_target_app") }
         guard expected.pid == pid, node.pid == pid else { return fail("off_target_element") }
         let now = ElementReader.snapshot(node)
         if let why = ElementCheck.changed(expected, now) { return fail("stale_target", why) }
@@ -1523,6 +1586,9 @@ public final class Executor {
             guard let p = center, let m = mapping, let shot = m.toShot(Double(p.x), Double(p.y)) else {
                 return fail("no_frame_mapping")
             }
+            // With no target app a click at a point goes to the app on top
+            // there, which may not be the element's.
+            if Self.covered(at: p, pid: pid, hasTarget: targetApp != nil, top: topPID) { return fail(Self.coveredByWindow) }
             switch c {
             case .click: return execute(.click(x: shot.x, y: shot.y, button: .left, count: 1), mapping: m)
             default: return execute(c, mapping: m)

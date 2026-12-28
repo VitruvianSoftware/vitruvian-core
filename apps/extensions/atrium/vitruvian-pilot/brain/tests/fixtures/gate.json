@@ -644,8 +644,8 @@
         {
           "line": "press control+m",
           "parsed": true,
-          "action": "allow",
-          "reason": "",
+          "action": "confirm",
+          "reason": "the focused element is unknown",
           "risk": 0.0
         },
         {
@@ -692,14 +692,14 @@
           "line": "press control+m",
           "parsed": true,
           "action": "confirm",
-          "reason": "the typed line is over 4000 characters, too long to check",
+          "reason": "the focused element is unknown",
           "risk": 0.0
         },
         {
           "line": "press control+m",
           "parsed": true,
-          "action": "allow",
-          "reason": "",
+          "action": "confirm",
+          "reason": "the focused element is unknown",
           "risk": 0.0
         }
       ]
@@ -764,8 +764,8 @@
         {
           "line": "press control+m",
           "parsed": true,
-          "action": "allow",
-          "reason": "",
+          "action": "confirm",
+          "reason": "the focused element is unknown",
           "risk": 0.0
         }
       ]
@@ -1168,8 +1168,8 @@
         {
           "line": "press cmd+return",
           "parsed": true,
-          "action": "allow",
-          "reason": "sends: cmd+return (confirmations off)",
+          "action": "confirm",
+          "reason": "sends: cmd+return",
           "risk": null
         },
         {
@@ -1445,8 +1445,8 @@
         {
           "line": "type \"hello\\n\"",
           "parsed": true,
-          "action": "allow",
-          "reason": "multiline text presses Return (confirmations off)",
+          "action": "confirm",
+          "reason": "multiline text presses Return",
           "risk": null
         }
       ],
@@ -1479,8 +1479,8 @@
         {
           "line": "press return",
           "parsed": true,
-          "action": "allow",
-          "reason": "the focused element is unknown (confirmations off)",
+          "action": "confirm",
+          "reason": "the focused element is unknown",
           "risk": 0.0
         }
       ],
@@ -1492,8 +1492,8 @@
         {
           "line": "type \"su\\n\"",
           "parsed": true,
-          "action": "allow",
-          "reason": "multiline text presses Return (confirmations off)",
+          "action": "confirm",
+          "reason": "multiline text presses Return",
           "risk": null
         },
         {
@@ -1506,8 +1506,8 @@
         {
           "line": "press return",
           "parsed": true,
-          "action": "allow",
-          "reason": "the focused element is unknown (confirmations off)",
+          "action": "confirm",
+          "reason": "the focused element is unknown",
           "risk": 0.0
         }
       ],
@@ -1526,8 +1526,8 @@
         {
           "line": "press return",
           "parsed": true,
-          "action": "allow",
-          "reason": "the focused element is unknown (confirmations off)",
+          "action": "confirm",
+          "reason": "the focused element is unknown",
           "risk": 0.0
         },
         {
@@ -1587,8 +1587,8 @@
         {
           "line": "press control+return",
           "parsed": true,
-          "action": "allow",
-          "reason": "sends: control+return (confirmations off)",
+          "action": "confirm",
+          "reason": "sends: control+return",
           "risk": null
         },
         {
@@ -1635,8 +1635,8 @@
         {
           "line": "press return",
           "parsed": true,
-          "action": "allow",
-          "reason": "the focused element is unknown (confirmations off)",
+          "action": "confirm",
+          "reason": "the focused element is unknown",
           "risk": 0.0
         }
       ],
@@ -1682,15 +1682,15 @@
         {
           "line": "press control+return",
           "parsed": true,
-          "action": "allow",
-          "reason": "sends: control+return (confirmations off)",
+          "action": "confirm",
+          "reason": "sends: control+return",
           "risk": null
         },
         {
           "line": "press control+m",
           "parsed": true,
-          "action": "allow",
-          "reason": "",
+          "action": "confirm",
+          "reason": "the focused element is unknown",
           "risk": 0.0
         }
       ],
