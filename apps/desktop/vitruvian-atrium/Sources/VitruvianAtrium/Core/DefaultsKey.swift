@@ -472,6 +472,7 @@ package enum DefaultsKey {
     // Machine-only recovery state. A true value means the helper must confirm
     // automatic fan control before this marker can be cleared.
     package static let fanControlRecoveryNeeded = "fanControlRecoveryNeeded"
+    package static let fanControlInterruptedStop = "fanControlInterruptedStop"
     package static let fanControlHelperVersion = "fanControlHelperVersion"
     // System monitor — per-metric history graphs (each independently toggleable).
     package static let monitorGraphCPU = "monitorGraphCPU"

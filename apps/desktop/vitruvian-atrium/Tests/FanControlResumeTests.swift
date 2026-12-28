@@ -14,6 +14,7 @@ enum FanControlResumeContract {
     /// What the lifecycle reads from the service and asks it to do.
     final class Service {
         var helperEnabled = true
+        var awaitingSystemControl = false
         var snapshot = FanControlSnapshot.empty
         var panelIsVisible = false
         var timerStopped = false
@@ -48,6 +49,8 @@ enum FanControlResumeContract {
             defersResume: { service.thermallyDeferred },
             scheduleResumeAttempt: { service.scheduledResumes.append($0) },
             cancelResumeAttempt: { service.scheduledResumes.removeAll() },
+            awaitingSystemControl: { service.awaitingSystemControl },
+            startRecoveryPolling: { service.events.append("recovery-poll") },
             resumeFailedChanged: { service.resumeFailed = $0 }))
         let manual = FanControlConfiguration.manual(level: 100)
         func reset(resume: Bool = true, stored: FanControlConfiguration? = manual,
@@ -62,6 +65,7 @@ enum FanControlResumeContract {
                              forKey: DefaultsKey.fanControlResumeConfiguration)
             }
             service.helperEnabled = true
+            service.awaitingSystemControl = false
             service.snapshot = .empty
             service.panelIsVisible = false
             service.timerStopped = false
@@ -260,6 +264,9 @@ enum FanControlResumeContract {
         suite.expect(storedResume == nil && service.applied.isEmpty,
                      "selecting System then Manual cannot bring back an unapplied curve")
 
+        var active = FanControlSnapshot.empty
+        active.isCooling = true
+        active.configuration = manual
         for reason: FanControlStopReason? in [.hardwareChanged, .temperatureUnavailable, .thermalPressure,
                                                .recovery, .appDisconnected, .timeLimit, nil, .heartbeatLost] {
             reset()
@@ -288,6 +295,323 @@ enum FanControlResumeContract {
         lifecycle.syncWithPreferences()
         suite.expect(storedResume == nil && service.events == ["unregister"],
                      "removing the feature forgets the kept control before unregistering the helper")
+
+        reset(recovery: true)
+        service.awaitingSystemControl = true
+        lifecycle.recoverIfNeeded()
+        lifecycle.workspaceDidWake()
+        lifecycle.syncWithPreferences()
+        suite.expect(service.applied.isEmpty && service.events == ["recovery-poll", "recovery-poll", "recovery-poll"],
+                     "a lifecycle waiting for system recovery only keeps recovery polling alive")
+        reset(stored: nil)
+        defaults.set(FanControlStopReason.heartbeatLost.rawValue, forKey: DefaultsKey.fanControlInterruptedStop)
+        defaults.set(true, forKey: DefaultsKey.fanControlResume)
+        lifecycle.resumePreferenceDidChange()
+        suite.expect(storedResume == nil,
+                     "an interrupted handoff prevents resume preference changes from keeping a stale control")
+        reset()
+        MainActor.assumeIsolated {
+            runServiceRecoveryChecks(suite)
+        }
+    }
+
+    @MainActor
+    private final class StatusProxy: NSObject, FanControlXPCProtocol {
+        var statusReads = 0
+        var heartbeats = 0
+        var restores = 0
+        var holdRestore = false
+        var heldRestore: (() -> Void)?
+        var holdNextStatus = false
+        var heldStatus: (() -> Void)?
+        var writes: [FanControlConfiguration] = []
+        var statusResponse: FanControlResponse?
+
+        private func encodedResponse() -> Data {
+            statusResponse.map(FanControlIPC.encode) ?? Data()
+        }
+
+        func status(withReply reply: @escaping (Data) -> Void) {
+            statusReads += 1
+            if holdNextStatus {
+                holdNextStatus = false
+                heldStatus = { reply(self.encodedResponse()) }
+            } else {
+                reply(encodedResponse())
+            }
+        }
+
+        func startMaximumCooling(withReply reply: @escaping (Data) -> Void) {
+            reply(encodedResponse())
+        }
+
+        func heartbeat(withReply reply: @escaping (Data) -> Void) {
+            heartbeats += 1
+            reply(encodedResponse())
+        }
+
+        func restoreAutomatic(withReply reply: @escaping (Data) -> Void) {
+            restores += 1
+            if holdRestore {
+                heldRestore = { reply(self.encodedResponse()) }
+            } else {
+                reply(encodedResponse())
+            }
+        }
+
+        func applyConfiguration(_ data: Data, withReply reply: @escaping (Data) -> Void) {
+            if let configuration = FanControlIPC.decodeConfiguration(data) { writes.append(configuration) }
+            reply(encodedResponse())
+        }
+    }
+
+    private nonisolated final class TimerHandle: @unchecked Sendable {
+        var invalidated = false
+    }
+
+    @MainActor private static func runServiceRecoveryChecks(_ suite: TestSuite) {
+        let domain = "com.vitruviansoftware.vitruvian.tests.fan-control-service-recovery"
+        let defaults = ScratchDefaults.suite(named: domain)!
+        defaults.removePersistentDomain(forName: domain)
+        defer { defaults.removePersistentDomain(forName: domain) }
+
+        var available = true
+        var accessState = FanControlService.AccessState.enabled
+        var unregisterCalls = 0
+        var connectionDropped = false
+        var activeTimer: TimerHandle?
+        var events: [String] = []
+        var proxy = StatusProxy()
+
+        func makeService() -> FanControlService {
+            connectionDropped = false
+            activeTimer = nil
+            proxy = StatusProxy()
+            let currentProxy = proxy
+            return FanControlService(environment: .init(
+                defaults: defaults,
+                featureAvailable: { available },
+                accessState: {
+                    if unregisterCalls > 0 { return .notRegistered }
+                    return accessState
+                },
+                unregister: { unregisterCalls += 1 },
+                openApprovalSettings: { events.append("authorize") },
+                send: { operation, completion in
+                    operation(currentProxy) { data in
+                        completion(FanControlIPC.decode(data))
+                    }
+                },
+                dropConnection: { connectionDropped = true },
+                scheduleTimer: { _ in
+                    let handle = TimerHandle()
+                    activeTimer = handle
+                    return { handle.invalidated = true }
+                },
+                scheduleResumeAttempt: { _, _ in {} }))
+        }
+
+        let manual = FanControlConfiguration.manual(level: 100)
+        var service = makeService()
+        var storedResume: String? { defaults.string(forKey: DefaultsKey.fanControlResumeConfiguration) }
+
+        func reset(resume: Bool = true, stored: FanControlConfiguration? = manual, recovery: Bool = false) {
+            defaults.removePersistentDomain(forName: domain)
+            defaults.set(true, forKey: AppFeature.fanControl.availabilityKey)
+            defaults.set(resume, forKey: DefaultsKey.fanControlResume)
+            defaults.set(recovery, forKey: DefaultsKey.fanControlRecoveryNeeded)
+            defaults.set(FanControlMode.manual.rawValue, forKey: DefaultsKey.fanControlMode)
+            if let stored {
+                defaults.set(FanControlConfiguration.encodeResume(stored),
+                             forKey: DefaultsKey.fanControlResumeConfiguration)
+            }
+            available = true
+            accessState = .enabled
+            unregisterCalls = 0
+            events = []
+            service = makeService()
+        }
+
+        var active = FanControlSnapshot.empty
+        active.isCooling = true
+        active.configuration = manual
+
+        for reason: FanControlStopReason? in [.hardwareChanged, .temperatureUnavailable, .thermalPressure,
+                                               .recovery, .appDisconnected, .timeLimit, nil, .heartbeatLost] {
+            reset()
+            proxy.statusResponse = .success(active)
+            service.applyConfiguration(manual)
+            var stopped = FanControlSnapshot.empty
+            stopped.stopReason = reason
+            proxy.statusResponse = .success(stopped)
+            service.poll()
+            service.requestStatus()
+            suite.expect(proxy.heartbeats == 1 && service.scheduledResumeDelays.count == (reason == .heartbeatLost ? 1 : 0)
+                            && service.resumeFailed == (reason != .heartbeatLost),
+                         "polling a stopped service session twice honors its reason and schedules at most once")
+        }
+
+        var stopped = FanControlSnapshot.empty
+        stopped.stopReason = .heartbeatLost
+        var customCurve = FanControlConfiguration.defaultCurve
+        customCurve.sensor = .hottestGPU
+        let selection = FanControlConfiguration.curve([customCurve])
+        let storedCurves = FanControlConfiguration.encodeCurves([customCurve])
+        var running = active
+        running.configuration = selection
+        for panelOpen in [false, true] {
+            reset(resume: !panelOpen, stored: nil)
+            service.panelIsVisible = panelOpen
+            defaults.set(FanControlMode.curve.rawValue, forKey: DefaultsKey.fanControlMode)
+            defaults.set(storedCurves, forKey: DefaultsKey.fanControlCurves)
+            defaults.set(65, forKey: DefaultsKey.fanControlCoolingLevel)
+            proxy.statusResponse = .success(running)
+            service.applyConfiguration(selection)
+            proxy.statusResponse = .failure(.controlFailed, snapshot: stopped)
+            service.poll()
+            var readTicks: [Int] = []
+            for tick in 1...32 {
+                let reads = proxy.statusReads
+                service.poll()
+                if proxy.statusReads > reads { readTicks.append(tick) }
+            }
+            let gaps = zip(readTicks.dropFirst(), readTicks).map { $0.0 - $0.1 }
+            suite.expect(readTicks.count >= 3 && readTicks.count < 10 && (gaps.last ?? 0) > (gaps.first ?? 0),
+                         "repeated unconfirmed handoffs back off between status checks")
+            suite.expect(proxy.writes == [selection] && proxy.heartbeats == 1 && storedResume == nil
+                            && defaults.bool(forKey: DefaultsKey.fanControlResume) == !panelOpen
+                            && service.isWorking && service.isTimerRunning
+                            && defaults.bool(forKey: DefaultsKey.fanControlRecoveryNeeded),
+                         "a failed heartbeat handoff keeps polling for automatic control through another failed read")
+            if panelOpen {
+                proxy.statusResponse = .success(active) // An unrelated active session during recovery.
+                service.requestStatus()
+                let exitingTimer = activeTimer
+                proxy.holdNextStatus = true
+                service.requestStatus()
+                service.restoreBeforeTerminationIfNeeded()
+                proxy.statusResponse = .success(.empty)
+                let late = proxy.heldStatus
+                proxy.heldStatus = nil
+                late?()
+                suite.expect(late != nil && !service.requestInFlight && exitingTimer?.invalidated == true
+                                && connectionDropped && proxy.restores == 0
+                                && defaults.bool(forKey: DefaultsKey.fanControlRecoveryNeeded)
+                                && service.interruptedStop == stopped.stopReason?.rawValue,
+                             "quitting while another session is active only closes the client, and a late idle reply preserves the handoff markers")
+                service = makeService() // Preserve only the preferences across relaunch.
+                service.panelIsVisible = true
+                accessState = .requiresApproval
+                service.recoverIfNeeded()
+                service.workspaceWillSleep()
+                service.workspaceDidWake()
+                service.applyConfiguration(manual)
+                for _ in 0..<8 { service.poll() }
+                suite.expect(proxy.statusReads == 0 && proxy.restores == 0,
+                             "a relaunched client without approval waits without contacting the helper")
+                accessState = .enabled
+                proxy.holdNextStatus = true
+                service.requestStatus()
+                for _ in 0..<60 { service.poll() }
+                suite.expect(proxy.statusReads == 1 && service.requestInFlight, "polling leaves the in-flight status request alone")
+                proxy.statusResponse = .success(active) // An unrelated session now controls the fans.
+                let reply = proxy.heldStatus
+                proxy.heldStatus = nil
+                reply?()
+                defaults.set(false, forKey: DefaultsKey.fanControlResume)
+                service.resumePreferenceDidChange()
+                defaults.set(true, forKey: DefaultsKey.fanControlResume)
+                service.resumePreferenceDidChange()
+                proxy.statusResponse = nil
+                service.requestStatus()
+                service.retryResume()
+                suite.expect(proxy.writes.isEmpty && proxy.heartbeats == 0
+                                && proxy.restores == 0 && !events.contains("authorize")
+                                && storedResume == nil && defaults.bool(forKey: DefaultsKey.fanControlRecoveryNeeded),
+                             "relaunch, missing approval, sleep and an external session cannot interrupt the pending handoff")
+            }
+            let priorWrites = proxy.writes
+            let readsBeforeConfirmation = proxy.statusReads
+            proxy.statusResponse = .success(.empty)
+            for _ in 0..<120 { service.poll() }
+            if !panelOpen {
+                suite.expect(proxy.statusReads == readsBeforeConfirmation + 1 && !service.isTimerRunning,
+                             "the first idle confirmation stops all closed-panel status polling")
+            }
+            service.requestStatus() // Duplicate idle telemetry.
+            service.workspaceDidWake()
+            service.retryResume()
+            suite.expect(service.snapshot.stopReason == .heartbeatLost && !service.isWorking
+                            && !defaults.bool(forKey: DefaultsKey.fanControlRecoveryNeeded)
+                            && proxy.writes == priorWrites && service.scheduledResumeDelays.isEmpty,
+                         "confirmed automatic control ends the wait without reapplying the failed curve on a later wake")
+            suite.expect(storedResume == nil && defaults.bool(forKey: DefaultsKey.fanControlResume)
+                            && defaults.string(forKey: DefaultsKey.fanControlMode) == FanControlMode.curve.rawValue
+                            && defaults.string(forKey: DefaultsKey.fanControlCurves) == storedCurves
+                            && defaults.integer(forKey: DefaultsKey.fanControlCoolingLevel) == 65,
+                         "loss of session consent preserves the user's selected mode, curves, manual speed and resume setting")
+            proxy.statusResponse = .failure(.controlFailed)
+            service.applyConfiguration(selection)
+            suite.expect(proxy.restores == 1 && !service.awaitingSystemControl && storedResume == nil && service.interruptedStop != nil,
+                         "a refused explicit application uses the ordinary restore path without granting new resume consent")
+            proxy.statusResponse = .success(running)
+            service.applyConfiguration(selection)
+            suite.expect(proxy.writes == priorWrites + [selection, selection] && service.snapshot.isCooling && service.interruptedStop == nil
+                            && FanControlConfiguration.decodeResume(storedResume ?? "") == selection,
+                         "a new explicit application works once the system handoff has been confirmed")
+        }
+        for restored in [true, false] {
+            reset(stored: nil)
+            proxy.statusResponse = .success(active)
+            service.applyConfiguration(manual)
+            proxy.holdRestore = true
+            service.workspaceWillSleep()
+            service.workspaceWillSleep()
+            let reply = proxy.heldRestore
+            proxy.heldRestore = nil
+            proxy.statusResponse = restored ? .success(.empty) : .failure(.controlFailed, snapshot: stopped)
+            reply?()
+            if restored { proxy.statusResponse = .success(active) }
+            service.workspaceDidWake()
+            suite.expect(reply != nil && proxy.restores == 1 && service.isWorking == !restored && (storedResume != nil) == restored
+                            && service.scheduledResumeDelays.isEmpty
+                            && proxy.writes == (restored ? [manual, manual] : [manual]),
+                         "duplicate sleep notifications preserve the first restore reply and only a successful handoff resumes on wake")
+        }
+        reset(stored: nil)
+        proxy.statusResponse = .success(active)
+        service.applyConfiguration(manual)
+        proxy.statusResponse = .success(.empty)
+        service.restoreBeforeTerminationIfNeeded()
+        suite.expect(proxy.restores == 1 && connectionDropped && !defaults.bool(forKey: DefaultsKey.fanControlRecoveryNeeded),
+                     "normal termination still restores an active local session and closes its connection")
+
+        for failureDuringRemoval in [false, true] {
+            for reenable in [false, true] {
+                reset(stored: nil)
+                defaults.set(FanControlService.helperVersion, forKey: DefaultsKey.fanControlHelperVersion)
+                proxy.statusResponse = .success(active)
+                service.applyConfiguration(manual)
+                proxy.statusResponse = .failure(.controlFailed, snapshot: stopped)
+                if !failureDuringRemoval { service.heartbeat() }
+                available = false
+                service.syncWithPreferences()
+                suite.expect(service.awaitingSystemControl && storedResume == nil && unregisterCalls == 0
+                                && service.interruptedStop == stopped.stopReason?.rawValue && service.isTimerRunning && service.isWorking,
+                             "removing the feature waits for confirmed automatic control even when its own restore first fails")
+                if reenable {
+                    available = true
+                    service.syncWithPreferences()
+                }
+                proxy.statusResponse = .success(.empty)
+                service.requestStatus()
+                service.requestStatus()
+                suite.expect(!service.awaitingSystemControl && !defaults.bool(forKey: DefaultsKey.fanControlRecoveryNeeded)
+                                && unregisterCalls == (reenable ? 0 : 1) && proxy.restores == (failureDuringRemoval ? 1 : 0)
+                                && defaults.string(forKey: DefaultsKey.fanControlHelperVersion) == (reenable ? FanControlService.helperVersion : nil),
+                             "duplicate status confirmations preserve the registration only when the feature was reenabled")
+            }
+        }
         reset()
     }
 }

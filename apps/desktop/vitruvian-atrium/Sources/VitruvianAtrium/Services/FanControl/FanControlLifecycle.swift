@@ -40,6 +40,10 @@ package final class FanControlLifecycle {
         /// attempt already scheduled.
         package var scheduleResumeAttempt: (_ delay: TimeInterval) -> Void
         package var cancelResumeAttempt: () -> Void
+        /// True while the app waits for the helper to confirm automatic fan
+        /// control before allowing another apply or resume.
+        package var awaitingSystemControl: () -> Bool
+        package var startRecoveryPolling: () -> Void
         /// Every retry is spent, or a stop left the fans with the system:
         /// the card says so instead of showing the kept control as running.
         package var resumeFailedChanged: (Bool) -> Void
@@ -58,6 +62,8 @@ package final class FanControlLifecycle {
                      defersResume: @escaping () -> Bool = { false },
                      scheduleResumeAttempt: @escaping (TimeInterval) -> Void = { _ in },
                      cancelResumeAttempt: @escaping () -> Void = {},
+                     awaitingSystemControl: @escaping () -> Bool = { false },
+                     startRecoveryPolling: @escaping () -> Void = {},
                      resumeFailedChanged: @escaping (Bool) -> Void = { _ in }) {
             self.helperEnabled = helperEnabled
             self.snapshot = snapshot
@@ -73,6 +79,8 @@ package final class FanControlLifecycle {
             self.defersResume = defersResume
             self.scheduleResumeAttempt = scheduleResumeAttempt
             self.cancelResumeAttempt = cancelResumeAttempt
+            self.awaitingSystemControl = awaitingSystemControl
+            self.startRecoveryPolling = startRecoveryPolling
             self.resumeFailedChanged = resumeFailedChanged
         }
     }
@@ -94,6 +102,7 @@ package final class FanControlLifecycle {
     }
 
     package func recoverIfNeeded() {
+        if host.awaitingSystemControl() { host.startRecoveryPolling(); return }
         // Re-applying supersedes the recovery: a start that fails restores too.
         if let configuration = resumableConfiguration, beginResume(configuration) { return }
         guard defaults[Preferences.fanControlRecoveryNeeded] else { return }
@@ -101,6 +110,7 @@ package final class FanControlLifecycle {
     }
 
     package func syncWithPreferences() {
+        if host.awaitingSystemControl() { host.startRecoveryPolling(); return }
         if AppFeature.fanControl.isAvailable(in: defaults) {
             if defaults[Preferences.fanControlRecoveryNeeded] {
                 host.restore(false)
@@ -128,6 +138,7 @@ package final class FanControlLifecycle {
     /// Turning resume on keeps the control already running; turning it off
     /// forgets it, so no later restart brings back an old choice.
     package func resumePreferenceDidChange() {
+        guard defaults.string(forKey: DefaultsKey.fanControlInterruptedStop) == nil else { return }
         guard defaults[Preferences.fanControlResume] else {
             defaults.removeValue(for: Preferences.fanControlResumeConfiguration)
             cancelResumeRetry()
@@ -148,7 +159,8 @@ package final class FanControlLifecycle {
     private var resumableConfiguration: FanControlConfiguration? {
         // Picking System in the card is a return to System too, even when a
         // safety stop had already handed the fans back and left no button.
-        guard AppFeature.fanControl.isAvailable(in: defaults),
+        guard defaults.string(forKey: DefaultsKey.fanControlInterruptedStop) == nil,
+              AppFeature.fanControl.isAvailable(in: defaults),
               defaults[Preferences.fanControlResume],
               defaults[Preferences.fanControlMode]
                 != FanControlMode.system.rawValue else { return nil }
@@ -266,6 +278,7 @@ package final class FanControlLifecycle {
     }
 
     package func workspaceDidWake() {
+        if host.awaitingSystemControl() { host.startRecoveryPolling(); return }
         if let configuration = resumableConfiguration, beginResume(configuration) { return }
         if defaults[Preferences.fanControlRecoveryNeeded] {
             host.restore(true)
