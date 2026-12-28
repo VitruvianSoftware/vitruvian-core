@@ -304,6 +304,7 @@ enum BrightnessRig {
         var soundRouteChanges = 0
         var volumeKeyChanges = 0
         var speakerFeedbackClicks = 0
+        var endpointLookups = 0
         private var soundOutputChanged: (@MainActor () -> Void)?
         var isWatchingSoundOutput: Bool { soundOutputChanged != nil }
 
@@ -458,7 +459,8 @@ enum BrightnessRig {
                     }
                 },
                 endpointIsConnected: { [unowned self] entry in
-                    entry != nil && self.displays.contains { $0.online && $0.registryEntryID == entry }
+                    self.endpointLookups += 1
+                    return entry != nil && self.displays.contains { $0.online && $0.registryEntryID == entry }
                 },
                 writeI2C: { [unowned self] service, chip, _, bytes, count in
                     let monitor = service as! Monitor

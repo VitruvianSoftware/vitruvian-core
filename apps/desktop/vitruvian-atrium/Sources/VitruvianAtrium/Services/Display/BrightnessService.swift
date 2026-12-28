@@ -3683,7 +3683,8 @@ package final class BrightnessService: ObservableObject {
                   confirmation.endpoint.matches(route.sliderEndpoint, confirmedOwnWrite: confirmation.wrote),
                   self.restorationDisplayFingerprint(id) == route.fingerprint,
                   hardware.activeDisplays().contains(id), !hardware.isAsleep(id) else { return }
-            if let entryID = confirmation.endpoint.registryEntryID, !hardware.endpointIsConnected(entryID) { return }
+            if let entryID = route.sliderEndpoint.registryEntryID ?? confirmation.endpoint.registryEntryID,
+               !hardware.endpointIsConnected(entryID) { return }
             self.environment.soundOutput.playVolumeFeedback()
         }
     }

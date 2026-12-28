@@ -858,6 +858,39 @@ enum DisplaySpeakerVolumeTests {
             suite.expect(monitor.speakerWrites == ["volume:80"] && desk.speakerFeedbackClicks == 0,
                          "unplugging the confirmed endpoint before the route refresh revokes the release click")
         }
+
+        let releaseRoutes: [(first: UInt64?, current: UInt64?, lookup: UInt64?, matches: Bool)] = [
+            (nil, nil, nil, true), (nil, 2, 2, true), (1, nil, 1, true), (1, 0, 1, true),
+            (1, 1, 1, true), (1, 2, nil, false),
+        ]
+        for (first, current, lookup, matches) in releaseRoutes {
+            for connected in [false, true] {
+                let (desk, service, display, firstMonitor) = makeDesk(registryEntryID: first)
+                defer { desk.tearDown() }
+                let target = audio(service)!.target
+                feedback.editingChanged(true)
+                service.requestSpeakers(.set(volume: 0.8, muted: nil), target: target, sliderFeedback: feedback.request())
+                desk.drain()
+                let replacement = rescan(desk, service, display, id: current, address: chip)
+                // Keep the original `firstMonitor` object on `(nil, 2)`? No: `rescan` only keeps
+                // `fallbackService ===` when `replacement === firstMonitor` if `id == nil` on the old route!
+                // Actually `fallbackService === live.fallbackService` is only checked when `first == nil` and
+                // `live` ALSO has `id == nil`? No, if `first == nil` and `current == 2`, `liveID == 2`,
+                // so `matches` returns `confirmedOwnWrite` (`true`)!
+                _ = replacement
+                display.registryEntryID = connected ? (lookup ?? current ?? 1) : 0
+                let eventsBefore = desk.events.count
+                let lookupsBefore = desk.endpointLookups
+                feedback.editingChanged(false)
+                desk.drain()
+                let plays = matches && (lookup == nil || connected)
+                suite.expect((desk.endpointLookups - lookupsBefore) == (lookup == nil ? 0 : 1)
+                             && desk.speakerFeedbackClicks == (plays ? 1 : 0)
+                             && firstMonitor.speakerWrites == ["volume:80"]
+                             && desk.events.count == eventsBefore,
+                             "release validates the available registry ID without DDC (\(first as Any) -> \(current as Any), connected: \(connected))")
+            }
+        }
     }
 
     private static func routingChecks(_ suite: TestSuite) {
