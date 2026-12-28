@@ -34,7 +34,6 @@ package final class WindowPreviewProvider: @unchecked Sendable {
     /// budget: a smaller cache would discard more last-good previews of windows
     /// parked by Stage Manager, which cannot be recaptured until reactivated.
     private static let cacheByteBudget = 64 * 1024 * 1024
-    private var captureTask: Task<Void, Never>?
     private var warmTask: Task<Void, Never>?
     private var activationToken: NSObjectProtocol?
     private var pendingWarmPid: pid_t?
@@ -68,15 +67,15 @@ package final class WindowPreviewProvider: @unchecked Sendable {
     /// Refreshes thumbnails for the previewable `items`, invoking `onUpdate`
     /// on the main thread as each capture lands. Earlier entries are captured
     /// first, so pass items in display order. Tab entries share their host
-    /// window's capture, so each backing window is captured once.
+    /// window's capture, so each backing window is captured once. The caller
+    /// owns the returned task and cancels it when its panel closes or refreshes.
     package func refreshPreviews(for items: [SwitcherItem],
                          maxPixelSize: CGFloat = defaultMaxPixelSize,
                          excludedAppsKey: String,
-                         onUpdate: @escaping @MainActor @Sendable (CGWindowID, CGImage) -> Void) {
+                         onUpdate: @escaping @MainActor @Sendable (CGWindowID, CGImage) -> Void) -> Task<Void, Never>? {
         guard Permissions.screenRecordingGranted, Self.screenIsInView(),
               !Self.captureIsPaused(excludedAppsKey: excludedAppsKey) else {
-            cancel()
-            return
+            return nil
         }
 
         var seen = Set<CGWindowID>()
@@ -91,7 +90,6 @@ package final class WindowPreviewProvider: @unchecked Sendable {
                                  isMinimized: item.isMinimized)
         }
 
-        captureTask?.cancel()
         // Never prune to the caller's subset: Dock preview refreshes a single
         // app through this same provider, and under Stage Manager a parked
         // window cannot be recaptured — an evicted preview is gone until that
@@ -99,7 +97,7 @@ package final class WindowPreviewProvider: @unchecked Sendable {
         // then bound memory by dropping the least recently used extras.
         pruneCache(keeping: seen)
 
-        captureTask = Task(priority: .userInitiated) { [weak self] in
+        return Task(priority: .userInitiated) { [weak self] in
             guard let self else { return }
             // Primary path: window-server captures are synchronous, full
             // resolution and cover minimized/other-Space windows. Verified on
@@ -387,11 +385,6 @@ package final class WindowPreviewProvider: @unchecked Sendable {
         context.interpolationQuality = scale < 1 ? .high : .default
         context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(scaledWidth), height: CGFloat(scaledHeight)))
         return context.makeImage() ?? image
-    }
-
-    package func cancel() {
-        captureTask?.cancel()
-        captureTask = nil
     }
 
     // MARK: - Cache lifetime
