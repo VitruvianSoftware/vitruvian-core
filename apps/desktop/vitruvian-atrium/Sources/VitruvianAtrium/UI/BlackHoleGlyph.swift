@@ -157,7 +157,7 @@ package enum BlackHoleGlyph {
     }
 
     /// The given state image with a red slashed microphone beside it, shown
-    /// while the mute indicator option is on and the mic is muted. The badge
+    /// while the mute indicator option is on and Mic Mute is on. The badge
     /// is a real color, so the composite can't stay a template image; the
     /// drawing handler runs against the destination appearance, which keeps a
     /// template underlying glyph legible on both light and dark menu bars.

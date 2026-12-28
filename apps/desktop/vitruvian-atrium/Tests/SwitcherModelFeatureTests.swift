@@ -6440,10 +6440,15 @@ enum SwitcherModelFeatureTests {
                                                   commitWhenReady: false,
                                                   matchesShortcut: false) == .swallow
                && SwitcherSupport.pendingKeyDecision(sessionIsActive: false,
+                                                     hasPendingStart: true,
+                                                     commitWhenReady: false,
+                                                     matchesShortcut: false,
+                                                     isEscape: true) == .cancelAndSwallow
+               && SwitcherSupport.pendingKeyDecision(sessionIsActive: false,
                                                       hasPendingStart: true,
                                                       commitWhenReady: true,
                                                       matchesShortcut: false) == .cancelAndSwallow,
-               "App Switcher owns keys during enumeration and cancels a late commit before typing leaks")
+               "App Switcher owns keys during enumeration and cancels a late or Escape-aborted start")
         suite.expect(SwitcherSupport.pendingKeyDecision(sessionIsActive: false,
                                                   hasPendingStart: true,
                                                   commitWhenReady: false,

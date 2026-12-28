@@ -246,14 +246,21 @@ package final class AudioInputDeviceManager: ObservableObject {
             guard let self else { return }
             // Serialize with mute itself, including a mute requested while
             // this adjustment was waiting for the audio device.
+            let gain = Float32(clamped)
+            let deviceID = device.audioObjectID
             micMute.withUnmutedInput(lifetime: muteLifetime) {
-                guard self.volumeWriteLock.withLock({ self.volumeWriteLifetime == lifetime }),
-                      self.defaultInputDeviceUID() == uid else { return }
-                var deviceUID: CFString = "" as CFString
-                guard self.read(device.audioObjectID, kAudioDevicePropertyDeviceUID, &deviceUID),
-                      deviceUID as String == uid,
-                      self.volumeWriteLock.withLock({ self.volumeWriteLifetime == lifetime }) else { return }
-                _ = self.setInputVolume(Float32(clamped), for: device.audioObjectID)
+                self.writeInputVolume(on: deviceID) { address in
+                    micMute.writeMixerGain(for: uid, isCurrent: {
+                        self.defaultInputDeviceID() == deviceID && self.inputDeviceUID(for: deviceID) == uid
+                            && micMute.inputVolumeAdjustmentLifetime == muteLifetime
+                            && self.volumeWriteLock.withLock { self.volumeWriteLifetime == lifetime }
+                    }) {
+                        var address = address
+                        var value = gain
+                        return self.environment.hal.setPropertyData(deviceID, &address, 0, nil,
+                                                                   UInt32(MemoryLayout<Float32>.size), &value)
+                    }
+                }
             }
             self.environment.main {
                 guard self.volumeWriteLock.withLock({ self.volumeWriteLifetime == lifetime }) else { return }
@@ -400,12 +407,12 @@ package final class AudioInputDeviceManager: ObservableObject {
               let device = devices.first(where: { $0.uid == savedUID }) else {
             let volume = resolution.effectiveUID
                 .flatMap { uid in devices.first(where: { $0.uid == uid }) }
-                .flatMap { inputVolume(for: $0.audioObjectID) }
+                .flatMap { volumeReading(on: $0.audioObjectID, uid: $0.uid)?.gain }
             return RefreshSnapshot(savedUID: savedUID,
                                    currentUID: currentUID,
                                    devices: devices,
                                    resolution: resolution,
-                                   inputVolume: volume.map(Double.init),
+                                   inputVolume: volume,
                                    volumeGeneration: request.volumeGeneration,
                                    applied: nil)
         }
@@ -418,7 +425,7 @@ package final class AudioInputDeviceManager: ObservableObject {
                                currentUID: currentUID,
                                devices: devices,
                                resolution: resolution,
-                               inputVolume: inputVolume(for: device.audioObjectID).map(Double.init),
+                               inputVolume: volumeReading(on: device.audioObjectID, uid: device.uid)?.gain,
                                volumeGeneration: request.volumeGeneration,
                                applied: AppliedInput(device: device,
                                                      status: status,
@@ -628,7 +635,7 @@ package final class AudioInputDeviceManager: ObservableObject {
     }
 
     private func scheduleVolumeRefresh(for deviceID: AudioObjectID) {
-        guard listenerInstalled, volumeDeviceID == deviceID else { return }
+        guard listenerInstalled, volumeDeviceID == deviceID, let uid = effectiveInputDeviceUID else { return }
         volumeRefreshGeneration &+= 1
         let generation = volumeRefreshGeneration
         // A drag can emit several property notifications for each step. Read
@@ -637,18 +644,27 @@ package final class AudioInputDeviceManager: ObservableObject {
             guard let self,
                   self.listenerInstalled,
                   self.volumeDeviceID == deviceID,
+                  self.effectiveInputDeviceUID == uid,
                   self.volumeRefreshGeneration == generation else { return }
             self.environment.halQueue.async { [weak self] in
-                guard let self else { return }
-                let volume = self.inputVolume(for: deviceID).map(Double.init)
+                guard let self, let reading = self.volumeReading(on: deviceID, uid: uid) else { return }
                 self.environment.main {
                     guard self.listenerInstalled,
                           self.volumeDeviceID == deviceID,
+                          self.effectiveInputDeviceUID == reading.uid,
                           self.volumeRefreshGeneration == generation else { return }
-                    if self.inputVolume != volume { self.inputVolume = volume }
+                    if self.inputVolume != reading.gain { self.inputVolume = reading.gain }
                 }
             }
         }
+    }
+
+    /// A matching device can legitimately have no readable gain.
+    nonisolated private func volumeReading(on deviceID: AudioObjectID, uid: String) -> (uid: String, gain: Double?)? {
+        guard inputDeviceUID(for: deviceID) == uid else { return nil }
+        let gain = inputVolume(for: deviceID).map(Double.init)
+        guard inputDeviceUID(for: deviceID) == uid else { return nil }
+        return (uid, gain)
     }
 
     nonisolated private func isSettable(_ deviceID: AudioObjectID,
@@ -689,31 +705,19 @@ package final class AudioInputDeviceManager: ObservableObject {
         return min(max(channelVolumes.reduce(0, +) / Float32(channelVolumes.count), 0), 1)
     }
 
-    nonisolated private func setInputVolume(_ volume: Float32, for deviceID: AudioObjectID) -> Bool {
-        let clamped = min(max(volume, 0), 1)
+    nonisolated private func writeInputVolume(on deviceID: AudioObjectID,
+                                              write: (AudioObjectPropertyAddress) -> OSStatus?) {
         // Prefer a master control and stop at the first successful selector so
         // devices exposing both master and channels keep their channel balance.
         for var address in Self.mainInputVolumeAddresses() where isSettable(deviceID, &address) {
-            var nextVolume = clamped
-            if environment.hal.setPropertyData(deviceID, &address, 0, nil,
-                                               UInt32(MemoryLayout<Float32>.size),
-                                               &nextVolume) == noErr {
-                return true
-            }
+            guard let status = write(address), status != noErr else { return }
         }
 
         // With no usable master, every writable channel must be updated or a
         // channel-only microphone would remain partially unchanged.
-        var applied = false
         for var address in channelInputVolumeAddresses(for: deviceID) where isSettable(deviceID, &address) {
-            var nextVolume = clamped
-            if environment.hal.setPropertyData(deviceID, &address, 0, nil,
-                                               UInt32(MemoryLayout<Float32>.size),
-                                               &nextVolume) == noErr {
-                applied = true
-            }
+            guard write(address) != nil else { return }
         }
-        return applied
     }
 
     nonisolated private func inputDevices(defaultUID: String?) -> [MixerInputDevice] {
@@ -748,10 +752,7 @@ package final class AudioInputDeviceManager: ObservableObject {
                 continue
             }
 
-            var uidRef: CFString = "" as CFString
-            guard read(deviceID, kAudioDevicePropertyDeviceUID, &uidRef) else { continue }
-            let uid = uidRef as String
-            guard !uid.isEmpty else { continue }
+            guard let uid = inputDeviceUID(for: deviceID) else { continue }
 
             var nameRef: CFString = "" as CFString
             let name = read(deviceID, kAudioObjectPropertyName, &nameRef)
@@ -786,14 +787,23 @@ package final class AudioInputDeviceManager: ObservableObject {
             && size >= MemoryLayout<AudioObjectID>.size
     }
 
-    nonisolated private func defaultInputDeviceUID() -> String? {
+    nonisolated private func defaultInputDeviceID() -> AudioObjectID? {
         var defaultDevice = AudioObjectID(0)
         guard read(AudioObjectID(kAudioObjectSystemObject),
                    kAudioHardwarePropertyDefaultInputDevice, &defaultDevice),
               defaultDevice != 0 else { return nil }
+        return defaultDevice
+    }
+
+    nonisolated private func inputDeviceUID(for deviceID: AudioObjectID) -> String? {
         var uidRef: CFString = "" as CFString
-        guard read(defaultDevice, kAudioDevicePropertyDeviceUID, &uidRef) else { return nil }
-        return uidRef as String
+        guard read(deviceID, kAudioDevicePropertyDeviceUID, &uidRef) else { return nil }
+        let uid = uidRef as String
+        return uid.isEmpty ? nil : uid
+    }
+
+    nonisolated private func defaultInputDeviceUID() -> String? {
+        defaultInputDeviceID().flatMap(inputDeviceUID(for:))
     }
 
     @discardableResult

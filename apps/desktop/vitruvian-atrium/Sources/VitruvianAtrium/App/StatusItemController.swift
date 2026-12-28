@@ -173,9 +173,10 @@ final class StatusItemController {
             .sink { [weak self] _ in self?.updateIconAppearance() }
             .store(in: &cancellables)
 
-        MicMuteService.shared.$isMuted
+        let micMute = MicMuteService.shared
+        micMute.$isMuted.combineLatest(micMute.$warning)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.updateIconAppearance() }
+            .sink { [weak self] _ in self?.refresh() }
             .store(in: &cancellables)
 
         let awake = KeepAwakeManager.shared
@@ -345,7 +346,7 @@ final class StatusItemController {
     /// Reflects keep-awake state and an available update in the icon. Updates
     /// keep the blue attention glyph; an active session uses the chosen icon.
     /// With the mute indicator option on, a red slashed mic joins the glyph
-    /// while the microphone is muted, whatever the underlying state. The
+    /// while Mic Mute is on, whatever the underlying state. The
     /// glyph can also hide entirely while metrics render in the title (user
     /// option); the decision reads the button's actual title, so it must run
     /// AFTER refresh() writes it — refresh() calls this at its end.
@@ -560,7 +561,7 @@ final class StatusItemController {
             }
         }
 
-        let toolTip: String
+        var toolTip: String
         if manager.isActive {
             if manager.sessionTrigger == .automation {
                 toolTip = FeatureStrings.keepAwakeAutomation(L10n.shared.language)
@@ -573,6 +574,9 @@ final class StatusItemController {
             }
         } else {
             toolTip = strings.statusIdleTooltip
+        }
+        if UserDefaults.standard.bool(forKey: DefaultsKey.micMuteMenuBarIndicator), let warning = MicMuteService.shared.warning {
+            toolTip += "\n" + warning.message
         }
         if button.toolTip != toolTip {
             button.toolTip = toolTip

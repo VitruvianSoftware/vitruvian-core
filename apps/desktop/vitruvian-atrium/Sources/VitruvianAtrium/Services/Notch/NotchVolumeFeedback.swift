@@ -24,6 +24,9 @@ package final class NotchVolumeFeedback {
         /// The output in use, when it is known: its name and whether it is
         /// worn, so the notice can show it in place of a speaker.
         package var device: () -> (name: String, isHeadphones: Bool)?
+        /// True when the active output is a monitor speaker routed over DDC,
+        /// where 0% volume is not the same as an audio mute.
+        package var outputIsMonitorSpeakers: () -> Bool
         /// The output's lifetime and key generation: a native key's level
         /// change counts only while both are the ones it was pressed in.
         package var lifetime: () -> UUID
@@ -32,6 +35,7 @@ package final class NotchVolumeFeedback {
         package init(volume: @escaping () -> Double?, muted: @escaping () -> Bool?,
                      deviceUID: @escaping () -> String?, changes: @escaping () -> AnyPublisher<String?, Never>,
                      device: @escaping () -> (name: String, isHeadphones: Bool)? = { nil },
+                     outputIsMonitorSpeakers: @escaping () -> Bool = { false },
                      lifetime: @escaping () -> UUID = { Output.unchangingLifetime },
                      keyGeneration: @escaping () -> Int = { 0 }) {
             self.volume = volume
@@ -39,6 +43,7 @@ package final class NotchVolumeFeedback {
             self.deviceUID = deviceUID
             self.changes = changes
             self.device = device
+            self.outputIsMonitorSpeakers = outputIsMonitorSpeakers
             self.lifetime = lifetime
             self.keyGeneration = keyGeneration
         }
@@ -62,6 +67,7 @@ package final class NotchVolumeFeedback {
                        return mixer.outputDevices.first { $0.uid == mixer.currentOutputDeviceUID }
                            .map { (name: $0.name, isHeadphones: $0.isHeadphones) }
                    },
+                   outputIsMonitorSpeakers: { AppVolumeMixer.shared.outputIsMonitorSpeakers },
                    lifetime: { AppVolumeMixer.shared.currentOutputControlLifetime },
                    keyGeneration: { AppVolumeMixer.shared.currentOutputKeyGeneration })
         }
@@ -196,11 +202,16 @@ package final class NotchVolumeFeedback {
         if let device = output.device(), device.isHeadphones {
             symbol = NotchAccessorySupport.symbol(for: .audio, name: device.name)
         } else {
-            symbol = value == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill"
+            let showsMute = muted == true || (!output.outputIsMonitorSpeakers() && value == 0)
+            symbol = showsMute ? "speaker.slash.fill" : "speaker.wave.2.fill"
         }
-        return island.show(NotchNotice(event: .volume, title: FeatureStrings.notch(L10n.shared.language).volume,
-                                       detail: "\(Int((value * 100).rounded()))%",
-                                       symbol: symbol, level: value))
+        let language = L10n.shared.language
+        let percent = Int((value * 100).rounded())
+        return island.show(NotchNotice(event: .volume, title: FeatureStrings.notch(language).volume,
+                                       detail: "\(percent)%", symbol: symbol,
+                                       accessibilityDetail: muted == true
+                                           ? FeatureStrings.brightness(language).mutedVolumeDescription(percent: percent) : nil,
+                                       level: value))
     }
 
     private func volumeChanged(_ volume: Double?, muted: Bool?) {

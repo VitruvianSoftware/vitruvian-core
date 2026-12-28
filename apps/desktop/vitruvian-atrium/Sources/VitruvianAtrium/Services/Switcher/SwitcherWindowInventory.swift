@@ -26,15 +26,123 @@ package struct SwitcherInventorySpaces {
 /// walk runs on `queue` and main adopts its result.
 @MainActor
 package final class SwitcherWindowInventory {
+    package struct Environment: Sendable {
+        package var startEvents: @MainActor @Sendable (@escaping @MainActor @Sendable (SwitcherWindowEvents.Event) -> Void) -> Bool
+        package var watchEvents: @MainActor @Sendable (Set<CGWindowID>) -> Bool
+        package var stopEvents: @MainActor @Sendable () -> Void
+        package var visibleSpaces: @MainActor @Sendable () -> Set<UInt64>?
+        package var ownWindows: @MainActor @Sendable () -> [Int]
+        package var frontmostPID: @MainActor @Sendable () -> pid_t?
+        package var focusedWindows: @MainActor @Sendable () -> [CGWindowID]
+        package var recordFocus: @MainActor @Sendable (CGWindowID, pid_t) -> Void
+        package var accessibilityGranted: @MainActor @Sendable () -> Bool
+        package var runningApplications: @Sendable () -> [WindowEnumerator.AppSnapshot]
+        package var snapshot: @MainActor @Sendable () -> WindowEnumerator.Snapshot
+        package var rememberWindows: @Sendable (WindowEnumerator.Snapshot, pid_t?, @escaping @Sendable () -> Bool) -> WindowEnumerator.WindowList
+        package var windowInfo: @Sendable (CGWindowID) -> (owner: pid_t, layer: Int)?
+        package var isRegularApp: @Sendable (pid_t) -> Bool
+        package var observeWorkspace: Bool
+        package var enqueueDiscovery: @MainActor @Sendable (@escaping @Sendable () -> Void) -> Void
+        package var enqueueScan: @MainActor @Sendable (@escaping @Sendable () -> Void) -> Void
+        package var enqueueMain: @Sendable (@escaping @MainActor @Sendable () -> Void) -> Void
+        package var scheduleDebounce: @MainActor @Sendable (@escaping @MainActor @Sendable () -> Void) -> () -> Void
+
+        package init(
+            startEvents: @escaping @MainActor @Sendable (@escaping @MainActor @Sendable (SwitcherWindowEvents.Event) -> Void) -> Bool,
+            watchEvents: @escaping @MainActor @Sendable (Set<CGWindowID>) -> Bool,
+            stopEvents: @escaping @MainActor @Sendable () -> Void,
+            visibleSpaces: @escaping @MainActor @Sendable () -> Set<UInt64>?,
+            ownWindows: @escaping @MainActor @Sendable () -> [Int],
+            frontmostPID: @escaping @MainActor @Sendable () -> pid_t?,
+            focusedWindows: @escaping @MainActor @Sendable () -> [CGWindowID],
+            recordFocus: @escaping @MainActor @Sendable (CGWindowID, pid_t) -> Void,
+            accessibilityGranted: @escaping @MainActor @Sendable () -> Bool,
+            runningApplications: @escaping @Sendable () -> [WindowEnumerator.AppSnapshot],
+            snapshot: @escaping @MainActor @Sendable () -> WindowEnumerator.Snapshot,
+            rememberWindows: @escaping @Sendable (WindowEnumerator.Snapshot, pid_t?, @escaping @Sendable () -> Bool) -> WindowEnumerator.WindowList,
+            windowInfo: @escaping @Sendable (CGWindowID) -> (owner: pid_t, layer: Int)?,
+            isRegularApp: @escaping @Sendable (pid_t) -> Bool,
+            observeWorkspace: Bool = true,
+            enqueueDiscovery: @escaping @MainActor @Sendable (@escaping @Sendable () -> Void) -> Void,
+            enqueueScan: @escaping @MainActor @Sendable (@escaping @Sendable () -> Void) -> Void,
+            enqueueMain: @escaping @Sendable (@escaping @MainActor @Sendable () -> Void) -> Void,
+            scheduleDebounce: @escaping @MainActor @Sendable (@escaping @MainActor @Sendable () -> Void) -> () -> Void
+        ) {
+            self.startEvents = startEvents
+            self.watchEvents = watchEvents
+            self.stopEvents = stopEvents
+            self.visibleSpaces = visibleSpaces
+            self.ownWindows = ownWindows
+            self.frontmostPID = frontmostPID
+            self.focusedWindows = focusedWindows
+            self.recordFocus = recordFocus
+            self.accessibilityGranted = accessibilityGranted
+            self.runningApplications = runningApplications
+            self.snapshot = snapshot
+            self.rememberWindows = rememberWindows
+            self.windowInfo = windowInfo
+            self.isRegularApp = isRegularApp
+            self.observeWorkspace = observeWorkspace
+            self.enqueueDiscovery = enqueueDiscovery
+            self.enqueueScan = enqueueScan
+            self.enqueueMain = enqueueMain
+            self.scheduleDebounce = scheduleDebounce
+        }
+
+        package static var live: Environment {
+            let queue = DispatchQueue(label: "com.vitruviansoftware.vitruvian.switcher.inventory", qos: .userInitiated)
+            let discoveryQueue = DispatchQueue(label: "com.vitruviansoftware.vitruvian.switcher.discovery", qos: .utility)
+            return Environment(
+                startEvents: { SwitcherWindowEvents.shared.start(handler: $0) },
+                watchEvents: { SwitcherWindowEvents.shared.watch($0) },
+                stopEvents: { SwitcherWindowEvents.shared.stop() },
+                visibleSpaces: { SpaceWindowBridge.topology()?.visibleSpaces },
+                ownWindows: { NSApp.windows.map(\.windowNumber) },
+                frontmostPID: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+                focusedWindows: { WindowUseTracker.shared.windows },
+                recordFocus: { WindowUseTracker.shared.recordObservedFocus(windowID: $0, pid: $1) },
+                accessibilityGranted: { Permissions.shared.accessibility },
+                runningApplications: { WindowEnumerator.runningApplications() },
+                snapshot: { WindowEnumerator.snapshot(includingRunningApps: false) },
+                rememberWindows: { WindowEnumerator.rememberSwitcherWindows(snapshot: $0, filterPID: $1, isCancelled: $2) },
+                windowInfo: { windowID in
+                    let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]]
+                    guard let window = info?.first,
+                          let owner = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                          let layer = (window[kCGWindowLayer as String] as? NSNumber)?.intValue else { return nil }
+                    return (owner, layer)
+                },
+                isRegularApp: { NSRunningApplication(processIdentifier: $0)?.activationPolicy == .regular },
+                observeWorkspace: true,
+                enqueueDiscovery: { discoveryQueue.async(execute: $0) },
+                enqueueScan: { queue.async(execute: $0) },
+                enqueueMain: { work in DispatchQueue.main.async { work() } },
+                scheduleDebounce: { body in
+                    let work = DispatchWorkItem(block: body)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+                    return { work.cancel() }
+                }
+            )
+        }
+    }
+
+    private struct EmptySelectionRefresh: Equatable {
+        let generation: UInt64
+        let isFollowup: Bool
+        var discoveries: Set<CGWindowID>
+        var completed = false
+    }
+
     private var remembered = WindowEnumerator.WindowList(items: [], sourceItems: [])
     private var observers: [NSObjectProtocol] = []
     private var screenObservers: [NSObjectProtocol] = []
-    private var pendingRefresh: DispatchWorkItem?
+    private var cancelPendingRefresh: (() -> Void)?
     private var refreshInFlight = false
     private var spaces = SwitcherInventorySpaces()
     private var fallbackTimer: Timer?
     private var observesWindowEvents = false
     private var needsFullRefresh = false
+    private var emptySelectionRefresh: EmptySelectionRefresh?
     private var pendingPIDs: Set<pid_t> = []
     private var pendingWindowIDs: Set<CGWindowID> = []
     private var destroyedDuringRefresh: Set<CGWindowID> = []
@@ -43,38 +151,45 @@ package final class SwitcherWindowInventory {
     /// Written on main under `lifetimeLock`. Main reads it as it is; a walk or
     /// a lookup on a queue reads it under the lock.
     nonisolated(unsafe) private var lifetime: UUID?
-    private let queue = DispatchQueue(label: "com.vitruviansoftware.vitruvian.switcher.inventory", qos: .userInitiated)
-    private let discoveryQueue = DispatchQueue(label: "com.vitruviansoftware.vitruvian.switcher.discovery", qos: .utility)
+    private let environment: Environment
+    private let defaults: UserDefaults
     private let titles = SwitcherWindowTitles()
 
-    var onReady: (([SwitcherItem]) -> Void)?
-    private(set) var isReady = false
+    package var onReady: (([SwitcherItem]) -> Void)?
+    package private(set) var isReady = false
 
-    func start() {
+    package init(environment: Environment = .live, defaults: UserDefaults = .standard) {
+        self.environment = environment
+        self.defaults = defaults
+    }
+
+    package func start() {
         guard lifetime == nil else { return }
         lifetimeLock.withLock { lifetime = UUID() }
         titles.onChange = { [weak self] pid in self?.invalidate(pid: pid) }
-        observesWindowEvents = SwitcherWindowEvents.shared.start { [weak self] event in self?.receive(event) }
-        setFallbackPolling(!observesWindowEvents)
-        _ = spaces.changed(to: SpaceWindowBridge.topology()?.visibleSpaces, notified: false)
-        let center = NSWorkspace.shared.notificationCenter
-        let notifications = [NSWorkspace.didLaunchApplicationNotification,
-                             NSWorkspace.didTerminateApplicationNotification,
-                             NSWorkspace.didActivateApplicationNotification,
-                             NSWorkspace.didHideApplicationNotification,
-                             NSWorkspace.didUnhideApplicationNotification,
-                             NSWorkspace.activeSpaceDidChangeNotification,
-                             NSWorkspace.didWakeNotification]
-        observers = notifications.map { name in
-            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                let name = note.name
-                let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?
-                    .processIdentifier
-                // Delivered on the main queue.
-                MainActor.assumeIsolated { self?.workspaceChanged(name, pid: pid) }
+        observesWindowEvents = environment.startEvents { [weak self] event in self?.receive(event) }
+        if environment.observeWorkspace { setFallbackPolling(!observesWindowEvents) }
+        _ = spaces.changed(to: environment.visibleSpaces(), notified: false)
+        if environment.observeWorkspace {
+            let center = NSWorkspace.shared.notificationCenter
+            let notifications = [NSWorkspace.didLaunchApplicationNotification,
+                                 NSWorkspace.didTerminateApplicationNotification,
+                                 NSWorkspace.didActivateApplicationNotification,
+                                 NSWorkspace.didHideApplicationNotification,
+                                 NSWorkspace.didUnhideApplicationNotification,
+                                 NSWorkspace.activeSpaceDidChangeNotification,
+                                 NSWorkspace.didWakeNotification]
+            observers = notifications.map { name in
+                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                    let name = note.name
+                    let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?
+                        .processIdentifier
+                    // Delivered on the main queue.
+                    MainActor.assumeIsolated { self?.workspaceChanged(name, pid: pid) }
+                }
             }
+            screenObservers = Self.observeScreenChanges { [weak self] in self?.invalidate(pid: $0) }
         }
-        screenObservers = Self.observeScreenChanges { [weak self] in self?.invalidate(pid: $0) }
         needsFullRefresh = true
         refresh()
     }
@@ -126,33 +241,42 @@ package final class SwitcherWindowInventory {
         }
     }
 
-    func stop() {
+    package func stop() {
         lifetimeLock.withLock { lifetime = nil }
         setFallbackPolling(false)
         spaces = SwitcherInventorySpaces()
-        pendingRefresh?.cancel()
-        pendingRefresh = nil
+        cancelPendingRefresh?()
+        cancelPendingRefresh = nil
         refreshInFlight = false
         needsFullRefresh = false
+        emptySelectionRefresh = nil
         pendingPIDs = []
         pendingWindowIDs = []
         for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         observers = []
         for observer in screenObservers { NotificationCenter.default.removeObserver(observer) }
         screenObservers = []
-        SwitcherWindowEvents.shared.stop()
+        environment.stopEvents()
         titles.stop()
         remembered = WindowEnumerator.WindowList(items: [], sourceItems: [])
         isReady = false
     }
 
-    func selection(
+    package func excludesFrontmostApp(pid: pid_t, regularBundleIdentifier: String?) -> Bool {
+        SwitcherWindowSelection.excludesFrontmostApp(pid: pid, regularBundleIdentifier: regularBundleIdentifier,
+                                                     remembered: remembered, defaults: defaults)
+    }
+
+    package func selection(
+        for generation: UInt64,
         scope: SwitcherSessionScope,
         frontmostPID: pid_t,
         displayScope: WindowEnumerator.DisplayScope?
-    ) -> (list: WindowEnumerator.WindowList, focusedWindowID: CGWindowID?) {
+    ) -> (list: WindowEnumerator.WindowList, focusedWindowID: CGWindowID?)? {
+        // An older scan may publish while this shortcut's confirmation is queued.
+        if let request = emptySelectionRefresh, request.generation == generation, !request.completed { return nil }
         let appPID = SwitcherSupport.appPID(forFrontmost: frontmostPID, items: remembered.items)
-        let focused = WindowUseTracker.shared.windows.first { id in
+        let focused = environment.focusedWindows().first { id in
             remembered.items.contains { $0.windowID == id && $0.pid == appPID && $0.isOnScreen && !$0.isMinimized }
         }
         let list = SwitcherWindowSelection.select(
@@ -160,9 +284,29 @@ package final class SwitcherWindowInventory {
             scope: scope,
             frontmostPID: frontmostPID,
             focusedWindowID: focused,
-            displayScope: displayScope)
-        titles.refreshUnobserved(in: list.items, accessibilityGranted: Permissions.shared.accessibility)
+            displayScope: displayScope,
+            defaults: defaults)
+        if list.items.isEmpty, !confirmedEmptySelection(for: generation) { return nil }
+        emptySelectionRefresh = nil
+        titles.refreshUnobserved(in: list.items, accessibilityGranted: environment.accessibilityGranted())
         return (list, focused)
+    }
+
+    private func confirmedEmptySelection(for generation: UInt64) -> Bool {
+        let isFollowup = emptySelectionRefresh?.generation == generation
+        if let request = emptySelectionRefresh, isFollowup {
+            // If a window event overtook the scan, include the work already known
+            // at its return. Later background traffic cannot prolong this request.
+            if request.isFollowup || (pendingWindowIDs.isEmpty && pendingPIDs.isEmpty && !needsFullRefresh) {
+                return true
+            }
+        }
+        // The shortcut can beat even the notification that introduces a new window.
+        let discoveries = isFollowup ? pendingWindowIDs : []
+        emptySelectionRefresh = EmptySelectionRefresh(generation: generation, isFollowup: isFollowup,
+                                                     discoveries: discoveries)
+        if discoveries.isEmpty { invalidate() }
+        return false
     }
 
     func contains(_ item: SwitcherItem) -> Bool {
@@ -170,17 +314,17 @@ package final class SwitcherWindowInventory {
     }
 
     /// The shortcut can precede the workspace notification for its new Space.
-    func readyForSession(currentSpaceOnly: Bool) -> Bool {
+    package func readyForSession(currentSpaceOnly: Bool) -> Bool {
         if currentSpaceOnly { checkSpaces(notified: false) }
         return isReady
     }
 
     private func checkSpaces(notified: Bool) {
-        guard spaces.changed(to: SpaceWindowBridge.topology()?.visibleSpaces, notified: notified) else { return }
+        guard spaces.changed(to: environment.visibleSpaces(), notified: notified) else { return }
         isReady = false
         needsFullRefresh = true
-        pendingRefresh?.cancel()
-        pendingRefresh = nil
+        cancelPendingRefresh?()
+        cancelPendingRefresh = nil
         refresh()
     }
 
@@ -207,16 +351,16 @@ package final class SwitcherWindowInventory {
         case .changed(let id), .destroyed(let id), .focused(let id):
             windowID = id
         }
-        guard !NSApp.windows.contains(where: { SwitcherWindowEvents.matchesWindowNumber($0.windowNumber, windowID: windowID) }) else {
+        guard !environment.ownWindows().contains(where: { SwitcherWindowEvents.matchesWindowNumber($0, windowID: windowID) }) else {
             return
         }
         let item = remembered.items.first { $0.windowID == windowID }
         switch event {
         case .focused:
             if let item,
-               let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+               let frontPID = environment.frontmostPID(),
                item.pid == frontPID || item.windowOwnerPID == frontPID {
-                WindowUseTracker.shared.recordObservedFocus(windowID: windowID, pid: frontPID)
+                environment.recordFocus(windowID, frontPID)
             } else if item == nil {
                 discover(windowID)
             }
@@ -235,16 +379,22 @@ package final class SwitcherWindowInventory {
 
     private func discover(_ windowID: CGWindowID) {
         guard let generation = lifetime, pendingWindowIDs.insert(windowID).inserted else { return }
-        discoveryQueue.async { [weak self] in
+        let windowInfo = environment.windowInfo
+        let isRegularApp = environment.isRegularApp
+        let enqueueMain = environment.enqueueMain
+        environment.enqueueDiscovery { [weak self] in
             guard let self, self.lifetimeLock.withLock({ self.lifetime == generation }) else { return }
-            let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]]
-            let window = info?.first
-            let owner = (window?[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
-            let layer = (window?[kCGWindowLayer as String] as? NSNumber)?.intValue
-            let regular = owner.flatMap { NSRunningApplication(processIdentifier: $0) }?.activationPolicy == .regular
-            DispatchQueue.main.async { [weak self] in
+            let info = windowInfo(windowID)
+            let owner = info?.owner
+            let layer = info?.layer
+            let regular = owner.map(isRegularApp) ?? false
+            enqueueMain { [weak self] in
                 guard let self, self.lifetime == generation else { return }
                 self.pendingWindowIDs.remove(windowID)
+                if self.emptySelectionRefresh?.discoveries.remove(windowID) != nil,
+                   self.emptySelectionRefresh?.discoveries.isEmpty == true {
+                    self.invalidate()
+                }
                 guard layer == 0, let owner, owner != ProcessInfo.processInfo.processIdentifier else { return }
                 self.invalidate(pid: regular ? owner : nil)
             }
@@ -268,24 +418,28 @@ package final class SwitcherWindowInventory {
     private func refresh() {
         guard let generation = lifetime, !refreshInFlight,
               needsFullRefresh || !pendingPIDs.isEmpty else { return }
-        pendingRefresh = nil
+        cancelPendingRefresh = nil
         let spaceRevision = spaces.revision
+        let sessionRefresh = emptySelectionRefresh
         let pids = needsFullRefresh ? nil : pendingPIDs
         needsFullRefresh = false
         pendingPIDs = []
         destroyedDuringRefresh = []
         terminatedDuringRefresh = []
         refreshInFlight = true
-        let appKitSnapshot = WindowEnumerator.snapshot(includingRunningApps: false)
+        let appKitSnapshot = environment.snapshot()
+        let runningApplications = environment.runningApplications
+        let rememberWindows = environment.rememberWindows
+        let enqueueMain = environment.enqueueMain
         let isCancelled: @Sendable () -> Bool = { [weak self] in
             guard let self else { return true }
             return self.lifetimeLock.withLock { self.lifetime != generation }
         }
-        queue.async { [weak self] in
+        environment.enqueueScan { [weak self] in
             guard !isCancelled() else { return }
             let snapshot = WindowEnumerator.Snapshot(
                 accessibilityGranted: appKitSnapshot.accessibilityGranted,
-                runningApps: WindowEnumerator.runningApplications(),
+                runningApps: runningApplications(),
                 ownWindowTitles: appKitSnapshot.ownWindowTitles,
                 screenFrames: appKitSnapshot.screenFrames,
                 displayIDsByUUID: appKitSnapshot.displayIDsByUUID)
@@ -294,7 +448,7 @@ package final class SwitcherWindowInventory {
                 var combined = WindowEnumerator.WindowList(items: [], sourceItems: [])
                 for pid in pids {
                     guard !isCancelled() else { return }
-                    let part = WindowEnumerator.rememberSwitcherWindows(snapshot: snapshot, filterPID: pid, isCancelled: isCancelled)
+                    let part = rememberWindows(snapshot, pid, isCancelled)
                     combined.items += part.items.filter { $0.pid == pid }
                     combined.bundleIdentifiers.merge(part.bundleIdentifiers) { _, new in new }
                     combined.nativeFullscreenWindowIDs.formUnion(part.nativeFullscreenWindowIDs)
@@ -304,14 +458,18 @@ package final class SwitcherWindowInventory {
                 }
                 result = combined
             } else {
-                result = WindowEnumerator.rememberSwitcherWindows(snapshot: snapshot, isCancelled: isCancelled)
+                result = rememberWindows(snapshot, nil, isCancelled)
             }
-            DispatchQueue.main.async { [weak self] in
+            enqueueMain { [weak self] in
                 guard let self, !isCancelled() else { return }
                 self.refreshInFlight = false
                 guard self.spaces.revision == spaceRevision else {
                     self.refresh()
                     return
+                }
+                if pids == nil, let sessionRefresh, sessionRefresh.discoveries.isEmpty,
+                   self.emptySelectionRefresh == sessionRefresh {
+                    self.emptySelectionRefresh?.completed = true
                 }
                 self.adopt(result, replacing: pids)
                 if self.needsFullRefresh || !self.pendingPIDs.isEmpty { self.invalidatePendingRefresh() }
@@ -320,14 +478,12 @@ package final class SwitcherWindowInventory {
     }
 
     private func invalidatePendingRefresh() {
-        guard let generation = lifetime, !refreshInFlight, pendingRefresh == nil else { return }
-        let work = DispatchWorkItem { [weak self] in
+        guard let generation = lifetime, !refreshInFlight, cancelPendingRefresh == nil else { return }
+        cancelPendingRefresh = environment.scheduleDebounce { [weak self] in
             guard let self, self.lifetime == generation else { return }
-            self.pendingRefresh = nil
+            self.cancelPendingRefresh = nil
             self.refresh()
         }
-        pendingRefresh = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
 
     private func adopt(_ result: WindowEnumerator.WindowList, replacing pids: Set<pid_t>?) {
@@ -349,8 +505,8 @@ package final class SwitcherWindowInventory {
         let currentIDs = Set(updated.items.compactMap(\.windowID))
         updated.accessibilityElements = updated.accessibilityElements.filter { currentIDs.contains($0.key) }
         remembered = updated
-        let watching = SwitcherWindowEvents.shared.watch(updated.observedWindowIDs.subtracting(destroyedDuringRefresh))
-        setFallbackPolling(!observesWindowEvents || !watching)
+        let watching = environment.watchEvents(updated.observedWindowIDs.subtracting(destroyedDuringRefresh))
+        if environment.observeWorkspace { setFallbackPolling(!observesWindowEvents || !watching) }
         titles.update(updated.accessibilityElements)
         isReady = true
         onReady?(refreshedItems)

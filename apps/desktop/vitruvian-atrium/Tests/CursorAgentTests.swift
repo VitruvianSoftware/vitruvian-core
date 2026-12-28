@@ -209,6 +209,39 @@ enum CursorAgentTests {
         let outside = snapshot([CursorTranscriptActivity(project: "previous", minutes: IndexSet(integer: expiredMinute))])
         suite.expect(!outside.hasPartialCost(.month) && !outside.historyTotal().hasPartialCost,
                      "activity outside the retained history leaves all displayed costs complete")
+
+        let cursorDay = AgentUsageSummary.snapshot(
+            records: [AgentUsageRecord(provider: .cursor, date: now.addingTimeInterval(-86_400),
+                                       model: "gpt-5.2", project: "partial", session: "yesterday",
+                                       tokens: AgentTokens(output: 100), cost: 1.25, savings: 0)],
+            limits: [:], live: [], plans: [:], providers: [.cursor], now: now, calendar: calendar)
+        if let todayBucket = cursorDay.days.last {
+            suite.expect(cursorDay.hasPartialCost(.today) && cursorDay.hasPartialCost(.today, for: [.cursor])
+                         && !cursorDay.hasPartialCost(.week)
+                         && cursorDay.hasPartialCost(todayBucket.total, byProvider: todayBucket.byProvider)
+                         && cursorDay.hasPartialCost(todayBucket.totals(for: [.cursor]),
+                                                     byProvider: todayBucket.byProvider, for: [.cursor]),
+                         "a Cursor reply yesterday leaves today's missing bucket and interval partial")
+        }
+        var measuredZero = AgentUsageSummary.snapshot(
+            records: [
+                AgentUsageRecord(provider: .cursor, date: now.addingTimeInterval(-86_400),
+                                 model: "gpt-5.2", project: "partial", session: "yesterday",
+                                 tokens: AgentTokens(output: 100), cost: 1.25, savings: 0),
+                AgentUsageRecord(provider: .cursor, date: now,
+                                 model: "gpt-5.2", project: "free", session: "today",
+                                 tokens: AgentTokens(output: 100), cost: 0, savings: 0),
+            ],
+            limits: [:], live: [], plans: [:], providers: [.cursor], now: now, calendar: calendar)
+        measuredZero.includeCursorActivity([
+            CursorTranscriptActivity(project: "partial",
+                                     minutes: IndexSet(integer: Int(now.addingTimeInterval(-86_400).timeIntervalSince1970 / 60)))
+        ])
+        if let todayBucket = measuredZero.days.last {
+            suite.expect(!measuredZero.hasPartialCost(.today) && !measuredZero.hasPartialCost(.today, for: [.cursor])
+                         && !measuredZero.hasPartialCost(todayBucket.total, byProvider: todayBucket.byProvider),
+                         "a measured zero today stays exact despite an unmetered Cursor reply yesterday")
+        }
     }
 
     private static func reconciledCoverage(_ suite: TestSuite) {
