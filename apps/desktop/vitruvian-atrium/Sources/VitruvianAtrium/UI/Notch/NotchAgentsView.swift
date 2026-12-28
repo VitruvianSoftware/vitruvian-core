@@ -675,7 +675,6 @@ private struct NotchAgentLimitsCard: View {
                 usage.openCodeRoutes.reduce(0) { $0 + $1.totals.weight(byCost: byCost) },
                 .leastNonzeroMagnitude
             )
-            let costPrefix = ocTotals.unpriced > 0 ? "≥ " : ""
             VStack(alignment: .leading, spacing: 5) {
                 if !routes.isEmpty {
                     ForEach(routes) { route in
@@ -709,7 +708,7 @@ private struct NotchAgentLimitsCard: View {
                             route.name,
                             "\(route.totals.requests) req",
                             text.tokens(AgentFormat.tokens(route.totals.tokens.total)),
-                            (route.totals.unpriced > 0 ? "≥ " : "") + AgentFormat.cost(route.totals.cost)
+                            AgentFormat.cost(route.totals.cost, partial: route.totals.unpriced > 0)
                         ].joined(separator: " · "))
                     }
                 }
@@ -725,7 +724,7 @@ private struct NotchAgentLimitsCard: View {
                 }
                 HStack(spacing: 4) {
                     if ocTotals.cost > 0 {
-                        Text(costPrefix + AgentFormat.cost(ocTotals.cost))
+                        Text(AgentFormat.cost(ocTotals.cost, partial: ocTotals.unpriced > 0))
                             .font(.system(size: 9.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.8))
                         Text("·")
@@ -743,7 +742,7 @@ private struct NotchAgentLimitsCard: View {
                     Spacer(minLength: 2)
                     lastUsed
                 }
-                .help(ocTotals.unpriced > 0 ? text.unpriced : text.valueNote)
+                .help(ocTotals.unpriced > 0 ? text.partialCostNote : text.valueNote)
             }
         } else {
             Text(text.noSession).font(.system(size: 10.5)).foregroundStyle(.secondary)
@@ -812,9 +811,16 @@ private struct NotchAgentSpendCard: View {
     private var scopedCostMetrics: AgentCostMetrics? {
         snapshot.effectiveCostMetrics(for: providers)
     }
+    /// A provider's own figures are whole; only those added up from logs can miss some.
+    private func derivedCostIsPartial(_ period: AgentPeriod) -> Bool {
+        if providers.count == 1, snapshot.costMetrics[providers[0]] != nil { return false }
+        return snapshot.hasPartialCost(period, for: providers)
+    }
 
     var body: some View {
         let usage = snapshot.usage(period)
+        let partial = snapshot.hasPartialCost(period, for: providers)
+        let amount = AgentFormat.cost(scopedTotals.cost, partial: partial)
         NotchAgentCardChrome {
             VStack(alignment: .leading, spacing: 5) {
                 NotchAgentCardHeader(title: text.spendCard, symbol: NotchAgentCard.spend.symbol) {
@@ -831,7 +837,7 @@ private struct NotchAgentSpendCard: View {
                     }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text((scopedFullyPriced ? "" : "≥ ") + AgentFormat.cost(scopedTotals.cost))
+                    Text(amount)
                         .font(.system(size: 22, weight: .medium, design: .rounded))
                         .monospacedDigit()
                         .lineLimit(1)
@@ -842,11 +848,14 @@ private struct NotchAgentSpendCard: View {
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .help(scopedFullyPriced ? text.valueNote : text.unpriced)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(text.apiValue)
+                .accessibilityValue(partial ? amount + " · " + text.partialCostNote : amount)
+                .help(partial ? text.partialCostNote : text.valueNote)
                 if let metrics = scopedCostMetrics {
                     HStack(spacing: 6) {
-                        figure("Today", AgentFormat.cost(metrics.todayCost))
-                        figure("30d cost", AgentFormat.cost(metrics.thirtyDayCost))
+                        figure("Today", AgentFormat.cost(metrics.todayCost, partial: derivedCostIsPartial(.today)))
+                        figure("30d cost", AgentFormat.cost(metrics.thirtyDayCost, partial: derivedCostIsPartial(.month)))
                         figure("Latest tokens", short: "Latest", AgentFormat.tokens(metrics.latestTokens))
                         figure("30d tokens", short: "30d tok.", AgentFormat.tokens(metrics.thirtyDayTokens))
                     }

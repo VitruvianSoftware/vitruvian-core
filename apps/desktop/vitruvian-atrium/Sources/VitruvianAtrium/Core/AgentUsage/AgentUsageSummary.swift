@@ -80,7 +80,7 @@ package struct AgentPeriodUsage: Equatable {
     package var openCodeSessions = 0
     package var openCodeToolCalls = 0
 
-    /// Whether every response in the period could be priced.
+    /// Whether every recorded usage entry in the period could be priced.
     package var fullyPriced: Bool { total.unpriced == 0 }
 
     // Spelled out because a memberwise initializer never leaves its module.
@@ -267,6 +267,18 @@ package struct AgentUsageSnapshot: Equatable {
         self.credits = credits
         self.costMetrics = costMetrics
         self.dailySpend = dailySpend
+    }
+
+    /// Cursor transcripts can omit counters even when all recorded usage has a price.
+    /// One provider's page asks about that provider alone.
+    package func hasPartialCost(_ period: AgentPeriod, for providers: [AgentProvider] = []) -> Bool {
+        let usage = usage(period)
+        if providers.count == 1 {
+            return providers[0] == .cursor || (usage.byProvider[providers[0]]?.unpriced ?? 0) > 0
+        }
+        if !usage.fullyPriced || usage.byProvider[.cursor] != nil || seen == [.cursor] { return true }
+        guard let activity = lastActivity[.cursor], let start = days.suffix(period.days).first?.start else { return false }
+        return activity >= start && activity <= now
     }
 }
 
