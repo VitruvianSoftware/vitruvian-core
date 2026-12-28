@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.96](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.95...vitruvian-remote-v0.1.96) (2026-12-28)
+
+
+### Bug Fixes
+
+* **vitruvian-remote:** eliminate TCPMetadata retain cycle, agent spawn-loop leak, and idle polling churn ([#7216](https://github.com/VitruvianSoftware/vitruvian-core/issues/7216)) ([bc6e4b4](https://github.com/VitruvianSoftware/vitruvian-core/commit/bc6e4b4830f65368a8cd996e58f28050e3cb4e7a))
+
 ## [0.1.95](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.94...vitruvian-remote-v0.1.95) (2026-12-21)
 
 
