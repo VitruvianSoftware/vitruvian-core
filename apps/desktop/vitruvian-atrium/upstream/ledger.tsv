@@ -669,7 +669,7 @@ d21c5faccb3d8e637d4514e2900fb8dd81244d20	72842f4292c8837fbffd2f27ed89d80e991b394
 825523d97cbafb3a85bcfc8850d3586edf7568d2	47723c0594ac18b0869d03f347a2c19dced8dca6	2026-11-23	pending	-	fix(switcher): update the display of local application windows (#4348)
 53e68295e7086dc75a05580b98e6b72e532dcaa9	ec0c6be1435ef1ac91c2888d685b9086e459ab45	2026-11-23	pending	-	fix(display): finish active unmute recovery when speaker controls stop (#4349)
 076d1bbe8427e82307b1df3e7a533b73d6b3a0f1	cfaddd2fd694578a639a3b26650cad8e14d62677	2026-11-23	pending	-	fix(switcher): recover window titles when notifications are unavailable (#4350)
-2145f96ad265f64ba9fff3d595b4e8ce47bd6fcd	4e08326434f5474fcf37411e693ce4c967999248	2026-11-23	pending	-	test(switcher): disambiguate the generated title contract filename (#4351)
+2145f96ad265f64ba9fff3d595b4e8ce47bd6fcd	4e08326434f5474fcf37411e693ce4c967999248	2026-11-23	skipped	names a generated test copy this fork retired (Tests/generate_sources.py)	test(switcher): disambiguate the generated title contract filename (#4351)
 dfb5d6041f477b5549d4afd3529b930188cce21c	e3e7ccf74e74b005c88e1be5168de88504a0b828	2026-11-23	pending	-	fix(agents): label partial costs in Cursor trends and activity (#4353)
 4ee990e8a14182a67bed19083b25112030ef5eb7	7493db8df902f60ba21593662fd05a7ff3f3910d	2026-11-23	skipped	touches only upstream-only paths	docs: clarify reconnect and usage behavior before the next update
 2a6e0f08ba1d2a59967f1fab51f87d03ac287e99	27589465f890b90917009bdb23f65069090f3bbf	2026-11-23	pending	-	fix(agents): count dated Cursor activity without usage totals (#4354)
