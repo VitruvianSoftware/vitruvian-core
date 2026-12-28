@@ -347,4 +347,49 @@ final class RemoteToolTests: XCTestCase {
         XCTAssertEqual(controller.activeQR?.address, "192.168.1.55")
         XCTAssertTrue(treeContains(qrTree, "http://192.168.1.55:7411/pair?code="))
     }
+
+    func testBackgroundPollThrottlesWhenPanelsAreClosed() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("remote-throttle-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
+        let toolDir = tmp.appendingPathComponent("tool", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: toolDir.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        let profile = RemoteProfile.extension(dataFolder: dataDir, toolFolder: toolDir, home: tmp)
+
+        final class Counter: @unchecked Sendable {
+            var count = 0
+        }
+        let polls = Counter()
+        let controller = RemoteToolController(
+            profile: profile,
+            home: tmp,
+            supervisor: AgentSupervisor(profile: profile, home: tmp, allowChildSpawn: false),
+            pollSnapshot: {
+                polls.count += 1
+                return StatusSnapshot(state: .down)
+            },
+            checkStandaloneInstalled: { false },
+            checkStandaloneAppBundleExists: { false }
+        )
+
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        XCTAssertNotNil(controller.backgroundPollIfDue(anyPanelOpen: false, now: t0))
+        XCTAssertEqual(polls.count, 1)
+
+        // Within 15s while panels are closed, background polling is skipped.
+        XCTAssertNil(controller.backgroundPollIfDue(anyPanelOpen: false, now: t0.addingTimeInterval(5)))
+        XCTAssertNil(controller.backgroundPollIfDue(anyPanelOpen: false, now: t0.addingTimeInterval(10)))
+        XCTAssertEqual(polls.count, 1)
+
+        // Once 15s elapse, closed-panel polling runs again.
+        XCTAssertNotNil(controller.backgroundPollIfDue(anyPanelOpen: false, now: t0.addingTimeInterval(15)))
+        XCTAssertEqual(polls.count, 2)
+
+        // Open panels always poll immediately on every tick.
+        XCTAssertNotNil(controller.backgroundPollIfDue(anyPanelOpen: true, now: t0.addingTimeInterval(20)))
+        XCTAssertEqual(polls.count, 3)
+    }
 }

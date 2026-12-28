@@ -124,7 +124,8 @@ tool.onStart = { app in
 }
 
 tool.every(seconds: 5) { app in
-    let state = controller.reconcileProcessAndPoll()
+    let anyPanelOpen = islandPanel.isOpen || settingsPanel.isOpen || smsPanel.isOpen || phoneFilesPanel.isOpen
+    guard let state = controller.backgroundPollIfDue(anyPanelOpen: anyPanelOpen) else { return }
     controller.syncClosedIslandStatus(to: app)
     if islandPanel.isOpen {
         _ = islandPanel.render(RemotePages.islandPage(state))

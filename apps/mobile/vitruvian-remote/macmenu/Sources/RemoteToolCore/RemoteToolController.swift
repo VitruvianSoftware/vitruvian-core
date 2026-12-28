@@ -166,6 +166,12 @@ public final class RemoteToolController: @unchecked Sendable {
     public private(set) var shareUrlDraft: String = ""
     public private(set) var phoneKeyboardDraft: String = ""
     private var lastStatusSent: RemotePages.StatusMark?
+    private let agentClient: AgentClient
+    private let hasCustomPollSnapshot: Bool
+    private var lastTailnetProbeAt: Date?
+    private var lastBackgroundPollAt: Date?
+    public static let idlePollInterval: TimeInterval = 15
+    public static let tailnetProbeInterval: TimeInterval = 60
 
     public init(
         profile: RemoteProfile,
@@ -209,6 +215,8 @@ public final class RemoteToolController: @unchecked Sendable {
         self.readClipboardString = readClipboardString ?? { NSPasteboard.general.string(forType: .string) }
         self.saveDownloadedFile = saveDownloadedFile ?? RemoteToolController.defaultSaveDownloadedFile
         let client = AgentClient(binaryURL: profile.agentBinaryURL)
+        self.agentClient = client
+        self.hasCustomPollSnapshot = pollSnapshot != nil
         self.pollSnapshot = pollSnapshot ?? { client.snapshotSync() }
         self.resolveTailscaleAddress = resolveTailscaleAddress
         self.resolveLanAddress = resolveLanAddress
@@ -581,22 +589,55 @@ public final class RemoteToolController: @unchecked Sendable {
     /// Reconciles the supervised agent process against the current role and settings,
     /// and polls the latest `StatusSnapshot`.
     @discardableResult
-    public func reconcileProcessAndPoll() -> RemotePages.State {
+    public func reconcileProcessAndPoll(
+        forceTailnetProbe: Bool = true,
+        now: Date = Date()
+    ) -> RemotePages.State {
         let role = currentRole()
         let settings = settingsStore.load()
         if role.isActive {
             if settings.autoStartAgent {
                 _ = supervisor.startSupervisedProcess(settings: settings)
             }
-            lastSnapshot = pollSnapshot()
+            if hasCustomPollSnapshot {
+                lastSnapshot = pollSnapshot()
+            } else {
+                let probeDue = forceTailnetProbe
+                    || !lastSnapshot.state.isHealthy
+                    || lastTailnetProbeAt.map { now.timeIntervalSince($0) >= Self.tailnetProbeInterval } ?? true
+                let snap = agentClient.snapshotSync(
+                    checkTailnet: probeDue,
+                    fallbackTailnet: lastSnapshot.tailnetReachable
+                )
+                if probeDue, snap.state.isHealthy {
+                    lastTailnetProbeAt = now
+                } else if !snap.state.isHealthy {
+                    lastTailnetProbeAt = nil
+                }
+                lastSnapshot = snap
+            }
         } else {
             supervisor.stopSupervisedProcess()
             lastSnapshot = StatusSnapshot(state: .down)
+            lastTailnetProbeAt = nil
         }
-        if let qr = activeQR, Date() >= qr.expiresAt {
+        lastBackgroundPollAt = now
+        if let qr = activeQR, now >= qr.expiresAt {
             activeQR = nil
         }
         return currentState()
+    }
+
+    /// Background timer tick: polls at full frequency while any UI panel is open,
+    /// and backs off to every `idlePollInterval` (15 s) while closed.
+    public func backgroundPollIfDue(anyPanelOpen: Bool, now: Date = Date()) -> RemotePages.State? {
+        if !anyPanelOpen,
+           let last = lastBackgroundPollAt,
+           now.timeIntervalSince(last) < Self.idlePollInterval
+        {
+            return nil
+        }
+        return reconcileProcessAndPoll(forceTailnetProbe: anyPanelOpen, now: now)
     }
 
     public func currentState() -> RemotePages.State {
