@@ -131,7 +131,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_2aed431f7249483287c94d6f0e1853e4",
+      "session": "s_2dfd6df927454e46990c3fdbb4d4bb5e",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -145,7 +145,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_2aed431f7249483287c94d6f0e1853e4",
+      "session": "s_2dfd6df927454e46990c3fdbb4d4bb5e",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -159,7 +159,7 @@
     {
       "type": "ax.elements",
       "id": "evt_c4",
-      "session": "s_2aed431f7249483287c94d6f0e1853e4",
+      "session": "s_2dfd6df927454e46990c3fdbb4d4bb5e",
       "ts": 0.1,
       "data": {
         "table": "t1",
@@ -218,7 +218,7 @@
     {
       "type": "routines.set",
       "id": "evt_c5",
-      "session": "s_2aed431f7249483287c94d6f0e1853e4",
+      "session": "s_2dfd6df927454e46990c3fdbb4d4bb5e",
       "ts": 0.1,
       "data": {
         "routines": [
@@ -242,7 +242,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c6",
-      "session": "s_2aed431f7249483287c94d6f0e1853e4",
+      "session": "s_2dfd6df927454e46990c3fdbb4d4bb5e",
       "ts": 0.1,
       "data": {
         "text": "run archive"
@@ -252,12 +252,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_cf805c14eefe4a8f901bc3459c225839",
-      "session": "s_2aed431f7249483287c94d6f0e1853e4",
-      "ts": 0.0004783329786732793,
+      "id": "evt_49d80a7bc2ad41579adef2898a3e3afe",
+      "session": "s_2dfd6df927454e46990c3fdbb4d4bb5e",
+      "ts": 0.0004065828397870064,
       "data": {
-        "session": "s_2aed431f7249483287c94d6f0e1853e4",
-        "brain": "freefall/0.2",
+        "session": "s_2dfd6df927454e46990c3fdbb4d4bb5e",
+        "brain": "freefall/0.3.1",
         "provider": "fake:demo",
         "decider": "fake",
         "stt": "fake:search",
@@ -268,18 +268,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_918fe0ea3cc34ea6b574f3836baccea5",
-      "session": "s_2aed431f7249483287c94d6f0e1853e4",
-      "ts": 0.005402417038567364,
+      "id": "evt_321c0490064f4a9d860a5acf0cf11fe1",
+      "session": "s_2dfd6df927454e46990c3fdbb4d4bb5e",
+      "ts": 0.0006552499253302813,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_680bfa9c07d74e6ea707d862c87cd1ab",
-      "session": "s_2aed431f7249483287c94d6f0e1853e4",
-      "ts": 0.016789042041637003,
+      "id": "evt_ef8e361a2b474b789fd63672cc3b52d7",
+      "session": "s_2dfd6df927454e46990c3fdbb4d4bb5e",
+      "ts": 0.0019221249967813492,
       "data": {
         "task_id": 1,
         "title": "run archive",
@@ -290,18 +290,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_bfa4f833739340219c43358c6d28855e",
-      "session": "s_2aed431f7249483287c94d6f0e1853e4",
-      "ts": 0.01694050000514835,
+      "id": "evt_b8334ca1fe2a4bc59db5984363a6cbff",
+      "session": "s_2dfd6df927454e46990c3fdbb4d4bb5e",
+      "ts": 0.002025082940235734,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "error",
-      "id": "evt_06eb620120e54ed6945ddecf8292639b",
-      "session": "s_2aed431f7249483287c94d6f0e1853e4",
-      "ts": 0.0228867499390617,
+      "id": "evt_5a20e517a8b342e2998eb5ecbde23331",
+      "session": "s_2dfd6df927454e46990c3fdbb4d4bb5e",
+      "ts": 0.0024739159271121025,
       "data": {
         "code": "dry_run_only",
         "message": "The Demo model is scripted and runs in dry-run only. Switch to Dry-run, or pick a real model for Background or Drive."
@@ -309,9 +309,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_15c9929177e1437c8fa5ca024c8438df",
-      "session": "s_2aed431f7249483287c94d6f0e1853e4",
-      "ts": 0.023256749962456524,
+      "id": "evt_758a954ae2e04703a0bc16c8aa088ae8",
+      "session": "s_2dfd6df927454e46990c3fdbb4d4bb5e",
+      "ts": 0.0026872078888118267,
       "data": {
         "task_id": 1,
         "title": "run archive",
@@ -324,9 +324,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_5e472d46f84a4cc1bffeb6ee295c2862",
-      "session": "s_2aed431f7249483287c94d6f0e1853e4",
-      "ts": 0.02338000002782792,
+      "id": "evt_291767bbfbe14cc6bcc33ca47bc8a2af",
+      "session": "s_2dfd6df927454e46990c3fdbb4d4bb5e",
+      "ts": 0.002799415960907936,
       "data": {
         "label": "Listening"
       }

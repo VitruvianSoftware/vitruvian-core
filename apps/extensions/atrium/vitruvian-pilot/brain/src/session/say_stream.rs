@@ -64,6 +64,7 @@ fn say_so_far(parser: &LineParser) -> Option<String> {
 pub(super) struct SayStream<'a> {
     session: &'a Session,
     shows: bool,
+    quiet: bool,
     /// The words of the say line streaming now, as last shown.
     words: Option<(String, Instant)>,
     /// The client shows words whose line has not run.
@@ -71,11 +72,12 @@ pub(super) struct SayStream<'a> {
 }
 
 impl<'a> SayStream<'a> {
-    pub(super) fn new(session: &'a Session) -> SayStream<'a> {
+    pub(super) fn new(session: &'a Session, quiet: bool) -> SayStream<'a> {
         let s = session.inner.lock().unwrap();
         SayStream {
             session,
             shows: s.capabilities.iter().any(|c| c == "say.stream"),
+            quiet,
             words: None,
             open: false,
         }
@@ -93,7 +95,7 @@ impl<'a> SayStream<'a> {
 
     /// Shows what the buffer holds of a say line that is next to run.
     pub(super) fn partial(&mut self, parser: &LineParser) {
-        if !self.shows {
+        if !self.shows || self.quiet {
             return;
         }
         let Some(text) = say_so_far(parser) else {

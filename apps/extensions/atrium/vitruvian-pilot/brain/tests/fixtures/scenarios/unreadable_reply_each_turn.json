@@ -41,7 +41,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -55,7 +55,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -69,7 +69,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
       "ts": 0.1,
       "data": {
         "text": "click the button"
@@ -78,7 +78,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
       "ts": 0.1,
       "data": {
         "results": [
@@ -98,7 +98,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c6",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
       "ts": 0.1,
       "data": {
         "results": [
@@ -118,7 +118,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c7",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
       "ts": 0.1,
       "data": {
         "results": [
@@ -139,12 +139,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_5b428227603242d888fb433ee3795a8c",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.0005995840765535831,
+      "id": "evt_d160c39c71864f96a9ef62258b733ad5",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.00033954111859202385,
       "data": {
-        "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-        "brain": "freefall/0.2",
+        "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -154,18 +154,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_a80dafdb80744a7fbc43c14febb2b794",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.0012805000878870487,
+      "id": "evt_244c83be726b46818fc8ba9d45191739",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.0005568750202655792,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_9fae9be2d92043a39e9adb9ac9cf94e1",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.003885209094733,
+      "id": "evt_b9275add168a4ddf892615bef01215af",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.001521583180874586,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -176,18 +176,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_151fe8e616204da5bc5d69ea122e32fc",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.004320292035117745,
+      "id": "evt_0ea167baa32d49ddb5273e116c94a7c8",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.0016787501517683268,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_c79eba9d94084f1c85df2742b3777b3b",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.005980584071949124,
+      "id": "evt_564a77f687654303b408ac1cffed2a8d",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.002709625056013465,
       "data": {
         "cmd_id": "c_000000000001",
         "target": {
@@ -200,30 +200,30 @@
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_b78b95db3d0640bd961d4bddfd67458e",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.00609195907600224,
+      "id": "evt_68dd6d9c9d04413bb94e41830023572b",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.0028086251113563776,
       "data": {
         "cmd_id": "c_000000000001",
-        "outcome": "allow",
+        "outcome": "confirm",
         "risk": 0.0,
-        "reason": ""
+        "reason": "always asks: no element names what this click lands on"
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_99eef1fc37dd4ad486e5db13615451ec",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.006260375026613474,
+      "id": "evt_a1220d7de78f49d5a978d3d2d3a5f208",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.0029457909986376762,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_6982444f60ee4db185587ffee630472a",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.006282375077717006,
+      "id": "evt_30d8e49b45b84db090ea915e2c11a0db",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.0029590001795440912,
       "data": {
         "cmds": [
           {
@@ -243,25 +243,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_6a4ae53b945146c6bd333f2c57bea38d",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.006388999987393618,
+      "id": "evt_b163911cbef748ddb2cd2944b9b7ecfa",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.0030829161405563354,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 4.1,
+        "obs": 1.8,
         "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.5,
+        "disp": 0.4,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_4564831836604a679f83503b16b44b9a",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.007350875064730644,
+      "id": "evt_4b1a9dff6f084819add803208f943379",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.0038920831866562366,
       "data": {
         "cmd_id": "c_000000000002",
         "target": {
@@ -274,21 +274,21 @@
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_85ac791374334d77abe4eca378a4b412",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.0074365000473335385,
+      "id": "evt_512fedfab5c1445eabcfa0f51b122744",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.003970250021666288,
       "data": {
         "cmd_id": "c_000000000002",
-        "outcome": "allow",
+        "outcome": "confirm",
         "risk": 0.0,
-        "reason": ""
+        "reason": "always asks: no element names what this click lands on"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_0a675b6d70d54013adcce75962262723",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.007471875054761767,
+      "id": "evt_1ed74851aa3b4205803b99cd79087bf8",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.003999041160568595,
       "data": {
         "cmds": [
           {
@@ -308,34 +308,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_305de5a348dd447585324eb26693581f",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.007559083984233439,
+      "id": "evt_cf17d41dfe204d6e86479eea2a61e24d",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.004091791110113263,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 5.5,
+        "obs": 3.0,
         "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.3,
+        "disp": 0.2,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_9545bb9682414fbc835608f8c90c1cf5",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.007765334099531174,
+      "id": "evt_5b0d92ba007047a28c2a594d8172f063",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.004335500067099929,
       "data": {
         "cmd_id": "c_000000000003"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_aeab30c93f574194b817022928d39943",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.007809834089130163,
+      "id": "evt_92a04cc2abaf4d40834f61b6f5bf6c73",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.004413958173245192,
       "data": {
         "cmd_id": "c_000000000003",
         "outcome": "allow",
@@ -345,9 +345,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_cb1f3cdf0d7948f28c2f68249b9fd0fe",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.007831334020011127,
+      "id": "evt_1de82903942045d69ee7a3caaa91a131",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.004438583040609956,
       "data": {
         "cmds": [
           {
@@ -362,12 +362,12 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_c8e00706494543cb84abd59e5594700c",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.007899709045886993,
+      "id": "evt_7f1b3b3cd29b48d7bf9311fbc25e28fb",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.004512458108365536,
       "data": {
         "cmd_id": "c_000000000003",
-        "obs": 6.0,
+        "obs": 3.5,
         "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
@@ -378,9 +378,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_75cc9ba5fa44470bbe7a3dfd93f927aa",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.008382042055018246,
+      "id": "evt_7192dad6a9b04ccea5c9aab4c4348913",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.004917208105325699,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -391,9 +391,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_287b2269b5314b4ab519f33b06234963",
-      "session": "s_1b1bcf3f5c504831b5d978e4e8aaed0a",
-      "ts": 0.008507583988830447,
+      "id": "evt_59b47414662a4186aa08cd276262471a",
+      "session": "s_e6f8c4f030aa430fbaed5204e05b3061",
+      "ts": 0.005012041190639138,
       "data": {
         "label": "Listening"
       }
@@ -448,7 +448,7 @@
         },
         {
           "role": "user",
-          "content": "Task: click the button\nTasks:\n#1 [active] click the button\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 20 20 (ok)\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
+          "content": "Task: click the button\nTasks:\n#1 [active] click the button\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 20 20 (ok, would ask user)\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -468,7 +468,7 @@
         },
         {
           "role": "user",
-          "content": "Task: click the button\nTasks:\n#1 [active] click the button\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 20 20 (ok)\nFeedback: Your last reply could not be read by the model server. Answer in plain command lines only, one per line, with no XML or tool-call markup.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
+          "content": "Task: click the button\nTasks:\n#1 [active] click the button\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 20 20 (ok, would ask user)\nFeedback: Your last reply could not be read by the model server. Answer in plain command lines only, one per line, with no XML or tool-call markup.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -488,7 +488,7 @@
         },
         {
           "role": "user",
-          "content": "Task: click the button\nTasks:\n#1 [active] click the button\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 20 20 (ok); click 30 30 (ok)\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 3 of 6. Reply with command lines only."
+          "content": "Task: click the button\nTasks:\n#1 [active] click the button\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 20 20 (ok, would ask user); click 30 30 (ok, would ask user)\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 3 of 6. Reply with command lines only."
         }
       ],
       "images": [

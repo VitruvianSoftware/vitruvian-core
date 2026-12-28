@@ -41,7 +41,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_ccd8aeef991040ef89cb6e51c867e6f0",
+      "session": "s_17bc10a8fd4a43f6861d6b08d71a5773",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -55,7 +55,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_ccd8aeef991040ef89cb6e51c867e6f0",
+      "session": "s_17bc10a8fd4a43f6861d6b08d71a5773",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -69,7 +69,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_ccd8aeef991040ef89cb6e51c867e6f0",
+      "session": "s_17bc10a8fd4a43f6861d6b08d71a5773",
       "ts": 0.1,
       "data": {
         "text": "click the button"
@@ -79,12 +79,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_f620303dfc024cafb7e5b191f9aceffb",
-      "session": "s_ccd8aeef991040ef89cb6e51c867e6f0",
-      "ts": 0.0007962910458445549,
+      "id": "evt_14e763eae34141e4818d7ce032d16858",
+      "session": "s_17bc10a8fd4a43f6861d6b08d71a5773",
+      "ts": 0.000342958839610219,
       "data": {
-        "session": "s_ccd8aeef991040ef89cb6e51c867e6f0",
-        "brain": "freefall/0.2",
+        "session": "s_17bc10a8fd4a43f6861d6b08d71a5773",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -94,18 +94,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_cfbc0d7510e342aba41b3180628dd7b9",
-      "session": "s_ccd8aeef991040ef89cb6e51c867e6f0",
-      "ts": 0.0015160000184550881,
+      "id": "evt_54afd8610857471ab1a5b2e88601648e",
+      "session": "s_17bc10a8fd4a43f6861d6b08d71a5773",
+      "ts": 0.0005517499521374702,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_5f6e98f1724047c69466b54916702825",
-      "session": "s_ccd8aeef991040ef89cb6e51c867e6f0",
-      "ts": 0.003997375024482608,
+      "id": "evt_4d41f9a5e05940dea0c47d189294cad4",
+      "session": "s_17bc10a8fd4a43f6861d6b08d71a5773",
+      "ts": 0.0013928338885307312,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -116,18 +116,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_8b7f4b65e21641188a157439751f0e55",
-      "session": "s_ccd8aeef991040ef89cb6e51c867e6f0",
-      "ts": 0.004385541076771915,
+      "id": "evt_d21e4dbcc6ae45d09a8c40f21e8dcefc",
+      "session": "s_17bc10a8fd4a43f6861d6b08d71a5773",
+      "ts": 0.0014863340184092522,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "error",
-      "id": "evt_017fa829da4042a089f1415633ed44a7",
-      "session": "s_ccd8aeef991040ef89cb6e51c867e6f0",
-      "ts": 0.008306458010338247,
+      "id": "evt_082e064c05bf47a29de99d94af8ec80f",
+      "session": "s_17bc10a8fd4a43f6861d6b08d71a5773",
+      "ts": 0.0030736669432371855,
       "data": {
         "code": "error",
         "message": "Model call failed (fake:script): the model server could not read the model's reply twice in a row, so the task stopped (ollama error: qwen tool call parsing failed). Try again, or pick another model."
@@ -135,9 +135,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_e90a807a0e8f4f27b6a860abf2e4a011",
-      "session": "s_ccd8aeef991040ef89cb6e51c867e6f0",
-      "ts": 0.008577625034376979,
+      "id": "evt_47711365418c496b988e84e7db99fb45",
+      "session": "s_17bc10a8fd4a43f6861d6b08d71a5773",
+      "ts": 0.003265166888013482,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -150,9 +150,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_f00741ef25dd43fc9d04cdab0846e80c",
-      "session": "s_ccd8aeef991040ef89cb6e51c867e6f0",
-      "ts": 0.008711082977242768,
+      "id": "evt_a3ad3b81108f4014aa97f15e12554ef4",
+      "session": "s_17bc10a8fd4a43f6861d6b08d71a5773",
+      "ts": 0.0033550839871168137,
       "data": {
         "label": "Listening"
       }

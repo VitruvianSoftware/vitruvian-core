@@ -7573,6 +7573,46 @@
       "recoverable": false
     },
     {
+      "error": "file_window_unreachable",
+      "mode": "dry-run",
+      "recoverable": true
+    },
+    {
+      "error": "file_window_unreachable",
+      "mode": "background",
+      "recoverable": true
+    },
+    {
+      "error": "file_window_unreachable",
+      "mode": "drive",
+      "recoverable": false
+    },
+    {
+      "error": "file_window_unreachable",
+      "mode": "guide",
+      "recoverable": false
+    },
+    {
+      "error": "covered_by_window",
+      "mode": "dry-run",
+      "recoverable": true
+    },
+    {
+      "error": "covered_by_window",
+      "mode": "background",
+      "recoverable": true
+    },
+    {
+      "error": "covered_by_window",
+      "mode": "drive",
+      "recoverable": false
+    },
+    {
+      "error": "covered_by_window",
+      "mode": "guide",
+      "recoverable": false
+    },
+    {
       "error": "element_no_press",
       "mode": "dry-run",
       "recoverable": true
@@ -7769,6 +7809,46 @@
     },
     {
       "error": "background_focus: some detail",
+      "mode": "guide",
+      "recoverable": false
+    },
+    {
+      "error": "file_window_unreachable: some detail",
+      "mode": "dry-run",
+      "recoverable": true
+    },
+    {
+      "error": "file_window_unreachable: some detail",
+      "mode": "background",
+      "recoverable": true
+    },
+    {
+      "error": "file_window_unreachable: some detail",
+      "mode": "drive",
+      "recoverable": false
+    },
+    {
+      "error": "file_window_unreachable: some detail",
+      "mode": "guide",
+      "recoverable": false
+    },
+    {
+      "error": "covered_by_window: some detail",
+      "mode": "dry-run",
+      "recoverable": true
+    },
+    {
+      "error": "covered_by_window: some detail",
+      "mode": "background",
+      "recoverable": true
+    },
+    {
+      "error": "covered_by_window: some detail",
+      "mode": "drive",
+      "recoverable": false
+    },
+    {
+      "error": "covered_by_window: some detail",
       "mode": "guide",
       "recoverable": false
     },
@@ -8351,6 +8431,46 @@
       "hint": null
     },
     {
+      "error": "file_window_unreachable",
+      "mode": "dry-run",
+      "hint": "a file window (Open or Save) is open there and Background mode cannot click or type in it, so nothing was sent. Do the rest of the task without it if you can; otherwise ask the user with say to close or use that window, or to switch to Drive mode."
+    },
+    {
+      "error": "file_window_unreachable",
+      "mode": "background",
+      "hint": "a file window (Open or Save) is open there and Background mode cannot click or type in it, so nothing was sent. Do the rest of the task without it if you can; otherwise ask the user with say to close or use that window, or to switch to Drive mode."
+    },
+    {
+      "error": "file_window_unreachable",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "file_window_unreachable",
+      "mode": "guide",
+      "hint": null
+    },
+    {
+      "error": "covered_by_window",
+      "mode": "dry-run",
+      "hint": "another app's window is over that place, so nothing was clicked. Use a listed element (press #N, type #N), which works behind other windows, or ask the user with say to move that window."
+    },
+    {
+      "error": "covered_by_window",
+      "mode": "background",
+      "hint": "another app's window is over that place, so nothing was clicked. Use a listed element (press #N, type #N), which works behind other windows, or ask the user with say to move that window."
+    },
+    {
+      "error": "covered_by_window",
+      "mode": "drive",
+      "hint": null
+    },
+    {
+      "error": "covered_by_window",
+      "mode": "guide",
+      "hint": null
+    },
+    {
       "error": "element_no_press",
       "mode": "dry-run",
       "hint": "that control has no press action, so nothing was pressed. Click it by its position, use another listed element that leads to the same place, or say so with say."
@@ -8679,6 +8799,14 @@
     {
       "error": "background_focus",
       "code": "background_focus"
+    },
+    {
+      "error": "file_window_unreachable",
+      "code": "file_window_unreachable"
+    },
+    {
+      "error": "covered_by_window",
+      "code": "covered_by_window"
     },
     {
       "error": "element_no_press",

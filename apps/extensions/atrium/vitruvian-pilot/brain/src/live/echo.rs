@@ -21,6 +21,7 @@
 //! Conservative echo matching for Live: playback audio (OpenAI) and
 //! transcripts (Freefall's `live/echo.py`).
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
@@ -212,6 +213,7 @@ impl PlaybackMatch {
 pub const ECHO_WINDOW_S: f64 = 10.0;
 const ECHO_MIN_WORDS: usize = 6; // or the whole reply, when it is shorter (but never under 4)
 const ECHO_FLOOR_WORDS: usize = 4;
+const TAIL_FLOOR_WORDS: usize = 2; // a held tail (TranscriptEcho.verdict) under the floor: all its words matched
 const ECHO_COVER: f64 = 0.8;
 const ECHO_KEEP: usize = 8; // replies remembered
 const ECHO_MAX_WORDS: usize = 400;
@@ -240,6 +242,12 @@ fn words(text: &str) -> Vec<String> {
         .take(ECHO_MAX_WORDS)
         .map(|m| m.as_str().to_string())
         .collect()
+}
+
+/// Words in a transcript as the echo check counts them (noise tags left out;
+/// scripts without spaces by character).
+pub fn word_count(text: &str) -> usize {
+    words(text).len()
 }
 
 /// Speech to text hears "I scrolled ... and clicked" as "Scroll ... and click":
@@ -312,10 +320,12 @@ fn says_stop(words: &[String]) -> bool {
         .any(|w| w.chars().count() > 1 && w.chars().all(is_no_space) && joined.contains(w.as_str()))
 }
 
-/// Longest common subsequence of two word lists.
-fn common(a: &[String], b: &[String]) -> usize {
-    let mut prev = vec![0usize; b.len() + 1];
+/// The positions in `b` of a longest common subsequence of two word lists.
+fn common(a: &[String], b: &[String]) -> Vec<usize> {
+    let mut rows = Vec::with_capacity(a.len() + 1);
+    rows.push(vec![0usize; b.len() + 1]);
     for x in a {
+        let prev = rows.last().unwrap();
         let mut cur = Vec::with_capacity(b.len() + 1);
         cur.push(0);
         for (j, y) in b.iter().enumerate() {
@@ -325,21 +335,146 @@ fn common(a: &[String], b: &[String]) -> usize {
                 prev[j + 1].max(cur[j])
             });
         }
-        prev = cur;
+        rows.push(cur);
     }
-    prev[b.len()]
+    let (mut i, mut j) = (a.len(), b.len());
+    let mut hits = Vec::new();
+    while i > 0 && j > 0 {
+        if a[i - 1] == b[j - 1] {
+            hits.push(j - 1);
+            i -= 1;
+            j -= 1;
+        } else if rows[i - 1][j] >= rows[i][j - 1] {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+    }
+    hits.reverse();
+    hits
+}
+
+/// A sentence ends at `.` `?` `!` before a space or the end ("report.pdf" and
+/// "9.30" stay whole), or at their full-width forms; a question ends at `?` or `？`.
+static SENTENCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s).+?(?:[.?!]+(?=\s|$)|[。？！]+|$)").expect("a valid pattern")
+});
+
+/// One remembered reply: its stems, its sentences, and which of them ask.
+#[derive(Debug, Clone)]
+struct Said {
+    played: bool,
+    stems: Vec<String>,
+    sentences: Vec<(usize, usize, bool)>,
+    heard_to: Option<usize>,
+}
+
+impl Said {
+    fn new(text: &str, played: bool) -> Said {
+        let mut stems = Vec::new();
+        let mut sentences = Vec::new();
+        for m in SENTENCE.find_iter(text).flatten() {
+            let part = m.as_str();
+            let limit = ECHO_MAX_WORDS.saturating_sub(stems.len());
+            if limit == 0 {
+                break;
+            }
+            let part_stems: Vec<String> = words(part)
+                .into_iter()
+                .take(limit)
+                .map(|w| stem(&w))
+                .collect();
+            if !part_stems.is_empty() {
+                let asks = part.trim_end().ends_with(['?', '？']);
+                let start = stems.len();
+                stems.extend(part_stems);
+                sentences.push((start, stems.len(), asks));
+            }
+        }
+        Said {
+            played,
+            stems,
+            sentences,
+            heard_to: None,
+        }
+    }
+
+    fn sentence(&self, i: usize) -> (usize, usize, bool) {
+        self.sentences
+            .iter()
+            .copied()
+            .find(|&(s, e, _)| s <= i && i < e)
+            .expect("hit within sentence bounds")
+    }
+
+    fn leads(&self, hits: &[usize]) -> bool {
+        let taken: HashSet<usize> = hits.iter().copied().collect();
+        let starts: HashSet<usize> = hits.iter().map(|&h| self.sentence(h).0).collect();
+        starts
+            .into_iter()
+            .any(|start| taken.contains(&start) || taken.contains(&(start + 1)))
+    }
+
+    /// Word `i` is an "or" left out together with at least one word next to it:
+    /// a side of the choice dropped ("Anna or to"), not only the "or", which
+    /// speech to text often loses from the question coming back.
+    fn skips_option(&self, i: usize, taken: &HashSet<usize>) -> bool {
+        if self.stems[i] != "or" || taken.contains(&i) {
+            return false;
+        }
+        let mut lo = i;
+        while lo > 0 && !taken.contains(&(lo - 1)) {
+            lo -= 1;
+        }
+        let mut hi = i;
+        while hi + 1 < self.stems.len() && !taken.contains(&(hi + 1)) {
+            hi += 1;
+        }
+        hi > lo
+    }
+
+    /// `answered`, then remember how far a reply heard from its start got.
+    fn hear(&mut self, hits: &[usize]) -> Option<&'static str> {
+        let answer = self.answered(hits);
+        if !hits.is_empty() && self.leads(hits) {
+            self.heard_to = hits.last().copied();
+        }
+        answer
+    }
+
+    fn answered(&self, hits: &[usize]) -> Option<&'static str> {
+        if hits.is_empty() || !self.sentences.iter().any(|&(_, _, asks)| asks) {
+            return None;
+        }
+        if self.leads(hits) {
+            return None; // "Should I ..." heard: the reply coming back
+        }
+        if let Some(ht) = self.heard_to
+            && hits[0] > ht
+        {
+            return None; // the rest of "Should I delete the old invoices" ...
+        }
+        let taken: HashSet<usize> = hits.iter().copied().collect();
+        if (hits[0]..hits[hits.len() - 1]).any(|i| self.skips_option(i, &taken)) {
+            return Some("or");
+        }
+        if hits.iter().all(|&h| self.sentence(h).2) {
+            return Some("tail");
+        }
+        None
+    }
 }
 
 /// Drops a user transcript that is Vitruvian Pilot's own recent words.
 ///
-/// `note` takes what Vitruvian Pilot said or showed (a Live reply, a say line)
-/// and anything else known to be playing; `is_echo` answers for a final user
-/// transcript. An utterance with a stop word in it is never an echo, so a
-/// spoken "stop" always reaches the agent. Pure and clock-injected.
+/// `note` / `note_played` takes what Vitruvian Pilot said or showed (a Live
+/// reply, a say line) and anything else known to be playing; `verdict` answers
+/// for a final user transcript. An utterance with a stop word in it is never an
+/// echo, so a spoken "stop" always reaches the agent. Pure and clock-injected.
 #[derive(Debug, Clone)]
 pub struct TranscriptEcho {
     window: f64,
-    recent: Vec<(f64, Vec<String>)>,
+    recent: Vec<(f64, Said)>,
 }
 
 impl Default for TranscriptEcho {
@@ -356,15 +491,24 @@ impl TranscriptEcho {
         }
     }
 
+    pub fn window(&self) -> f64 {
+        self.window
+    }
+
     pub fn clear(&mut self) {
         self.recent.clear();
     }
 
     pub fn note(&mut self, text: &str, now: f64) {
-        let ws = words(text);
-        if ws.len() >= ECHO_FLOOR_WORDS {
-            self.recent
-                .push((now, ws.iter().map(|w| stem(w)).collect()));
+        self.note_played(text, now, true);
+    }
+
+    /// Remember `text` as Vitruvian Pilot's own words. `played`: its voice was
+    /// sent to the client.
+    pub fn note_played(&mut self, text: &str, now: f64, played: bool) {
+        let said = Said::new(text, played);
+        if said.stems.len() >= ECHO_FLOOR_WORDS {
+            self.recent.push((now, said));
             if self.recent.len() > ECHO_KEEP {
                 let drop_n = self.recent.len() - ECHO_KEEP;
                 self.recent.drain(..drop_n);
@@ -372,24 +516,86 @@ impl TranscriptEcho {
         }
     }
 
-    pub fn is_echo(&mut self, text: &str, now: f64) -> bool {
+    /// What a final user transcript is: `"echo"`, `"tail"`, or `"user"`.
+    pub fn verdict(&mut self, text: &str, now: f64) -> &'static str {
         self.recent.retain(|(t, _)| now - *t <= self.window);
         let ws = words(text);
         // The stop check reads the words as heard: "stopped" is not a stop.
-        if ws.len() < ECHO_FLOOR_WORDS || says_stop(&ws) {
-            return false;
+        if ws.is_empty() || says_stop(&ws) {
+            return "user";
         }
         let heard: Vec<String> = ws.iter().map(|w| stem(w)).collect();
-        for (_, said) in &self.recent {
+        let mut verdict = "user";
+        for (_, reply) in &mut self.recent {
+            let said = &reply.stems;
             if ANSWERS.contains(&ws[0].as_str()) && said[0] != stem(&ws[0]) {
                 continue; // an answer to this reply, not the reply
             }
             let need = ECHO_FLOOR_WORDS.max(ECHO_MIN_WORDS.min(said.len()));
-            let c = common(&heard, said);
-            if c >= need && c as f64 >= ECHO_COVER * heard.len() as f64 {
-                return true;
+            let hits = common(&heard, said);
+            // Every reply hears it, also a short "Should I delete": the rest
+            // of that question may come next.
+            let answer = reply.hear(&hits);
+            if (hits.len() as f64) < ECHO_COVER * heard.len() as f64 {
+                continue;
+            }
+            if answer.is_none() && ws.len() >= ECHO_FLOOR_WORDS && hits.len() >= need {
+                verdict = "echo";
+            } else if answer == Some("tail")
+                && reply.played
+                && verdict == "user"
+                && (ws.len() >= ECHO_FLOOR_WORDS
+                    || (TAIL_FLOOR_WORDS <= ws.len() && ws.len() == hits.len()))
+            {
+                verdict = "tail";
             }
         }
-        false
+        verdict
+    }
+
+    pub fn is_echo(&mut self, text: &str, now: f64) -> bool {
+        self.verdict(text, now) == "echo"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verdict_distinguishes_echo_tail_or_answer_and_unplayed() {
+        let mut e = TranscriptEcho::new(10.0);
+        e.note_played("Should I delete the old invoices?", 0.0, true);
+        assert_eq!(e.verdict("delete the old invoices", 1.0), "tail");
+        assert_eq!(e.verdict("delete them", 1.0), "user");
+
+        let mut e2 = TranscriptEcho::new(10.0);
+        e2.note_played("Should I delete them?", 0.0, true);
+        assert_eq!(e2.verdict("delete them", 1.0), "tail");
+
+        let mut e3 = TranscriptEcho::new(10.0);
+        e3.note_played("Should I delete the old invoices?", 0.0, false);
+        assert_eq!(e3.verdict("delete the old invoices", 1.0), "user");
+
+        let mut e4 = TranscriptEcho::new(10.0);
+        e4.note_played(
+            "Should I reply to Anna or to Ben about the meeting on Friday?",
+            0.0,
+            true,
+        );
+        assert_eq!(
+            e4.verdict("reply to Ben about the meeting on Friday", 1.0),
+            "user"
+        );
+
+        let mut e5 = TranscriptEcho::new(10.0);
+        e5.note_played(
+            "Should I delete all of the old draft invoices now?",
+            0.0,
+            true,
+        );
+        assert_eq!(e5.verdict("Should I delete all", 1.0), "user");
+        assert_eq!(e5.verdict("of the old draft invoices now", 1.5), "echo");
+        assert_eq!(word_count("hello world."), 2);
     }
 }

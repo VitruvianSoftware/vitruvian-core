@@ -57,7 +57,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -71,7 +71,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -86,7 +86,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
       "ts": 0.1,
       "data": {
         "text": "lock the screen"
@@ -95,10 +95,10 @@
     {
       "type": "ax.result",
       "id": "evt_c5",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
       "ts": 0.1,
       "data": {
-        "query_id": "ax_2bb3c706e8e04d44a67401e4e1af0bb6",
+        "query_id": "ax_69cbfd3a64e140908f3068706750b299",
         "app": null,
         "elements": []
       },
@@ -107,10 +107,10 @@
     {
       "type": "confirm.reply",
       "id": "evt_c6",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
       "ts": 0.1,
       "data": {
-        "confirm_id": "88cb850a3f8f4c8aa5d9e6074ab92812",
+        "confirm_id": "63535f551f5b481ba126bcca2101f2cb",
         "approved": true
       },
       "after_brain": 9
@@ -118,7 +118,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c7",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
       "ts": 0.1,
       "data": {
         "results": [
@@ -147,7 +147,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c9",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
       "ts": 0.1,
       "data": {
         "seq": 18,
@@ -163,19 +163,19 @@
     {
       "type": "ax.result",
       "id": "evt_c10",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
       "ts": 0.1,
       "data": {
-        "query_id": "ax_8bdba47b03c246a79185dd3fb38d8d8d",
+        "query_id": "ax_80117dbcad36479f95694fe4cdb4f5c1",
         "app": null,
         "elements": []
       },
-      "after_brain": 14
+      "after_brain": 13
     },
     {
       "type": "computer.command.results",
       "id": "evt_c11",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
       "ts": 0.1,
       "data": {
         "results": [
@@ -196,12 +196,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_0802da0548ef4e04a9e42702689964d0",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.00046962499618530273,
+      "id": "evt_edf3ef31c538416a9206b77e91dd378d",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.00034508295357227325,
       "data": {
-        "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-        "brain": "freefall/0.2",
+        "session": "s_921402d1bada4a21815ebf79663a1cf9",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -212,18 +212,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_96f493fe3cf144138a3b68e62d3814f7",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.0010316659463569522,
+      "id": "evt_f9586fac0f104c488bcc4e043bb4bb46",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.000559832900762558,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_d4394649f19d4de59a605a164180d1c9",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.0029869579011574388,
+      "id": "evt_71700bf1ee0c47d1ad7cb60a98860e79",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.0015160408802330494,
       "data": {
         "task_id": 1,
         "title": "lock the screen",
@@ -234,37 +234,37 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_ee891769063b49fbbb94103763d0c801",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.0032633329974487424,
+      "id": "evt_77bf1503d4dc4a40b9246f27e463848e",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.0016148749273270369,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_103ff16b17a94460a2176f5c9ee93634",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.0039478749968111515,
+      "id": "evt_0d9ba217f9a44eea90f9d6f6f37f9ce1",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.0019763328600674868,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "ax.query",
-      "id": "evt_d3bb7e6bb9ac4e5cb1eb20e1f5975ac5",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.004014624981209636,
+      "id": "evt_3dac6f7e17da417988e269efd5d94157",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.0020103328861296177,
       "data": {
-        "query_id": "ax_2bb3c706e8e04d44a67401e4e1af0bb6",
+        "query_id": "ax_69cbfd3a64e140908f3068706750b299",
         "windows_only": true
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_3ccdbbfb28eb4bb69f712332f8d1d1c6",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.0041544579435139894,
+      "id": "evt_fe34315b1261420197836568adf21582",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.0020893330220133066,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "confirm",
@@ -274,20 +274,20 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_fdc8d852b7ad4d7b9907f46ac1a6f5da",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.004506457946263254,
+      "id": "evt_5880a19158a44a1cbb1fe687620876dd",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.0021979999728500843,
       "data": {
         "label": "Waiting for you"
       }
     },
     {
       "type": "confirm.request",
-      "id": "evt_6334b878df764e7fa3f2ebf4504aecf2",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.004538332927040756,
+      "id": "evt_7ae34f53d9f74d3f8c617b9252575000",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.0022096249740570784,
       "data": {
-        "confirm_id": "88cb850a3f8f4c8aa5d9e6074ab92812",
+        "confirm_id": "63535f551f5b481ba126bcca2101f2cb",
         "cmd_id": "c_000000000001",
         "summary": "press ctrl+cmd+q (always asks: cmd+control+q locks the screen)",
         "countdown_s": 60
@@ -295,18 +295,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_f518849d68d6459bb3ee02670305a918",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.004996707895770669,
+      "id": "evt_70ca5ff4391747df93f353e79cad2c06",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.002345707966014743,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_4884c4e4bead456e9a02e64b484de0e8",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.0051020829705521464,
+      "id": "evt_268a09aeef9b467b895e70f3d95783ea",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.0023877909407019615,
       "data": {
         "cmds": [
           {
@@ -322,44 +322,44 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_b9f6c24d05714e22bed6c004243ed4ae",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.005584249971434474,
+      "id": "evt_328458ffd82f446ba888465fe134b485",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.0026070410385727882,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 2.2,
-        "net": 0.2,
+        "obs": 1.0,
+        "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 1.7,
+        "disp": 0.7,
         "app": null,
         "fb": null
       }
     },
     {
+      "type": "ax.query",
+      "id": "evt_a5b96e494ad04e09a76b8fe9e44c5a45",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.0029616248793900013,
+      "data": {
+        "query_id": "ax_80117dbcad36479f95694fe4cdb4f5c1",
+        "windows_only": true
+      }
+    },
+    {
       "type": "computer.safety.started",
-      "id": "evt_41a87f0a44494fdaa15f73dffd500c2f",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.006039790925569832,
+      "id": "evt_37eab2fcc2104068985f44395755e770",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.0031647079158574343,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
-      "type": "ax.query",
-      "id": "evt_341fd2fb01c14529ab003cefe8b8dc9e",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.006069707917049527,
-      "data": {
-        "query_id": "ax_8bdba47b03c246a79185dd3fb38d8d8d",
-        "windows_only": true
-      }
-    },
-    {
       "type": "computer.safety.finished",
-      "id": "evt_457c2bbd328c47abab746a1fdd9fa521",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.006125165964476764,
+      "id": "evt_05ec7ba5a2dc4a509b7f8255b513fd8a",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.003197666024789214,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "allow",
@@ -369,9 +369,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_58d3398db5f54aef92f17c0d873c0328",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.006148374988697469,
+      "id": "evt_0a85163409104c5b9b798851307c157a",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.0032239998690783978,
       "data": {
         "cmds": [
           {
@@ -386,25 +386,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_f7974a6459cb4be6989c61204eb8f02b",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.006220624898560345,
+      "id": "evt_6660e5e3aa1249629f95b11174de9d41",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.0032999999821186066,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 0.4,
+        "obs": 0.3,
         "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.2,
+        "disp": 0.4,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_cdb65b50e9f1427aad4ac76e1c14a518",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.006872165948152542,
+      "id": "evt_4e4616db7402483094d9507d33ac6c43",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.0037765828892588615,
       "data": {
         "task_id": 1,
         "title": "lock the screen",
@@ -415,9 +415,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_79905f81496a45b9ab5970467052d886",
-      "session": "s_dc86156fc1344fbb9b080dd37481ffb7",
-      "ts": 0.0070370829198509455,
+      "id": "evt_6c77ff639b624b22af2dc5c4261a74ed",
+      "session": "s_921402d1bada4a21815ebf79663a1cf9",
+      "ts": 0.0038627078756690025,
       "data": {
         "label": "Listening"
       }
@@ -452,7 +452,7 @@
         },
         {
           "role": "user",
-          "content": "Task: lock the screen\nTasks:\n#1 [active] lock the screen\nScreenshot: 128x96 px, captured at t=0.01s\nHeld modifiers: none\nConfirmed commands: press ctrl+cmd+q (ok)\nClient state (untrusted): {\"held\": [], \"frontmost_app\": \"Notes\", \"pointer\": {\"x\": 10, \"y\": 10}, \"frontmost_bundle\": \"com.apple.Notes\"}\nTurn 2 of 10. Reply with command lines only."
+          "content": "Task: lock the screen\nTasks:\n#1 [active] lock the screen\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: press ctrl+cmd+q (ok)\nClient state (untrusted): {\"held\": [], \"frontmost_app\": \"Notes\", \"pointer\": {\"x\": 10, \"y\": 10}, \"frontmost_bundle\": \"com.apple.Notes\"}\nTurn 2 of 10. Reply with command lines only."
         }
       ],
       "images": [

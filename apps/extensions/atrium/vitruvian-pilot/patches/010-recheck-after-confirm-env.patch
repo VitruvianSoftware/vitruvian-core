@@ -1,7 +1,8 @@
 diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/FreefallClient/ClientSession.swift
+index 32e9e98..2096c74 100644
 --- a/app/Sources/FreefallClient/ClientSession.swift
 +++ b/app/Sources/FreefallClient/ClientSession.swift
-@@ -282,6 +282,10 @@
+@@ -292,6 +292,10 @@ public final class ClientSession {
          simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
          connection = BrainConnection(url: config.brainURL)
          history = FrameHistory(staleMs: config.staleMs)
@@ -12,11 +13,10 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
          let browser: () -> URL? = { [weak self] in
              guard let self, let target = self.config.targetApp else { return nil }
              let bound = self.capturer?.bound
-@@ -335,6 +339,63 @@
-     /// numbered badges on the target app's controls all at once, on their own
+@@ -346,6 +350,63 @@ public final class ClientSession {
      /// layer (`ink.draw` shape `numbers`, `numberBadges`). Unset, as upstream.
      public var drawsNumberBadges: Bool = ProcessInfo.processInfo.environment["FREEFALL_NUMBER_BADGES"] == "1"
-+
+ 
 +    /// Patch 010 (`FREEFALL_RECHECK_AFTER_CONFIRM=1`): a line the user had to
 +    /// allow is checked against the screen again before it runs, however long
 +    /// the answer took: a point the way every point is (`history`, which then
@@ -73,10 +73,11 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
 +        }
 +        return asked.keys.changed(to: now)
 +    }
- 
++
      /// What this client tells the brain it can do.
      var capabilities: [String] {
-@@ -996,7 +1057,7 @@
+         var c = Freefall.capabilities
+@@ -1014,7 +1075,7 @@ public final class ClientSession {
          send(EventType.mediaFrameMeta, f.meta)
          history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect, changedRects: f.changedRects)
          frames[f.seq] = f.mapping
@@ -85,25 +86,25 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
          latest = f.mapping
          events.frame(f)
          refreshElements(seq: f.seq, mapping: f.mapping)
-@@ -1142,7 +1203,7 @@
-                 if trusted {
+@@ -1331,7 +1392,7 @@ public final class ClientSession {
                      self.lastFocus = f
                      self.lastFocusAfter = after
+                     self.lastFocusBundle = bundle
 -                    self.focusGuard.record(container, at: self.clock.now())
 +                    self.recordFocus(container, in: app, at: self.clock.now())
                  }
                  self.lastState = nil
                  self.publishState(force: true)
-@@ -1181,7 +1242,7 @@
-                     self.lastFocus = f
+@@ -1378,7 +1439,7 @@ public final class ClientSession {
                      self.lastFocusAfter = after
+                     self.lastFocusBundle = bundle
                      let t = self.clock.now()
 -                    self.focusGuard.record(container, at: t)
 +                    self.recordFocus(container, in: app, at: t)
                      if let menu { self.recordMenu(menu, at: t) }
                      self.readingFocus = false
                  }
-@@ -1349,6 +1410,14 @@
+@@ -1552,6 +1613,14 @@ public final class ClientSession {
      }
  
      func confirm(_ r: ConfirmRequest) {
@@ -118,7 +119,7 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
          if let o = overlay {
              o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
                                     countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
-@@ -1624,10 +1693,11 @@
+@@ -1827,10 +1896,11 @@ public final class ClientSession {
          let readsItsFrame: Bool = { if case .inspect = command { return true } else { return false } }()
          if !readsItsFrame, let pt = command.point {
              let now = clock.now()
@@ -132,7 +133,7 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
              }
              // An open menu changes the screen around its items as the pointer
              // moves over it: a click on one of its items is not stale for
-@@ -1686,8 +1756,25 @@
+@@ -1889,8 +1959,25 @@ public final class ClientSession {
          work.async { [weak self] in
              // Stopped while this waited on the queue: post nothing.
              guard let self, self.generation == ticket else { return }
@@ -158,7 +159,7 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
              if let check = recheck, !check.allowsNow() {
                  let refused = Self.focusMoved()
                  DispatchQueue.main.async {
-@@ -1710,7 +1797,7 @@
+@@ -1919,7 +2006,7 @@ public final class ClientSession {
      /// before the previous command finished). nil for other lines, and for
      /// dry-run, which posts nothing.
      struct FocusCheck {
@@ -167,7 +168,7 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
          let guardReads: FocusGuard<AXContainer>
          let since: Double
          let read: (NSRunningApplication?) -> AXContainer?
-@@ -1900,6 +1987,7 @@
+@@ -2109,6 +2196,7 @@ public final class ClientSession {
          busy = !queue.isEmpty
          lastRanCmd = cmd.cmd_id
          lastFinishedAt = clock.now()
@@ -177,6 +178,7 @@ diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/Freefa
          // While the model may see Freefall the pill can land in a frame, so
 diff --git a/app/Sources/FreefallClient/ConfirmRecheck.swift b/app/Sources/FreefallClient/ConfirmRecheck.swift
 new file mode 100644
+index 0000000..a7e7232
 --- /dev/null
 +++ b/app/Sources/FreefallClient/ConfirmRecheck.swift
 @@ -0,0 +1,68 @@
@@ -249,9 +251,10 @@ new file mode 100644
 +    }
 +}
 diff --git a/app/Sources/FreefallClient/Executor.swift b/app/Sources/FreefallClient/Executor.swift
+index ebf1d06..ad66b6c 100644
 --- a/app/Sources/FreefallClient/Executor.swift
 +++ b/app/Sources/FreefallClient/Executor.swift
-@@ -298,7 +298,7 @@
+@@ -298,7 +298,7 @@ public final class Executor {
      /// Asks macOS to bring a process to the front. The accessibility request
      /// is the fallback: macOS may decline `activate` from an app that is not
      /// active itself.
@@ -261,9 +264,10 @@ diff --git a/app/Sources/FreefallClient/Executor.swift b/app/Sources/FreefallCli
              _ = AXNode.application(pid: pid).set(kAXFrontmostAttribute, kCFBooleanTrue)
          }
 diff --git a/app/Sources/FreefallClient/UI/BuddyModel.swift b/app/Sources/FreefallClient/UI/BuddyModel.swift
+index 9ce981a..858871b 100644
 --- a/app/Sources/FreefallClient/UI/BuddyModel.swift
 +++ b/app/Sources/FreefallClient/UI/BuddyModel.swift
-@@ -230,6 +230,9 @@
+@@ -264,6 +264,9 @@ public final class BuddyModel: ObservableObject {
          case click, key
          case accessibility = "accessibility action"
          case program  // Freefall itself: a time-out, a state change, a demo
@@ -273,7 +277,7 @@ diff --git a/app/Sources/FreefallClient/UI/BuddyModel.swift b/app/Sources/Freefa
      }
  
      /// No approval counts in the first `approveSettle` seconds of a pill: an
-@@ -247,6 +250,10 @@
+@@ -281,6 +284,10 @@ public final class BuddyModel: ObservableObject {
      /// Why the input being handled now cannot be the user's (it was posted
      /// by Freefall, or the executor is acting), or nil.
      var injectedReason: () -> String? = { BuddyModel.liveInjectedReason() }
@@ -282,9 +286,9 @@ diff --git a/app/Sources/FreefallClient/UI/BuddyModel.swift b/app/Sources/Freefa
 +    /// upstream.
 +    public var approvalCheck: ((ConfirmSource) -> String?)?
      /// Local log lines (approvals and ignored approvals, with their source).
-     public var onLog: ((String) -> Void)?
+     public var onLog: ((LogLine) -> Void)?
  
-@@ -284,9 +291,10 @@
+@@ -318,9 +325,10 @@ public final class BuddyModel: ObservableObject {
      public func answerConfirm(_ approved: Bool, source: ConfirmSource = .program) {
          guard let c = confirm else { return }
          if approved {
@@ -294,12 +298,13 @@ diff --git a/app/Sources/FreefallClient/UI/BuddyModel.swift b/app/Sources/Freefa
 -                                              rested: c.restStart.map { t - $0 })
 +                                              rested: c.restStart.map { t - $0 }) ?? unchecked
              {
-                 onLog?("confirmation \(c.id): approval by \(source.rawValue) ignored: \(why)")
+                 onLog?("confirmation \(id: c.id): approval by \(public: source.rawValue) ignored: \(public: why)")
                  return
 diff --git a/app/Sources/FreefallCore/Safety.swift b/app/Sources/FreefallCore/Safety.swift
+index e745ef3..bf7b3bc 100644
 --- a/app/Sources/FreefallCore/Safety.swift
 +++ b/app/Sources/FreefallCore/Safety.swift
-@@ -221,6 +221,14 @@
+@@ -221,6 +221,14 @@ public struct FrameHistory: Sendable {
      public var capacity: Int
      public private(set) var entries: [Entry] = []
  
@@ -314,7 +319,7 @@ diff --git a/app/Sources/FreefallCore/Safety.swift b/app/Sources/FreefallCore/Sa
      public init(staleMs: Double = 1500, capacity: Int = 64) {
          self.staleMs = staleMs
          self.capacity = capacity
-@@ -236,9 +244,13 @@
+@@ -236,9 +244,13 @@ public struct FrameHistory: Sendable {
      /// True when the command written against `seq` should be dropped. `point`
      /// is the command's target in frame pixels; when given, only changes that
      /// touch a small box around it count.

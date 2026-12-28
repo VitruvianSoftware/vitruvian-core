@@ -49,7 +49,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_d136ce9474f6412c868fce3aa9f4a423",
+      "session": "s_6ca5b0b3b6fd44e2895ba91b00f26008",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -63,7 +63,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_d136ce9474f6412c868fce3aa9f4a423",
+      "session": "s_6ca5b0b3b6fd44e2895ba91b00f26008",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -77,7 +77,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_d136ce9474f6412c868fce3aa9f4a423",
+      "session": "s_6ca5b0b3b6fd44e2895ba91b00f26008",
       "ts": 0.1,
       "data": {
         "text": "make a new note"
@@ -87,12 +87,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_6d1c6bf3b8cd4e38b8d0eba370d539a3",
-      "session": "s_d136ce9474f6412c868fce3aa9f4a423",
-      "ts": 0.000449958024546504,
+      "id": "evt_db909b1c60e84c6aa182acd7b7e2f46b",
+      "session": "s_6ca5b0b3b6fd44e2895ba91b00f26008",
+      "ts": 0.0003446249756962061,
       "data": {
-        "session": "s_d136ce9474f6412c868fce3aa9f4a423",
-        "brain": "freefall/0.2",
+        "session": "s_6ca5b0b3b6fd44e2895ba91b00f26008",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -102,18 +102,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_626b428bfa434bf2bed6843903f2c2d0",
-      "session": "s_d136ce9474f6412c868fce3aa9f4a423",
-      "ts": 0.000955958035774529,
+      "id": "evt_bf09cd1dd8ca4a92accb919db0560161",
+      "session": "s_6ca5b0b3b6fd44e2895ba91b00f26008",
+      "ts": 0.0005801247898489237,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_9bd6d9f59151423880ea6a0a959263b1",
-      "session": "s_d136ce9474f6412c868fce3aa9f4a423",
-      "ts": 0.0032049170695245266,
+      "id": "evt_c8f6616f54f54a2c915cb33f3fb4ddfa",
+      "session": "s_6ca5b0b3b6fd44e2895ba91b00f26008",
+      "ts": 0.0018064167816191912,
       "data": {
         "task_id": 1,
         "title": "make a new note",
@@ -124,18 +124,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_0981846e27f849ee96d2e14493a70c2b",
-      "session": "s_d136ce9474f6412c868fce3aa9f4a423",
-      "ts": 0.0035930000012740493,
+      "id": "evt_a25948980dc84c5b8df927fdf0bf97ff",
+      "session": "s_6ca5b0b3b6fd44e2895ba91b00f26008",
+      "ts": 0.0019406669307500124,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "error",
-      "id": "evt_8c5807f7754c47beb6aa3fa7db5cee75",
-      "session": "s_d136ce9474f6412c868fce3aa9f4a423",
-      "ts": 0.006566500058397651,
+      "id": "evt_0034d77fdc1e438c92147518ff510a11",
+      "session": "s_6ca5b0b3b6fd44e2895ba91b00f26008",
+      "ts": 0.004279124783352017,
       "data": {
         "code": "max_turns",
         "message": "Stopped after 6 turns without finishing"
@@ -143,9 +143,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_a699808657ce4cecbbac52d4df0cf510",
-      "session": "s_d136ce9474f6412c868fce3aa9f4a423",
-      "ts": 0.0068055420415475965,
+      "id": "evt_faee1bbe2bc8466c9c01304362e789c2",
+      "session": "s_6ca5b0b3b6fd44e2895ba91b00f26008",
+      "ts": 0.004544749855995178,
       "data": {
         "task_id": 1,
         "title": "make a new note",
@@ -156,9 +156,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_94e1c6dcd85e4173ad6598ff4770df49",
-      "session": "s_d136ce9474f6412c868fce3aa9f4a423",
-      "ts": 0.006947417045012116,
+      "id": "evt_0767ec518a1247908276e73d656d1740",
+      "session": "s_6ca5b0b3b6fd44e2895ba91b00f26008",
+      "ts": 0.004673499846830964,
       "data": {
         "label": "Listening"
       }

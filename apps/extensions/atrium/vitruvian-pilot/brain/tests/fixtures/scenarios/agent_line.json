@@ -37,7 +37,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_fddaf7341ba7400ca5168835ce89100d",
+      "session": "s_4bb10b8a093a40dfb5ca5c52c1cdae4e",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -51,7 +51,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_fddaf7341ba7400ca5168835ce89100d",
+      "session": "s_4bb10b8a093a40dfb5ca5c52c1cdae4e",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -65,7 +65,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_fddaf7341ba7400ca5168835ce89100d",
+      "session": "s_4bb10b8a093a40dfb5ca5c52c1cdae4e",
       "ts": 0.1,
       "data": {
         "text": "start another agent"
@@ -75,12 +75,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_23b9a4d114114618adbe6f34ca5e3b9e",
-      "session": "s_fddaf7341ba7400ca5168835ce89100d",
-      "ts": 0.0005004579434171319,
+      "id": "evt_4bbc94ec3b1e48118685b841f5b429b5",
+      "session": "s_4bb10b8a093a40dfb5ca5c52c1cdae4e",
+      "ts": 0.00034095789305865765,
       "data": {
-        "session": "s_fddaf7341ba7400ca5168835ce89100d",
-        "brain": "freefall/0.2",
+        "session": "s_4bb10b8a093a40dfb5ca5c52c1cdae4e",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -90,18 +90,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_a1164251d3f643069ec4ae298378bf90",
-      "session": "s_fddaf7341ba7400ca5168835ce89100d",
-      "ts": 0.0010132919996976852,
+      "id": "evt_e0131153f84a4e59ae5ee0f2001d1e75",
+      "session": "s_4bb10b8a093a40dfb5ca5c52c1cdae4e",
+      "ts": 0.0009434579405933619,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_b3a63ad28708420fb9c86250553921bf",
-      "session": "s_fddaf7341ba7400ca5168835ce89100d",
-      "ts": 0.003990624914877117,
+      "id": "evt_83b96e29b8504cdf8363e6484cdeeadb",
+      "session": "s_4bb10b8a093a40dfb5ca5c52c1cdae4e",
+      "ts": 0.0054305000230669975,
       "data": {
         "task_id": 1,
         "title": "start another agent",
@@ -112,27 +112,27 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_f4276fbb199c46989a15f8c86debafad",
-      "session": "s_fddaf7341ba7400ca5168835ce89100d",
-      "ts": 0.004381874925456941,
+      "id": "evt_3cc15432890f499e974e9ab4285f1a19",
+      "session": "s_4bb10b8a093a40dfb5ca5c52c1cdae4e",
+      "ts": 0.007960541872307658,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_85659fdee18743798d41ff9a42e3dee3",
-      "session": "s_fddaf7341ba7400ca5168835ce89100d",
-      "ts": 0.004926791996695101,
+      "id": "evt_5c260354c7dc4772a904e02b7047d517",
+      "session": "s_4bb10b8a093a40dfb5ca5c52c1cdae4e",
+      "ts": 0.008924332913011312,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_2efe2700c1354568b9c3bf2fde2a888a",
-      "session": "s_fddaf7341ba7400ca5168835ce89100d",
-      "ts": 0.005112499929964542,
+      "id": "evt_1a23894740164396b0e10f9b721ddd07",
+      "session": "s_4bb10b8a093a40dfb5ca5c52c1cdae4e",
+      "ts": 0.009178082924336195,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "block",
@@ -142,25 +142,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_3895fad9011249d5b5565e9e37b8bbe2",
-      "session": "s_fddaf7341ba7400ca5168835ce89100d",
-      "ts": 0.005185707937926054,
+      "id": "evt_03f311a3271a4d5cb38a8714a9343502",
+      "session": "s_4bb10b8a093a40dfb5ca5c52c1cdae4e",
+      "ts": 0.009246875066310167,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 3.2,
+        "obs": 7.0,
         "net": 0.2,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.4,
+        "disp": 0.7,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "error",
-      "id": "evt_5a89a907885f491f9a77909c0c2df6a2",
-      "session": "s_fddaf7341ba7400ca5168835ce89100d",
-      "ts": 0.007443832932040095,
+      "id": "evt_917f4b81594e4b30935cc58d94a940b8",
+      "session": "s_4bb10b8a093a40dfb5ca5c52c1cdae4e",
+      "ts": 0.010512083070352674,
       "data": {
         "code": "stopped",
         "message": "Task stopped: command failed or denied"
@@ -168,9 +168,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_e1af4b0a1c1b48f4a1ee21b611a62307",
-      "session": "s_fddaf7341ba7400ca5168835ce89100d",
-      "ts": 0.007697624969296157,
+      "id": "evt_2b038b090edf4f498806d2e9e1d687b9",
+      "session": "s_4bb10b8a093a40dfb5ca5c52c1cdae4e",
+      "ts": 0.012315874919295311,
       "data": {
         "task_id": 1,
         "title": "start another agent",
@@ -181,9 +181,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_a406188b407f4e88ab2c249254b0d8dd",
-      "session": "s_fddaf7341ba7400ca5168835ce89100d",
-      "ts": 0.007846916909329593,
+      "id": "evt_7f3c126d829941f1b1bf88495b7bcd78",
+      "session": "s_4bb10b8a093a40dfb5ca5c52c1cdae4e",
+      "ts": 0.012811792083084583,
       "data": {
         "label": "Listening"
       }

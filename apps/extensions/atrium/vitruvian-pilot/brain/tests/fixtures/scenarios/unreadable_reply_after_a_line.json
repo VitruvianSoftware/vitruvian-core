@@ -40,7 +40,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_48615434f5f44527b2364a010fa6fd18",
+      "session": "s_4ced50a9abc74263acd8ed131eb54f48",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -54,7 +54,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_48615434f5f44527b2364a010fa6fd18",
+      "session": "s_4ced50a9abc74263acd8ed131eb54f48",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -68,7 +68,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_48615434f5f44527b2364a010fa6fd18",
+      "session": "s_4ced50a9abc74263acd8ed131eb54f48",
       "ts": 0.1,
       "data": {
         "text": "click the button"
@@ -78,12 +78,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_bf3e4c8af0e84dfcb1b59587db69e312",
-      "session": "s_48615434f5f44527b2364a010fa6fd18",
-      "ts": 0.0004967079730704427,
+      "id": "evt_34aeacb735db451ba8ed4dd88e87984e",
+      "session": "s_4ced50a9abc74263acd8ed131eb54f48",
+      "ts": 0.00032887491397559643,
       "data": {
-        "session": "s_48615434f5f44527b2364a010fa6fd18",
-        "brain": "freefall/0.2",
+        "session": "s_4ced50a9abc74263acd8ed131eb54f48",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -93,18 +93,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_edb2eb44d1c54815841b560991507b07",
-      "session": "s_48615434f5f44527b2364a010fa6fd18",
-      "ts": 0.0010491670109331608,
+      "id": "evt_24d531f1f33a4d5390209a55f3ff7a87",
+      "session": "s_4ced50a9abc74263acd8ed131eb54f48",
+      "ts": 0.001331124920397997,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_cadfbc18d215494ca9c254859002f530",
-      "session": "s_48615434f5f44527b2364a010fa6fd18",
-      "ts": 0.0031660000095143914,
+      "id": "evt_8c53322819f74bb79a80296b9688399b",
+      "session": "s_4ced50a9abc74263acd8ed131eb54f48",
+      "ts": 0.003396791871637106,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -115,18 +115,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_1fe94e0db7c94120bae4d5a6dd8a8f2f",
-      "session": "s_48615434f5f44527b2364a010fa6fd18",
-      "ts": 0.0034784170566126704,
+      "id": "evt_ddcc0a900e9d4579bed480c4047857f6",
+      "session": "s_4ced50a9abc74263acd8ed131eb54f48",
+      "ts": 0.0035899998620152473,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "error",
-      "id": "evt_2837e1df65f94c9b83a299965540f74b",
-      "session": "s_48615434f5f44527b2364a010fa6fd18",
-      "ts": 0.00593804195523262,
+      "id": "evt_4995c023632b4d8585e45a61445bde63",
+      "session": "s_4ced50a9abc74263acd8ed131eb54f48",
+      "ts": 0.008156041847541928,
       "data": {
         "code": "error",
         "message": "Model call failed (fake:script): XML syntax error on line 3: unexpected EOF"
@@ -134,9 +134,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_b07e3cd4be8948c3ae3f1ae482496487",
-      "session": "s_48615434f5f44527b2364a010fa6fd18",
-      "ts": 0.006184249999932945,
+      "id": "evt_41d7a180c61d438bbb7ce2d9d7af02c9",
+      "session": "s_4ced50a9abc74263acd8ed131eb54f48",
+      "ts": 0.008664875058457255,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -149,9 +149,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_b301afba0a0942a1a7db1256cc7915c4",
-      "session": "s_48615434f5f44527b2364a010fa6fd18",
-      "ts": 0.0063281250186264515,
+      "id": "evt_27387207bca440fd800ed20779f56024",
+      "session": "s_4ced50a9abc74263acd8ed131eb54f48",
+      "ts": 0.008829083060845733,
       "data": {
         "label": "Listening"
       }

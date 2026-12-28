@@ -180,6 +180,13 @@ impl Images {
 }
 
 /// `events`: the live events one server message carries.
+fn item_id(ev: &Map<String, Value>) -> Option<String> {
+    ev.get("item_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 fn events_for(flavor: Flavor, ev: &Map<String, Value>) -> Vec<LiveEvent> {
     let s = |m: &Map<String, Value>, k: &str| {
         m.get(k).and_then(Value::as_str).unwrap_or("").to_string()
@@ -199,12 +206,32 @@ fn events_for(flavor: Flavor, ev: &Map<String, Value>) -> Vec<LiveEvent> {
             is_final: false,
             last: None,
         }],
-        "conversation.item.input_audio_transcription.completed" => vec![LiveEvent::TranscriptIn {
-            text: s(ev, "transcript"),
-            is_final: true,
-            last: None,
-        }],
-        "input_audio_buffer.speech_started" => vec![LiveEvent::Activity(true)],
+        "conversation.item.input_audio_transcription.completed" => {
+            if let Some(id) = item_id(ev) {
+                vec![LiveEvent::TranscriptItem {
+                    text: s(ev, "transcript"),
+                    is_final: true,
+                    last: None,
+                    item_id: Some(id),
+                }]
+            } else {
+                vec![LiveEvent::TranscriptIn {
+                    text: s(ev, "transcript"),
+                    is_final: true,
+                    last: None,
+                }]
+            }
+        }
+        "conversation.item.input_audio_transcription.failed" => {
+            vec![LiveEvent::TranscriptFailed(item_id(ev))]
+        }
+        "input_audio_buffer.speech_started" => {
+            if let Some(id) = item_id(ev) {
+                vec![LiveEvent::SpeechItem(true, Some(id))]
+            } else {
+                vec![LiveEvent::Activity(true)]
+            }
+        }
         "input_audio_buffer.speech_stopped" => vec![LiveEvent::Activity(false)],
         k if k == function_event => {
             let call = if k == "response.output_item.done" {
@@ -472,6 +499,9 @@ impl Backend for RealtimeBackend {
     }
     fn prefers_crops(&self) -> bool {
         self.flavor == Flavor::OpenAi && self.state.lock().unwrap().images.prefers_crops
+    }
+    fn late_user_transcripts(&self) -> bool {
+        self.transcribe.is_some()
     }
 
     fn connect<'a>(
@@ -810,6 +840,27 @@ mod tests {
                 }),
                 LiveEvent::TurnComplete,
                 LiveEvent::Error("rate_limit_exceeded".into()),
+            ]
+        );
+        let item_events: Vec<LiveEvent> = [
+            json!({"type": "input_audio_buffer.speech_started", "item_id": "it-1"}),
+            json!({"type": "conversation.item.input_audio_transcription.completed", "item_id": "it-1", "transcript": "open"}),
+            json!({"type": "conversation.item.input_audio_transcription.failed", "item_id": "it-2"}),
+        ]
+        .into_iter()
+        .flat_map(|m| events_for(Flavor::OpenAi, &obj(m)))
+        .collect();
+        assert_eq!(
+            item_events,
+            vec![
+                LiveEvent::SpeechItem(true, Some("it-1".into())),
+                LiveEvent::TranscriptItem {
+                    text: "open".into(),
+                    is_final: true,
+                    last: None,
+                    item_id: Some("it-1".into()),
+                },
+                LiveEvent::TranscriptFailed(Some("it-2".into())),
             ]
         );
         let u = usage_from(&obj(json!({"input_tokens": 7, "output_tokens": 2})));

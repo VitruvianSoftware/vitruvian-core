@@ -37,7 +37,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_8e2cfdfd2a544706b99e0ee274635b85",
+      "session": "s_e560faaf045c453eaba558e554da26b0",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -51,7 +51,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_8e2cfdfd2a544706b99e0ee274635b85",
+      "session": "s_e560faaf045c453eaba558e554da26b0",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -65,7 +65,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_8e2cfdfd2a544706b99e0ee274635b85",
+      "session": "s_e560faaf045c453eaba558e554da26b0",
       "ts": 0.1,
       "data": {
         "text": "show me a dry run"
@@ -75,12 +75,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_2c3b159fc1824aa6b45f4346f81c9aeb",
-      "session": "s_8e2cfdfd2a544706b99e0ee274635b85",
-      "ts": 0.00023075006902217865,
+      "id": "evt_30202dc293994333a2b445307054c0f6",
+      "session": "s_e560faaf045c453eaba558e554da26b0",
+      "ts": 0.0003376249223947525,
       "data": {
-        "session": "s_8e2cfdfd2a544706b99e0ee274635b85",
-        "brain": "freefall/0.2",
+        "session": "s_e560faaf045c453eaba558e554da26b0",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -90,18 +90,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_9d9f5661aa5047a58e155b7e8801b80a",
-      "session": "s_8e2cfdfd2a544706b99e0ee274635b85",
-      "ts": 0.0004573750775307417,
+      "id": "evt_8f3e143ce0bb4ca2922e2c951fe82e9c",
+      "session": "s_e560faaf045c453eaba558e554da26b0",
+      "ts": 0.0005483750719577074,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_571590223d1646cf8630929c62674306",
-      "session": "s_8e2cfdfd2a544706b99e0ee274635b85",
-      "ts": 0.0015031250659376383,
+      "id": "evt_5bacbd5bc8954428a9c5eb38258c28ff",
+      "session": "s_e560faaf045c453eaba558e554da26b0",
+      "ts": 0.0014856250490993261,
       "data": {
         "task_id": 1,
         "title": "show me a dry run",
@@ -112,18 +112,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_56d94834027e4b45a74ac96a1a5f930e",
-      "session": "s_8e2cfdfd2a544706b99e0ee274635b85",
-      "ts": 0.001651250058785081,
+      "id": "evt_d678d37322084f479b8cc15e01e9e825",
+      "session": "s_e560faaf045c453eaba558e554da26b0",
+      "ts": 0.0015952088870108128,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "error",
-      "id": "evt_ba203bfd1dc84510bc3892f5856e3182",
-      "session": "s_8e2cfdfd2a544706b99e0ee274635b85",
-      "ts": 0.0027335830964148045,
+      "id": "evt_4ff550792456484d9ca18137c8ada04a",
+      "session": "s_e560faaf045c453eaba558e554da26b0",
+      "ts": 0.002497167093679309,
       "data": {
         "code": "error",
         "message": "Model call failed (fake:script): the planner returned no text"
@@ -131,9 +131,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_8c0354c5f7eb4352846bee7f6afaf28c",
-      "session": "s_8e2cfdfd2a544706b99e0ee274635b85",
-      "ts": 0.0029338750755414367,
+      "id": "evt_7089f8a788bd4579841f110f24ad1267",
+      "session": "s_e560faaf045c453eaba558e554da26b0",
+      "ts": 0.002697208896279335,
       "data": {
         "task_id": 1,
         "title": "show me a dry run",
@@ -146,9 +146,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_b1f296fc15b642bbad8be3c63e6ef4db",
-      "session": "s_8e2cfdfd2a544706b99e0ee274635b85",
-      "ts": 0.0030407500453293324,
+      "id": "evt_fe6bed4be78c410d85ad7ff259553ede",
+      "session": "s_e560faaf045c453eaba558e554da26b0",
+      "ts": 0.002800541929900646,
       "data": {
         "label": "Listening"
       }

@@ -45,9 +45,11 @@
 pub mod i18n;
 mod tlds;
 
+use std::path::Path;
 use std::sync::OnceLock;
 
-use freefall_lines::commands::quote;
+use freefall_lines::commands::{element_name, quote};
+use freefall_lines::elements::{ElementTable, SECURE_ROLES};
 use freefall_lines::keys::parse_combo;
 use freefall_lines::links::link_error;
 use freefall_pycompat::pattern::Flags;
@@ -55,7 +57,13 @@ use freefall_pycompat::re::{PyRe, group};
 use freefall_pycompat::text::{
     int, is_printable, is_space, len, lower, round, rstrip, split, strip,
 };
+use icu_casemap::CaseMapper;
 use icu_normalizer::ComposingNormalizerBorrowed;
+use serde_json::Value;
+
+fn casefold(s: &str) -> String {
+    CaseMapper::new().fold_string(s).into_owned()
+}
 
 use crate::prompt::Platform;
 
@@ -76,9 +84,9 @@ const MAX_LINK_CHARS: usize = 200;
 /// What a phrase asks for (`instant.Intent`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Intent {
-    /// open | scroll | press | click | type | repeat
+    /// open | scroll | press | click | type | repeat | element
     pub kind: &'static str,
-    /// open: the name or link; type: the text.
+    /// open: the name or link; type: the text; element: the name the user said.
     pub text: String,
     pub keys: Vec<String>,
     pub dx: i64,
@@ -89,6 +97,10 @@ pub struct Intent {
     pub scale: f64,
     /// scroll: signed pages (down > 0); `plan` turns it into pixels.
     pub pages: f64,
+    /// open: said as "switch to <name>" (a name no app has goes to the planner).
+    pub switch: bool,
+    /// element: the id of that control in the element table.
+    pub element: i64,
 }
 
 impl Intent {
@@ -108,6 +120,8 @@ impl Intent {
             count: 1,
             scale: 1.0,
             pages: 0.0,
+            switch: false,
+            element: 0,
         }
     }
 
@@ -217,6 +231,20 @@ pattern!(
     tab,
     ci(r"^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev)\s+tab$")
 );
+pattern!(switch_rx, ci(r"^switch\s+to\s+(.+)$"));
+pattern!(
+    named_rx,
+    PyRe::new(
+        r"^(press|click)\s+(.+)$",
+        Flags {
+            ignore_case: true,
+            dotall: true,
+            ..Flags::default()
+        }
+    )
+);
+pattern!(on_the_prefix, ci(r"^(?:on\s+)?(?:the\s+)?"));
+pattern!(button_suffix, ci(r"\s+button$"));
 pattern!(zoom, ci(r"^zoom\s+(in|out)$"));
 pattern!(
     click,
@@ -463,9 +491,140 @@ impl Context<'_> {
 /// Characters that make the text something to act on, never a shortcut.
 const QUOTES: &[char] = &['"', '\'', '“', '”', '‘', '«', '»'];
 
+/// Folder names the client resolves itself (`OpenTarget.folders`).
+const CLIENT_FOLDERS: &[&str] = &[
+    "home",
+    "home folder",
+    "desktop",
+    "documents",
+    "downloads",
+    "pictures",
+    "music",
+    "movies",
+    "public",
+    "applications",
+];
+
+/// "switch to <these>" is not an app: it stays with the model.
+const NOT_AN_APP: &[&str] = &[
+    "tab",
+    "tabs",
+    "window",
+    "windows",
+    "mode",
+    "theme",
+    "view",
+    "account",
+    "profile",
+    "desktop",
+    "space",
+    "screen",
+    "page",
+    "list",
+    "grid",
+    "column",
+    "columns",
+    "one",
+    "other",
+    "next",
+    "previous",
+    "last",
+    "first",
+    "incognito",
+    "fullscreen",
+    "full",
+    "split",
+    "dark",
+    "light",
+    "english",
+    "language",
+    "keyboard",
+    "layout",
+    "drive",
+    "background",
+    "guide",
+    "private",
+    "dry-run",
+    "it",
+    "this",
+    "that",
+    "them",
+    "him",
+    "her",
+];
+
+fn open_name_part(rest: &str) -> Option<String> {
+    let name = the_my().sub(rest, 0, |_| String::new());
+    let name = app_suffix().sub(strip(&name), 0, |_| String::new());
+    let name = folder_suffix().sub(strip(&name), 0, |_| String::new());
+    let name = strip(&name);
+    let refused = [
+        "tab",
+        "window",
+        "it",
+        "this",
+        "that",
+        "up",
+        "a new tab",
+        "new tab",
+    ];
+    if name.is_empty()
+        || len(name) > MAX_OPEN_CHARS
+        || split(name).len() > 4
+        || open_name().match_(name).is_none()
+        || article().match_(name).is_some()
+        || tasky().is_search(name)
+        || refused.contains(&lower(name).as_str())
+    {
+        return None;
+    }
+    Some(name.to_string())
+}
+
+fn home_folder(home: &Path, name: &str) -> Option<String> {
+    if name.contains('/')
+        || name.contains('\\')
+        || name.contains("..")
+        || name.starts_with(['.', '~'])
+    {
+        return None;
+    }
+    let want = casefold(name);
+    if CLIENT_FOLDERS.contains(&want.as_str()) {
+        return None;
+    }
+    let root = home.canonicalize().ok()?;
+    let mut entries: Vec<_> = std::fs::read_dir(home)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let file_name = e.file_name().to_string_lossy().into_owned();
+            Some((file_name, e.path()))
+        })
+        .collect();
+    entries.sort_by(|(a, _), (b, _)| (a != name, a).cmp(&(b != name, b)));
+    for (entry_name, path) in entries {
+        if casefold(&entry_name) == want
+            && path.is_dir()
+            && path
+                .canonicalize()
+                .ok()
+                .is_some_and(|p| p.starts_with(&root))
+        {
+            return Some(entry_name);
+        }
+    }
+    None
+}
+
 /// `instant.match`: the instant command `text` asks for, or None (send it
 /// to the model).
 pub fn match_intent(text: &str, cx: &Context) -> Option<Intent> {
+    match_intent_with_home(text, cx, None)
+}
+
+/// `instant.match(..., home=...)`: also resolves `"open my <folder> folder"` under `home`.
+pub fn match_intent_with_home(text: &str, cx: &Context, home: Option<&Path>) -> Option<Intent> {
     if strip(text).contains('\n') || len(text) > MAX_TYPE_CHARS + 16 {
         return None;
     }
@@ -552,31 +711,35 @@ pub fn match_intent(text: &str, cx: &Context) -> Option<Intent> {
     }
 
     if verb == "open" && !rest.is_empty() {
-        let name = the_my().sub(rest, 0, |_| String::new());
-        let name = app_suffix().sub(strip(&name), 0, |_| String::new());
-        let name = folder_suffix().sub(strip(&name), 0, |_| String::new());
-        let name = strip(&name);
-        let refused = [
-            "tab",
-            "window",
-            "it",
-            "this",
-            "that",
-            "up",
-            "a new tab",
-            "new tab",
-        ];
-        if name.is_empty()
-            || len(name) > MAX_OPEN_CHARS
-            || split(name).len() > 4
-            || open_name().match_(name).is_none()
-            || article().match_(name).is_some()
-            || tasky().is_search(name)
-            || refused.contains(&lower(name).as_str())
+        let name = open_name_part(rest)?;
+        let said = the_my().sub(rest, 0, |_| String::new());
+        let said = app_suffix().sub(strip(&said), 0, |_| String::new());
+        let folder = folder_suffix().search(strip(&said)).is_some();
+        if folder
+            && let Some(home) = home
+            && let Some(found) = home_folder(home, &name)
         {
-            return None;
+            return Some(Intent::text("open", format!("~/{found}")));
         }
         return Some(Intent::text("open", name));
+    }
+
+    if let Some(m) = switch_rx().match_(s)
+        && tab().match_(&low).is_none()
+    {
+        if let Some(name) = open_name_part(group(&m, 1))
+            && !name.contains('.')
+            && !name.contains('/')
+            && !lower(&name)
+                .split_whitespace()
+                .any(|w| NOT_AN_APP.contains(&w))
+        {
+            return Some(Intent {
+                switch: true,
+                ..Intent::text("open", name)
+            });
+        }
+        return None;
     }
 
     if let Some(m) = scroll().match_(&low) {
@@ -692,6 +855,190 @@ pub fn match_intent(text: &str, cx: &Context) -> Option<Intent> {
     None
 }
 
+const MAX_NAME_CHARS: usize = 60;
+const MAX_NAME_WORDS: usize = 6;
+const NOT_A_NAME: &[&str] = &[
+    "here", "there", "it", "that", "this", "them", "on", "me", "again", "twice",
+];
+pub const PRESSABLE_ROLES: &[&str] = &[
+    "AXButton",
+    "AXCheckBox",
+    "AXRadioButton",
+    "AXMenuItem",
+    "AXMenuButton",
+    "AXPopUpButton",
+    "AXLink",
+    "AXTab",
+    "AXDisclosureTriangle",
+    "button",
+    "link",
+    "tab",
+    "menuitem",
+    "checkbox",
+    "radio",
+];
+const CHROME_NAMES: &[&str] = &["WindowSharingSessionButton"];
+
+pub fn is_chrome(el: &serde_json::Map<String, Value>) -> bool {
+    ["title", "label", "id"].iter().any(|k| {
+        el.get(*k)
+            .and_then(Value::as_str)
+            .is_some_and(|v| CHROME_NAMES.contains(&v))
+    })
+}
+
+fn inside_rect(el: &serde_json::Map<String, Value>, rect: &[i64; 4]) -> bool {
+    let cx = el.get("x").and_then(Value::as_i64).unwrap_or(0) as f64
+        + el.get("w").and_then(Value::as_i64).unwrap_or(0) as f64 / 2.0;
+    let cy = el.get("y").and_then(Value::as_i64).unwrap_or(0) as f64
+        + el.get("h").and_then(Value::as_i64).unwrap_or(0) as f64 / 2.0;
+    let [x, y, w, h] = *rect;
+    (x as f64) <= cx && cx < (x + w) as f64 && (y as f64) <= cy && cy < (y + h) as f64
+}
+
+pub fn app_windows(rects: &[Value], table: &ElementTable) -> Option<usize> {
+    let mut count = 0usize;
+    for rect in rects {
+        let arr = rect.as_array()?;
+        if arr.len() != 4 {
+            return None;
+        }
+        let mut r = [0i64; 4];
+        for (i, v) in arr.iter().enumerate() {
+            if v.is_boolean() {
+                return None;
+            }
+            r[i] = v.as_i64()?;
+        }
+        let held: Vec<_> = table
+            .elements
+            .iter()
+            .map(|(_, el)| el)
+            .filter(|el| inside_rect(el, &r))
+            .collect();
+        if !held.is_empty() && held.iter().all(|el| is_chrome(el)) {
+            continue;
+        }
+        count += 1;
+    }
+    Some(count)
+}
+
+fn is_key(words: &str) -> bool {
+    let chord = the_prefix().sub(strip(words), 0, |_| String::new());
+    let chord = key_suffix().sub(&chord, 0, |_| String::new());
+    let replaced = strip(&chord).replace('+', " ");
+    let parts = split(&replaced);
+    !parts.is_empty() && parts.len() <= 5 && parse_combo(&parts.join("+"), false).is_some()
+}
+
+pub fn button_name(text: &str) -> Option<String> {
+    let trimmed = strip(text);
+    if trimmed.contains('\n') || len(text) > 4 * MAX_NAME_CHARS {
+        return None;
+    }
+    let mut request = polite().sub(trimmed, 0, |_| String::new());
+    if let Some(m) = please_suffix().search(&request) {
+        let start = m.get(0).unwrap().start();
+        let cut = rstrip(&request[..start]);
+        request = cut.strip_suffix(',').unwrap_or(cut).to_string();
+    }
+    let replaced = request.replace('’', "'");
+    let s = strip(replaced.trim_end_matches([' ', '.', '!']));
+    let m = named_rx().match_(s)?;
+    let rest = strip(group(&m, 2));
+    let name_raw = match quoted(rest) {
+        Some(q) => q.to_string(),
+        None => {
+            let n = on_the_prefix().sub(rest, 0, |_| String::new());
+            button_suffix().sub(&n, 0, |_| String::new())
+        }
+    };
+    let name = split(&name_raw).join(" ");
+    if name.is_empty()
+        || len(&name) > MAX_NAME_CHARS
+        || split(&name).len() > MAX_NAME_WORDS
+        || !is_printable(&name)
+        || name
+            .chars()
+            .any(|c| matches!(c, '"' | '“' | '”' | '«' | '»'))
+        || NOT_A_NAME.contains(&casefold(&name).as_str())
+        || is_key(rest)
+        || is_key(&name)
+    {
+        return None;
+    }
+    Some(name)
+}
+
+fn same_name(name: &str) -> String {
+    let nfc = ComposingNormalizerBorrowed::new_nfc().normalize(name);
+    let folded = casefold(&nfc);
+    let squashed = split(&folded).join(" ");
+    let stripped = squashed.strip_suffix('…').unwrap_or(&squashed);
+    let stripped = stripped.strip_suffix("...").unwrap_or(stripped);
+    rstrip(stripped).to_string()
+}
+
+pub fn named_control(
+    table: Option<&ElementTable>,
+    offscreen: &[serde_json::Map<String, Value>],
+    name: &str,
+) -> Option<i64> {
+    let table = table?;
+    if table.truncated || name.is_empty() {
+        return None;
+    }
+    let want = same_name(name);
+    if want.is_empty() {
+        return None;
+    }
+    let elements: Vec<(i64, &serde_json::Map<String, Value>)> = table
+        .elements
+        .iter()
+        .filter(|(_, el)| !is_chrome(el))
+        .map(|(n, el)| (*n, el))
+        .collect();
+    let hits: Vec<(i64, &serde_json::Map<String, Value>)> = elements
+        .iter()
+        .copied()
+        .filter(|(_, el)| {
+            el.get("role")
+                .and_then(Value::as_str)
+                .is_some_and(|r| PRESSABLE_ROLES.contains(&r))
+                && same_name(&element_name(&Value::Object((*el).clone()))) == want
+        })
+        .collect();
+    let hidden = offscreen
+        .iter()
+        .any(|el| same_name(&element_name(&Value::Object(el.clone()))) == want);
+    if hits.len() != 1 || hidden {
+        return None;
+    }
+    let (n, el) = hits[0];
+    if el
+        .get("role")
+        .and_then(Value::as_str)
+        .is_some_and(|r| SECURE_ROLES.contains(&r))
+        || el.get("enabled") == Some(&Value::Bool(false))
+    {
+        return None;
+    }
+    let has_layer = elements.iter().any(|(_, e)| {
+        e.get("layer")
+            .and_then(Value::as_str)
+            .is_some_and(|l| !l.is_empty())
+    });
+    let el_layer = el
+        .get("layer")
+        .and_then(Value::as_str)
+        .is_some_and(|l| !l.is_empty());
+    if has_layer && !el_layer {
+        return None;
+    }
+    Some(n)
+}
+
 /// `_scaled`: `v` times `k`, at least one 40 px line, same direction.
 fn scaled(v: i64, k: f64) -> i64 {
     if v == 0 {
@@ -730,6 +1077,12 @@ pub fn plan(
             scaled(intent.dy, intent.scale)
         )]),
         "press" => Ok(vec![format!("press {}", intent.keys.join("+"))]),
+        "element" => {
+            if intent.element < 1 {
+                return Err("no control by that name".into());
+            }
+            Ok(vec![format!("press #{}", intent.element)])
+        }
         "type" => Ok(vec![format!("type {}", quote(&intent.text))]),
         "open" => {
             if let Some(error) = link_error(&intent.text) {

@@ -46,7 +46,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -60,7 +60,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -74,7 +74,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
       "ts": 0.1,
       "data": {
         "text": "find my shopping list"
@@ -83,10 +83,10 @@
     {
       "type": "ax.result",
       "id": "evt_c5",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
       "ts": 0.1,
       "data": {
-        "query_id": "ax_3c4e3a82fda748e7b54742381b29d1db",
+        "query_id": "ax_43ab078ac6d04ddab396439ee6d7d9ce",
         "app": null,
         "elements": []
       },
@@ -95,7 +95,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c6",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
       "ts": 0.1,
       "data": {
         "results": [
@@ -112,10 +112,10 @@
     {
       "type": "ax.result",
       "id": "evt_c7",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
       "ts": 0.1,
       "data": {
-        "query_id": "ax_6ae35824cde4460babbd33f73d209f5c",
+        "query_id": "ax_3a3f19c2ff77445681a53efbe8f56a03",
         "app": null,
         "elements": []
       },
@@ -124,7 +124,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c8",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
       "ts": 0.1,
       "data": {
         "results": [
@@ -145,12 +145,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_099f65651d364b049688edcd562f75a6",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.000526582938618958,
+      "id": "evt_67a7176ed041484980d98a4b1f95ff25",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.00032658292911946774,
       "data": {
-        "session": "s_279564b2fba6472780d6f30b6a37c658",
-        "brain": "freefall/0.2",
+        "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -160,18 +160,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_54398f7b15e94067b035a4c9e1d2b57d",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.0010627909796312451,
+      "id": "evt_4c747160801c4432b19c805b98d7656f",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.0005146670155227184,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_e9dfb8805f7e4fa2b8c360de7f787b52",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.0033927079057320952,
+      "id": "evt_553790ee142643529f237a70fe92c167",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.0012865420430898666,
       "data": {
         "task_id": 1,
         "title": "find my shopping list",
@@ -182,37 +182,37 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_ecb261922af542e9a87e319044371ded",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.0038692079251632094,
+      "id": "evt_ae13eba4559a46918b578563ea861bdd",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.0013786249328404665,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_f17afbcc2cf84a6fb5e72de53f1bb936",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.004728707950562239,
+      "id": "evt_b11b21fc980a4b42bfc31871f8b150b4",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.001710374839603901,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "ax.query",
-      "id": "evt_2503f2af97af40fea2aca76462a41bce",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.00481929094530642,
+      "id": "evt_df4c76dc878940679d618018928b6247",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.0017624169122427702,
       "data": {
-        "query_id": "ax_3c4e3a82fda748e7b54742381b29d1db",
+        "query_id": "ax_43ab078ac6d04ddab396439ee6d7d9ce",
         "windows_only": true
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_e315f386bf1e4a1b860b5b027d5bf300",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.004998332937248051,
+      "id": "evt_244468a86ddb4f2fad9efe615e1c0ad4",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.0018554579000920057,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -222,18 +222,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_42a068131e2645a291526a98ec28c28e",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.00529558293055743,
+      "id": "evt_5d6d6552c8524f30a1a92cc55e35cfb0",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.0019922498613595963,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_dfdd2330ed64495dbcf5ef179281d15b",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.005321040982380509,
+      "id": "evt_34134f28b84748d79c94383c011ee777",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.0020045829005539417,
       "data": {
         "cmds": [
           {
@@ -248,44 +248,44 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_3279aa39f16b42e982529a55df7ff8e2",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.005438165972009301,
+      "id": "evt_5d1d3b642b8a4102b32d4b70d91a83a8",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.002101833000779152,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 2.9,
-        "net": 0.2,
+        "obs": 0.8,
+        "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.8,
+        "disp": 0.4,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_cc8b3e4361804a598763590492c22745",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.005783707951195538,
+      "id": "evt_5fa323823a544770bd010f74a206139f",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.0023706250358372927,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
       "type": "ax.query",
-      "id": "evt_0b2e77b10c314639a4e1aa922e00dfa5",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.005819290992803872,
+      "id": "evt_8a3875c472f8489caf1bf0f2e90a64d5",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.002394916955381632,
       "data": {
-        "query_id": "ax_6ae35824cde4460babbd33f73d209f5c",
+        "query_id": "ax_3a3f19c2ff77445681a53efbe8f56a03",
         "windows_only": true
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_af273fb580744210999dde0852d0b99e",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.005883499979972839,
+      "id": "evt_e7ee5adc1f68470fa7597aa9d5757eff",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.0024447080213576555,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "allow",
@@ -295,9 +295,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_f340a12a0d4841ecae2b6952b56986f7",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.005910290987230837,
+      "id": "evt_e698701510d0471fb9d575dfce08ef8b",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.0024661668576300144,
       "data": {
         "cmds": [
           {
@@ -312,25 +312,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_2649ee1a38404a278d1f867d4ea0e56b",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.005998582928441465,
+      "id": "evt_c5fa0e39cc1645bb9a0b4b20bb5e2a67",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.002539666835218668,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 4.1,
+        "obs": 1.5,
         "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.3,
+        "disp": 0.2,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_710b9b327acb46148e831f4eb69b7f3e",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.006584915914572775,
+      "id": "evt_515fd9170bbd4789b9106a1afc2ab274",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.0029964579734951258,
       "data": {
         "task_id": 1,
         "title": "find my shopping list",
@@ -341,9 +341,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_71101d2e4562477db2954e932fb4e823",
-      "session": "s_279564b2fba6472780d6f30b6a37c658",
-      "ts": 0.00673262495547533,
+      "id": "evt_b5f3c9d3545644749404c1e3fd84f913",
+      "session": "s_3fa9910071ba4c54b123c9b4872be97a",
+      "ts": 0.0030867080204188824,
       "data": {
         "label": "Listening"
       }

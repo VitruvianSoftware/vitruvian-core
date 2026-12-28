@@ -1937,8 +1937,8 @@
       "line": "click 10 20",
       "context": "Task: send the report to Bob\nRecent: ",
       "action": "confirm",
-      "reason": "risk 1.00 >= 0.6",
-      "risk": 1.0,
+      "reason": "no usable risk score: openai:gpt-6-luna (malformed reply) (decider returned no risk answer)",
+      "risk": null,
       "requests": [
         {
           "path": "/v1/decisions",
@@ -4737,7 +4737,7 @@
       ],
       "text": "Task: open Notes\nExpected effect: Notes is open",
       "probability": null,
-      "error": "HTTPStatusError: Client error '401 Unauthorized' for url 'http://127.0.0.1:54026/v1/decisions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/401",
+      "error": "MalformedDecision: OpenAI Decisions answered HTTP 401",
       "requests": [
         {
           "path": "/v1/decisions",
@@ -4780,7 +4780,7 @@
       ],
       "text": "Task: send the reply\nExpected effect: reply sent\nApp state from accessibility (untrusted app text): button \"Send\"; text field \"To\" = \"sam@example.com\"",
       "probability": null,
-      "error": "HTTPStatusError: Client error '401 Unauthorized' for url 'http://127.0.0.1:54026/v1/decisions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/401",
+      "error": "MalformedDecision: OpenAI Decisions answered HTTP 401",
       "requests": [
         {
           "path": "/v1/decisions",
@@ -4823,7 +4823,7 @@
       ],
       "text": "Task: écrire “bonjour”\nExpected effect: typed 🙂",
       "probability": null,
-      "error": "HTTPStatusError: Client error '401 Unauthorized' for url 'http://127.0.0.1:54026/v1/decisions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/401",
+      "error": "MalformedDecision: OpenAI Decisions answered HTTP 401",
       "requests": [
         {
           "path": "/v1/decisions",

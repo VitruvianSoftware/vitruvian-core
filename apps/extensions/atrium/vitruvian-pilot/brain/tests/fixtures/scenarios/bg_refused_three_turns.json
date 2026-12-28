@@ -49,7 +49,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_0a8cafa008a843ee8229035fa26251a5",
+      "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -63,7 +63,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_0a8cafa008a843ee8229035fa26251a5",
+      "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -77,7 +77,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_0a8cafa008a843ee8229035fa26251a5",
+      "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
       "ts": 0.1,
       "data": {
         "text": "find my shopping list"
@@ -86,10 +86,10 @@
     {
       "type": "ax.result",
       "id": "evt_c5",
-      "session": "s_0a8cafa008a843ee8229035fa26251a5",
+      "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
       "ts": 0.1,
       "data": {
-        "query_id": "ax_61d3d32b28ac42c7933c1ec761c5d7a9",
+        "query_id": "ax_cc264571175440a39ae1a280a573070b",
         "app": null,
         "elements": []
       },
@@ -98,10 +98,10 @@
     {
       "type": "ax.result",
       "id": "evt_c6",
-      "session": "s_0a8cafa008a843ee8229035fa26251a5",
+      "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
       "ts": 0.1,
       "data": {
-        "query_id": "ax_cec14c13af8745e58b5e55aae53b0d4c",
+        "query_id": "ax_efba50bb59dd4ae5962d2c3c6a88912c",
         "app": null,
         "elements": []
       },
@@ -110,10 +110,10 @@
     {
       "type": "ax.result",
       "id": "evt_c7",
-      "session": "s_0a8cafa008a843ee8229035fa26251a5",
+      "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
       "ts": 0.1,
       "data": {
-        "query_id": "ax_0db246424b504745ac93a4abdb4c48cb",
+        "query_id": "ax_638f93e134f3474d8313ce7bcb7a4666",
         "app": null,
         "elements": []
       },
@@ -123,12 +123,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_258b52c8aa404bbcb58f6951dfd15ef1",
-      "session": "s_0a8cafa008a843ee8229035fa26251a5",
-      "ts": 0.0005706249503418803,
+      "id": "evt_2f970b2fa77440d9916be29c99eb2928",
+      "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
+      "ts": 0.00033333292230963707,
       "data": {
-        "session": "s_0a8cafa008a843ee8229035fa26251a5",
-        "brain": "freefall/0.2",
+        "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -138,18 +138,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_419f6f81ab554430aedb72b8d1dc6900",
-      "session": "s_0a8cafa008a843ee8229035fa26251a5",
-      "ts": 0.0010147079592570662,
+      "id": "evt_6f5b725816a941e2949d4dc1c401adce",
+      "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
+      "ts": 0.0005498749669641256,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_afdfa15dca33487d82d1b4a4477ea2df",
-      "session": "s_0a8cafa008a843ee8229035fa26251a5",
-      "ts": 0.002973750000819564,
+      "id": "evt_cf921f6a9b0c498b99469f057ac89f53",
+      "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
+      "ts": 0.0013616250362247229,
       "data": {
         "task_id": 1,
         "title": "find my shopping list",
@@ -160,48 +160,48 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_2b7c03c47f0d4a98a7940a5976e9f0f1",
-      "session": "s_0a8cafa008a843ee8229035fa26251a5",
-      "ts": 0.0032614999217912555,
+      "id": "evt_473c52d2d2984854a810bf989532171b",
+      "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
+      "ts": 0.0014607079792767763,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "ax.query",
-      "id": "evt_9f484563ea8d464db2912166c3a78e69",
-      "session": "s_0a8cafa008a843ee8229035fa26251a5",
-      "ts": 0.003991915960796177,
+      "id": "evt_b281909e2f80433baec12e4701768d8f",
+      "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
+      "ts": 0.0018086670897901058,
       "data": {
-        "query_id": "ax_61d3d32b28ac42c7933c1ec761c5d7a9",
+        "query_id": "ax_cc264571175440a39ae1a280a573070b",
         "windows_only": true
       }
     },
     {
       "type": "ax.query",
-      "id": "evt_3a95a4d6270a43729903c23e5fb0e4db",
-      "session": "s_0a8cafa008a843ee8229035fa26251a5",
-      "ts": 0.00453704094979912,
+      "id": "evt_6cb62579932d4cfba5f34e61c6aa93a1",
+      "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
+      "ts": 0.0020548750180751085,
       "data": {
-        "query_id": "ax_cec14c13af8745e58b5e55aae53b0d4c",
+        "query_id": "ax_efba50bb59dd4ae5962d2c3c6a88912c",
         "windows_only": true
       }
     },
     {
       "type": "ax.query",
-      "id": "evt_7a5059bf28754f5bbb48ad4fb3e2ccb8",
-      "session": "s_0a8cafa008a843ee8229035fa26251a5",
-      "ts": 0.005367207922972739,
+      "id": "evt_e8808479c2f84ea2a8232efb4a1ebd19",
+      "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
+      "ts": 0.002266166964545846,
       "data": {
-        "query_id": "ax_0db246424b504745ac93a4abdb4c48cb",
+        "query_id": "ax_638f93e134f3474d8313ce7bcb7a4666",
         "windows_only": true
       }
     },
     {
       "type": "error",
-      "id": "evt_89d71cd263fe44fb8f43f23d1f2708ac",
-      "session": "s_0a8cafa008a843ee8229035fa26251a5",
-      "ts": 0.0062062080251052976,
+      "id": "evt_1d0ef2c90c0d4fee8b62587bc2c6dfcb",
+      "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
+      "ts": 0.002855750033631921,
       "data": {
         "code": "stuck",
         "message": "Stopped: every planned line was refused for several turns, so nothing ran (for example a system shortcut, which Background and Private mode never send)"
@@ -209,9 +209,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_f61441558ec5412c85b2c6256d64aed6",
-      "session": "s_0a8cafa008a843ee8229035fa26251a5",
-      "ts": 0.006451374967582524,
+      "id": "evt_c4b52988b0d246f7bcc5e1dfc20ad2cc",
+      "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
+      "ts": 0.0030985830817371607,
       "data": {
         "task_id": 1,
         "title": "find my shopping list",
@@ -224,9 +224,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_1a236c047af1436789c57fae1527feac",
-      "session": "s_0a8cafa008a843ee8229035fa26251a5",
-      "ts": 0.006601708009839058,
+      "id": "evt_ea1da0863fd94f3f9e1f0c906b75dc13",
+      "session": "s_1ba975a0467c4486ad5a3f29ea3a4dd8",
+      "ts": 0.003207332920283079,
       "data": {
         "label": "Listening"
       }

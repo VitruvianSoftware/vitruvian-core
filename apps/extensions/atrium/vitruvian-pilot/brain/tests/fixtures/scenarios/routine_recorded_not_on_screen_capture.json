@@ -111,7 +111,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -125,7 +125,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -139,7 +139,7 @@
     {
       "type": "ax.elements",
       "id": "evt_c4",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
       "ts": 0.1,
       "data": {
         "table": "t1",
@@ -198,7 +198,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c5",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
       "ts": 0.1,
       "data": {
         "text": "search invoices then archive the first one"
@@ -207,7 +207,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c6",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
       "ts": 0.1,
       "data": {
         "results": [
@@ -227,7 +227,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c7",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
       "ts": 0.1,
       "data": {
         "results": [
@@ -248,12 +248,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_add9b13e49e24f42ae65e34a469ac725",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
-      "ts": 0.00046799995470792055,
+      "id": "evt_4daf34d3a21349ebacc4b19d05cfbcdf",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
+      "ts": 0.00036204210482537746,
       "data": {
-        "session": "s_9300654d592f4c13a7136758fef2f8d2",
-        "brain": "freefall/0.2",
+        "session": "s_2d04eb1f5ca648168e94a80e0287e693",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -264,18 +264,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_e1f9b0f862324c77ac261e9a3b2fa934",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
-      "ts": 0.0009437910048291087,
+      "id": "evt_7c3060915deb49dc9bed4a1e56877d80",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
+      "ts": 0.000598750077188015,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_ef4824eb1b624f97949fcb156faa1abe",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
-      "ts": 0.003316249931231141,
+      "id": "evt_395c20d1f6164258b5ad690391b36020",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
+      "ts": 0.0018047499470412731,
       "data": {
         "task_id": 1,
         "title": "search invoices then archive the first one",
@@ -286,18 +286,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_b862bb33f7654f01b36af9b70adcf542",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
-      "ts": 0.0037232079776003957,
+      "id": "evt_ff4d5ecbe1d649eeaca96c6425cde78d",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
+      "ts": 0.0019267089664936066,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_a50b6bcf6e25447ebb47528f07ced878",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
-      "ts": 0.004901082953438163,
+      "id": "evt_ed3897ffb09f49879c9f96ecd823bac7",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
+      "ts": 0.002461208961904049,
       "data": {
         "cmd_id": "c_000000000001",
         "target": {
@@ -310,9 +310,9 @@
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_2cf2ce4af51242cd8b743fb2f0cde4d0",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
-      "ts": 0.005446958006359637,
+      "id": "evt_cd9a4f9a659b4d19b08dd17aae1e234e",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
+      "ts": 0.0027202500496059656,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -322,18 +322,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_544b236f95cc4d499edad8d935d2e2e0",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
-      "ts": 0.005920707946643233,
+      "id": "evt_a6e8bad926b24c31963242bb007765da",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
+      "ts": 0.0028980839997529984,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_8adad69560f7440d82006bd302bef704",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
-      "ts": 0.00598604092374444,
+      "id": "evt_99bd4cc74fbd44aa9c510401793dae4e",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
+      "ts": 0.002915208926424384,
       "data": {
         "cmds": [
           {
@@ -353,34 +353,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_5032511fa1784cc29156ab6dd28afe8e",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
-      "ts": 0.00611520791426301,
+      "id": "evt_3e3983146b1b43e994bdf6b7b07533a1",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
+      "ts": 0.0030350000597536564,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 2.7,
-        "net": 0.7,
+        "obs": 1.2,
+        "net": 0.3,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 1.4,
+        "disp": 0.7,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_44286815f7cb4566879e9dca2a220bf6",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
-      "ts": 0.006143165985122323,
+      "id": "evt_203dc700d9564a19af71ac91a557c5c9",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
+      "ts": 0.003063499927520752,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_a86ffae7e78148b9808d35319c227b53",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
-      "ts": 0.006167582934722304,
+      "id": "evt_7ab28420d387462481625811002cac85",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
+      "ts": 0.0030854169744998217,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "allow",
@@ -390,9 +390,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_d23a2b1b82e344fa8314988f37016808",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
-      "ts": 0.006191749940626323,
+      "id": "evt_d18a6cb72708410ba61345c8df432c50",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
+      "ts": 0.0031070420518517494,
       "data": {
         "cmds": [
           {
@@ -407,25 +407,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_66fbe05fcebe4aabbacdad9764d4f86a",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
-      "ts": 0.0062657909002155066,
+      "id": "evt_23fde8fb7b02485ab193c7eea9d46946",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
+      "ts": 0.003197459038347006,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 2.7,
-        "net": 0.7,
+        "obs": 1.2,
+        "net": 0.3,
         "inf": 0.0,
         "line": 0.1,
-        "disp": 1.5,
+        "disp": 0.8,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_e4f94cf595c44c759c27511105fb2d35",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
-      "ts": 0.006861790898256004,
+      "id": "evt_264e2c875e6544b986f2c6ff9289a52c",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
+      "ts": 0.003712208941578865,
       "data": {
         "task_id": 1,
         "title": "search invoices then archive the first one",
@@ -436,9 +436,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_a6fb72da78eb4b9d9ba5c38ca3b78dbb",
-      "session": "s_9300654d592f4c13a7136758fef2f8d2",
-      "ts": 0.007007332984358072,
+      "id": "evt_f56fc715ccde4af8907d385566e69fc5",
+      "session": "s_2d04eb1f5ca648168e94a80e0287e693",
+      "ts": 0.003833125112578273,
       "data": {
         "label": "Listening"
       }

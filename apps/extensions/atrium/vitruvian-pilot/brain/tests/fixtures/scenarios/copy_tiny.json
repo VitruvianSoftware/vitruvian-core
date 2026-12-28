@@ -38,7 +38,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_a8c57261e0a7424598e264a273b44198",
+      "session": "s_bbffa28de0ec46c5864f744d69905288",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -52,7 +52,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_a8c57261e0a7424598e264a273b44198",
+      "session": "s_bbffa28de0ec46c5864f744d69905288",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -66,7 +66,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_a8c57261e0a7424598e264a273b44198",
+      "session": "s_bbffa28de0ec46c5864f744d69905288",
       "ts": 0.1,
       "data": {
         "text": "copy a dot"
@@ -75,7 +75,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_a8c57261e0a7424598e264a273b44198",
+      "session": "s_bbffa28de0ec46c5864f744d69905288",
       "ts": 0.1,
       "data": {
         "results": [
@@ -96,12 +96,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_4b8332952e2f4c0e8535a2a23de0ee13",
-      "session": "s_a8c57261e0a7424598e264a273b44198",
-      "ts": 0.0005226669600233436,
+      "id": "evt_97fac4713ce0400c9526c7283dc82829",
+      "session": "s_bbffa28de0ec46c5864f744d69905288",
+      "ts": 0.0003467078786343336,
       "data": {
-        "session": "s_a8c57261e0a7424598e264a273b44198",
-        "brain": "freefall/0.2",
+        "session": "s_bbffa28de0ec46c5864f744d69905288",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
@@ -111,18 +111,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_f92bd3aec1074ff59b9ee73c1d113d26",
-      "session": "s_a8c57261e0a7424598e264a273b44198",
-      "ts": 0.0009971249382942915,
+      "id": "evt_4dc41c5ff42043d8a0235b75f2aa4f67",
+      "session": "s_bbffa28de0ec46c5864f744d69905288",
+      "ts": 0.0006064579356461763,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_5ddd03e926d6437dadd61fe69dbd3543",
-      "session": "s_a8c57261e0a7424598e264a273b44198",
-      "ts": 0.006347749964334071,
+      "id": "evt_21711b3c8a3b45a0b725624c6024a673",
+      "session": "s_bbffa28de0ec46c5864f744d69905288",
+      "ts": 0.0028250000905245543,
       "data": {
         "task_id": 1,
         "title": "copy a dot",
@@ -133,27 +133,27 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_dd549ff930f9466793b2251136c1bb68",
-      "session": "s_a8c57261e0a7424598e264a273b44198",
-      "ts": 0.006502582924440503,
+      "id": "evt_c1aeea63335c408987d4bd19e29fb173",
+      "session": "s_bbffa28de0ec46c5864f744d69905288",
+      "ts": 0.0029612500220537186,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_dc42b219020b400895c3553d22e2c85e",
-      "session": "s_a8c57261e0a7424598e264a273b44198",
-      "ts": 0.006914417026564479,
+      "id": "evt_88fdd92f72da40b9a046dcb2005aa602",
+      "session": "s_bbffa28de0ec46c5864f744d69905288",
+      "ts": 0.00347091699950397,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_d5695bf637af4da9a097888b560cc8a1",
-      "session": "s_a8c57261e0a7424598e264a273b44198",
-      "ts": 0.006977624958381057,
+      "id": "evt_d0dd1dbea77d40a4abda642fd9171ed6",
+      "session": "s_bbffa28de0ec46c5864f744d69905288",
+      "ts": 0.0035512500908225775,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -163,18 +163,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_d0c001aa95b14f9dad2addfe09700394",
-      "session": "s_a8c57261e0a7424598e264a273b44198",
-      "ts": 0.007113417028449476,
+      "id": "evt_e30afa064a814dcea0ed4565b948651f",
+      "session": "s_bbffa28de0ec46c5864f744d69905288",
+      "ts": 0.0037324170116335154,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_71b85b8eefd64d2f8481606a179370a8",
-      "session": "s_a8c57261e0a7424598e264a273b44198",
-      "ts": 0.007133082952350378,
+      "id": "evt_029c4d0e8f664c29b7aad589425234f5",
+      "session": "s_bbffa28de0ec46c5864f744d69905288",
+      "ts": 0.003748582908883691,
       "data": {
         "cmds": [
           {
@@ -189,12 +189,12 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_f76220249c024e1f9e7d179b1c47a5d8",
-      "session": "s_a8c57261e0a7424598e264a273b44198",
-      "ts": 0.007233457989059389,
+      "id": "evt_5bbd32c760ab456588f6b1838ccda472",
+      "session": "s_bbffa28de0ec46c5864f744d69905288",
+      "ts": 0.003840541932731867,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 1.7,
+        "obs": 1.5,
         "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
@@ -205,9 +205,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_3595a4100db442f5be425f11d5f4e848",
-      "session": "s_a8c57261e0a7424598e264a273b44198",
-      "ts": 0.007606250001117587,
+      "id": "evt_854dc2fe5b6a416eacbd92f18c52e9db",
+      "session": "s_bbffa28de0ec46c5864f744d69905288",
+      "ts": 0.004282207926735282,
       "data": {
         "task_id": 1,
         "title": "copy a dot",
@@ -218,9 +218,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_ab120e1e48194d47ae5fda110b0a30b1",
-      "session": "s_a8c57261e0a7424598e264a273b44198",
-      "ts": 0.007699582958593965,
+      "id": "evt_f69b20bdbd144aa4af23032427a01b8e",
+      "session": "s_bbffa28de0ec46c5864f744d69905288",
+      "ts": 0.0044406249653548,
       "data": {
         "label": "Listening"
       }
@@ -235,7 +235,7 @@
         },
         {
           "role": "user",
-          "content": "Task: copy a dot\nTasks:\n#1 [active] copy a dot\nScreenshot: 128x96 px, captured at t=0.01s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 1 of 6. Reply with command lines only."
+          "content": "Task: copy a dot\nTasks:\n#1 [active] copy a dot\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 1 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -255,7 +255,7 @@
         },
         {
           "role": "user",
-          "content": "Task: copy a dot\nTasks:\n#1 [active] copy a dot\nScreenshot: 128x96 px, captured at t=0.01s\nHeld modifiers: none\nConfirmed commands: none\nFeedback: rejected 'copy 127 95 5 5': copy needs W and H of at least 8 | Your last reply had no valid command lines. Reply with commands only.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
+          "content": "Task: copy a dot\nTasks:\n#1 [active] copy a dot\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nFeedback: rejected 'copy 127 95 5 5': copy needs W and H of at least 8 | Your last reply had no valid command lines. Reply with commands only.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
         }
       ],
       "images": [

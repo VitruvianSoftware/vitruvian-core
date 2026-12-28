@@ -50,7 +50,7 @@ use std::time::Duration;
 
 use freefall_gate::rules::{
     CHECK_VERBS, CHORD_MODIFIERS, CLOSE_REASON, FOCUS_KEYS, LINE_BREAKS, MODIFIER_KEYS, SAFE_KEYS,
-    TEXT_VERBS, deletes_selection, has_line_break, is_focus_key, typed_key,
+    TEXT_VERBS, deletes_selection, has_line_break, is_focus_key, return_chord, typed_key,
 };
 use freefall_gate::{Action, Command as GateCommand, Platform, Rules};
 use freefall_lines::Command;
@@ -102,6 +102,8 @@ pub struct GateState {
     editor_lines: HashMap<usize, String>,
     /// Lines whose browser `cmd+w` `assess_with` exempted (`id(cmd)` -> `raw`).
     close_tab_lines: HashMap<usize, String>,
+    /// Returns `assess_with` found going to an element that runs no unseen line.
+    no_line_returns: HashMap<usize, String>,
     early: Option<PrefetchedRisk>,
 }
 
@@ -930,6 +932,40 @@ pub fn assess_with(
             &all_screen,
         );
     }
+    if unread.is_empty() {
+        unread = submits_unseen(
+            rules,
+            cmd,
+            &plan.under,
+            &plan.targets,
+            held,
+            plan.app.as_deref(),
+            &plan.focus,
+        );
+    }
+    if unread.is_empty() && submits(rules, cmd, held) {
+        let els = element_gate::elements_of(cmd, &plan.targets);
+        let els: Vec<&Element> = if els.is_empty() {
+            plan.focus.iter().collect()
+        } else {
+            els
+        };
+        let app_for_mac = (rules.platform == Platform::Macos)
+            .then_some(plan.app.as_deref())
+            .flatten();
+        if !els.is_empty()
+            && !els
+                .iter()
+                .any(|el| element_gate::runs_line(el, app_for_mac))
+        {
+            if state.no_line_returns.len() > 64 {
+                state.no_line_returns.clear();
+            }
+            state
+                .no_line_returns
+                .insert(cmd as *const Command as usize, cmd.raw.clone());
+        }
+    }
     let mut allow_fast = state.fast_path && !plan.no_fast && unread.is_empty();
     let untasked = state.untasked || plan.untasked;
     let v = if rule_v.is_none() && rules.needs_risk_check(&g, held) {
@@ -962,8 +998,10 @@ pub fn assess_with(
             let (score, prompt_injection, backend) =
                 risk.score_and_injection_inner(&cmd.raw, &what, is_focus_key(&g), early);
             let mut floor = element_gate::floor_with_under(cmd, &plan.under, &plan.targets);
+            let held_now: Vec<String> = rules.held_keys(held).into_iter().collect();
+            let returns = element_gate::presses_return(cmd, &held_now);
             if floor.is_empty()
-                && presses_focus(&g)
+                && (presses_focus(&g) || returns)
                 && element_gate::command_element(cmd).is_none()
                 && plan.targets.is_empty()
                 && plan.under.is_empty()
@@ -973,7 +1011,7 @@ pub fn assess_with(
             if floor.is_empty() && TEXT_VERBS.contains(&g.verb.as_str()) && presses_focus(&g) {
                 floor = element_gate::focused_button(&reported);
             }
-            if floor.is_empty() && element_gate::presses_return(cmd) {
+            if floor.is_empty() && returns {
                 let plain = rules
                     .keys_down(&g, held)
                     .iter()
@@ -981,13 +1019,24 @@ pub fn assess_with(
                 let editor = (plain && rules.platform == Platform::Macos)
                     .then_some(plan.app.as_deref())
                     .flatten();
-                if let Some(field) = element_gate::elements_of(cmd, &plan.targets)
-                    .into_iter()
+                let els = element_gate::elements_of(cmd, &plan.targets);
+                if let Some(field) = els
+                    .iter()
+                    .copied()
                     .find(|el| element_gate::return_may_send(el, editor))
                 {
                     floor = format!(
                         "the focused element is {}, where Return may send",
                         element_gate::element_describe(field)
+                    );
+                } else if let Some(term) = els.iter().copied().find(|el| {
+                    el.get("role")
+                        .and_then(Value::as_str)
+                        .is_some_and(|r| element_gate::TERMINAL_ROLES.contains(&r))
+                }) {
+                    floor = format!(
+                        "the focused element is {}, where Return runs the line",
+                        element_gate::element_describe(term)
                     );
                 }
             }
@@ -1081,6 +1130,66 @@ pub fn assess_with(
     v
 }
 
+/// `SafetyGate.submits`: the line puts Return down.
+pub fn submits(rules: &Rules, cmd: &Command, held: &[String]) -> bool {
+    let held_now: Vec<String> = rules.held_keys(held).into_iter().collect();
+    if matches!(cmd.verb.as_str(), "press" | "hold") {
+        return element_gate::presses_return(cmd, &held_now);
+    }
+    if TEXT_VERBS.contains(&cmd.verb.as_str()) {
+        let text = cmd.args.get("text").and_then(Value::as_str).unwrap_or("");
+        if held_now.iter().any(|k| k == "control")
+            && text
+                .chars()
+                .any(|c| ["m", "j", "o"].contains(&typed_key(c).as_str()))
+        {
+            return true;
+        }
+        return has_line_break(text);
+    }
+    false
+}
+
+/// `SafetyGate._submits_unseen`: why a line that puts Return down asks whatever
+/// the confirmations setting, or "".
+pub fn submits_unseen(
+    rules: &Rules,
+    cmd: &Command,
+    under: &str,
+    targets: &[Element],
+    held: &[String],
+    app: Option<&str>,
+    focus: &[Element],
+) -> String {
+    if !submits(rules, cmd, held) {
+        return String::new();
+    }
+    let els = element_gate::elements_of(cmd, targets);
+    let els: Vec<&Element> = if els.is_empty() {
+        focus.iter().collect()
+    } else {
+        els
+    };
+    let app_for_mac = (rules.platform == Platform::Macos).then_some(app).flatten();
+    if let Some(term) = els
+        .into_iter()
+        .find(|el| element_gate::terminal_view(el, app_for_mac))
+    {
+        return format!(
+            "the focused element is {}, where Return runs the line",
+            element_gate::element_describe(term)
+        );
+    }
+    if element_gate::elements_of(cmd, targets).is_empty()
+        && focus.is_empty()
+        && under.is_empty()
+        && element_gate::may_run_shell_line(app)
+    {
+        return UNKNOWN_FOCUS.into();
+    }
+    String::new()
+}
+
 /// `SafetyGate.assess` (stateless convenience wrapper).
 pub fn assess(
     rules: &Rules,
@@ -1096,8 +1205,33 @@ pub fn assess(
 /// gate.py `TYPED_LINE_CAP`.
 pub const TYPED_LINE_CAP: usize = 4000;
 const TYPED_LINE_NOTE: &str = " (the whole typed line)";
-/// Control+M is a carriage return and Control+J a line feed in a terminal.
-const RETURN_CHORDS: [[&str; 2]; 2] = [["control", "m"], ["control", "j"]];
+const UNSEEN_KEYS: &[&str] = &["up", "down", "left", "right", "home", "end"];
+const UNSEEN_KEY_CHORDS: &[&[&str]] = &[
+    &["control", "p"],
+    &["control", "n"],
+    &["control", "r"],
+    &["control", "a"],
+    &["control", "e"],
+    &["control", "b"],
+    &["control", "f"],
+    &["control", "y"],
+    &["control", "v"],
+    &["cmd", "v"],
+    &["option", "b"],
+    &["option", "f"],
+];
+const UNSEEN_LINE_REASON: &str =
+    "the line was recalled, pasted or edited with keys the gate cannot follow";
+
+/// `leaves_line_unseen`: keys down together that recall, paste or move the
+/// caret in a line, with sides folded.
+pub fn leaves_line_unseen(keys: &BTreeSet<String>) -> bool {
+    let down: BTreeSet<String> = keys.iter().map(|k| unside(k)).collect();
+    down.iter().any(|k| UNSEEN_KEYS.contains(&k.as_str()))
+        || UNSEEN_KEY_CHORDS
+            .iter()
+            .any(|c| c.iter().all(|k| down.contains(*k)))
+}
 
 /// The text typed since the last Return (gate.py `TypedLine`), one per
 /// session: a command typed in one task and run by a Return in the next is
@@ -1107,6 +1241,8 @@ pub struct TypedLine {
     pub text: String,
     /// The line grew past TYPED_LINE_CAP: only its tail is kept.
     pub overflow: bool,
+    /// A key changed the line where the gate cannot follow (`UNSEEN_KEY_CHORDS`).
+    pub unknown: bool,
 }
 
 /// rightcmd -> cmd.
@@ -1125,7 +1261,7 @@ fn chords(rules: &Rules, held: &[String]) -> bool {
         .any(|k| CHORD_MODIFIERS.contains(&k.as_str()))
 }
 
-/// `enters_line`: the line runs: Return goes down or Control+M / Control+J.
+/// `enters_line`: the line runs: Return goes down or Control+M / Control+J / Control+O.
 pub fn enters_line(rules: &Rules, cmd: &GateCommand, held: &[String]) -> bool {
     let held_now = rules.held_keys(held);
     let mut keys: Vec<String> = match cmd.verb.as_str() {
@@ -1136,21 +1272,16 @@ pub fn enters_line(rules: &Rules, cmd: &GateCommand, held: &[String]) -> bool {
             if held_now.contains("control") {
                 return text
                     .chars()
-                    .any(|c| ["m", "j", "return"].contains(&typed_key(c).as_str()));
+                    .any(|c| ["m", "j", "o", "return"].contains(&typed_key(c).as_str()));
             }
             return has_line_break(text);
         }
         _ => return false,
     };
-    if keys.iter().any(|k| k == "return") {
-        return true;
-    }
     if held_now.contains("control") {
         keys.push("control".into());
     }
-    RETURN_CHORDS
-        .iter()
-        .any(|chord| chord.iter().all(|k| keys.iter().any(|d| d == k)))
+    return_chord(keys.iter().map(String::as_str))
 }
 
 /// `line_after`: the text after its last line break that ends a line, or
@@ -1180,7 +1311,18 @@ pub fn line_check(
     cmd: &GateCommand,
     held: &[String],
 ) -> Option<Assessment> {
-    if !enters_line(rules, cmd, held) || (line.text.is_empty() && !line.overflow) {
+    line_check_with(rules, line, &GateState::default(), None, cmd, held)
+}
+
+fn line_check_with(
+    rules: &Rules,
+    line: &TypedLine,
+    state: &GateState,
+    raw_cmd: Option<&Command>,
+    cmd: &GateCommand,
+    held: &[String],
+) -> Option<Assessment> {
+    if !enters_line(rules, cmd, held) || (line.text.is_empty() && !line.overflow && !line.unknown) {
         return None;
     }
     let typed = TEXT_VERBS.contains(&cmd.verb.as_str()) && !chords(rules, held);
@@ -1194,12 +1336,56 @@ pub fn line_check(
             format!("{reason}{TYPED_LINE_NOTE}"),
         ));
     }
-    line.overflow.then(|| {
-        Assessment::simple(
+    if line.overflow {
+        return Some(Assessment::simple(
             "confirm",
             format!("the typed line is over {TYPED_LINE_CAP} characters, too long to check"),
-        )
-    })
+        ));
+    }
+    if line.unknown
+        && raw_cmd.is_none_or(|c| {
+            state.no_line_returns.get(&(c as *const Command as usize)) != Some(&c.raw)
+        })
+    {
+        return Some(Assessment::simple("confirm", UNSEEN_LINE_REASON));
+    }
+    None
+}
+
+fn key_char(cmd: &GateCommand) -> Option<char> {
+    let keys: Vec<String> = match cmd.verb.as_str() {
+        "press" => cmd.keys.iter().flatten().map(|k| unside(k)).collect(),
+        "hold" => vec![unside(cmd.key.as_deref().unwrap_or("None"))],
+        _ => return None,
+    };
+    let mut mods: BTreeSet<&str> = BTreeSet::new();
+    let mut rest: Vec<&str> = Vec::new();
+    for k in &keys {
+        if MODIFIER_KEYS.contains(&k.as_str()) {
+            mods.insert(k.as_str());
+        } else {
+            rest.push(k.as_str());
+        }
+    }
+    if rest.len() != 1 || mods.iter().any(|m| *m != "shift") {
+        return None;
+    }
+    let key = rest[0];
+    if key == "space" {
+        return Some(' ');
+    }
+    if let Some(ch) = key.chars().next()
+        && key.chars().count() == 1
+        && freefall_pycompat::text::is_printable(key)
+        && !freefall_pycompat::text::is_space(ch)
+    {
+        return Some(if mods.contains("shift") {
+            ch.to_uppercase().next().unwrap_or(ch)
+        } else {
+            ch
+        });
+    }
+    None
 }
 
 /// `track_line`: update the typed line after a line that runs.
@@ -1209,6 +1395,7 @@ pub fn track_line(rules: &Rules, line: &mut TypedLine, cmd: &GateCommand, held: 
         if let Some(rest) = line_after(&t) {
             t = rest.to_string();
             line.overflow = false;
+            line.unknown = false;
         }
         t
     } else if enters_line(rules, cmd, held) {
@@ -1217,9 +1404,30 @@ pub fn track_line(rules: &Rules, line: &mut TypedLine, cmd: &GateCommand, held: 
             return;
         }
         line.text.clone() + "\n"
+    } else if TEXT_VERBS.contains(&cmd.verb.as_str()) {
+        let held_now = rules.held_keys(held);
+        if cmd.text.as_deref().unwrap_or("").chars().any(|ch| {
+            let mut keys = held_now.clone();
+            keys.insert(typed_key(ch));
+            leaves_line_unseen(&keys)
+        }) {
+            line.unknown = true;
+        }
+        return;
+    } else if matches!(cmd.verb.as_str(), "press" | "hold")
+        && leaves_line_unseen(&rules.keys_down(cmd, held))
+    {
+        line.unknown = true;
+        return;
     } else if cmd.verb == "press" && cmd.keys.as_deref() == Some(&["delete".to_string()][..]) {
         let mut t = line.text.clone();
         t.pop();
+        t
+    } else if !chords(rules, held)
+        && let Some(ch) = key_char(cmd)
+    {
+        let mut t = line.text.clone();
+        t.push(ch);
         t
     } else {
         return;
@@ -1286,18 +1494,22 @@ pub fn ordered_verdict(
         {
             v = Assessment {
                 risk: v.risk,
-                force: false,
+                force: v.force,
                 confirmed: false,
                 fast: false,
                 ..a
             };
         }
     }
-    if let Some(l) = line_check(rules, line, &g, held)
+    if let Some(l) = line_check_with(rules, line, state, Some(cmd), &g, held)
         && !v.denies()
         && (l.denies() || v.outcome == "allow")
     {
-        v = Assessment { risk: v.risk, ..l };
+        v = Assessment {
+            risk: v.risk,
+            force: v.force,
+            ..l
+        };
     }
     if v.outcome == "allow"
         && v.fast
@@ -1312,21 +1524,29 @@ pub fn ordered_verdict(
             confirmed: false,
         };
     }
-    if v.outcome == "confirm" && !confirmations && !v.force {
-        v = match rules.closes(&g, held) {
-            Some(reason) => Assessment {
-                outcome: "confirm",
-                reason,
-                fast: false,
-                ..v
-            },
-            None => Assessment {
+    if v.outcome == "confirm" && !confirmations {
+        let closes = rules.closes(&g, held);
+        if let Some(reason) = closes {
+            if v.force {
+                if !v.reason.starts_with("always asks: ") {
+                    v.reason = format!("{reason}; {}", v.reason);
+                }
+            } else {
+                v = Assessment {
+                    outcome: "confirm",
+                    reason,
+                    fast: false,
+                    ..v
+                };
+            }
+        } else if !v.force {
+            v = Assessment {
                 outcome: "allow",
                 reason: format!("{} (confirmations off)", v.reason),
                 fast: false,
                 ..v
-            },
-        };
+            };
+        }
     }
     v
 }
@@ -1379,6 +1599,7 @@ pub fn finalize(
     let id = cmd as *const Command as usize;
     state.editor_lines.remove(&id);
     state.close_tab_lines.remove(&id);
+    state.no_line_returns.remove(&id);
     if !v.denies() {
         if may_type(rules, cmd) {
             state.typed_in_task = true;
@@ -1685,6 +1906,7 @@ mod tests {
             let mut typed = TypedLine {
                 text: typed.into(),
                 overflow: false,
+                unknown: false,
             };
             let held = [held.to_string()];
             let plan = Plan::default();

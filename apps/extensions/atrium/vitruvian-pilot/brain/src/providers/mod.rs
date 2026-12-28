@@ -415,41 +415,67 @@ pub fn spec_problem(spec: &str) -> Option<String> {
     None
 }
 
+/// `(major, minor)` of a Gemini model ID (`gemini._model_version`).
+fn gemini_model_version(model: &str) -> (u32, u32) {
+    let low = model.to_lowercase();
+    let mut rest = low.as_str();
+    while let Some(at) = rest.find("gemini-") {
+        let after_prefix = &rest[at + "gemini-".len()..];
+        let major: String = after_prefix
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        if !major.is_empty() {
+            let after = &after_prefix[major.len()..];
+            let minor = after
+                .strip_prefix('.')
+                .map(|m| {
+                    m.chars()
+                        .take_while(char::is_ascii_digit)
+                        .collect::<String>()
+                })
+                .filter(|m| !m.is_empty())
+                .map_or(0, |m| m.parse().unwrap_or(0));
+            return (major.parse().unwrap_or(2), minor);
+        }
+        rest = after_prefix;
+    }
+    if let Some((_, name)) = low.rsplit_once("gemini-")
+        && !name.is_empty()
+        && !name.chars().any(|c| c.is_ascii_digit())
+    {
+        return (4, 0);
+    }
+    (2, 0)
+}
+
+/// `gemini.supports_temperature`: false for models that deprecate `temperature`.
+fn gemini_supports_temperature(model: &str) -> bool {
+    let (major, minor) = gemini_model_version(model);
+    if major >= 4 {
+        return false;
+    }
+    if major == 3 && minor >= 5 {
+        return !model.to_lowercase().contains("flash");
+    }
+    true
+}
+
 /// `gemini.default_thinking`: the lowest-latency thinking setting a model
 /// takes, or none (keep the model's default).
 pub fn gemini_thinking(model: &str) -> Option<Value> {
-    let (major, minor) = match model.find("gemini-") {
-        Some(at) => {
-            let rest = &model[at + "gemini-".len()..];
-            let major: String = rest.chars().take_while(char::is_ascii_digit).collect();
-            if major.is_empty() {
-                (2, 0)
-            } else {
-                let after = &rest[major.len()..];
-                let minor = after
-                    .strip_prefix('.')
-                    .map(|m| {
-                        m.chars()
-                            .take_while(char::is_ascii_digit)
-                            .collect::<String>()
-                    })
-                    .filter(|m| !m.is_empty())
-                    .map_or(0, |m| m.parse().unwrap_or(0));
-                (major.parse().unwrap_or(2), minor)
-            }
-        }
-        None => (2, 0),
-    };
+    let low = model.to_lowercase();
+    let (major, minor) = gemini_model_version(model);
     if major >= 4 {
         if ["live", "image", "tts", "embedding", "decision"]
             .iter()
-            .any(|t| model.contains(t))
+            .any(|t| low.contains(t))
         {
             return None;
         }
         return Some(json!({"thinkingLevel": "low"}));
     }
-    if !model.contains("flash") {
+    if !low.contains("flash") {
         return None;
     }
     if major < 3 {
@@ -1073,8 +1099,10 @@ impl Model {
         let planned = thinking.lock().unwrap().clone();
         let mut generation = json!({
             "maxOutputTokens": gemini_output_budget(u64::from(max_tokens), planned.as_ref()),
-            "temperature": 0.2,
         });
+        if gemini_supports_temperature(&self.model) {
+            generation["temperature"] = json!(0.2);
+        }
         if let Some(t) = &planned {
             generation["thinkingConfig"] = t.clone();
         }

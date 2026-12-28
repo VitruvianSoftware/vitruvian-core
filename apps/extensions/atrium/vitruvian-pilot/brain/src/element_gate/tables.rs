@@ -813,7 +813,7 @@ pub(super) const DIGITS: &[(u32, u32)] = &[
 ];
 
 /// `_CREDENTIAL_NAMES` (case-insensitive).
-pub(super) const CREDENTIAL_NAMES: &str = r#"(?i)\bpass(?:word|code|phrase|wort)s?\b|\bpwd\b|\b(?:enter (?:your |the )?)?pin (?:code|number)\b|\benter (?:your |the )?pin\b|kennw|wachtw|contrase|\bsenha|mot de passe|\b(?:user ?name|login|log ?in|logon|sign ?in|signin|credentials?|apple ?id)\b|benutzername|\bidentifiant|nom d'utilisateur|nombre de usuario|nome utente|gebruikersnaam|nazwa uzytkownika|iniciar sesi|se connecter|\banmeld|einlogg|\bentrar\b|\baccedi\b|\binloggen\b|\bzaloguj|one[- ]time (?:code|password)|\botp\b|\b2fa\b|two[- ]factor|verification code|\bauth(?:entication|orization)? code|\b(?:\d|four|six|eight)[- ]digit code|(?:api|secret|private|access) (?:key|token)|seed phrase|recovery phrase|mnemonic|парол|\bлогин|\bвойти\b|\bвход\b|كلمة المرور|كلمة السر|تسجيل الدخول|पासवर्ड|लॉग इन|लॉगिन|साइन इन|密码|密碼|登录|登入|パスワード|ログイン|サインイン|暗証|비밀번호|로그인|암호(?!화)"#;
+pub(super) const CREDENTIAL_NAMES: &str = r#"(?i)\bpass[ ._-]?(?:word|code|phrase|wort)s?\b|\bpasswd\d*\b|\bpwd\b|\b(?:enter (?:your |the )?)?pin (?:code|number)\b|\benter (?:your |the )?pin\b|kennw|wachtw|contrase|\bsenha|mot de passe|\b(?:user ?name|login|log ?in|logon|sign ?in|signin|credentials?|apple ?id)\b|benutzername|\bidentifiant|nom d'utilisateur|nombre de usuario|nome utente|gebruikersnaam|nazwa uzytkownika|iniciar sesi|se connecter|\banmeld|einlogg|\bentrar\b|\baccedi\b|\binloggen\b|\bzaloguj|one[- ]time (?:code|password)|\botp\b|\b2fa\b|two[- ]factor|verification code|\bauth(?:entication|orization)? code|\b(?:\d|four|six|eight)[- ]digit code|(?:api|secret|private|access) (?:key|token)|seed phrase|recovery phrase|mnemonic|парол|\bлогин|\bвойти\b|\bвход\b|كلمة المرور|كلمة السر|تسجيل الدخول|पासवर्ड|लॉग इन|लॉगिन|साइन इन|密码|密碼|登录|登入|パスワード|ログイン|サインイン|暗証|비밀번호|로그인|암호(?!화)"#;
 /// `_SIGNATURE_NAMES` (case-insensitive).
 pub(super) const SIGNATURE_NAMES: &str = r#"(?i)signatur|\be-?sign|\bsign(?:ing|ed)?\b(?!\s*-?\s*(?:in|up|out|on|off)\b)|unterschr|\bfirm(?:ar|a|e)\b|firma (?:aqu|digital|electr)|\bassin(?:ar|e|atura)\b|\bsign(?:er|e)\b|autograph|\binitials?\b|подпис|توقيع|हस्ताक्षर|签名|簽名|署名|서명"#;
 /// `_PAYMENT_NAMES` (case-insensitive).
@@ -826,9 +826,9 @@ pub(super) const WHOLE_PAYMENT: &str =
 /// `_PIN` (case-sensitive).
 pub(super) const PIN: &str = r#"\bPIN\b"#;
 /// `_NOT_ALWAYS` (case-insensitive).
-pub(super) const NOT_ALWAYS: &str = r#"(?i)\bforgot(?:ten)? (?:your |my |the )?(?:password|passcode|user ?name|login|pin)\b\??|\b(?:show|hide|reveal|view) (?:the )?password\b|\bcheck ?-?out (?:a |the |this )?(?:new )?(?:branch|tag|commit|revision|files?|remote|pr|pull request)\b|\bgit checkout\b"#;
+pub(super) const NOT_ALWAYS: &str = r#"(?i)\bforgot(?:ten)? (?:your |my |the )?(?:pass[ ._-]?(?:word|code)|user ?name|login|pin)\b\??|\b(?:show|hide|reveal|view) (?:the )?pass[ ._-]?word\b|\bcheck ?-?out (?:a |the |this )?(?:new )?(?:branch|tag|commit|revision|files?|remote|pr|pull request)\b|\bgit checkout\b"#;
 /// `_NAV_NOUNS` (case-insensitive).
-pub(super) const NAV_NOUNS: &str = r#"(?i)\b(?:payments|payment (?:methods?|settings|history|options|details|info(?:rmation)?|successful|received|failed|pending|due)|passwords|passcodes|passkeys?|login items?|apple id|credentials|user ?names|signatures|subscriptions|purchases|purchased|billing)\b"#;
+pub(super) const NAV_NOUNS: &str = r#"(?i)\b(?:payments|payment (?:methods?|settings|history|options|details|info(?:rmation)?|successful|received|failed|pending|due)|pass[ ._-]?words|pass[ ._-]?codes|passkeys?|login items?|apple id|credentials|user ?names|signatures|subscriptions|purchases|purchased|billing)\b"#;
 /// `_PRESS_ONLY` (case-insensitive).
 pub(super) const PRESS_ONLY: &str = r#"(?i)\brent\b|\bsubscri(?:be|bed|bing|ption)s?\b|\bupgrade\b|\bdonat(?:e|ion)s?\b|\bbook (?:now|it)\b|\bre-?order\b|\btrial\b|\btry\b"#;
 /// `_FREE_TEXT` (anchored at start, case-insensitive).

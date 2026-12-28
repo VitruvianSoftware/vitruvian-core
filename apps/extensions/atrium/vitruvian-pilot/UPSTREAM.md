@@ -4,9 +4,9 @@
 
 - **Upstream repository:** https://github.com/walidboulanouar/freefall
 - **License:** MIT (Copyright (c) 2026 Freefall contributors)
-- **Pinned commit:** `d39501b304e91aaad5c1e28ef16f0a8408ca9446` (2026-12-26, `Fewer needless confirmations for typed lines in editors and address bars, steadier tests`, Freefall 0.3.1 and after)
-- **Pinned tree:** `331436796b8e73908d941b8dad57a640ffa8d914`
-- **Last synced:** `2026-12-26`
+- **Pinned commit:** `9c899c04a16f013cac4e5ec325580dcf4c4253e4` (2026-12-28, `Local access needs a token, Mac speech loads in a helper, safety fixes`)
+- **Pinned tree:** `5f848330a9fd79fd7901be8fdc162c86c894335a`
+- **Last synced:** `2026-12-28`
 
 ### What Freefall is, and what Pilot keeps
 

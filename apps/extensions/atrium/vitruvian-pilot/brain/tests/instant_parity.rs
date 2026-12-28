@@ -56,6 +56,7 @@ fn as_json(i: &Intent) -> Value {
     json!({
         "kind": i.kind, "text": i.text, "keys": i.keys, "dx": i.dx, "dy": i.dy,
         "button": i.button, "count": i.count, "scale": i.scale, "pages": i.pages,
+        "switch": i.switch, "element": i.element,
     })
 }
 
@@ -69,6 +70,7 @@ fn from_json(v: &Value) -> Intent {
             "click" => "click",
             "type" => "type",
             "repeat" => "repeat",
+            "element" => "element",
             other => panic!("kind {other}"),
         },
         text: s("text"),
@@ -88,6 +90,8 @@ fn from_json(v: &Value) -> Intent {
         count: v["count"].as_i64().unwrap(),
         scale: v["scale"].as_f64().unwrap(),
         pages: v["pages"].as_f64().unwrap(),
+        switch: v["switch"].as_bool().unwrap_or(false),
+        element: v["element"].as_i64().unwrap_or(0),
     }
 }
 

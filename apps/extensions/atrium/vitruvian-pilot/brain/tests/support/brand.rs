@@ -29,6 +29,8 @@ const SENTENCES: &[&str] = &[
     "Freefall runs a lock",
     "the screen Freefall sees",
     "Freefall needs Screen Recording",
+    "Allow Freefall to do it?",
+    "Freefall on this computer",
 ];
 
 pub fn branded(text: &str) -> String {

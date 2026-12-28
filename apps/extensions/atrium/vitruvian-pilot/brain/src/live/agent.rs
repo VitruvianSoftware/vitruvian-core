@@ -49,7 +49,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 
-use super::echo::TranscriptEcho;
+use super::echo::{TranscriptEcho, word_count};
 use super::resolve::{Found, Resolver};
 use super::speech::{is_stop, voiced};
 use super::{Backend, BoxFuture, LiveEvent, LiveFrame, ToolSpec, per_minute};
@@ -119,9 +119,20 @@ pub const OUT_RATE: f64 = 24_000.0;
 /// The agent's voice counts as still playing this long after its estimated
 /// end: the client starts playing a little after the audio arrives.
 const PLAYBACK_SLACK: f64 = 1.0;
+/// OpenAI Realtime's final user transcript arrives asynchronously, so acting
+/// calls wait briefly while a speech may be Vitruvian Pilot's own voice coming
+/// back. `find`, `check`, and task `status`/`stop` never wait.
+pub const VERDICT_WAIT_S: f64 = 3.0;
+pub const VERDICT_STALE_S: f64 = 10.0;
+pub const VERDICT_MIN_WORDS: usize = 3;
+pub const VERDICT_FREE_TOOLS: &[&str] = &["find", "check"];
+pub const VERDICT_FREE_TASK_OPS: &[&str] = &["status", "stop"];
+pub const UNHEARD: &str = "refused: what the user just said was not transcribed in time, so it may be Vitruvian Pilot's own voice coming back; nothing ran. Ask the user to say it again";
+pub const UNCLEAR: &str = "refused: right after Vitruvian Pilot's own words came back, too few words were heard to tell the user from that echo; nothing ran. Ask the user to say it again in a few more words";
 pub const BARGED_IN: &str = "stopped: the user started talking over you";
 pub const HEARD_STOP: &str = "refused: the user said stop; nothing runs until they ask again";
 pub const HEARD_ECHO: &str = "refused: that was Vitruvian Pilot's own words coming back, not the user; nothing runs until the user speaks";
+pub const HEARD_TAIL: &str = "refused: those words are your own question as it played, without its first words, so they may be its echo; nothing runs until the user speaks again (ask them to say yes or no)";
 pub const QUEUED_AFTER_DENY: &str =
     "skipped: an earlier action was denied, so this one did not run";
 pub const BUSY: &str = "busy: another action is running (task stop to cancel it)";
@@ -405,6 +416,37 @@ impl Cancel {
     }
 }
 
+/// A final user transcript verdict awaited by tool calls (`VERDICT_WAIT_S`).
+#[derive(Default)]
+struct DueSpeech {
+    outcome: Mutex<Option<&'static str>>,
+    notify: Notify,
+}
+
+impl DueSpeech {
+    fn resolve(&self, outcome: &'static str) {
+        let mut guard = self.outcome.lock().unwrap();
+        if guard.is_none() {
+            *guard = Some(outcome);
+            self.notify.notify_waiters();
+        }
+    }
+
+    fn result(&self) -> Option<&'static str> {
+        *self.outcome.lock().unwrap()
+    }
+
+    async fn wait(&self) -> &'static str {
+        loop {
+            let woken = self.notify.notified();
+            if let Some(o) = *self.outcome.lock().unwrap() {
+                return o;
+            }
+            woken.await;
+        }
+    }
+}
+
 /// A tool call (or a delegated job's watcher) that runs.
 struct Run {
     cancel: Arc<Cancel>,
@@ -548,9 +590,18 @@ struct State {
     /// Vitruvian Pilot's own recent words (replies, say lines) to drop echoes.
     echo: TranscriptEcho,
     echo_turn: bool,
+    echo_error: &'static str,
+    reply_played: bool,
+    tails_held: u64,
     speech_start_t: f64,
     tool_start: HashMap<String, f64>,
     echoes_dropped: u64,
+    due: VecDeque<(Option<String>, f64, Arc<DueSpeech>)>,
+    echo_t: f64,
+    voice_out_t: f64,
+    after_echo: bool,
+    calls_held: u64,
+    calls_unheard: u64,
     audio_overrun: bool,
     /// The `task stop` call that is stopping the session (not cancelled).
     stopping_run: Option<u64>,
@@ -682,9 +733,18 @@ impl LiveAgent {
                 heard_stop: false,
                 echo: TranscriptEcho::default(),
                 echo_turn: false,
+                echo_error: HEARD_ECHO,
+                reply_played: false,
+                tails_held: 0,
                 speech_start_t: f64::NEG_INFINITY,
                 tool_start: HashMap::new(),
                 echoes_dropped: 0,
+                due: VecDeque::new(),
+                echo_t: f64::NEG_INFINITY,
+                voice_out_t: f64::NEG_INFINITY,
+                after_echo: false,
+                calls_held: 0,
+                calls_unheard: 0,
                 audio_overrun: false,
                 stopping_run: None,
                 metrics: Metrics::default(),
@@ -761,6 +821,18 @@ impl LiveAgent {
 
     pub fn echo_turn(&self) -> bool {
         self.st.lock().unwrap().echo_turn
+    }
+
+    pub fn tails_held(&self) -> u64 {
+        self.st.lock().unwrap().tails_held
+    }
+
+    pub fn calls_held(&self) -> u64 {
+        self.st.lock().unwrap().calls_held
+    }
+
+    pub fn calls_unheard(&self) -> u64 {
+        self.st.lock().unwrap().calls_unheard
     }
 
     pub fn audio_overrun(&self) -> bool {
@@ -1020,14 +1092,18 @@ impl LiveAgent {
         let Some(host) = self.host() else { return };
         let now = host.now();
         let t = round_to(now, 3);
+        let after_echo = {
+            let st = self.st.lock().unwrap();
+            st.after_echo || st.echo_turn
+        };
         match ev {
             LiveEvent::ToolCall {
                 call_id,
                 name,
                 args,
             } => {
-                let (closed, repeat, stopped, echoed) = {
-                    let st = self.st.lock().unwrap();
+                let (closed, repeat, stopped, echoed, echo_error, due) = {
+                    let mut st = self.st.lock().unwrap();
                     let answered = st
                         .answered
                         .iter()
@@ -1036,7 +1112,19 @@ impl LiveAgent {
                     let running = st.calls.contains_key(&call_id);
                     let repeat = (!call_id.is_empty() && (running || answered.is_some()))
                         .then_some(answered);
-                    (st.closed, repeat, st.heard_stop, st.echo_turn)
+                    let due = if st.closed || repeat.is_some() || st.heard_stop || st.echo_turn {
+                        Vec::new()
+                    } else {
+                        self.verdict_due(&mut st, now)
+                    };
+                    (
+                        st.closed,
+                        repeat,
+                        st.heard_stop,
+                        st.echo_turn,
+                        st.echo_error,
+                        due,
+                    )
                 };
                 if closed {
                     self.trace(json!({"t": t, "after_close": name}));
@@ -1059,10 +1147,10 @@ impl LiveAgent {
                 }
                 if echoed {
                     self.trace(json!({"t": t, "refused_echo": name}));
-                    self.reply(&call_id, &name, &failed(HEARD_ECHO)).await;
+                    self.reply(&call_id, &name, &failed(echo_error)).await;
                     return;
                 }
-                self.spawn_tool(call_id, name, args, now);
+                self.spawn_tool(call_id, name, args, now, due);
             }
             LiveEvent::ToolCancel(ids) => {
                 let st = self.st.lock().unwrap();
@@ -1077,42 +1165,19 @@ impl LiveAgent {
                 is_final,
                 last,
             } => {
-                let (shown, is_echo) = {
-                    let mut st = self.st.lock().unwrap();
-                    let shown = if is_final {
-                        text.clone()
-                    } else {
-                        format!("{}{text}", st.user_text)
-                    };
-                    // A final transcript is the whole utterance, so the next
-                    // partial starts a new caption, even with no speech start
-                    // in between.
-                    st.user_text = if is_final {
-                        String::new()
-                    } else {
-                        shown.clone()
-                    };
-                    let echo = is_final && st.echo.is_echo(&text, now);
-                    if is_final && !echo {
-                        st.echo_turn = false;
-                    }
-                    (shown, echo)
-                };
-                if is_echo {
-                    self.heard_echo(&text, now);
-                    return;
-                }
-                self.trace(json!({"t": t, "user": last_chars(&shown, 200)}));
-                host.emit(
-                    "live.transcript",
-                    json!({"role": "user", "text": last_chars(&shown, 400), "final": is_final}),
-                );
-                if is_final
-                    && self.backend.full_duplex()
-                    && (is_stop(&text) || last.as_deref().is_some_and(is_stop))
-                {
-                    self.spoken_stop(&host);
-                }
+                self.handle_transcript_in(&host, now, text, is_final, last, None);
+            }
+            LiveEvent::TranscriptItem {
+                text,
+                is_final,
+                last,
+                item_id,
+            } => {
+                self.handle_transcript_in(&host, now, text, is_final, last, item_id);
+            }
+            LiveEvent::TranscriptFailed(item_id) => {
+                let mut st = self.st.lock().unwrap();
+                settle_speech(&mut st, item_id.as_deref(), "failed", now);
             }
             LiveEvent::TranscriptOut(text) => {
                 let shown = {
@@ -1135,6 +1200,8 @@ impl LiveAgent {
                     if play {
                         st.playing_until =
                             now.max(st.playing_until) + pcm.len() as f64 / 2.0 / OUT_RATE;
+                        st.reply_played = true;
+                        st.voice_out_t = now;
                     }
                     play
                 };
@@ -1143,29 +1210,19 @@ impl LiveAgent {
                 }
             }
             LiveEvent::Activity(active) => {
-                self.trace(json!({"t": t, "vad": if active { "start" } else { "end" }}));
-                if active {
-                    {
-                        let mut st = self.st.lock().unwrap();
-                        st.user_text.clear();
-                        st.echo_turn = false;
-                        st.speech_start_t = now;
-                        if self.backend.full_duplex() {
-                            st.heard_stop = false;
-                        }
-                    }
-                    if self.backend.full_duplex() {
-                        self.barge_in(&host);
-                    }
-                }
-                host.emit("live.activity", json!({"who": "user", "active": active}));
+                self.handle_activity(&host, now, after_echo, active, None);
+            }
+            LiveEvent::SpeechItem(active, item_id) => {
+                self.handle_activity(&host, now, after_echo, active, item_id);
             }
             LiveEvent::Interrupted => {
                 {
                     let mut st = self.st.lock().unwrap();
                     // What was already said can still come back as an echo.
                     let prev = std::mem::take(&mut st.agent_text);
-                    st.echo.note(&prev, now);
+                    let played = st.reply_played;
+                    st.echo.note_played(&prev, now, played);
+                    st.reply_played = false;
                     st.playing_until = f64::NEG_INFINITY;
                     st.metrics.interrupts += 1;
                 }
@@ -1178,9 +1235,11 @@ impl LiveAgent {
                 let text = {
                     let mut st = self.st.lock().unwrap();
                     let text = std::mem::take(&mut st.agent_text);
+                    let played = st.reply_played;
                     if !text.trim().is_empty() {
-                        st.echo.note(&text, now);
+                        st.echo.note_played(&text, now, played);
                     }
+                    st.reply_played = false;
                     text
                 };
                 if !text.trim().is_empty() {
@@ -1197,6 +1256,109 @@ impl LiveAgent {
         }
     }
 
+    fn handle_transcript_in(
+        &self,
+        host: &Arc<dyn Host>,
+        now: f64,
+        text: String,
+        is_final: bool,
+        last: Option<String>,
+        item_id: Option<String>,
+    ) {
+        let (shown, verdict) = {
+            let mut st = self.st.lock().unwrap();
+            let shown = if is_final {
+                text.clone()
+            } else {
+                format!("{}{text}", st.user_text)
+            };
+            // A final transcript is the whole utterance, so the next partial
+            // starts a new caption, even with no speech start in between.
+            st.user_text = if is_final {
+                String::new()
+            } else {
+                shown.clone()
+            };
+            let verdict = if is_final {
+                st.echo.verdict(&text, now)
+            } else {
+                "user"
+            };
+            if is_final && verdict != "echo" {
+                st.echo_turn = false;
+            }
+            (shown, verdict)
+        };
+        if verdict == "echo" {
+            self.heard_echo(&text, now);
+        } else {
+            self.trace(json!({"t": round_to(now, 3), "user": last_chars(&shown, 200)}));
+            host.emit(
+                "live.transcript",
+                json!({"role": "user", "text": last_chars(&shown, 400), "final": is_final}),
+            );
+            if verdict == "tail" {
+                self.held_tail(&text, now);
+            }
+            if is_final
+                && self.backend.full_duplex()
+                && (is_stop(&text) || last.as_deref().is_some_and(is_stop))
+            {
+                self.spoken_stop(host);
+            }
+        }
+        if is_final {
+            let mut st = self.st.lock().unwrap();
+            let outcome = if st.echo_turn {
+                st.echo_t = now;
+                "echo"
+            } else if word_count(&text) == 0 {
+                "empty"
+            } else {
+                let recent = now - st.echo_t <= st.echo.window();
+                let short = word_count(&text) < VERDICT_MIN_WORDS;
+                let out = if st.after_echo && recent && short {
+                    "short"
+                } else {
+                    "judged"
+                };
+                st.after_echo = false;
+                out
+            };
+            settle_speech(&mut st, item_id.as_deref(), outcome, now);
+        }
+    }
+
+    fn handle_activity(
+        &self,
+        host: &Arc<dyn Host>,
+        now: f64,
+        after_echo: bool,
+        active: bool,
+        item_id: Option<String>,
+    ) {
+        self.trace(json!({"t": round_to(now, 3), "vad": if active { "start" } else { "end" }}));
+        if active {
+            {
+                let mut st = self.st.lock().unwrap();
+                st.user_text.clear();
+                st.echo_turn = false;
+                st.speech_start_t = now;
+                if self.backend.full_duplex() {
+                    st.heard_stop = false;
+                }
+            }
+            if self.backend.full_duplex() {
+                self.barge_in(host);
+            }
+            let mut st = self.st.lock().unwrap();
+            st.after_echo = after_echo;
+            st.due
+                .push_back((item_id, now, Arc::new(DueSpeech::default())));
+        }
+        host.emit("live.activity", json!({"who": "user", "active": active}));
+    }
+
     /// `_heard_echo`: a final user transcript that is Vitruvian Pilot's own
     /// recent words: not shown as the user, tool calls started since that
     /// speech began are cancelled, and new ones are refused until the user
@@ -1204,24 +1366,89 @@ impl LiveAgent {
     fn heard_echo(&self, text: &str, now: f64) {
         {
             let mut st = self.st.lock().unwrap();
-            st.echo_turn = true;
             st.echoes_dropped += 1;
-            let speech_start = st.speech_start_t;
-            let to_cancel: Vec<u64> = st
-                .calls
-                .iter()
-                .filter_map(|(cid, run_id)| {
-                    let started = st.tool_start.get(cid).copied().unwrap_or(f64::NEG_INFINITY);
-                    (started >= speech_start).then_some(*run_id)
-                })
-                .collect();
-            for run_id in to_cancel {
-                if let Some(run) = st.runs.get(&run_id) {
-                    run.cancel.cancel(Why::Echo);
-                }
-            }
+            refuse_turn(&mut st, HEARD_ECHO);
         }
         self.trace(json!({"t": round_to(now, 3), "echo_dropped": last_chars(text, 200)}));
+    }
+
+    /// `_held_tail`: a final user transcript made only of a question
+    /// Vitruvian Pilot just played, without its first words: shown as the
+    /// user, but tool calls from that turn are refused until the user speaks
+    /// again.
+    fn held_tail(&self, text: &str, now: f64) {
+        {
+            let mut st = self.st.lock().unwrap();
+            st.tails_held += 1;
+            refuse_turn(&mut st, HEARD_TAIL);
+        }
+        self.trace(json!({"t": round_to(now, 3), "tail_held": last_chars(text, 200)}));
+    }
+
+    fn verdict_due(&self, st: &mut State, now: f64) -> Vec<Arc<DueSpeech>> {
+        prune_due(st, now);
+        if st.due.is_empty() || !self.backend.late_user_transcripts() {
+            return Vec::new();
+        }
+        let played = st.voice_out_t.max(st.playing_until);
+        let voiced = self.speak && now - played <= st.echo.window();
+        if voiced || st.after_echo {
+            st.due.iter().map(|(_, _, d)| d.clone()).collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    async fn wait_verdict(
+        &self,
+        name: &str,
+        args: &Value,
+        due: &[Arc<DueSpeech>],
+    ) -> Option<&'static str> {
+        if VERDICT_FREE_TOOLS.contains(&name)
+            || (name == "task"
+                && VERDICT_FREE_TASK_OPS
+                    .contains(&args.get("op").and_then(Value::as_str).unwrap_or("status")))
+        {
+            return None;
+        }
+        if due.is_empty() {
+            return None;
+        }
+        let now = self.now();
+        {
+            self.st.lock().unwrap().calls_held += 1;
+        }
+        self.trace(json!({"t": round_to(now, 3), "held_for_verdict": name}));
+        let _ = tokio::time::timeout(Duration::from_secs_f64(VERDICT_WAIT_S), async {
+            for d in due {
+                let _ = d.wait().await;
+            }
+        })
+        .await;
+        let mut outcomes: Vec<&'static str> = due
+            .iter()
+            .map(|d| d.result().unwrap_or("timeout"))
+            .collect();
+        outcomes.sort_unstable();
+        outcomes.dedup();
+        if outcomes == ["judged"] {
+            return None;
+        }
+        let t = round_to(self.now(), 3);
+        let echo_error = {
+            let mut st = self.st.lock().unwrap();
+            st.calls_unheard += 1;
+            st.echo_error
+        };
+        self.trace(json!({"t": t, "unheard": name, "why": outcomes}));
+        if outcomes.contains(&"echo") {
+            Some(echo_error)
+        } else if outcomes.contains(&"short") {
+            Some(UNCLEAR)
+        } else {
+            Some(UNHEARD)
+        }
     }
 
     /// `_barge_in`: the user started talking on a full-duplex model, which
@@ -1238,7 +1465,10 @@ impl LiveAgent {
             let playing = now < st.playing_until + PLAYBACK_SLACK;
             if playing {
                 st.playing_until = f64::NEG_INFINITY;
-                st.agent_text.clear();
+                let prev = std::mem::take(&mut st.agent_text);
+                let played = st.reply_played;
+                st.echo.note_played(&prev, now, played);
+                st.reply_played = false;
                 st.metrics.interrupts += 1;
             }
             playing
@@ -1272,7 +1502,14 @@ impl LiveAgent {
 
     // ---------------------------------------------------------------- tools
 
-    fn spawn_tool(&self, call_id: String, name: String, args: Value, started_t: f64) {
+    fn spawn_tool(
+        &self,
+        call_id: String,
+        name: String,
+        args: Value,
+        started_t: f64,
+        due: Vec<Arc<DueSpeech>>,
+    ) {
         let cancel = Arc::new(Cancel::default());
         let id = {
             let mut st = self.st.lock().unwrap();
@@ -1291,7 +1528,7 @@ impl LiveAgent {
             id
         };
         let me = self.arc();
-        tokio::spawn(async move { me.run_tool(id, call_id, name, args, cancel).await });
+        tokio::spawn(async move { me.run_tool(id, call_id, name, args, cancel, due).await });
     }
 
     async fn run_tool(
@@ -1301,11 +1538,26 @@ impl LiveAgent {
         name: String,
         args: Value,
         cancel: Arc<Cancel>,
+        due: Vec<Arc<DueSpeech>>,
     ) {
         let t0 = self.now();
         self.st.lock().unwrap().last_tool_t = t0;
         let outcome = tokio::select! {
-            r = self.dispatch(id, &name, &args) => Ok(r),
+            r = async {
+                if let Some(err) = self.wait_verdict(&name, &args, &due).await {
+                    if self.is_closed() {
+                        return failed("stopped: Live is off");
+                    }
+                    return failed(err);
+                }
+                if self.is_closed() {
+                    return failed("stopped: Live is off");
+                }
+                if self.st.lock().unwrap().heard_stop {
+                    return failed(HEARD_STOP);
+                }
+                self.dispatch(id, &name, &args).await
+            } => Ok(r),
             why = cancel.wait() => Err(why),
         };
         match outcome {
@@ -1325,8 +1577,9 @@ impl LiveAgent {
             // Cancelled by the provider: it asked for no answer.
             Err(Why::Provider) => {}
             Err(why) => {
+                let echo_error = self.st.lock().unwrap().echo_error;
                 let result = match why {
-                    Why::Echo => failed(HEARD_ECHO),
+                    Why::Echo => failed(echo_error),
                     Why::BargedIn => failed(BARGED_IN),
                     // A user stop (Esc twice, the stop key) asks for no new reply.
                     Why::Stopped => json!({"ok": false, "cancelled": true, "error": STOPPED}),
@@ -1779,7 +2032,11 @@ impl LiveAgent {
     pub fn tool_say(&self, text: &str) -> Value {
         let shown = first_chars(text, 300);
         let now = self.now();
-        self.st.lock().unwrap().echo.note(&shown, now);
+        self.st
+            .lock()
+            .unwrap()
+            .echo
+            .note_played(&shown, now, self.speak);
         if let Some(h) = self.host() {
             h.emit("say", json!({"text": shown}));
         }
@@ -2981,5 +3238,174 @@ mod tests {
             a.summary()["errors"],
             json!(["Live audio queue full. Dropped 2 chunks."])
         );
+    }
+
+    #[tokio::test]
+    async fn held_tail_shows_user_but_refuses_when_voice_played() {
+        let host = TestHost::ok();
+        let (a, backend) = agent(&host, FakeBackend::new("fixture", 300).duplex(), true);
+        a.on_event(LiveEvent::TranscriptOut(
+            "Should I delete the old invoices?".into(),
+        ))
+        .await;
+        a.on_event(LiveEvent::AudioOut(vec![0; 4800])).await;
+        a.on_event(LiveEvent::TurnComplete).await;
+        let hold = host.gate.clone().lock_owned().await;
+        a.on_event(LiveEvent::Activity(true)).await;
+        a.on_event(call("t1", "act", json!({"lines": ["press tab"]})))
+            .await;
+        settle().await;
+        a.on_event(LiveEvent::TranscriptIn {
+            text: "delete the old invoices".into(),
+            is_final: true,
+            last: None,
+        })
+        .await;
+        settle().await;
+        drop(hold);
+        settle().await;
+        assert_eq!(a.tails_held(), 1);
+        assert!(a.echo_turn());
+        assert!(
+            host.events("live.transcript")
+                .iter()
+                .any(|e| e["role"] == "user" && e["text"] == "delete the old invoices")
+        );
+        assert!(
+            backend
+                .results()
+                .contains(&("act".into(), failed(HEARD_TAIL)))
+        );
+    }
+
+    #[tokio::test]
+    async fn verdict_wait_holds_for_late_transcript_and_allows_free_tools() {
+        let host = TestHost::ok();
+        let (a, backend) = agent(
+            &host,
+            FakeBackend::new("fixture", 300).duplex().late_transcripts(),
+            true,
+        );
+        a.on_event(LiveEvent::TranscriptOut(
+            "Should I delete the old invoices?".into(),
+        ))
+        .await;
+        a.on_event(LiveEvent::AudioOut(vec![0; 4800])).await;
+        a.on_event(LiveEvent::TurnComplete).await;
+
+        a.on_event(LiveEvent::SpeechItem(true, Some("item-1".into())))
+            .await;
+        a.on_event(call("v1", "act", json!({"lines": ["press tab"]})))
+            .await;
+        a.on_event(call("v2", "find", json!({"target": "search field"})))
+            .await;
+        settle().await;
+        // `find` runs immediately without waiting; `act` stays held.
+        assert!(backend.results().iter().any(|(n, _)| n == "find"));
+        assert!(!backend.results().iter().any(|(n, _)| n == "act"));
+        assert!(host.acted.lock().unwrap().is_empty());
+
+        a.on_event(LiveEvent::TranscriptItem {
+            text: "yes go ahead and open downloads".into(),
+            is_final: true,
+            last: None,
+            item_id: Some("item-1".into()),
+        })
+        .await;
+        settle().await;
+        assert_eq!(a.calls_held(), 1);
+        assert_eq!(a.calls_unheard(), 0);
+        assert_eq!(host.acted.lock().unwrap().len(), 1);
+
+        // Failed transcription refuses waiting tool call with UNHEARD.
+        a.on_event(LiveEvent::SpeechItem(true, Some("item-2".into())))
+            .await;
+        a.on_event(call("v3", "act", json!({"lines": ["press return"]})))
+            .await;
+        settle().await;
+        a.on_event(LiveEvent::TranscriptFailed(Some("item-2".into())))
+            .await;
+        settle().await;
+        assert!(backend.results().contains(&("act".into(), failed(UNHEARD))));
+
+        // Short transcript right after an echo refuses with UNCLEAR.
+        a.on_event(LiveEvent::SpeechItem(true, Some("item-e".into())))
+            .await;
+        a.on_event(LiveEvent::TranscriptItem {
+            text: "Should I delete the old invoices?".into(),
+            is_final: true,
+            last: None,
+            item_id: Some("item-e".into()),
+        })
+        .await;
+        a.on_event(LiveEvent::SpeechItem(true, Some("item-3".into())))
+            .await;
+        a.on_event(call("v4", "act", json!({"lines": ["press space"]})))
+            .await;
+        settle().await;
+        a.on_event(LiveEvent::TranscriptItem {
+            text: "thank you".into(),
+            is_final: true,
+            last: None,
+            item_id: Some("item-3".into()),
+        })
+        .await;
+        settle().await;
+        assert!(backend.results().contains(&("act".into(), failed(UNCLEAR))));
+    }
+}
+
+fn refuse_turn(st: &mut State, error: &'static str) {
+    st.echo_turn = true;
+    st.echo_error = error;
+    let speech_start = st.speech_start_t;
+    let to_cancel: Vec<u64> = st
+        .calls
+        .iter()
+        .filter_map(|(cid, run_id)| {
+            let started = st.tool_start.get(cid).copied().unwrap_or(f64::NEG_INFINITY);
+            (started >= speech_start).then_some(*run_id)
+        })
+        .collect();
+    for run_id in to_cancel {
+        if let Some(run) = st.runs.get(&run_id) {
+            run.cancel.cancel(Why::Echo);
+        }
+    }
+}
+
+fn prune_due(st: &mut State, now: f64) {
+    while st
+        .due
+        .front()
+        .is_some_and(|(_, started, _)| now - *started > VERDICT_STALE_S)
+    {
+        if let Some((_, _, due)) = st.due.pop_front() {
+            due.resolve("lost");
+        }
+    }
+}
+
+fn settle_speech(st: &mut State, item_id: Option<&str>, outcome: &'static str, now: f64) {
+    prune_due(st, now);
+    if st.due.is_empty() {
+        return;
+    }
+    let idx = if let Some(id) = item_id
+        && st.due.iter().any(|(item, _, _)| item.is_some())
+    {
+        match st
+            .due
+            .iter()
+            .position(|(item, _, _)| item.as_deref() == Some(id))
+        {
+            Some(i) => i,
+            None => return,
+        }
+    } else {
+        0
+    };
+    if let Some((_, _, due)) = st.due.remove(idx) {
+        due.resolve(outcome);
     }
 }

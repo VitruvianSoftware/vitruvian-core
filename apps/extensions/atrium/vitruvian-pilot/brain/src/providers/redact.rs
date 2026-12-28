@@ -140,13 +140,13 @@ static PATTERNS: LazyLock<Vec<(Regex, Repl)>> = LazyLock::new(|| {
         ),
         (
             re(&format!(
-                r#"(?i)(authorization"?\s*[:=]\s*"?{AUTH_SCHEMES}\s+)[^\s"',;&}}]{{6,}}"#
+                r#"(?i)(authorization["']?\s*[:=]\s*["']?{AUTH_SCHEMES}\s+)[^\s"',;&}}]{{6,}}"#
             )),
             Keep(""),
         ),
         (
             re(&format!(
-                r#"(?i)(authorization"?\s*[:=]\s*"?)(?!\s*(?:(?:Bearer|Basic)|{AUTH_SCHEMES})\b)[^\r\n"']+"#
+                r#"(?i)(authorization["']?\s*[:=]\s*["']?)(?!\s*["']?\s*(?:(?:Bearer|Basic)|{AUTH_SCHEMES})\b)[^\r\n"']+"#
             )),
             Keep(""),
         ),
@@ -160,13 +160,13 @@ static PATTERNS: LazyLock<Vec<(Regex, Repl)>> = LazyLock::new(|| {
         ),
         (
             re(&format!(
-                r#"(?i)((?:x-goog-api-key|x-api-key|api[_-]?key|access[_-]?token|authorization)"?\s*[:=]\s*"?)(?!Bearer\b|Basic\b|{AUTH_SCHEMES}\b)[^\s"',;&}}]{{6,}}"#
+                r#"(?i)((?:x-goog-api-key|x-api-key|api[_-]?key|access[_-]?token|authorization)["']?\s*[:=]\s*["']?)(?!Bearer\b|Basic\b|{AUTH_SCHEMES}\b)[^\s"',;&}}]{{6,}}"#
             )),
             Keep(""),
         ),
         (
             re(
-                r#"(?i)(\b(?:signature|accountkey|sharedaccesskey|sharedaccesssignature)"?\s*=\s*"?)[^\s"',;&}]{6,}"#,
+                r#"(?i)(\b(?:signature|accountkey|sharedaccesskey|sharedaccesssignature)(?:["']?\s*=|["']\s*:)\s*["']?)[^\s"',;&}]{6,}"#,
             ),
             Keep(""),
         ),

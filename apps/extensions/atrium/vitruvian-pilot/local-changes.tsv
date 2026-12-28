@@ -1,5 +1,5 @@
 # How apps/extensions/atrium/vitruvian-pilot/upstream differs from upstream walidboulanouar/freefall.
-# base	d39501b304e91aaad5c1e28ef16f0a8408ca9446	tree	331436796b8e73908d941b8dad57a640ffa8d914
+# base	9c899c04a16f013cac4e5ec325580dcf4c4253e4	tree	5f848330a9fd79fd7901be8fdc162c86c894335a
 # path	change	why
 .env.example	deleted	Upstream brain environment template; Atrium holds Pilot's settings
 .github/	deleted	Upstream CI and release workflows excluded; the monorepo pipeline builds Pilot

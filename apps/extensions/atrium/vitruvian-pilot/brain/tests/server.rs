@@ -299,6 +299,20 @@ async fn first_verdict(options: Options, fields: Value) -> (String, String) {
     let created = next_text(&mut ws).await.unwrap();
     let session = created["data"]["session"].as_str().unwrap().to_string();
     ws.send(frame_message(17)).await.unwrap();
+    let state = json!({
+        "type": "client.state",
+        "id": "evt_s1",
+        "session": session,
+        "ts": 0.15,
+        "data": {
+            "held": [],
+            "pointer": {"x": 10, "y": 10},
+            "frontmost_app": "Mail",
+            "frontmost_bundle": "com.apple.mail",
+            "ax_focus": {"role": "AXTextArea", "title": "Message"}
+        }
+    });
+    ws.send(Message::Text(state.to_string())).await.unwrap();
     let task = json!({"type": "input.text.append", "id": "evt_c1", "session": session, "ts": 0.2,
                       "data": {"text": "send the reply"}});
     ws.send(Message::Text(task.to_string())).await.unwrap();

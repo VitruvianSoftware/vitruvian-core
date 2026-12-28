@@ -313,6 +313,14 @@ pub const RECOVERY_HINTS: &[(&str, &str)] = &[
         "focusing that element would bring its app to the front, which Background mode never does. Click it by its position, or type into it with type #N; for a password field, click it, then type (type \"text\", not type #N); if it really needs focus, say so with say and ask the user to switch to Drive mode.",
     ),
     (
+        "file_window_unreachable",
+        "a file window (Open or Save) is open there and Background mode cannot click or type in it, so nothing was sent. Do the rest of the task without it if you can; otherwise ask the user with say to close or use that window, or to switch to Drive mode.",
+    ),
+    (
+        "covered_by_window",
+        "another app's window is over that place, so nothing was clicked. Use a listed element (press #N, type #N), which works behind other windows, or ask the user with say to move that window.",
+    ),
+    (
         "element_no_press",
         "that control has no press action, so nothing was pressed. Click it by its position, use another listed element that leads to the same place, or say so with say.",
     ),
@@ -390,17 +398,163 @@ pub fn recoverable(error: &str, mode: &str) -> Option<&'static str> {
     }
 }
 
+/// `did_you_mean`: the client's one guess on a final miss (`open_not_found:
+/// did_you_mean=Visual Studio Code`), sanitized and bounded to 80 chars.
+pub fn did_you_mean(error: &str) -> Option<String> {
+    if error_code(error) != "open_not_found" {
+        return None;
+    }
+    let (_, guess) = error.split_once("did_you_mean=")?;
+    let cleaned = guess
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim_matches(|c| {
+        matches!(
+            c,
+            '"' | '\'' | '\u{201c}' | '\u{201d}' | '\u{2018}' | '\u{2019}' | ' '
+        )
+    });
+    let out: String = trimmed.chars().take(80).collect();
+    (!out.is_empty()).then_some(out)
+}
+
+/// The planner's recovery hint for the client's guess (`""` without one).
+pub fn guess_hint(guess: Option<&str>) -> String {
+    match guess {
+        Some(g) if !g.is_empty() => format!(
+            " The app looked for a close match: did you mean \"{g}\"? If that is the app the user meant, write open \"{g}\"."
+        ),
+        _ => String::new(),
+    }
+}
+
 /// `not_installed`: stop reason when a Drive `open` finds no app, even after recovery.
-pub fn not_installed(name: &str) -> String {
+pub fn not_installed(name: &str, guess: Option<&str>) -> String {
     let trimmed = name.trim();
     let shown: String = if trimmed.is_empty() {
         "that app".to_string()
     } else {
         trimmed.chars().take(80).collect()
     };
+    if let Some(g) = guess.filter(|g| !g.is_empty()) {
+        return format!(
+            "I could not find an app called \u{201c}{shown}\u{201d}; did you mean \u{201c}{g}\u{201d}? Vitruvian Pilot does not search the web or download apps for it."
+        );
+    }
     format!(
         "No app named \u{201c}{shown}\u{201d} is on this Mac. Vitruvian Pilot does not search the web or download apps for it."
     )
+}
+
+/// `DRIVE_NEEDS`: Background client refusals that trigger a one-time Drive ask.
+pub fn drive_need(code: &str) -> Option<&'static str> {
+    match code {
+        "background_web_click" | "background_drag" => Some("pointer"),
+        "background_focus" => Some("keys"),
+        _ => None,
+    }
+}
+
+pub const NO_EFFECT_ASKS: u32 = 2;
+pub const DRIVE_ASK_TIMEOUT_S: u64 = 60;
+
+pub fn drive_ask_summary(reason: &str) -> Option<&'static str> {
+    match reason {
+        "keys" => Some("This task needs control of your keyboard. Allow Drive for this task?"),
+        "pointer" => Some("This task needs control of your mouse. Allow Drive for this task?"),
+        _ => None,
+    }
+}
+
+const DRIVE_YES: &[&str] = &[
+    "yes",
+    "yeah",
+    "yep",
+    "sure",
+    "ok",
+    "okay",
+    "allow",
+    "allow it",
+    "yes please",
+    "do it",
+    "oui",
+    "vas-y",
+    "d'accord",
+];
+const DRIVE_NO: &[&str] = &[
+    "no",
+    "nope",
+    "no thanks",
+    "don't",
+    "do not",
+    "deny",
+    "not now",
+    "non",
+];
+
+/// `drive_answer`: a yes or a no to the open Drive ask, typed or spoken.
+pub fn drive_answer(text: &str) -> Option<bool> {
+    if text.chars().count() > 40 {
+        return None;
+    }
+    let norm = text
+        .to_lowercase()
+        .replace('\u{2019}', "'")
+        .trim_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '!' | '?' | ','))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if DRIVE_YES.contains(&norm.as_str()) {
+        return Some(true);
+    }
+    if DRIVE_NO.contains(&norm.as_str()) {
+        return Some(false);
+    }
+    None
+}
+
+/// The step left undone, in plain words, never the typed text.
+pub fn drive_step(cmd: &Command) -> String {
+    if cmd.verb == "press" || cmd.verb == "hold" {
+        if let Some(keys) = cmd.args.get("keys").and_then(Value::as_array) {
+            let joined: Vec<&str> = keys.iter().filter_map(Value::as_str).collect();
+            if !joined.is_empty() {
+                return format!("pressing {}", joined.join("+"));
+            }
+        }
+        if let Some(k) = cmd
+            .args
+            .get("keys")
+            .or_else(|| cmd.args.get("key"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            return format!("pressing {k}");
+        }
+        return "pressing keys".into();
+    }
+    match cmd.verb.as_str() {
+        "type" => "typing",
+        "drag" => "a drag",
+        "open" => "opening an app",
+        _ => "a click",
+    }
+    .into()
+}
+
+pub fn drive_refused(cmd: &Command, consent: bool) -> String {
+    let step = drive_step(cmd);
+    if !consent {
+        format!(
+            "This task needs Drive (control of your keyboard and mouse), and Drive is not allowed in Vitruvian Pilot on this computer. Left undone: {step} and the rest of the task."
+        )
+    } else {
+        format!(
+            "This task needs control of your keyboard and mouse (Drive), which was not allowed. Left undone: {step} and the rest of the task."
+        )
+    }
 }
 
 /// `recoverable`'s modes: a client refusal the planner may work around only

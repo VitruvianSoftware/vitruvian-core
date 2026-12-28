@@ -44,7 +44,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_9f6d1e61ce04462e914ef517822413f4",
+      "session": "s_edef0ee7238743488df9e6915864182d",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -58,7 +58,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_9f6d1e61ce04462e914ef517822413f4",
+      "session": "s_edef0ee7238743488df9e6915864182d",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -72,7 +72,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_9f6d1e61ce04462e914ef517822413f4",
+      "session": "s_edef0ee7238743488df9e6915864182d",
       "ts": 0.1,
       "data": {
         "text": "show me"
@@ -82,12 +82,12 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_fa825cb2c51948b098e5d8df7f38d10b",
-      "session": "s_9f6d1e61ce04462e914ef517822413f4",
-      "ts": 0.0002126250183209777,
+      "id": "evt_2288d1641783486d9af0152d8377cca2",
+      "session": "s_edef0ee7238743488df9e6915864182d",
+      "ts": 0.000364125007763505,
       "data": {
-        "session": "s_9f6d1e61ce04462e914ef517822413f4",
-        "brain": "freefall/0.2",
+        "session": "s_edef0ee7238743488df9e6915864182d",
+        "brain": "freefall/0.3.1",
         "provider": "fake:demo",
         "decider": "fake",
         "stt": "fake:search",
@@ -97,18 +97,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_0ecbbd1f19d041d7af413191b2ee289b",
-      "session": "s_9f6d1e61ce04462e914ef517822413f4",
-      "ts": 0.00043520808685570955,
+      "id": "evt_a3e82e402644450fac30a4582cc419c5",
+      "session": "s_edef0ee7238743488df9e6915864182d",
+      "ts": 0.000562791945412755,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "error",
-      "id": "evt_542495134d4948ecb553713c16442881",
-      "session": "s_9f6d1e61ce04462e914ef517822413f4",
-      "ts": 0.0008320000488311052,
+      "id": "evt_ec0aede511034811b6951b56bdf76e3a",
+      "session": "s_edef0ee7238743488df9e6915864182d",
+      "ts": 0.0010024579241871834,
       "data": {
         "code": "dry_run_only",
         "message": "The Demo model is scripted and runs in dry-run only. Switch to Dry-run, or pick a real model for Background or Drive."

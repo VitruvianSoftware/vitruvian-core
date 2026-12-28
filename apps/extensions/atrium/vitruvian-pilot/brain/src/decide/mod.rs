@@ -578,6 +578,42 @@ impl Decider for Structured {
     }
 }
 
+/// Error codes in a refused reply that mean the account has no credit left.
+const NO_CREDIT_CODES: &[&str] = &[
+    "insufficient_quota",
+    "billing_hard_limit_reached",
+    "billing_not_active",
+];
+
+fn has_no_credit(code: u16, body: &[u8]) -> bool {
+    if code == 402 {
+        return true;
+    }
+    let Ok(parsed) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    let Some(err) = parsed.get("error").and_then(Value::as_object) else {
+        return false;
+    };
+    [err.get("code"), err.get("type")]
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .any(|v| NO_CREDIT_CODES.contains(&v))
+}
+
+/// `decide.base.http_refusal`: 408, plain 429 and 5xx are a failed/busy backend
+/// (the gate falls back to its offline check); any other 4xx, or 429 with no
+/// credit left, is `DecideError::Malformed` so the gate asks.
+pub(crate) fn http_refusal(url: &str, code: u16, body: &[u8]) -> DecideError {
+    let no_credit = has_no_credit(code, body);
+    if code == 408 || (code == 429 && !no_credit) || code >= 500 {
+        DecideError::Failed(format!("HTTPStatusError: {code} from {}", host(url)))
+    } else {
+        DecideError::Malformed
+    }
+}
+
 /// `OpenAIDecisions`: one Decisions request per observation.
 pub struct OpenAiDecisions {
     key: Option<String>,
@@ -656,11 +692,8 @@ impl Decider for OpenAiDecisions {
                 .post(&url, &headers, &OpenAiDecisions::body(qs, text, images))
             {
                 Ok(s) => s,
-                Err(Failure::Status(code, _)) => {
-                    return Err(DecideError::Failed(format!(
-                        "HTTPStatusError: {code} from {}",
-                        host(&url)
-                    )));
+                Err(Failure::Status(code, body)) => {
+                    return Err(http_refusal(&url, code, &body));
                 }
                 Err(Failure::Transport(e)) => {
                     return Err(DecideError::Failed(format!("ConnectError: {e}")));
