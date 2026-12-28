@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.34](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.33...vitruvian-pilot-v0.1.34) (2026-12-28)
+
+
+### Features
+
+* **vitruvian-pilot:** sync upstream Freefall to 9c899c04a1 ([#7225](https://github.com/VitruvianSoftware/vitruvian-core/issues/7225)) ([0c2c045](https://github.com/VitruvianSoftware/vitruvian-core/commit/0c2c0451cdfed44f56ddb355cfb3bfb0825388dd))
+
 ## [0.1.33](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.32...vitruvian-pilot-v0.1.33) (2026-12-26)
 
 
