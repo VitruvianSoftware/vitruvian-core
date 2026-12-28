@@ -319,10 +319,15 @@ package struct AgentUsageSnapshot: Equatable {
     /// One provider's page asks about that provider alone.
     package func hasPartialCost(_ period: AgentPeriod, for providers: [AgentProvider] = []) -> Bool {
         let usage = usage(period)
+        return hasPartialCost(usage.totals(for: providers), byProvider: usage.byProvider, for: providers)
+    }
+
+    package func hasPartialCost(_ total: AgentTotals, byProvider: [AgentProvider: AgentTotals],
+                                for providers: [AgentProvider] = []) -> Bool {
         if providers.count == 1 {
-            return usage.totals(for: providers).hasPartialCost || (providers[0] == .cursor && usage.byProvider[.cursor] == nil)
+            return total.hasPartialCost || (providers[0] == .cursor && byProvider[.cursor] == nil)
         }
-        return usage.total.hasPartialCost || (seen == [.cursor] && usage.byProvider[.cursor] == nil)
+        return total.hasPartialCost || (seen == [.cursor] && byProvider[.cursor] == nil)
     }
 
     /// Apply transcript observations to the publication, leaving measured records and their rankings intact.
