@@ -31,6 +31,7 @@ enum NotchVolumeFeedbackTests {
         @Published var currentOutputDeviceUID: String? = "speakers"
         @Published var systemOutputVolume: Double? = 0.3
         @Published var systemOutputMuted: Bool? = false
+        var outputIsMonitorSpeakers = false
         var currentOutputControlLifetime = UUID()
         var currentOutputKeyGeneration = 0
 
@@ -74,6 +75,7 @@ enum NotchVolumeFeedbackTests {
                               mixer.outputDevices.first { $0.uid == mixer.currentOutputDeviceUID }
                                   .map { (name: $0.name, isHeadphones: $0.isHeadphones) }
                           },
+                          outputIsMonitorSpeakers: { mixer.outputIsMonitorSpeakers },
                           lifetime: { mixer.currentOutputControlLifetime },
                           keyGeneration: { mixer.currentOutputKeyGeneration }),
             island: .init(isExpanded: { island.expanded }, show: { island.show($0) }, uptime: { island.now }))
@@ -128,6 +130,26 @@ enum NotchVolumeFeedbackTests {
             feedback.showCurrentVolume()
             suite.expect(island.notice?.symbol == "speaker.wave.2.fill",
                          "missing output metadata falls back without using another connected device")
+        }
+        let monitor = Mixer()
+        monitor.outputIsMonitorSpeakers = true
+        let monitorIsland = Island()
+        let monitorFeedback = makeFeedback(monitor, monitorIsland)
+        for muted: Bool? in [nil, false, true] {
+            monitor.systemOutputMuted = muted
+            monitor.systemOutputVolume = muted == true ? 0.6 : 0
+            monitorFeedback.showCurrentVolume()
+            suite.expect(monitorIsland.notice?.level == 0 && monitorIsland.notice?.detail == "0%"
+                         && monitorIsland.notice?.symbol == (muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill"),
+                         "a monitor's HUD shows a muted speaker only for a confirmed audio mute")
+            let spoken = monitorIsland.notice?.accessibilityText
+            let levelOnly = "\(FeatureStrings.notch(L10n.shared.language).volume), 0%"
+            if muted == true {
+                suite.expect(spoken?.hasSuffix(", 0%") == true && spoken != levelOnly,
+                             "the accessible volume HUD announces confirmed mute alongside the level")
+            } else {
+                suite.expect(spoken == levelOnly, "an unmuted or unknown monitor announces only its reported level")
+            }
         }
         let connection = NotchNotice(event: .accessory, title: "Wireless Headphones",
                                      detail: "Connected", symbol: "headphones")

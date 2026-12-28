@@ -60,7 +60,13 @@ enum BrightnessRig {
         var ignoresSpeakerLevel = false
         var rejectsSpeakerVolume = false
         var rejectsSpeakerUnmute = false
+        var rejectsSpeakerMute = false
         var answersSpeakerVolumeRead = true
+        /// What the MCCS version control (`0xDF`) answers, if any.
+        var mccsVersion: UInt16?
+        var speakerMuteImageByte: UInt8 = 0
+        var speakerMuteMaximum: UInt16 = 2
+        private(set) var versionReadAttempts = 0
         /// The level some firmware puts back when it is unmuted.
         var levelOnUnmute: UInt16?
         /// Takes the command that mutes and stays audible.
@@ -69,9 +75,14 @@ enum BrightnessRig {
         var afterUnmute: (() -> Void)?
         /// Runs at each speaker write, before it lands.
         var onSpeakerWrite: (() -> Void)?
+        /// Runs on each speaker DDC read request.
+        var onSpeakerRead: ((UInt8) -> Void)?
         /// Every speaker write that reached the monitor, once per command:
         /// "volume:<raw>" or "mute:on" / "mute:off".
         private(set) var speakerWrites: [String] = []
+        /// Every physical speaker write call before retry deduplication.
+        private(set) var speakerSendAttempts: [String] = []
+        private(set) var lastSpeakerPacket: [UInt8] = []
         /// The speaker control the last read request asked about.
         private var speakerRequest: UInt8?
         /// Every luminance value written, once per command: the service
@@ -95,6 +106,8 @@ enum BrightnessRig {
         func forgetWrites() {
             written = []
             speakerWrites = []
+            speakerSendAttempts = []
+            lastSpeakerPacket = []
             lastPacket = nil
         }
 
@@ -114,8 +127,12 @@ enum BrightnessRig {
                 lastPacket = nil
                 return 0
             }
-            for code in [BrightnessSupport.audioVolumeCode, BrightnessSupport.audioMuteCode]
+            for code in [BrightnessSupport.audioVolumeCode, BrightnessSupport.audioMuteCode,
+                         BrightnessSupport.mccsVersionCode]
                 where packet == BrightnessSupport.readRequestPacket(code: code) {
+                if code == BrightnessSupport.mccsVersionCode, speakerRequest != code {
+                    versionReadAttempts += 1
+                }
                 speakerRequest = code
                 requested = false
                 lastPacket = nil
@@ -124,6 +141,9 @@ enum BrightnessRig {
             if packet.count == 6, speakerLevel != nil,
                packet[2] == BrightnessSupport.audioVolumeCode || packet[2] == BrightnessSupport.audioMuteCode {
                 let value = UInt16(packet[3]) << 8 | UInt16(packet[4])
+                lastSpeakerPacket = packet
+                speakerSendAttempts.append(packet[2] == BrightnessSupport.audioVolumeCode ? "volume:\(value)"
+                                           : (value == BrightnessSupport.audioMutedValue ? "mute:on" : "mute:off"))
                 if packet != lastPacket {
                     if packet[2] == BrightnessSupport.audioVolumeCode {
                         if rejectsSpeakerVolume { return 1 }
@@ -132,6 +152,7 @@ enum BrightnessRig {
                         if !ignoresSpeakerLevel { speakerLevel = value }
                     } else if speakerMuted != nil {
                         if value == BrightnessSupport.audioUnmutedValue && rejectsSpeakerUnmute { return 1 }
+                        if value == BrightnessSupport.audioMutedValue && rejectsSpeakerMute { return 1 }
                         onSpeakerWrite?()
                         speakerWrites.append(value == BrightnessSupport.audioMutedValue ? "mute:on" : "mute:off")
                         let mutes = value == BrightnessSupport.audioMutedValue
@@ -157,15 +178,20 @@ enum BrightnessRig {
         func read(_ bytes: UnsafeMutableRawPointer, count: UInt32) -> Int32 {
             if let code = speakerRequest {
                 speakerRequest = nil
+                onSpeakerRead?(code)
+                if code == BrightnessSupport.mccsVersionCode {
+                    guard answersReads, let mccsVersion else { return 1 }
+                    return reply(code: code, current: mccsVersion, maximum: 0, into: bytes, count: count)
+                }
                 guard answersReads, let level = speakerLevel else { return 1 }
                 if code == BrightnessSupport.audioVolumeCode {
                     guard answersSpeakerVolumeRead else { return 1 }
                     return reply(code: code, current: level, maximum: speakerMaximum, into: bytes, count: count)
                 }
                 guard let muted = speakerMuted else { return 1 }
-                return reply(code: code, current: muted ? BrightnessSupport.audioMutedValue
-                                                        : speakerUnmutedReads,
-                             maximum: 2, into: bytes, count: count)
+                let audio = muted ? BrightnessSupport.audioMutedValue : speakerUnmutedReads
+                return reply(code: code, current: UInt16(speakerMuteImageByte) << 8 | audio,
+                             maximum: speakerMuteMaximum, into: bytes, count: count)
             }
             guard answersReads, requested else { return 1 }
             requested = false
