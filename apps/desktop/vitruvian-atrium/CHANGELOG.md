@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.120.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.119.0...vitruvian-atrium-v3.120.0) (2026-12-28)
+
+
+### Features
+
+* **vitruvian-atrium:** port upstream batch 53, verified mic mute, confirmed speaker feedback, fan-control recovery and menu bar retries ([#7235](https://github.com/VitruvianSoftware/vitruvian-core/issues/7235)) ([aafba7a](https://github.com/VitruvianSoftware/vitruvian-core/commit/aafba7a7a42f277801a1fdd882127c7ad4dec766))
+
 ## [3.119.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.118.0...vitruvian-atrium-v3.119.0) (2026-12-28)
 
 
