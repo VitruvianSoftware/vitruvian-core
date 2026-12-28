@@ -16,13 +16,14 @@ from .. import i18n, xdg
 from . import coreaudio, input as minput
 from ..api import Plugin, action, button, control, field, slider
 from ..pc.integration import SETTINGS as PC_SETTINGS, PcIntegration
+from ..pc.windowing import PRESETS as WINDOW_PRESETS
 from ..appwatch import AppWatch
-from ..deck import all_actions
+from ..focus import whole
 from ..capture import Capture
 
 
 def _run(*args, timeout=5):
-    result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=xdg.clean_env())
+    result = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=timeout, env=xdg.clean_env())
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or f"{args[0]} failed")
     return result.stdout.strip()
@@ -89,14 +90,14 @@ def running_apps():
 
 def running_processes():
     names = {app["process"] for app in _running()}
-    names.update((p.info["name"] or "").lower() for p in psutil.process_iter(["name"]))
+    names.update(whole(p.info["name"]).lower() for p in psutil.process_iter(["name"]))
     return names
 
 
 def process_list():
     found = {}
     for p in psutil.process_iter(["name", "exe"]):
-        name = p.info["name"]
+        name = whole(p.info["name"])
         if name:
             item = found.setdefault(name, {"name":name,"count":0,"exe":""})
             item["count"] += 1
@@ -111,9 +112,11 @@ def app_icon(path, process=""):
         return None
     with objc.autorelease_pool():
         icon = NSWorkspace.sharedWorkspace().iconForFile_(path)
-        rep = NSBitmapImageRep.imageRepWithData_(icon.TIFFRepresentation())
-        if rep is None:
+        # The icon holds one picture per size, and the first one can be only 32 pixels wide.
+        reps = NSBitmapImageRep.imageRepsWithData_(icon.TIFFRepresentation())
+        if not reps:
             return None
+        rep = min(reps, key=lambda r: abs(r.pixelsWide() - 256))
         return bytes(rep.representationUsingType_properties_(NSPNGFileType, {}))
 
 
@@ -311,6 +314,7 @@ def _close(name):
 
 class MacOS(PcIntegration, Capture, Plugin):
     id = "windows"
+    keywords = ["macOS"]
     name = "core.computer"
     icon = "monitor"
     description = "core.apps_volume_power_system_shortcuts_and"
@@ -325,20 +329,16 @@ class MacOS(PcIntegration, Capture, Plugin):
                button("core.sound_output", "headphones", "windows.audio_device", device="", other=""),
                button("core.app","app","windows.app",mode="toggle",path="",process=""),
                button("core.folder_or_website","folder","windows.open",target=""),
-               button("core.command","terminal","windows.command",cmd="")]
+               button("core.command","terminal","windows.command",cmd=""),
+               *WINDOW_PRESETS]
 
     async def start(self):
         self.apps = AppWatch(process_of, running_processes)
-        self.audio_deck = self.audio_used = None
         await self.pc_start()
 
     async def poll(self):
-        if self.host.deck is not self.audio_deck:
-            self.audio_deck = self.host.deck
-            self.audio_used = any(a.get("do") == "windows.audio_device" for a in all_actions(self.audio_deck))
         out = {"running": await self.apps.state(self.host.deck)}
-        reads = self.host.usage.reads
-        wanted = (reads("windows", "volume", "muted", "mute"), reads("windows", "mic_muted", "mic_mute"), self.audio_used)
+        wanted = self.audio_wanted()
         if any(wanted):
             try:
                 out.update(await asyncio.to_thread(audio_snapshot, *wanted))

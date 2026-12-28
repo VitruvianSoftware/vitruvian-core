@@ -29,13 +29,10 @@
  }
  
  function answer(out) {
-@@ -46,11 +56,212 @@
+@@ -46,12 +56,214 @@
    return behavior === "allow" || behavior === "deny" ? behavior : "ask";
  }
  
--const calls = new Map();
--const parents = new Map();
--const asked = new Set();
 +function mapFormFields(fields) {
 +  if (!Array.isArray(fields) || fields.length === 0) return null;
 +  const mapped = [];
@@ -65,7 +62,7 @@
 +  }
 +  return mapped.length ? mapped : null;
 +}
- 
++
 +async function setup(ctx) {
 +  const directory = String(ctx?.location?.directory || "");
 +  const calls = new Map();
@@ -238,6 +235,11 @@
 +  return () => controller.abort();
 +}
 +
+ const WRITES = /write|edit|patch|bash|shell/i;
+-const calls = new Map();
+-const parents = new Map();
+-const asked = new Set();
+ 
  export const DashHubPlugin = async ({ directory = "", serverUrl } = {}) => {
 +  const calls = new Map();
 +  const parents = new Map();
@@ -245,7 +247,7 @@
    const base = serverUrl ? String(serverUrl).replace(/\/$/, "") : "";
    const post = async (paths, body) => {
      for (const path of paths) {
-@@ -162,4 +373,8 @@
+@@ -168,4 +380,8 @@
    };
  };
  

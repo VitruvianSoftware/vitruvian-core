@@ -1,0 +1,1 @@
+var e={"windows.open":`Åpne vinduer`,"windows.none":`Ingen åpne vinduer`,"windows.none_hint":`Vinduer vises her etter hvert som du åpner dem.`,"windows.unavailable":`Kan ikke vise vinduene`,"windows.minimized":`Minimert`};export{e as default};

@@ -1,0 +1,1 @@
+export{h as openWith}from"./registry-g5RN7-Jg.js";

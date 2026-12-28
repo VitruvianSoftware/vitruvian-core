@@ -16,7 +16,7 @@ async def _run(*cmd, timeout=10):
         from dashhub.xdg import arun
 
         return await arun(*cmd, timeout=timeout)
-    out = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=timeout,
+    out = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, text=True, errors="replace", timeout=timeout,
                                   stdin=subprocess.DEVNULL, creationflags=FLAGS)
     if out.returncode:
         raise RuntimeError((out.stderr or out.stdout).strip() or f"{cmd[0]}: exit {out.returncode}")
@@ -176,43 +176,33 @@ def _exe(process):
         return ""
 
 
-def _windows_sessions():
-    import comtypes
-    from pycaw.pycaw import AudioUtilities
+def _playing(**fresh):
+    import psutil
 
-    comtypes.CoInitialize()
-    try:
-        out = {}
-        for session in AudioUtilities.GetAllSessions():
-            if session.Process is None:
-                continue
-            name = session.Process.name().removesuffix(".exe")
-            volume = session.SimpleAudioVolume
-            entry = out.setdefault(slug(name), {"name": name, "volume": round(volume.GetMasterVolume() * 100), "muted": bool(volume.GetMute()),
-                                                "playing": False, "exe": _exe(session.Process)})
-            entry["playing"] = entry["playing"] or session.State == 1  # AudioSessionStateActive
-        return out
-    finally:
-        comtypes.CoUninitialize()
+    from dashhub.windows.sound import sessions
+
+    for session in sessions(**fresh):
+        if session.pid:
+            try:
+                yield session, psutil.Process(session.pid)
+            except psutil.NoSuchProcess:
+                pass
+
+
+def _windows_sessions():
+    out = {}
+    for session, process in _playing():
+        name, (level, muted, playing) = process.name().removesuffix(".exe"), session.read()
+        entry = out.setdefault(slug(name), {"name": name, "volume": round(level * 100), "muted": muted, "playing": False, "exe": _exe(process)})
+        entry["playing"] = entry["playing"] or playing
+    return out
 
 
 def _windows_set(app, level=None, mute=None):
-    import comtypes
-    from pycaw.pycaw import AudioUtilities
-
-    comtypes.CoInitialize()
-    try:
-        found = False
-        for session in AudioUtilities.GetAllSessions():
-            if session.Process is not None and slug(session.Process.name().removesuffix(".exe")) == app:
-                if level is not None:
-                    session.SimpleAudioVolume.SetMasterVolume(level / 100, None)
-                if mute is not None:
-                    session.SimpleAudioVolume.SetMute(int(mute), None)
-                found = True
-        return found
-    finally:
-        comtypes.CoUninitialize()
+    found = [session for session, process in _playing(within=1) if slug(process.name().removesuffix(".exe")) == app]
+    for session in found:
+        session.set(None if level is None else level / 100, mute)
+    return bool(found)
 
 
 def sink_inputs(items):
@@ -265,6 +255,18 @@ async def set_app_volume(app, level):
         raise RuntimeError("core.pc_not_on_mac")
     if not found:
         raise RuntimeError("core.pc_app_not_playing")
+
+
+def spread(volumes):
+    """How far below the loudest each app is."""
+    top = max(volumes.values())
+    return {app: volume - top for app, volume in volumes.items()}
+
+
+def shifted(spread, level):
+    """The loudest lands on `level` and every other app keeps its distance to it, as far as 0 and 100 allow."""
+    level = max(0, min(100, round(float(level))))
+    return {app: max(0, min(100, level + below)) for app, below in spread.items()}
 
 
 async def set_app_mute(app, mute):

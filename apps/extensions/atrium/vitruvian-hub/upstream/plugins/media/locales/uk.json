@@ -12,7 +12,7 @@
   "media.word_by_word_lyrics_when_available": "Текст пісні слово за словом, якщо доступний",
   "media.whole_line_without_word_timing": "Показувати весь рядок, якщо в пісні немає таймінгу слів",
   "media.whole_line_help": "Без цього DashHub вгадує, коли співається кожне слово, з довжини рядка. З цим рядок без таймінгу слів з'являється одразу повністю, у будь-якому стилі тексту. Пісні з таймінгом слово за словом зберігають анімацію.",
-  "media.only_the_title_and_artist_are": "До LRCLIB, Unison, lrc.red і lrcmux надсилаються лише назва й виконавець, і лише коли екран показує текст пісні.",
+  "media.only_the_title_and_artist_are": "До LRCLIB, Unison, lrc.red, ReccoBeats, iTunes і lrcmux надсилаються лише назва й виконавець, і лише коли екран показує текст пісні.",
   "media.now_playing_any_app": "Зараз грає (будь-яка програма)",
   "media.lyrics_text": "Текст пісні",
   "media.next_text": "Далі",
@@ -22,6 +22,11 @@
   "media.play_something_on_spotify_or_in": "Увімкніть щось у Spotify або в браузері. Воно з'явиться тут разом із текстом.",
   "media.play_something_on_spotify_or_in_2": "Увімкніть щось у Spotify або в браузері.",
   "media.look_up_lyrics_online": "Шукати текст пісні в інтернеті",
+  "media.lyrics_pick": "Вибір тексту пісні",
+  "media.lyrics_pick_auto": "Автоматично: найточніша синхронізація",
+  "media.lyrics_pick_order": "Мій порядок: перший сайт, де є пісня",
+  "media.lyrics_sites": "Сайти з текстами, улюблений першим",
+  "media.lyrics_sites_help": "Тексти без синхронізації показуються, лише якщо на жодному сайті немає синхронізованих.",
   "media.system_now_playing_helper": "Читати «Зараз грає» з усіх програм",
   "media.system_now_playing_helper_help": "Показує, що відтворює будь-яка програма, зокрема браузери й Подкасти, за допомогою невеликого помічника, що працює всередині Perl, який постачається з macOS. Він спирається на приватний інтерфейс Apple, який може зламатися після оновлення macOS. Тоді DashHub використовує nowplaying-cli, якщо його встановлено, або Музику й Spotify."
 }

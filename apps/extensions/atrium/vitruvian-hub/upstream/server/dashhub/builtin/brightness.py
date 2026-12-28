@@ -1,6 +1,7 @@
 import asyncio
 import ctypes
 import math
+import os
 import re
 import subprocess
 import sys
@@ -9,7 +10,10 @@ from pathlib import Path
 from aiohttp import web
 
 from .. import xdg
-from ..api import Plugin, action, control, field, slider
+from ..api import Plugin, action, button, control, field, slider
+
+INPUT_DISPLAY = field("display", "core.brightness_display", kind="remote", url="/p/brightness/input-displays")
+INPUT_SOURCE = field("source", "core.monitor_input", kind="remote", url="/p/brightness/input-sources?display={display}", custom=True, help="core.monitor_input_help")
 
 DISPLAY = field("display", "core.brightness_display", kind="remote", url="/p/brightness/displays", default="all")
 LEVEL = field("percent", "core.brightness_percent", kind="range", default=50, min=0, max=100, step=1)
@@ -194,19 +198,52 @@ def displays(target=None, value=0, relative=False):
     return linux_displays(target, value, relative)
 
 
+def mac_asleep():
+    from Quartz import CGDisplayIsAsleep, CGGetOnlineDisplayList
+
+    status, displays, _ = CGGetOnlineDisplayList(32, None, None)
+    return not status and bool(displays) and all(CGDisplayIsAsleep(d) for d in displays)
+
+
+def linux_asleep(drm=Path("/sys/class/drm")):
+    # Under X11 the NVIDIA driver can leave these files on "Off" with the screen lit, so X answers there.
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        exe = xdg.which("xset") if os.environ.get("DISPLAY") else None
+        return bool(exe and re.search(r"Monitor is (?:Off|in Standby|in Suspend)", command(exe, "q") or ""))
+    states = []
+    for path in drm.glob("card*-*"):
+        try:
+            if (path / "status").read_text().strip() == "connected":
+                states.append((path / "dpms").read_text().strip())
+        except OSError:
+            continue
+    return bool(states) and "On" not in states
+
+
+def asleep():
+    if sys.platform == "win32":
+        from .brightness_windows import display_off
+
+        return display_off()
+    return mac_asleep() if sys.platform == "darwin" else linux_asleep()
+
+
 class Brightness(Plugin):
     id = "brightness"
     name = "core.brightness"
     description = "core.brightness_description"
     category = "windows"
+    keywords = ["DDC/CI"]
     icon = "sun"
     interval = 45
-    on_demand = True
-    presets = [slider("core.brightness", "sun", "brightness.level", display="all", w=3, h=4, design="rail")]
+    on_demand = shown_only = True
+    presets = [slider("core.brightness", "sun", "brightness.level", display="all", w=3, h=4, design="rail"),
+               button("core.monitor_input_switch", "monitor", "brightness.input", keywords=["DDC/CI", "HDMI", "DisplayPort"])]
 
     async def start(self):
         self.lock = asyncio.Lock()
         self.displays = {}
+        await asyncio.to_thread(asleep)
 
     def _state(self):
         levels = {key: level / 100 for key, (_, level, _) in self.displays.items() if level is not None}
@@ -219,11 +256,15 @@ class Brightness(Plugin):
 
     async def poll(self):
         async with self.lock:
+            # Some monitors wake up, disconnect and sleep again each time DDC/CI asks them something.
+            if await asyncio.to_thread(asleep):
+                return self._state()
             self.displays = await asyncio.to_thread(displays)
             return self._state()
 
     def routes(self):
-        return [("GET", "displays", self._choices)]
+        return [("GET", "displays", self._choices), ("GET", "input-displays", self._input_displays),
+                ("GET", "input-sources", self._input_sources)]
 
     async def _choices(self, req):
         data = await self.poll() if not self.displays else self._state()
@@ -232,6 +273,29 @@ class Brightness(Plugin):
             {"value": d["id"], "label": f"{d['name']} · {d['reason']}" if d["reason"] else d["name"]}
             for d in data["displays"]
         )])
+
+    async def _input_displays(self, req):
+        from .monitor_inputs import input_displays
+        async with self.lock:
+            found = await asyncio.to_thread(input_displays)
+        return web.json_response([{"value": key, "label": name} for key, (name, _, _) in found.items()])
+
+    async def _input_sources(self, req):
+        from .monitor_inputs import input_choices, input_displays
+        display = req.query.get("display", "")
+        if not display or display == "all":
+            return web.json_response([])
+        async with self.lock:
+            found = (await asyncio.to_thread(input_displays, display)).get(display)
+        return web.json_response(input_choices(found[2], found[1]) if found else [])
+
+    @action("input", "core.monitor_input_switch", icon="monitor", fields=[INPUT_DISPLAY, INPUT_SOURCE],
+            keywords=["DDC/CI", "HDMI", "DisplayPort"])
+    async def set_input(self, display="", source=""):
+        from .monitor_inputs import switch_input
+        async with self.lock:
+            if not await asyncio.to_thread(switch_input, display, source):
+                raise ValueError(self.t("core.monitor_input_unavailable"))
 
     async def _set(self, display, value, relative=False):
         async with self.lock:

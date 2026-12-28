@@ -2,8 +2,8 @@
 
 - **Upstream repository:** https://github.com/alexistb2904/DashHub
 - **License:** MIT (Copyright (c) 2026 Alexis Thierry-Bellefond)
-- **Pinned commit:** `cd0c63086773fdbd566b5f25556719198cb6f634` (2026-12-21, `Refactor documentation components to use DocCodeBlock and DocTable for improved code presentation`, after `0.4.5`)
-- **Last synced:** `2026-12-21`
+- **Pinned commit:** `f34125c4c2769caf4521d15ad85921a51541d835` (2026-12-28, `Merge branch 'feat/desktop-widgets': Escape closes a sheet from the moment it shows`)
+- **Last synced:** `2026-12-28`
 - **Local changes ledger:** [`local-changes.tsv`](./local-changes.tsv)
 - **Sync runbook:** [`SYNC.md`](./SYNC.md)
 - **Daily watch workflow:** [`.github/workflows/vitruvian-hub-upstream-watch.yaml`](../../../../.github/workflows/vitruvian-hub-upstream-watch.yaml)
@@ -22,8 +22,8 @@ Only the runtime-required DashHub components live in `upstream/`:
 - `promo/` (109 MB promotional media)
 - `market/` (DashHub hosted marketplace web app)
 - `desktop/` (Tauri wrapper; replaced by Vitruvian Hub's Atrium Protocol 2 Rust supervisor)
-- `companion/`, `install.ps1`, `install.sh` (Android Companion app and standalone installers)
-- `packaging/`, `docs/`, `.github/`, `.impeccable/`, `examples/`, `external-plugins/`
+- `companion/`, `legacy-companion/`, `install.ps1`, `install.sh`, `uninstall.ps1`, `uninstall.sh` (Android Companion app and standalone installers/uninstallers)
+- `packaging/`, `native/`, `docs/`, `.github/`, `.impeccable/`, `examples/`, `external-plugins/`
 - `web/src/`, `web/package.json`, `web/pnpm-lock.yaml` (omitted from the checked-in tree so DashHub's TypeScript 7 frontend does not conflict with `vitruvian-core`'s TypeScript 6 pnpm workspace; rebuild `web/dist/` from the pinned upstream tarball via `pnpm install --frozen-lockfile && pnpm build` when syncing)
 
 ## Added plugins (`upstream/plugins/claude_questions/`, `upstream/plugins/vitruvian_cluster/`, `upstream/plugins/vitruvian_dev_focus/`, `upstream/plugins/vitruvian_github/`, `upstream/plugins/vitruvian_pagerduty/`, `upstream/plugins/vitruvian_telemetry/`)

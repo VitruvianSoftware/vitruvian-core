@@ -1,0 +1,1 @@
+var e={"windows.open":`Jendela terbuka`,"windows.none":`Tidak ada jendela terbuka`,"windows.none_hint":`Jendela muncul di sini begitu Anda membukanya.`,"windows.unavailable":`Daftar jendela tidak tersedia`,"windows.minimized":`Diminimalkan`};export{e as default};

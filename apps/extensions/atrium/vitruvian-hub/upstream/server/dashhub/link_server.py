@@ -41,7 +41,7 @@ READINGS_DELAY = 0.3
 OVERVIEW_EVERY = 3.0
 # Settings a PC can edit for the server as they are. Others read this PC's own pages, apps or state, so they stay on the server.
 SHARED_KINDS = {"text", "textarea", "number", "bool", "select", "variant", "range", "secret", "entries", "icon", "multi"}
-FETCHED_KINDS = ("remote", "devices")
+FETCHED_KINDS = ("remote", "devices", "levels", "screens")
 LOCAL_LINK = re.compile(r"https?://(localhost|127\.0\.0\.1)\b")
 PLUGIN_KEYS = ("id", "name", "icon", "description", "builtin", "enabled", "status", "status_level", "status_field", "version",
                "setup_help", "adds", "credits", "settings", "config", "secrets_set", "system", "missing", "relayed", "machines",
@@ -83,7 +83,7 @@ def _field(field):
     if not isinstance(field, dict) or not isinstance(field.get("key"), str):
         return None
     keep = ("key", "label", "kind", "default", "help", "placeholder", "min", "max", "step", "multi", "unit", "choices", "advanced",
-            "fields", "plus", "minus", "zero", "url", "suggest", "showIf", "hideIf")
+            "fields", "plus", "minus", "zero", "url", "suggest", "showIf", "hideIf", "when")
     out = {k: field[k] for k in keep if k in field}
     out.setdefault("kind", "text")
     out.setdefault("label", out["key"])
@@ -126,7 +126,7 @@ def clean_levels(items):
         text = lambda key: str(item[key])[:120] if isinstance(item.get(key), str) and item[key] else None  # noqa: E731
         out.append({"id": item["id"], "label": str(item.get("label") or item["id"])[:120], "right": right,
                     "icon": item["icon"] if ICON.fullmatch(str(item.get("icon") or "")) else None,
-                    "value": text("value"), "muted": text("muted"), "tap": text("tap"), "fields": [f for f in map(_field, item.get("fields") or []) if f]})
+                    "value": text("value"), "muted": text("muted"), "tap": text("tap"), "pool": text("pool"), "fields": [f for f in map(_field, item.get("fields") or []) if f]})
         if len(out) >= MAX_ACTIONS:
             break
     return out
@@ -165,7 +165,7 @@ def _ext_widget(pid, w):
         return None
     out = {"type": w["type"], "label": str(w.get("label") or w["type"])[:120], "icon": _icon(w.get("icon")),
            "w": _box(w.get("w")) or 2, "h": _box(w.get("h")) or 2, "fields": [f for f in map(_field, w.get("fields") or []) if f],
-           "needs": _words(w.get("needs")), "keywords": _words(w.get("keywords"))}
+           "needs": _words(w.get("needs")), "keywords": _words(w.get("keywords")), **_section(w)}
     if "may" in w:
         out["may"] = [m for m in _words(w.get("may"), 100) if m.startswith(pid + ".")]
     return out
@@ -177,13 +177,17 @@ def _kin(pid, kind):
     return bool(dot) and (owner == pid or (pid in FOLDERS and FOLDERS.get(owner) == FOLDERS[pid]))
 
 
+def _section(x):
+    return {"section": str(x["section"])[:120]} if x.get("section") else {}
+
+
 def _ext_preset(pid, x):
     widget = x.get("widget") if isinstance(x, dict) else None
     kind = str(widget.get("type") or "") if isinstance(widget, dict) else ""
     if (kind not in ("button", "slider") and not _kin(pid, kind)) or _smuggles(widget, pid):
         return None
     return {"label": str(x.get("label") or pid)[:120], "icon": _icon(x.get("icon")),
-            "kind": x["kind"] if x.get("kind") in ("button", "slider", "widget") else "widget", "keywords": _words(x.get("keywords")), "widget": widget}
+            "kind": x["kind"] if x.get("kind") in ("button", "slider", "widget") else "widget", "keywords": _words(x.get("keywords")), **_section(x), "widget": widget}
 
 
 def clean_extensions(items, reserved=(), notes=None):
@@ -208,7 +212,7 @@ def clean_extensions(items, reserved=(), notes=None):
         version = item.get("version")
         out.append({"id": pid, "version": version if isinstance(version, str) and market.TAG.fullmatch(version) else None,
                     "name": str(item.get("name") or pid)[:120], "icon": _icon(item.get("icon")), "description": str(item.get("description") or "")[:120],
-                    "category": str(item.get("category") or pid)[:120], "missing": _words(item.get("missing"), 40),
+                    "category": str(item.get("category") or pid)[:120], "keywords": _words(item.get("keywords"), 40), "missing": _words(item.get("missing"), 40),
                     "widgets": widgets[:MAX_EXT_WIDGETS], "presets": presets[:MAX_EXT_PRESETS]})
         if len(out) >= MAX_EXTENSIONS:
             break
@@ -440,7 +444,8 @@ class LinkHub:
                     "icon": item.get("icon"), "hidden": not rights.get(item["right"], False), "target": pid,
                     "value": f"{pid}.state.{item['value']}" if item.get("value") else None,
                     "muted": f"{pid}.state.{item['muted']}" if item.get("muted") else None,
-                    "tap": f"{pid}.{item['tap']}" if item.get("tap") else None}
+                    "tap": f"{pid}.{item['tap']}" if item.get("tap") else None,
+                    "pool": f"{pid}.state.{item['pool']}" if item.get("pool") else None}
 
             async def set_level(value, _id=item["id"], **params):
                 await self.relay(cid, "link.control", {"control": _id, "value": value, "widget": params})
@@ -613,6 +618,13 @@ class LinkHub:
                 self.send_actions(cid)
                 return
         if kind in ("hello", "devices") and "devices" in data:
+            for pair in data["moved"][:devices.MAX] if isinstance(data.get("moved"), list) else []:
+                if isinstance(pair, list) and len(pair) == 2 and all(isinstance(d, str) and devices.DEVICE.fullmatch(d) for d in pair):
+                    self.rules.rename(f"{cid}/{pair[0]}", f"{cid}/{pair[1]}")
+                    if moved := deck.move_layouts(self.host.deck, f"{cid}/{pair[0]}", f"{cid}/{pair[1]}"):
+                        self.host.set_deck(moved)
+            if data.get("moved"):
+                self.send(cid, {"t": "moved", "moved": data["moved"]})
             client["devices"] = devices.clean_list(data.get("devices"))
             if kind == "devices":
                 self.save()
@@ -908,10 +920,25 @@ class LinkHub:
         # Like a screen, a PC that cannot edit the pages gets the API requests without their URL, headers and body.
         if not permissions.clean_grants(client.get("grants"))["edit"] and cfg.get("apis"):
             cfg = {**cfg, "apis": [{k: a[k] for k in ("id", "name", "every", "open", "enabled") if k in a} for a in cfg["apis"] if isinstance(a, dict)]}
+        cfg = self._seen_by(cid, cfg)
         return {"t": "mirror", "deck": cfg,
                 "enabled": sorted(pid for pid, plugin in host.plugins.items() if host.enabled(plugin)),
                 "actions": sorted(host.actions), "controls": sorted(host.controls),
                 "offers": {pid: offer["machines"] for pid, offer in self.offers().items()}}
+
+    def _seen_by(self, cid, cfg):
+        """The pages without the addresses of the other screens, for a PC that may not see them or has no use for them."""
+        grants = permissions.clean_grants((self.clients.get(cid) or {}).get("grants"))
+        if grants["edit"] and grants["see_devices"]:
+            return cfg
+        return {**cfg, "pages": [deck.only_layouts(p, lambda key: key.startswith(f"{cid}/")) for p in cfg.get("pages") or []]}
+
+    def _unseen_kept(self, cid, cfg):
+        """Pages saved by a PC, with the layouts it was not shown put back."""
+        seen = {p["id"]: p.get("layouts") or {} for p in self._seen_by(cid, self.host.deck).get("pages") or []}
+        hidden = {p["id"]: {k: v for k, v in (p.get("layouts") or {}).items() if k not in seen[p["id"]]} for p in self.host.deck.get("pages") or []}
+        return {**cfg, "pages": [{**p, "layouts": {**(p.get("layouts") or {}), **hidden[p["id"]]}} if isinstance(p, dict) and hidden.get(p.get("id")) else p
+                                 for p in cfg.get("pages") or []]}
 
     def send_mirror(self, cid):
         message = self.mirror_message(cid)
@@ -964,6 +991,7 @@ class LinkHub:
         self.tell_watched()
         self.sync_extensions(cid)
         self.ask_pages(cid)
+        self.host.kick()
 
     def _send_readings(self, cid):
         private, own = self.host.private_state_ids, f"pc-{cid}_"
@@ -1259,10 +1287,13 @@ class LinkHub:
             if data.get("op") == "activity":
                 return {"ok": True, "data": automations.activity()}
             auto = automations.find(str(data.get("aid") or ""))
-            if data.get("op") != "run" or not grants["control"]:
+            if data.get("op") not in ("run", "stop") or not grants["control"]:
                 raise PermissionError(i18n.t("core.edit_not_allowed"))
             if auto is None:
                 return {"ok": False, "missing": True}
+            if data["op"] == "stop":
+                automations.halt(auto["id"])
+                return {"ok": True, "data": {"errors": []}}
             return {"ok": True, "data": await automations.manual(auto)}
         if kind == "photo":
             if not grants["show"]:
@@ -1287,7 +1318,7 @@ class LinkHub:
         if kind == "deck":
             if not grants["show"] or not grants["edit"] or not isinstance(data.get("deck"), dict):
                 raise PermissionError(i18n.t("core.edit_not_allowed"))
-            if data.get("rev") and data["rev"] != deck.revision(self.host.deck):
+            if data.get("rev") and data["rev"] != deck.revision(self._seen_by(cid, self.host.deck)):
                 return {"ok": False, "conflict": True}
             # Automations run with no screen, so no device rule stops them: setting one that acts on a PC takes Control.
             # shortcut: an automation that starts an existing sequence is not counted, check it if roles grow finer.
@@ -1298,11 +1329,11 @@ class LinkHub:
             if not grants["manage_pcs"] and new:
                 raise PermissionError(i18n.t("core.folder_needs_manage"))
             try:
-                self.host.set_deck(data["deck"])
+                self.host.set_deck(self._unseen_kept(cid, data["deck"]))
             except ValueError as e:
                 return {"ok": False, "error": str(e)}
             self._note(cid, client.get("name"), "", "edited")
-            return {"ok": True, "rev": deck.revision(self.host.deck)}
+            return {"ok": True, "rev": deck.revision(self._seen_by(cid, self.host.deck))}
         if kind == "plugins":
             return await self._plugins(cid, grants, data)
         raise ValueError(kind)
@@ -1347,7 +1378,7 @@ class LinkHub:
         plugin = self.host.plugins.get(pid)
         if plugin is None or pid.startswith("pc-"):
             return {"ok": False, "missing": True}
-        if op == "enable" and not plugin.builtin:
+        if op == "enable":
             await self.host.set_enabled(pid, data.get("on") is True)
         elif op == "config" and isinstance(data.get("values"), dict):
             values = data["values"]
@@ -1395,6 +1426,16 @@ class LinkHub:
             if "/" in device:
                 raise PermissionError(i18n.t("core.device_setting_belongs_to_pc"))
             if not devices.set_can(self.app, device, data.get("can")):
+                raise ValueError(device)
+        elif op == "cast":
+            from .routes.preferences import set_casting
+
+            if not grants["manage_devices"]:
+                raise PermissionError(i18n.t("core.manage_not_allowed"))
+            device = str(data.get("device") or "")
+            if "/" in device:
+                raise PermissionError(i18n.t("core.device_setting_belongs_to_pc"))
+            if not device.startswith("c:") or not set_casting(self.app, data.get("on") is True, device[2:]):
                 raise ValueError(device)
         elif op == "partner":
             # The machine a screen of the server acts on when its pages say Auto. A PC's own screens are not the server's to set.

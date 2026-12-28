@@ -8,13 +8,12 @@ import re
 import secrets
 import sys
 import time
-import webbrowser
 from urllib.parse import urlencode
 
 import aiohttp
 from aiohttp import web
 
-from dashhub import keyart, tiles
+from dashhub import i18n, keyart, tiles
 from dashhub.api import Plugin, action, button, control, field, player, slider
 from dashhub.paths import DATA, read_json, write_json
 
@@ -101,8 +100,7 @@ BROWSE_MAY = ["spotify.play", "spotify.queue", "spotify.like", "spotify.add_to",
 
 
 WIDGETS = [
-    player("spotify.player", "spotify.player", icon="spotify", may=PLAYER_MAY,
-           designs=["ambient", "classic", "minimal", "bar", "art"], fields=[
+    player("spotify.player", "spotify.player", icon="spotify", may=PLAYER_MAY, fields=[
                field("controls", "spotify.buttons_shown", kind="multi", choices=CONTROLS, default=["shuffle", "repeat", "like"]),
                field("details", "spotify.details_shown", kind="multi", choices=DETAILS, default=[]),
            ]),
@@ -285,8 +283,23 @@ class Spotify(Plugin):
         self.cache, self.flight, self.saved, self.contexts = {}, {}, {}, {}
         self.rev = 0
         self.watched = None
-        self.seen = self.glance = 0
+        self.moved, self.heard = False, None
+        self.unsubscribe = self.host.observe_state("media", self._heard)
+        self.seen, self.glance = -math.inf, 0
         self.local = desktop.Desktop(lambda: self.host.state.get("media"), lambda: self.config.get("cli_path"))
+
+    async def stop(self):
+        self.unsubscribe()
+
+    def _heard(self, media, _at):
+        if not self.desktop_mode or not (media or {}).get("has") or "spotify" not in str(media.get("app")).lower():
+            return
+        (song, dur), self.heard = self.heard or (None, None), ((media["title"], media["playing"]), media["dur"])
+        # Windows gives the length of the next song a moment before its title.
+        if song == self.heard[0] and dur != media["dur"]:
+            return
+        self.moved, self.due, self.glance = True, 0, min(self.glance, time.monotonic())
+        self.refresh()
 
     def status(self):
         if self.desktop_mode:
@@ -316,7 +329,7 @@ class Spotify(Plugin):
     def _message(self, problem, code=0):
         wait = max(1, math.ceil(self.until - time.monotonic()))
         return self.t(MESSAGES[problem], uri=self._url("callback"), login=self._url("login"), setup=self._url("setup"),
-                      n=wait, time=time.strftime("%H:%M", time.localtime(time.time() + wait)), code=code)
+                      n=wait, time=i18n.hour_minute(*time.localtime(time.time() + wait)[3:5]), code=code)
 
     def _error(self, problem, code=0):
         return SpotifyError(problem, self._message(problem, code))
@@ -418,9 +431,13 @@ class Spotify(Plugin):
             if hit and e.problem in HELD:
                 return hit[1]
             raise
-        self.cache[key] = (time.monotonic() + ttl, body)
+        now = time.monotonic()
+        if path in ("/me/player/queue", "/me/player/devices"):
+            # Their key holds the song and the revision, so every song leaves an answer behind.
+            for k in [k for k, (until, _) in self.cache.items() if k.startswith(path) and until < now]:
+                del self.cache[k]
+        self.cache[key] = (now + ttl, body)
         if len(self.cache) > CACHE_SIZE:
-            now = time.monotonic()
             for k in [k for k, (until, _) in self.cache.items() if until < now] or list(self.cache)[:CACHE_SIZE // 4]:
                 self.cache.pop(k, None)
         return body
@@ -469,8 +486,14 @@ class Spotify(Plugin):
             if not self.desktop_mode or now < self.glance or self.glance and not self.wanted():
                 return None
             self.glance = now + GLANCE
+        self.moved = False
         try:
             player = await self.call("GET", "/me/player", params={"additional_types": "episode"})
+            self.problem, self.player = None, player
+            self.liked = self.saved.get(self._current("uri"))
+            self._follow(player or {})
+            if self._current("uri") and self.liked is None:
+                self.publish(self._state())
             await self._learn(player or {})
         except SpotifyError as e:
             self.problem, self.message = e.problem, str(e)
@@ -480,12 +503,12 @@ class Spotify(Plugin):
                 self.player = self.liked = None
             self.due = max(self.until, now + (30 if e.problem in ("offline", "refused", "allowlist") else 5))
             return self._state()
-        self.problem, self.player = None, player
         self.liked = self.saved.get(self._current("uri"))
-        self._follow(player or {})
         self.due = now + (min(5, self._pace(player)) if self.desktop_mode else self._pace(player))
         if self.soon > now:
             self.due, self.soon = min(self.due, self.soon), 0
+        if self.moved:
+            self.due = 0
         return self._state()
 
     # The quota is shared by every app of the developer account: the bar moves on its own between two answers.
@@ -509,7 +532,7 @@ class Spotify(Plugin):
         # A plain slider or knob bound to Spotify has no widget of ours to say it is in view: an awake screen on its page counts.
         screens = (getattr(self.host, "state", None) or {}).get("screens") or {}
         shown = {s.get("page") for s in screens.values() if isinstance(s, dict) and not s.get("asleep") and not s.get("hidden")}
-        pages = (getattr(self.host, "deck", None) or {}).get("pages") or []
+        pages = tiles.pages(getattr(self.host, "deck", None))
         return any('"control": "spotify.' in json.dumps(p.get("widgets") or []) for p in pages if p.get("id") in shown)
 
     def _on_keys(self):
@@ -1247,6 +1270,8 @@ class Spotify(Plugin):
     async def connect(self):
         if self.desktop_mode:
             return await self._native(self.local.cli, "open")
+        import webbrowser
+
         # The sign-in has to happen in a browser on the PC: Spotify only sends the answer back to this computer.
         await asyncio.to_thread(webbrowser.open, self._url("setup"))
 

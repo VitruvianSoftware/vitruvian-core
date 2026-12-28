@@ -1,0 +1,1 @@
+var e={"windows.open":`열린 창`,"windows.none":`열린 창 없음`,"windows.none_hint":`창을 열면 여기에 표시돼요.`,"windows.unavailable":`창 목록을 가져올 수 없어요`,"windows.minimized":`최소화됨`};export{e as default};

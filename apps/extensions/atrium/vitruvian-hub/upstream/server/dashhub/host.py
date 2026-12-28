@@ -3,15 +3,17 @@ from collections import OrderedDict
 import importlib.util
 import inspect
 import json
+import math
 import re
 import sys
 import time
 import traceback
 from contextvars import ContextVar
+from pathlib import Path
 
 import aiohttp
 
-from . import appearance, deck, devices, i18n, market, permissions, photos, tiles, videos
+from . import appearance, deck, devices, heaps, i18n, market, permissions, photos, screens, tiles, videos
 from .api import Plugin
 from .audio import AudioFeatures
 from .vision import VisionService
@@ -24,6 +26,9 @@ from .paths import DATA, PLUGINS, USER_PLUGINS, bundled, raw_settings, read_json
 _depth = ContextVar("depth", default=0)
 _budget = ContextVar("budget", default=None)
 MAX_ACTIONS = 500
+# A new screen, an edited deck or a request wakes an extension at once, so one nobody uses has little to look for by itself.
+# Together they stay under 20 s, the silence that activity_native takes for a PC that slept.
+IDLE_EVERY, HIDDEN_EVERY = 5, 12
 PIN_TRIES, PIN_LOCK = 5, 60
 PIN_ANSWERS = ("unset", "ask", "locked", "wrong")
 CONFIRMS = {"actions": "confirm", "holdActions": "holdConfirm", "doubleActions": "doubleConfirm"}
@@ -62,8 +67,10 @@ class Host:
         self.deck = deck.load()
         self.state = {"vars": _dict(read_json(VARS, {})), "states": _dict(read_json(STATES, {}))}
         self.clients = set()
+        self.known = None
         self.plugins = {}
         self.extension_errors = {}
+        self.swapped = {}  # when an extension was last replaced while running: its widget files get a new address
         self.actions = {}
         self.controls = {}
         self.tasks = {}
@@ -77,6 +84,7 @@ class Host:
         self.opted = set(settings.get("opted", []))
         self.notify_sink = None
         self.managed = False
+        self.desktop = None  # the widgets on this computer's desktop, only when the desktop app runs this server
         self.http = None
         self.taps = OrderedDict()
         self.chimes = set()
@@ -85,6 +93,7 @@ class Host:
         self.usage = Usage(self)
         self.mirror = None  # on a PC linked to a server: the server's pages on this PC's screens
         self.hub = None  # on a DashHub server: its linked PCs
+        self.phones = None  # what the paired phones do with their own hardware
         self.pin_fails = 0
         self.pin_locked = 0
 
@@ -101,34 +110,87 @@ class Host:
         for cls in BUILTIN:
             self._add(cls, None)
         folders = [f for root in (PLUGINS, USER_PLUGINS) if root.exists() for f in sorted(root.iterdir()) if not (root == PLUGINS and f.name in RETIRED)]
+        if sys.platform == "win32":
+            from .windows import winrt
+
+            winrt.trim(USER_PLUGINS)
         for folder in folders:
             file = folder / "plugin.py"
-            if SERVER and folder.parent == PLUGINS and folder.name in SESSION_ONLY:
+            if folder.parent == PLUGINS and (SERVER and folder.name in SESSION_ONLY or
+                                               folder.name == "hwinfo" and sys.platform != "win32"):
                 continue
             if folder.name.startswith(("_", ".")) or not file.exists() or any(p.folder and p.folder.name == folder.name for p in self.plugins.values()):
                 continue
             if folder.parent == USER_PLUGINS and bundled(folder.name).exists():
                 print(f"Extension {folder.name} skipped: DashHub now ships its own. {folder} can be deleted.", flush=True)
                 continue
-            try:
-                name = f"dashhub_ext_{folder.name}"
-                spec = importlib.util.spec_from_file_location(name, file, submodule_search_locations=[str(folder)])
-                module = importlib.util.module_from_spec(spec)
-                sys.modules[name] = module
-                spec.loader.exec_module(module)
-                classes = [cls for cls in vars(module).values()
-                           if isinstance(cls, type) and issubclass(cls, Plugin) and cls.__module__ == name]
-                if folder.parent == USER_PLUGINS:
-                    classes = [cls for cls in classes if cls.id == folder.name]
-                    if len(classes) != 1 or folder.name in self.plugins:
-                        raise ValueError(f"Expected one extension with ID {folder.name}")
-                for cls in classes:
-                    self._add(cls, folder)
-            except Exception as e:
-                sys.modules.pop(name, None)
-                if folder.parent == USER_PLUGINS:
-                    self.extension_errors[folder.name] = str(e) or type(e).__name__
-                print(f"Extension {folder.name} failed to load:\n{traceback.format_exc()}", flush=True)
+            self._load(folder)
+
+    def _load(self, folder):
+        name = f"dashhub_ext_{folder.name}"
+        try:
+            spec = importlib.util.spec_from_file_location(name, folder / "plugin.py", submodule_search_locations=[str(folder)])
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[name] = module
+            spec.loader.exec_module(module)
+            classes = [cls for cls in vars(module).values()
+                       if isinstance(cls, type) and issubclass(cls, Plugin) and cls.__module__ == name]
+            if folder.parent == USER_PLUGINS:
+                classes = [cls for cls in classes if cls.id == folder.name]
+                if len(classes) != 1 or folder.name in self.plugins:
+                    raise ValueError(f"Expected one extension with ID {folder.name}")
+            for cls in classes:
+                self._add(cls, folder)
+        except Exception as e:
+            sys.modules.pop(name, None)
+            if folder.parent == USER_PLUGINS:
+                self.extension_errors[folder.name] = str(e) or type(e).__name__
+            print(f"Extension {folder.name} failed to load:\n{traceback.format_exc()}", flush=True)
+
+    async def swap_extension(self, plugin_id, write):
+        """Stops an installed extension, lets `write` change its files and runs what is there then, without restarting DashHub.
+        When `write` fails, the files it left run again. False when the new code only loads after a restart, or not at all."""
+        folder = USER_PLUGINS / plugin_id
+        if plugin_id in self.running:
+            await self._stop(self.plugins[plugin_id])
+        try:
+            await write()
+        finally:
+            self.plugins.pop(plugin_id, None)
+            self.extension_errors.pop(plugin_id, None)
+            self.kicks.pop(plugin_id, None)
+            self.private_state_ids.discard(plugin_id)
+            if folder.is_dir():
+                await self._reload(folder)
+            self.usage.changed()
+            self.wake_automations()
+            self.publish("manifest", {})
+        return plugin_id in self.plugins
+
+    async def _reload(self, folder):
+        if sys.platform == "win32":
+            from .windows import winrt
+
+            if await asyncio.to_thread(winrt.trimmed_for, folder):
+                self.extension_errors[folder.name] = "Restart DashHub to load this extension"
+                return
+        for name, module in list(sys.modules.items()):
+            file = getattr(module, "__file__", None)
+            if name.partition(".")[0] == f"dashhub_ext_{folder.name}" or isinstance(file, str) and Path(file).is_relative_to(folder):
+                del sys.modules[name]
+        importlib.invalidate_caches()
+        i18n.forget(folder / "locales")
+        self.swapped[folder.name] = time.time_ns() // 1_000_000
+        self._load(folder)
+        plugin = self.plugins.get(folder.name)
+        if plugin and self.enabled(plugin) and not self.on_call(plugin):
+            await self._start(plugin)
+
+    def _asset(self, pid, folder, file):
+        if not (folder / file).exists():
+            return None
+        # A page keeps a script it imported for as long as its address stays the same.
+        return f"/ext/{pid}/{file}" + (f"?v={self.swapped[pid]}" if pid in self.swapped else "")
 
     def _add(self, cls, folder):
         plugin = cls(self, folder)
@@ -145,7 +207,7 @@ class Host:
     def enabled(self, plugin):
         if plugin.opt_in:
             return plugin.id in self.opted
-        return plugin.builtin or plugin.id not in self.disabled
+        return plugin.id not in self.disabled
 
     def working(self, plugin_id):
         plugin = self.plugins.get(plugin_id)
@@ -155,14 +217,18 @@ class Host:
         self.http = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8))
         self.discover()
         self.usage.refresh()
-        self.appearance = asyncio.create_task(self._follow_appearance())
+        self.chores = [asyncio.create_task(self._follow_appearance()), asyncio.create_task(heaps.keep_low())]
         for plugin in self.plugins.values():
             if self.enabled(plugin) and not self.on_call(plugin):
                 await self._start(plugin)
+        # App profiles and Activity follow the active window even when the Hardware readings are off.
+        if system := self.plugins.get("system"):
+            system.follow()
         await self.sync_running()
 
     async def stop(self):
-        self.appearance.cancel()
+        for chore in self.chores:
+            chore.cancel()
         for plugin in list(self.plugins.values()):
             await self._stop(plugin)
         await self.vision.close()
@@ -224,6 +290,8 @@ class Host:
         self.running.add(plugin.id)
         try:
             await plugin.start()
+            # start() may have added actions to its class.
+            vars(plugin).pop("_marked", None)
         except Exception as e:
             plugin.error = str(e) or type(e).__name__
             print(f"{plugin.id}: failed to start:\n{traceback.format_exc()}", flush=True)
@@ -263,11 +331,26 @@ class Host:
     def watched(self):
         return any(not getattr(c, "idle", False) for c in self.clients)
 
+    def seen(self):
+        return any(not getattr(c, "idle", False) and not getattr(c, "hidden", False) for c in self.clients)
+
+    def page_hidden(self, tab, ip, hidden):
+        for queue in self.clients:
+            if tab and getattr(queue, "tab", None) == tab and queue.ip == ip and queue.hidden != hidden:
+                queue.hidden = hidden
+                if not hidden:
+                    self.kick()
+                    self.plugins["system"].focus_wake.set()
+
     async def _poll(self, plugin):
         kick = self.kicks[plugin.id]
         task = asyncio.current_task()
+        polled = float("-inf")
         while True:
-            if (plugin.always or self.watched()) and self.usage.wants(plugin):
+            due = (plugin.always or self.watched()) and self.usage.needs(plugin) and (
+                time.monotonic() - polled >= HIDDEN_EVERY or not self.usage.waits(plugin))
+            if due:
+                polled = time.monotonic()
                 try:
                     state = await plugin.poll()
                     if task.cancelling():
@@ -283,7 +366,7 @@ class Host:
                 return
             try:
                 interval = plugin.interval if plugin.id == "system" else deck.poll_every(self.deck, plugin.interval)
-                async with asyncio.timeout(interval):
+                async with asyncio.timeout(interval if due else max(interval, IDLE_EVERY)):
                     await kick.wait()
             except asyncio.TimeoutError:
                 pass
@@ -312,11 +395,12 @@ class Host:
         self.usage.changed()
         self.extension_errors.pop(plugin_id, None)
         self.set_state("extension_updates", [u for u in self.state.get("extension_updates") or [] if u["slug"] != plugin_id])
+        self.wake_automations()
         self.publish("manifest", {})
 
     async def set_enabled(self, plugin_id, on):
         plugin = self.plugins[plugin_id]
-        if plugin.builtin or on == self.enabled(plugin):
+        if plugin.id.startswith("pc-") or on == self.enabled(plugin):
             return
         # Off is written in both sets: on a server, a first use must not turn back on what an admin turned off.
         if on:
@@ -332,6 +416,7 @@ class Host:
         elif on and not self.on_call(plugin):
             await self._start(plugin)
         self.usage.changed()
+        self.wake_automations()
         self.publish("manifest", {})
 
     async def set_config(self, plugin_id, values):
@@ -345,6 +430,7 @@ class Host:
             await plugin.configure()
             self.usage.changed()
             self.kick(plugin_id)
+        self.wake_automations()
         self.publish("manifest", {})
 
     @staticmethod
@@ -356,18 +442,23 @@ class Host:
                 icon = meta.get("icon") or plugin.icon
                 widget = {"type": "button", "w": 2, "h": 2, "label": meta["short"], "icon": icon,
                           "actions": [{"do": f"{plugin.id}.{key}", **defaults}]}
-                if f"{plugin.id}.{key}" in ASK_FIRST:
-                    widget["confirm"] = "tap"
                 if meta.get("iconOn"):
                     widget["iconOn"] = meta["iconOn"]
-                out.append({"label": meta["short"], "icon": icon, "kind": "button", "keywords": meta.get("keywords") or [], "widget": widget})
-        return out + [dict(p) for p in plugin.presets]
+                out.append({"label": meta["short"], "icon": icon, "kind": "button", "keywords": meta.get("keywords") or [], "widget": widget,
+                            **({"section": meta["section"]} if meta.get("section") else {})})
+        out += [dict(p) for p in plugin.presets]
+        for p in out:
+            if any(a.get("do") in ASK_FIRST for a in p["widget"].get("actions") or []):
+                p["widget"] = {"confirm": "tap", **p["widget"]}
+        return out
 
     @staticmethod
     def _meta(meta, folder):
         out = {**meta, "label": i18n.t(meta["label"], folder), "fields": [i18n.translate_field(f, folder) for f in meta["fields"]]}
         if meta.get("short"):
             out["short"] = i18n.t(meta["short"], folder)
+        if meta.get("section"):
+            out["section"] = i18n.t(meta["section"], folder)
         return out
 
     def _status(self, p):
@@ -418,12 +509,12 @@ class Host:
         widgets = [{"fields": [], **w} for w in meta.get("widgets") or []]
         presets = list(meta.get("presets") or [])
         entry = {"id": pid, "name": meta.get("name") or pid, "icon": meta.get("icon") or "puzzle", "description": meta.get("description") or "",
-                 "category": meta.get("category") or pid, "builtin": False, "enabled": True, "relayed": True, "machines": offer["machines"],
+                 "category": meta.get("category") or pid, "keywords": list(meta.get("keywords") or []), "builtin": False, "enabled": True, "relayed": True, "machines": offer["machines"],
                  "status": None, "status_level": None, "status_field": None, "version": meta.get("version"),
                  "actions": [], "controls": [], "widgets": widgets, "presets": presets,
                  "strings": i18n.catalog(loc) if loc else {}, "credits": [], "setup_help": None,
-                 "script": f"/ext/{pid}/widget.js" if loc and (folder / "widget.js").exists() else None,
-                 "style": f"/ext/{pid}/widget.css" if loc and (folder / "widget.css").exists() else None,
+                 "script": self._asset(pid, folder, "widget.js") if loc else None,
+                 "style": self._asset(pid, folder, "widget.css") if loc else None,
                  "adds": {"widgets": len(widgets), "presets": len(presets), "actions": 0, "controls": 0}}
         if not folder:
             entry["needs_install"] = "update" if (USER_PLUGINS / pid).is_dir() else "install"
@@ -441,18 +532,19 @@ class Host:
             offer = None if self.enabled(p) else offers.pop(p.id, None)
             shown = on or bool(offer)
             loc = p.folder / "locales" if p.folder else None
+            installed = p.folder is not None and p.folder.parent == USER_PLUGINS
             files = shown and p.folder and _first(served, p.folder)
             entry = {
                 "id": p.id, "name": i18n.t(p.name, loc), "icon": p.icon, "description": i18n.t(p.description, loc),
-                "category": p.category or p.id, "builtin": p.builtin, "system": p.builtin or p.system, "enabled": on, **self._status(p),
-                "version": None if p.builtin or not p.folder else market.installed_tag(p.folder),
+                "category": p.category or p.id, "keywords": [i18n.t(k, loc) for k in p.keywords], "builtin": p.builtin, "system": p.builtin or p.system, "experimental": p.experimental, "enabled": on, "here": self.enabled(p), **self._status(p),
+                "version": market.installed_tag(p.folder) if installed else None,
                 "actions": [{**self._meta(m, loc), "id": f"{p.id}.{k}"} for k, (m, _) in p.declared("action").items()] if on else [],
                 "controls": [{**self._meta(m, loc), "id": f"{p.id}.{k}"} for k, (m, _) in p.declared("control").items()] if on else [],
                 "widgets": [{"fields": [], **i18n.translate_widget(w, loc)} for w in p.widgets] if shown or admin else [],
                 "presets": [i18n.translate_widget(x, loc) for x in self._presets(p)] if shown or admin else [],
                 "strings": i18n.catalog(loc) if files else {},
-                "script": f"/ext/{p.id}/widget.js" if files and (p.folder / "widget.js").exists() else None,
-                "style": f"/ext/{p.id}/widget.css" if files and (p.folder / "widget.css").exists() else None,
+                "script": self._asset(p.id, p.folder, "widget.js") if files else None,
+                "style": self._asset(p.id, p.folder, "widget.css") if files else None,
                 "credits": [{"name": name, "url": url} for name, url in p.credits],
                 "setup_help": i18n.t(p.setup_help, loc) if p.setup_help else None,
                 "adds": {
@@ -463,10 +555,11 @@ class Host:
                 },
             }
             if admin:
-                entry["removable"] = p.folder is not None and p.folder.parent == USER_PLUGINS
-                entry["settings"] = [i18n.translate_field(f, loc) for f in p.settings]
-                entry["config"] = {f["key"]: ("" if f["kind"] == "secret" else p.config.get(f["key"])) for f in p.settings}
-                entry["secrets_set"] = [f["key"] for f in p.settings if f["kind"] == "secret" and p.config.get(f["key"])]
+                fields = p.settings
+                entry["removable"] = installed
+                entry["settings"] = [i18n.translate_field(f, loc) for f in fields]
+                entry["config"] = {f["key"]: ("" if f["kind"] == "secret" else p.config.get(f["key"])) for f in fields}
+                entry["secrets_set"] = [f["key"] for f in fields if f["kind"] == "secret" and p.config.get(f["key"])]
                 entry["missing"] = p.missing_settings()
             if offer:
                 # Blocked on the server and run by a PC: its widgets draw from the server's copy, its data from the PC.
@@ -484,7 +577,8 @@ class Host:
                             "actions": [], "controls": [], "widgets": [], "presets": [], "script": None, "style": None,
                             "adds": {"widgets": 0, "presets": 0, "actions": 0, "controls": 0}})
         shared = sorted(f"/ext/_shared/{f.name}" for f in i18n.SHARED.parent.glob("*") if f.suffix in (".js", ".css"))
-        return {"plugins": out, "ops": OPS, "lang": i18n.current(), "languages": i18n.LANGUAGES, "keyboard": raw_settings()["keyboard"],
+        return {"plugins": out, "ops": OPS, "platform": sys.platform, "lang": i18n.current(), "languages": i18n.LANGUAGES, "keyboard": raw_settings()["keyboard"],
+                "time_format": raw_settings()["time_format"],
                 "strings": i18n.catalog(i18n.SHARED), "shared": shared}
 
 
@@ -492,6 +586,8 @@ class Host:
         """State as a screen may see it: view-only screens get what each plugin's redact() leaves,
         and a screen without commands also gets what hide_commands() leaves."""
         private = getattr(self, "private_state_ids", ())
+        if role != "admin":
+            data = screens.others(data)
         if role == "admin" or (role != "view" and commands
                                and not any(k == p or k.startswith(p + "_") for p in private for k in data)):
             return data
@@ -536,6 +632,9 @@ class Host:
         return out
 
     def publish(self, event, data, ips=None):
+        if event == "sound" and ips and self.known:
+            listed = {c["ip"] for c in (*self.settings["clients"], *self.settings["casts"]) if isinstance(c, dict) and c.get("ip")}
+            ips = [self.known.address(ip, listed) for ip in ips]
         for queue in self.clients:
             if ips is None or getattr(queue, "ip", None) in ips:
                 queue.put_nowait((event, data))
@@ -610,7 +709,8 @@ class Host:
     def _chime(self, kind):
         sounds = self.deck.get("sounds") or {}
         sound = sounds.get(kind if kind in deck.SOUND_EVENTS else "notify") or sounds.get("notify")
-        if not sound or sound == "none":
+        player = self.plugins.get("sound")
+        if not sound or sound == "none" or (player and not self.enabled(player)):
             return
         try:
             loop = asyncio.get_running_loop()
@@ -635,7 +735,7 @@ class Host:
         return "server" if self.hub else self.mirror.me if self.mirror else None
 
     def pinned_of(self, widget, device):
-        page = next((p for p in self.deck_for(device).get("pages") or [] if any(w.get("id") == widget.get("id") for w in tiles.of(p))), {})
+        page = next((p for p in tiles.pages(self.deck_for(device)) if any(w.get("id") == widget.get("id") for w in tiles.of(p))), {})
         target = str(widget.get("machine") or page.get("machine") or "")
         return target if devices.MACHINE.fullmatch(target) else ""
 
@@ -673,15 +773,32 @@ class Host:
             return Aimed(self, target, pid, asked) if target != self.me else self
         return Aimed(self, target) if target and target != self.me else self
 
+    def shortcuts(self):
+        """The keyboard shortcuts of the extensions, as automations: Windows gives the keyboard to one listener per program."""
+        out = []
+        for p in self.plugins.values():
+            if p.id not in self.running:
+                continue
+            try:
+                out += [{"id": f"{p.id}.{do}", "name": i18n.t(p.name, p.folder / "locales" if p.folder else None), "trigger": {"kind": "keys", "keys": keys},
+                         "actions": [{"do": f"{p.id}.{do}"}]} for keys, do in p.shortcuts()]
+            except Exception as e:
+                print(f"{p.id}.shortcuts() failed: {e!r}", flush=True)
+        return out
+
+    def wake_automations(self):
+        if automations := getattr(self, "automations", None):
+            automations.wake.set()
+
     def set_deck(self, cfg):
         cfg = deck.clean(cfg)
         deck.save(cfg)
         self.deck = cfg
+        if self.desktop:
+            self.desktop.push()
         self.set_state("share_updates", market.share_updates(cfg, self.state.get("share_updates") or []))
         self.usage.changed()
-        automations = getattr(self, "automations", None)
-        if automations:
-            automations.wake.set()
+        self.wake_automations()
         self.publish("deck", cfg)
         if self.mirror:
             self.mirror.apply()
@@ -690,7 +807,7 @@ class Host:
         videos.prune(force=True)
 
 
-    async def run(self, actions):
+    async def run(self, actions, quiet=False):
         out = {"client": [], "errors": []}
         depth = _depth.get()
         if depth > 8:
@@ -758,17 +875,28 @@ class Host:
                 _budget.reset(budget)
         if depth == 0:
             out["errors"] = list(dict.fromkeys(out["errors"]))
-            self.kick()
+            # A loop runs many times a second: waking every extension after each round would keep them all reading.
+            if not quiet:
+                self.kick()
         return out
 
-    async def press(self, widget, gesture="tap", only=0, pin=None):
+    @staticmethod
+    def refill():
+        if left := _budget.get():
+            left[0] = MAX_ACTIONS
+
+    async def press(self, widget, gesture="tap", only=0, pin=None, value=None):
         key = {"hold": "holdActions", "double": "doubleActions"}.get(gesture, "actions")
         key = key if not only and widget.get(key) else "actions"
         if widget.get(CONFIRMS[key]) == "pin" and (refused := await self.pin_refusal(pin)):
             return {"client": [], "errors": [refused[1]], "pin": refused[0]}
         if only:
             # A Custom HTML page asks for one action of its own list by its number, never for anything outside it.
-            return await self.run((widget.get("actions") or [])[only - 1:only] if widget.get("type") == "html" else [])
+            chosen = (widget.get("actions") or [])[only - 1:only] if widget.get("type") == "html" else []
+            # Only a number or true/false: a text would be read as a template and could fetch what the page was denied.
+            if isinstance(value, (int, float)) and math.isfinite(value):
+                chosen = [{k: value if v == "{value}" else v for k, v in a.items()} for a in chosen]
+            return await self.run(chosen)
         if gesture == "tap" and widget.get("cycle"):
             self.advance(widget)
         return await self.run(widget.get(key))

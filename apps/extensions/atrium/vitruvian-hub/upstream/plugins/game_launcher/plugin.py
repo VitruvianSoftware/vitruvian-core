@@ -1,12 +1,13 @@
 """Game launchers: the games installed on this PC, whichever launcher they come from, and Steam friends online.
 
 Several extensions live here. "games" is the library: it reads every launcher, starts and stops games, serves covers and
-store pages, and keeps the libraries composed in the editor. Each launcher (steam, epic, gog, xbox, heroic, lutris) is an
-extension of its own: turned off, its games leave the library. "steam" also holds what only Steam has, its friends.
+store pages, and keeps the libraries composed in the editor. Each launcher (steam, epic, gog, xbox, heroic, lutris, riot,
+battlenet, ea, ubisoft, amazon, itch, rockstar) is an extension of its own: turned off, its games leave the library. "steam" also holds what only Steam has, its friends.
 
 Steam's games come from its own files (libraryfolders.vdf, appmanifest_*.acf, localconfig.vdf for the last play time and
-the library cache for covers), so the library needs no account and no internet. Epic Games, GOG, Xbox, Heroic, Lutris
-and the non-Steam games added to Steam are read by launchers.py, and the programs a user adds live in the libraries
+the library cache for covers), so the library needs no account and no internet. Epic Games, GOG, Xbox, Heroic, Lutris,
+the Riot Client, Battle.net, the EA app, Ubisoft Connect, Amazon Games, itch, Rockstar and the non-Steam games added to
+Steam are read by launchers.py, and the programs a user adds live in the libraries
 composed in the editor. Starting a game hands the system its own link (steam://rungameid/<appid> for Steam), as a click
 on that link would. A widget shows every game, only those of one launcher, or only those of the libraries it names.
 A Steam Web API key adds the friends list.
@@ -16,6 +17,7 @@ import asyncio
 import hashlib
 import html
 import json
+import math
 import os
 import re
 import secrets
@@ -34,7 +36,7 @@ from dashhub import keyart, photos, xdg
 from dashhub.api import Plugin, action, button, field, preset, read_capped
 from dashhub.paths import read_json, write_json
 
-from . import details, launchers
+from . import details, launchers, overrides
 
 API = "https://api.steampowered.com"
 CDN = "https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/library_600x900.jpg"
@@ -51,8 +53,16 @@ COVER_NAMES = ("library_600x900.jpg", "library_600x900_2x.jpg", "library_capsule
 WIDE_NAMES = ("header.jpg",)
 HERO_NAMES = ("library_hero.jpg",)
 HERO = "https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/library_hero.jpg"
+HEADER = "https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/header.jpg"
+LOGO_NAMES = ("logo.png",)
+LOGO = "https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/logo.png"
 # Steam tools, runtimes and redistributables: installed like games, but nothing to play
 TOOLS = {"228980", "1007", "1070560", "1391110", "1628350", "1493710", "2180100", "2348590", "250820", "1826330"}
+# Software Steam sells and runs like a game: Wallpaper Engine, Lossless Scaling, Soundpad, fpsVR, OVR Toolkit, XSOverlay, Desktop+,
+# OVR Advanced Settings, Borderless Gaming, DisplayFusion, Fences, VTube Studio, Blender, OBS Studio, DSX, Controller Companion.
+# They stay in the library, but one that runs all day must not count as the game being played.
+SOFTWARE = {"431960", "993090", "629520", "908520", "1068820", "1173510", "1494460", "1009850", "388080", "227260", "607380", "1325860", "365670", "1905180",
+            "1812620", "367670"}
 TOOL_PREFIXES = ("proton ", "steam linux runtime", "steamworks ")
 FRIENDS_EVERY, LIST_EVERY = 60, 900
 # a page found is kept for a month, a game no store knows is asked again after a day
@@ -61,16 +71,19 @@ SIZE_KEEP, FEATURE_KEEP, FREE_KEEP, LIST_KEEP = 7 * 86400, 30 * 86400, 3600, 180
 PERSONA = {0: "offline", 1: "online", 2: "busy", 3: "away", 4: "snooze", 5: "online", 6: "online"}
 STEAMID = re.compile(r"7656119\d{10}")
 PRIVATE_METHODS = ("ISteamUser/GetFriendList", "IPlayerService/GetRecentlyPlayedGames")
-SOURCES = ("shortcut", "epic", "gog", "xbox", "heroic", "lutris")
+SOURCES = ("shortcut", "epic", "gog", "xbox", "heroic", "lutris", "riot", "battlenet", "ea", "ubisoft", "amazon", "itch", "rockstar")
 WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
 # a launcher that cannot be on this system has no extension here, and no entry in the widget's list
-HERE = {"steam": True, "shortcut": True, "epic": True, "gog": WINDOWS or MAC, "xbox": WINDOWS, "heroic": True, "lutris": not (WINDOWS or MAC)}
+HERE = {"steam": True, "shortcut": True, "epic": True, "gog": WINDOWS or MAC, "xbox": WINDOWS, "heroic": True, "lutris": not (WINDOWS or MAC),
+        "riot": WINDOWS or MAC, "battlenet": WINDOWS, "ea": WINDOWS, "ubisoft": WINDOWS, "amazon": WINDOWS, "itch": True, "rockstar": WINDOWS}
 LAUNCHER_CHOICES = [[s, f"games.source_{s}"] for s in ("steam", *SOURCES) if HERE[s]]
 RANDOM_PAUSE = 10
 SHOW_CHOICES = [["", "games.show_all"], ["new", "games.show_new"], ["recent", "games.show_recent"], ["forgotten", "games.show_forgotten"],
                 *[[f, f"games.feature_{f}"] for f in ("solo", "multi", "coop", "controller")]]
 # when two sources list the same game, the first one here is kept
-RANK = {"steam": 0, "custom": 1, "shortcut": 2, "epic": 3, "gog": 4, "xbox": 5, "heroic": 6, "lutris": 7}
+RANK = {"steam": 0, "custom": 1, "shortcut": 2, "epic": 3, "gog": 4, "xbox": 5, "heroic": 6, "lutris": 7, "riot": 8, "battlenet": 9, "ea": 10,
+        "ubisoft": 11, "amazon": 12, "itch": 13, "rockstar": 14}
+SPACES = re.compile(r"\s+")
 
 
 def parse_vdf(text):
@@ -82,7 +95,7 @@ def parse_vdf(text):
     while i < n:
         c = text[i]
         if c.isspace():
-            i += 1
+            i = SPACES.match(text, i).end()
         elif c == "/" and text.startswith("//", i):
             j = text.find("\n", i)
             i = n if j < 0 else j
@@ -107,7 +120,9 @@ def parse_vdf(text):
                 complete = False
                 key = None
         else:
-            if c == '"':
+            if c == '"' and (end := text.find('"', i + 1)) > 0 and "\\" not in (token := text[i + 1:end]):
+                i = end + 1
+            elif c == '"':
                 out, i = [], i + 1
                 while i < n and text[i] != '"':
                     if text[i] == "\\" and i + 1 < n:
@@ -349,15 +364,16 @@ class Library:
         self.xbox_roots, self.xbox_at = [], 0.0
         self.marks = {}
 
-    def _read(self, path, limit, parse, binary=False):
+    def _read(self, path, limit, parse, binary=False, only=None):
         try:
             st = path.stat()
         except OSError:
             self.files.pop(str(path), None)
             return None
-        key = str(path)
+        key, stamp = str(path), ((st.st_mtime_ns, st.st_size), only)
         known = self.files.get(key)
-        if known and known[0] == (st.st_mtime_ns, st.st_size):
+        # What was kept for more games serves fewer too, so a scan and the page of a game share one reading.
+        if known and known[0][0] == stamp[0] and (known[0][1] == only or None not in (known[0][1], only) and only <= known[0][1]):
             return known[1]
         value = None
         if st.st_size <= limit:
@@ -366,7 +382,9 @@ class Library:
             # JSON nested too deep or a number too large in one file must not stop every scan
             except (OSError, ArithmeticError, RecursionError):
                 value = None
-        self.files[key] = ((st.st_mtime_ns, st.st_size), value)
+        if value and only is not None:
+            value = {k: v for k, v in value.items() if k in only}
+        self.files[key] = (stamp, value)
         return value
 
     def scan(self, root, extra=()):
@@ -401,6 +419,7 @@ class Library:
                 files = sorted(apps.glob("appmanifest_*.acf"))
             except OSError:
                 continue
+            common = Path(folder).resolve() / "steamapps" / "common" if files else None
             for file in files:
                 seen.add(str(file))
                 game = self._read(file, MAX_MANIFEST, read_manifest)
@@ -413,7 +432,7 @@ class Library:
                 # a game in two libraries (a copy left behind): keep the one ready to play
                 if not other or (other["state"] != "ready" and game["state"] == "ready"):
                     games[game["id"]] = game
-                    self.dirs[game["id"]] = Path(folder).resolve() / "steamapps" / "common" / installdir if installdir else None
+                    self.dirs[game["id"]] = common / installdir if installdir else None
         for key in [k for k in self.files if k.endswith(".acf") and k not in seen]:
             del self.files[key]
         return sorted(games.values(), key=lambda g: (-g["last"], g["name"].casefold()))
@@ -425,7 +444,8 @@ class Library:
 
         def add(source, key, game, fit=None, **info):
             gid = f"{source}:{key}"
-            if gid in how:
+            # launchers keep the record of a game whose folder was deleted
+            if gid in how or (info.get("stop") and not info.get("exact") and not os.path.isdir(info["stop"])):
                 return
             games.append({"id": gid, "name": game["name"], "last": game.get("last", 0), "size": game.get("size", 0),
                           "state": game.get("state", "ready"), "progress": None, "minutes": game.get("minutes", 0), "source": source,
@@ -454,12 +474,14 @@ class Library:
                 if not installs:
                     installs = self._read(log.with_name(log.name + ".prev"), MAX_EGL_LOG, launchers.eglv2_installs) or []
                 catalog_file = data / "cache" / "prod" / "catalog-cache.json"
-                catalog = (self._read(catalog_file, MAX_EGL_CATALOG, launchers.eglv2_catalog) or {}) if installs else {}
+                # the catalog holds every game the account owns, so only the installed ones stay in memory
+                ids = {game["catalog"] for game in installs}
+                catalog = (self._read(catalog_file, MAX_EGL_CATALOG, launchers.eglv2_catalog, only=ids) or {}) if installs else {}
                 last = (self._read(data / "last-played.json", MAX_LOCALCONFIG, launchers.eglv2_last) or {}) if installs else {}
                 sizes = (self._read(data / "cache" / "disk-size-cache.json", MAX_LOCALCONFIG, launchers.eglv2_sizes) or {}) if installs else {}
                 for game in installs:
                     item = catalog.get(game["catalog"])
-                    if game["key"] in newer or not launchers.epic_is_game(item) or not Path(game["dir"]).is_dir():
+                    if game["key"] in newer or not launchers.epic_is_game(item) or not os.path.isdir(game["dir"]):
                         continue
                     newer.add(game["key"])
                     game = {**game, "last": last.get(game["target"], 0), "size": sizes.get(game["catalog"], 0)}
@@ -535,8 +557,36 @@ class Library:
                 if not db.is_file():
                     continue
                 for game in launchers.lutris_games(db):
-                    add("lutris", game["key"], game, url=f"lutris:rungameid/{game['key']}", stop=Path(game["dir"]) if game["dir"] else None,
+                    add("lutris", game["key"], game, url=f"lutris:rungameid/{game['key']}",
+                        stop=Path(game["dir"]) if game["dir"] and Path(game["dir"]).is_absolute() else None,
                         cover=launchers.lutris_art(top, game["slug"]), cover_base=top)
+        uninstall = launchers.uninstall_entries() if {"riot", "battlenet", "ea", "ubisoft", "rockstar"} & set(sources) else {}
+        if "riot" in sources:
+            for top in launchers.riot_folders() + extra.get("riot", []):
+                for game in launchers.riot_games(top, uninstall):
+                    add("riot", game["key"], game, program=Path(game["program"]), args=game["args"], stop=Path(game["dir"]))
+        if "battlenet" in sources:
+            played = self._read(launchers.battlenet_config(), MAX_LOCALCONFIG, launchers.battlenet_played) or {}
+            for game in launchers.battlenet_games(uninstall, played):
+                add("battlenet", game["key"], game, url=game["url"], stop=Path(game["dir"]))
+        if "ea" in sources:
+            for game in launchers.ea_games(uninstall):
+                add("ea", game["key"], game, program=Path(game["program"]), stop=Path(game["dir"]))
+        if "ubisoft" in sources:
+            installs = launchers.registry_tree("HKEY_LOCAL_MACHINE", r"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs")
+            for game in launchers.ubisoft_games(installs, uninstall):
+                add("ubisoft", game["key"], game, url=game["url"], stop=Path(game["dir"]))
+        if "amazon" in sources:
+            for top in launchers.amazon_folders() + extra.get("amazon", []):
+                for game in launchers.amazon_games(top / "GameInstallInfo.sqlite"):
+                    add("amazon", game["key"], game, url=game["url"], stop=Path(game["dir"]) if game["dir"] else None)
+        if "itch" in sources:
+            for top in launchers.itch_folders() + extra.get("itch", []):
+                for game in launchers.itch_games(top / "db" / "butler.db"):
+                    add("itch", game["key"], game, program=Path(game["program"]), stop=Path(game["dir"]))
+        if "rockstar" in sources:
+            for game in launchers.rockstar_games(uninstall):
+                add("rockstar", game["key"], game, program=Path(game["program"]), args=game["args"], stop=Path(game["dir"]))
         for lib in libraries:
             for program in lib["programs"]:
                 target = program["path"]
@@ -676,6 +726,24 @@ def merge(steam_games, others):
     return sorted(out, key=lambda g: (-g["last"], g["name"].casefold()))
 
 
+def _asked(mine):
+    """The part of a game's changes that decides which store page it gets."""
+    return tuple((mine or {}).get(k, "") for k in ("name", "match"))
+
+
+def _keep_photos(folder, wanted):
+    """Copies the photos named into the folder and deletes the others there. Returns the names it holds."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in wanted:
+        mine = folder / name
+        if not mine.is_file() and (found := photos.find(name)):
+            mine.write_bytes(found.read_bytes())
+    for path in folder.iterdir():
+        if path.name not in wanted:
+            path.unlink(missing_ok=True)
+    return {name for name in wanted if (folder / name).is_file()}
+
+
 def account_of(text):
     """("id", SteamID64) or ("vanity", name) from what the user typed: an id, a profile link or a custom name."""
     text = str(text or "").strip().rstrip("/")
@@ -712,9 +780,9 @@ class _Images:
                     found = (data, kind) if len(data) <= MAX_COVER else None
         except BAD:
             return None
-        if len(self.images) >= 200:
-            self.images.pop(next(iter(self.images)))
         self.images[key] = found
+        while len(self.images) > 200 or sum(len(kept[0]) for kept in self.images.values() if kept) > 2 * MAX_COVER:
+            self.images.pop(next(iter(self.images)))
         return found
 
 
@@ -724,10 +792,13 @@ class Games(_Images, Plugin):
     description = "games.description"
     icon = "gamepad"
     category = "games"
+    keywords = ["Steam", "Epic Games", "GOG", "Xbox", "Battle.net", "EA app", "Ubisoft Connect", "Riot Client", "Rockstar Games", "itch.io", "Amazon Games", "Heroic", "Lutris", "League of Legends", "VALORANT"]
     interval = 30
     on_demand = True
     settings = [
         field("cdn", "games.covers_online", kind="bool", default=True, help="games.covers_online_help"),
+        field("edit", "games.edit_games", kind="gameedit", url="/p/games", help="games.edit_games_help"),
+        field("griddb", "games.griddb_key", kind="secret", help="games.griddb_key_help", when="cdn", advanced=True),
     ]
     widgets = [
         dict(type="games.library", may=["games.launch", "games.stop", "games.folder", "games.store", "games.discover_open"], needs=[], label="games.library", icon="gamepad", w=8, h=4, fields=[
@@ -752,7 +823,7 @@ class Games(_Images, Plugin):
                 ["sheet", "games.show_the_program"], ["launch", "games.start_the_program"], ["none", "games.nothing"]], help="games.on_tap_help"),
             field("count", "games.programs_shown", kind="range", default=12, min=1, max=60, step=1),
             field("layout", "games.layout", kind="variant", default="grid", choices=[
-                ["grid", "games.layout_grid"], ["shelf", "games.layout_shelf"]]),
+                ["grid", "games.layout_grid"], ["shelf", "games.layout_shelf"], ["dock", "games.layout_dock"]]),
             field("names", "games.show_names", kind="bool", default=True),
             field("shuffle", "games.shuffle_button", kind="bool", default=False, help="games.shuffle_programs_help"),
             field("libraries", "games.libraries", kind="gamelibs", url="/p/games", programs=True, default=[], help="games.program_libraries_help"),
@@ -782,7 +853,8 @@ class Games(_Images, Plugin):
 
     @property
     def presets(self):
-        return [button(g["name"], "gamepad", "games.launch", game=g["id"]) for g in [g for g in getattr(self, "games", []) if g["last"]][:6]]
+        return [preset("games.app_dock", "app", "games.programs", w=16, h=2, layout="dock", names=False, tap="launch", count=20)] + [
+            button(g["name"], "gamepad", "games.launch", game=g["id"]) for g in [g for g in getattr(self, "games", []) if g["last"]][:6]]
 
     async def start(self):
         self.library = Library()
@@ -791,6 +863,8 @@ class Games(_Images, Plugin):
         self.how = {}
         self.found = None
         self.libraries = launchers.clean_libraries(read_json(self._libraries_file, []))
+        self.overrides = overrides.clean(read_json(self._overrides_file, {}))
+        self.griddb = (self.config or {}).get("griddb")
         self.running = ""
         self.images = {}
         self.store = {}
@@ -798,6 +872,7 @@ class Games(_Images, Plugin):
         self.pages = self.pages if isinstance(self.pages, dict) else {}
         self.asking = asyncio.Semaphore(2)
         self.saving = asyncio.Lock()
+        self.editing = asyncio.Lock()
         self.offline_at = 0.0
         self.disk = read_json(self._sizes_file, {})
         self.disk = self.disk if isinstance(self.disk, dict) else {}
@@ -813,12 +888,16 @@ class Games(_Images, Plugin):
         self.discovering = asyncio.Lock()
         self.featured, self.featured_lock = {}, asyncio.Lock()
         self.free_pages = {}
-        self.random_at = 0.0
+        self.random_at = -math.inf
         self._publish()
 
     async def configure(self):
         self.images.clear()
         self.store.clear()
+        # a new SteamGridDB key may find the pictures of the games kept without a cover
+        if self.config.get("griddb") != getattr(self, "griddb", None):
+            self.griddb = self.config.get("griddb")
+            self.pages = {k: v for k, v in self.pages.items() if isinstance(v, dict) and (v.get("page") or {}).get("cover")}
 
     async def stop(self):
         for task in (self.measuring, self.fetching):
@@ -858,6 +937,13 @@ class Games(_Images, Plugin):
         self._prefetch()
         self._publish()
 
+    def on_this_pc(self):
+        """The names of the games of every launcher, on or off, the last played first."""
+        library, root = Library(), find_root()
+        others, _ = library.others(root, [*SOURCES, "shortcut"], [], self._covers)
+        self.stores = {g["source"] for g in others} | ({"steam"} if root else set())
+        return [g["name"] for g in merge(library.scan(root) if root else [], others) if g["id"] not in TOOLS | SOFTWARE]
+
     def _folder(self, gid):
         """The folder a game is installed in, when it has one of its own (not a program the user picked)."""
         how = self.how.get(gid)
@@ -871,6 +957,18 @@ class Games(_Images, Plugin):
             g["features"] = known.get("f") or [] if isinstance(known, dict) else []
             g["folder"] = g["source"] != "custom" and self._folder(g["id"]) is not None
             g["store"] = bool(self._store_url(g["id"]))
+            # what the user changed in the editor: the launcher's own name stays in "auto", so this runs twice the same
+            mine = self.overrides.get(g["id"]) or {}
+            auto = g.pop("auto", g["name"])
+            g["name"] = mine.get("name") or auto
+            if mine.get("name"):
+                g["auto"] = auto
+            if mine.get("cover"):
+                g.pop("fit", None)
+            if art := overrides.version(mine):
+                g["art"] = art
+            else:
+                g.pop("art", None)
 
     def _remember(self, gid, page):
         if isinstance(page, dict) and any(g["id"] == gid for g in self.games):
@@ -878,9 +976,9 @@ class Games(_Images, Plugin):
 
     def _prefetch(self):
         """The features of each game, asked from the stores one game per poll, so a library widget can filter by them."""
-        if not self.config.get("cdn") or (self.fetching and not self.fetching.done()):
-            return
         now = time.time()
+        if not self.config.get("cdn") or (self.fetching and not self.fetching.done()) or self.offline_at >= now - 60:
+            return
         stale = lambda gid: not isinstance(self.feats.get(gid), dict) or now - self.feats[gid].get("at", 0) >= FEATURE_KEEP
         gid = next((g["id"] for g in self.games if g["source"] != "custom" and stale(g["id"])), None)
         if gid:
@@ -956,6 +1054,14 @@ class Games(_Images, Plugin):
     def _art(self):
         return self.data_dir / "steam-art"
 
+    @property
+    def _overrides_file(self):
+        return self.data_dir / "game-overrides.json"
+
+    @property
+    def _own_art(self):
+        return self.data_dir / "game-art"
+
     def _scan(self, root, sources, extra=None):
         extra = extra or {}
         others, how = self.library.others(root, sources, self.libraries, self._covers, extra)
@@ -965,8 +1071,10 @@ class Games(_Images, Plugin):
         found = {"steam" if g["source"] == "shortcut" else g["source"] for g in others if g["source"] != "custom"} | ({"steam"} if steam_games else set())
         how = {k: v for k, v in how.items() if k in kept}
         steam_running = self.library.running(root) if root is not None else ""
+        if steam_running in TOOLS | SOFTWARE:
+            steam_running = ""
         targets = {gid: (h["stop"], bool(h.get("exact"))) for gid, h in how.items() if isinstance(h.get("stop"), Path) and not h.get("process")}
-        targets.update({gid: (d, False) for gid, d in self.library.dirs.items() if gid in kept and isinstance(d, Path)})
+        targets.update({gid: (d, False) for gid, d in self.library.dirs.items() if gid in kept - SOFTWARE and isinstance(d, Path)})
         try:
             started = launchers.find_running(targets)
         except (OSError, psutil.Error):
@@ -990,7 +1098,8 @@ class Games(_Images, Plugin):
         return [("GET", "games", self._games_route), ("GET", "cover", self._cover), ("GET", "details", self._details),
                 ("GET", "libraries", self._libraries_route), ("POST", "libraries", self._save_libraries), ("GET", "free", self._free_route),
                 ("GET", "free_details", self._free_details), ("GET", "discover", self._discover),
-                ("GET", "steam_list", self._steam_list)]
+                ("GET", "steam_list", self._steam_list), ("GET", "overrides", self._overrides_route), ("POST", "overrides", self._save_overrides),
+                ("GET", "steam_search", self._steam_search)]
 
     async def _discover(self, req):
         """A few random Steam games of a genre, for "What should I play tonight?": a random page of Steam's top sellers with those
@@ -1023,7 +1132,7 @@ class Games(_Images, Plugin):
             if page and page.get("text"):
                 picked.append(appid)
                 out.append({"id": appid, **{k: v for k, v in page.items() if v and k != "achievements"}})
-        self.discovered = (self.discovered + [p for p in picked if p not in self.discovered])[-60:]
+        self._suggest(picked)
         return out
 
     async def _steam_list(self, req):
@@ -1042,6 +1151,9 @@ class Games(_Images, Plugin):
                 self.featured[lang] = (time.time() if found else time.time() - LIST_KEEP + 300, lists)
         owned = {g["id"] for g in self.games}
         return web.json_response([{**g, "owned": g["id"] in owned} for g in lists.get(which, [])])
+
+    def _suggest(self, appids):
+        self.discovered = ([a for a in self.discovered if a not in appids] + appids)[-60:]
 
     def _suggested(self, appid):
         """A game DashHub itself just showed from Steam's store: a draw or one of the store front lists."""
@@ -1103,28 +1215,94 @@ class Games(_Images, Plugin):
             body = await req.json()
         except ValueError:
             raise web.HTTPBadRequest() from None
-        libraries = launchers.clean_libraries(body.get("libraries") if isinstance(body, dict) else None)
+        await self._set_libraries(body.get("libraries") if isinstance(body, dict) else None)
+        return web.json_response({"libraries": self.libraries, "games": self.games})
+
+    async def _set_libraries(self, raw):
+        libraries = launchers.clean_libraries(raw)
         await asyncio.to_thread(self._keep_covers, libraries)
         await asyncio.to_thread(write_json, self._libraries_file, libraries)
         self.libraries = libraries
         await self.poll()
-        return web.json_response({"libraries": self.libraries, "games": self.games})
+
+    async def library_for(self, name, programs):
+        """The library that holds just these programs, made the first time: the dock of a page from the catalogue asks for it."""
+        paths = [p["path"] for p in programs]
+        same = lambda: next((lib["id"] for lib in self.libraries if not lib["hidden"] and [p["path"] for p in lib["programs"]] == paths), None)
+        if not same():
+            await self._set_libraries([*self.libraries, {"name": name, "programs": programs}])
+        return same()
 
     def _keep_covers(self, libraries):
-        """A cover is uploaded as one of DashHub's photos, which go once no page uses them: the library keeps its own copy."""
-        wanted = {p["cover"] for lib in libraries for p in lib["programs"] if p["cover"]}
-        self._covers.mkdir(parents=True, exist_ok=True)
-        for name in wanted:
-            mine = self._covers / name
-            if not mine.is_file() and (found := photos.find(name)):
-                mine.write_bytes(found.read_bytes())
-        for path in self._covers.iterdir():
-            if path.name not in wanted:
-                path.unlink(missing_ok=True)
+        _keep_photos(self._covers, {p["cover"] for lib in libraries for p in lib["programs"] if p["cover"]})
         for lib in libraries:
             for p in lib["programs"]:
                 if p["cover"] and not (self._covers / p["cover"]).is_file():
                     p["cover"] = ""
+
+    async def _overrides_route(self, req):
+        if req["role"] != "admin":
+            raise web.HTTPForbidden()
+        return web.json_response(self._overrides_view())
+
+    def _overrides_view(self):
+        games = sorted(self.games, key=lambda g: g.get("auto", g["name"]).casefold())
+        return {"overrides": self.overrides, "online": bool(self.config.get("cdn")),
+                "games": [{"id": g["id"], "name": g.get("auto", g["name"]), "source": g["source"], **{k: g[k] for k in ("fit", "art") if g.get(k)}}
+                          for g in games]}
+
+    async def _save_overrides(self, req):
+        if req["role"] != "admin":
+            raise web.HTTPForbidden()
+        try:
+            body = await req.json()
+        except ValueError:
+            raise web.HTTPBadRequest() from None
+        # a body without them is a mistake, not a wish to lose every change
+        if not isinstance(body, dict) or not isinstance(body.get("overrides"), dict):
+            raise web.HTTPBadRequest()
+        async with self.editing:
+            was = self.overrides
+            # only the games changed are sent, null for one put back to automatic: another open editor keeps its own changes
+            mine = overrides.clean({**was, **body["overrides"]})
+            mine = await asyncio.to_thread(self._keep_overrides, mine, was)
+            await asyncio.to_thread(write_json, self._overrides_file, mine)
+            self.overrides = mine
+            await asyncio.to_thread(_keep_photos, self._own_art, overrides.images(mine))
+            # a new name or Steam match finds another store page
+            moved = {gid for gid in set(was) | set(mine) if _asked(was.get(gid)) != _asked(mine.get(gid))}
+            for key in [k for k in self.pages if k.split("|")[0] in moved]:
+                del self.pages[key]
+            async with self.saving:
+                await asyncio.to_thread(write_json, self._pages_file, dict(self.pages))
+        await self.poll()
+        return web.json_response(self._overrides_view())
+
+    def _keep_overrides(self, mine, was):
+        """The pictures uploaded for a game are DashHub's photos, which go once no page uses them: the library keeps its own copy.
+        Those of the changes still on disk stay until the new ones are written."""
+        kept = _keep_photos(self._own_art, overrides.images(mine) | overrides.images(was))
+        mine = {gid: {k: v for k, v in game.items() if k not in overrides.IMAGES or v in kept} for gid, game in mine.items()}
+        return {gid: game for gid, game in mine.items() if game}
+
+    async def _steam_search(self, req):
+        """The Steam games of a name, for the editor to pick the one a game really is. An app id or a store link finds that one game."""
+        if req["role"] != "admin":
+            raise web.HTTPForbidden()
+        query = " ".join(str(req.query.get("q") or "").split())[:100]
+        language = STORE_LANGUAGE.get(str(req.query.get("lang") or "")[:2], "english")
+        if not query or not self.config.get("cdn"):
+            return web.json_response([])
+        if m := re.fullmatch(r"(?:https?://store\.steampowered\.com/app/)?([1-9]\d{0,9})(?:/\S*)?", query):
+            async with self.asking:
+                page = await self._store(m[1], language)
+            found = [{"value": m[1], "label": page["name"]}] if page and page.get("name") else []
+        else:
+            async with self.asking:
+                found = details.steam_choices(await self._json(details.steam_search_url(query, language)))
+        # the editor previews the pictures and the text of the one picked before it is saved
+        self._suggest([c["value"] for c in found])
+        return web.json_response(found)
 
     async def _games_route(self, req):
         mixed = len({g["source"] for g in self.games}) > 1
@@ -1134,12 +1312,19 @@ class Games(_Images, Plugin):
 
     async def _cover(self, req):
         appid = str(req.query.get("id") or "")
+        kind = next((k for k in ("wide", "logo", "icon") if req.query.get(k)), "cover")
+        if not req.query.get("auto") and (mine := await self._picked_art(appid, kind)):
+            return mine
         if req.query.get("wide"):
             return await self._wide(appid)
+        if req.query.get("logo"):
+            return await self._logo(appid)
+        if req.query.get("icon"):
+            return await self._program_icon((self.how.get(appid) or {}).get("icon"))
         if req.query.get("free") is not None:
             return await self._free_art(req)
         if appid in self.how:
-            return await self._other_cover(self.how[appid])
+            return await self._other_cover(self.how[appid], (self.overrides.get(appid) or {}).get("match", "").isdigit())
         # only an installed game, one the account played lately or one just suggested: the route can't read anything else
         if not is_appid(appid) or not (self._suggested(appid) or any(g["id"] == appid for g in self.games + self._recent())):
             raise web.HTTPNotFound()
@@ -1158,12 +1343,43 @@ class Games(_Images, Plugin):
                 return web.Response(body=await asyncio.to_thread(path.read_bytes), content_type="image/jpeg", headers=headers)
         raise web.HTTPNotFound()
 
+    async def _picked_art(self, gid, kind):
+        """A picture the user uploaded for the game in the editor. A program shown as a logo shows its icon as its cover."""
+        mine = self.overrides.get(gid) or {}
+        logo = kind == "cover" and any(g["id"] == gid and g.get("fit") == "logo" for g in self.games)
+        name = mine.get(kind) or (mine.get("icon") if logo else None)
+        path = self._own_art / name if name else None
+        if not path or not await asyncio.to_thread(inside, self._own_art, path):
+            return None
+        return web.Response(body=await asyncio.to_thread(path.read_bytes), content_type=launchers.image_type(path),
+                            headers={"Cache-Control": "private, max-age=86400"})
+
+    async def _logo(self, gid):
+        """The game's title drawn as a logo, to lay over its wide picture: Steam's own, also for a game matched to Steam."""
+        headers = {"Cache-Control": "private, max-age=86400"}
+        body = None
+        if gid in self.how:
+            found = await self._other_page(self.how[gid], "en")
+            body = await self._cached_art(found["logo"]) if found and found.get("logo") else None
+        elif is_appid(gid) and (self._suggested(gid) or any(g["id"] == gid for g in self.games)):
+            path = await asyncio.to_thread(find_cover, self.root, gid, LOGO_NAMES) if self.root is not None else None
+            if path:
+                return web.Response(body=await asyncio.to_thread(path.read_bytes), content_type="image/png", headers=headers)
+            body = await self._image(LOGO.format(appid=gid), ("logo", gid)) if self.config.get("cdn") else None
+        if not body:
+            raise web.HTTPNotFound()
+        return web.Response(body=body[0], content_type=body[1], headers=headers)
+
     async def _wide(self, gid):
         """A wide picture of the game for the Continue widget: the store's hero art, Steam's own when Steam has the game."""
         headers = {"Cache-Control": "private, max-age=86400"}
         if gid in self.how:
             found = await self._other_page(self.how[gid], "en")
-            body = await self._cached_art(found["wide"]) if found and found.get("wide") else None
+            url = (found or {}).get("wide")
+            body = await self._cached_art(url) if url else None
+            # Steam keeps the hero picture of some games under another address, the header is there for all
+            if not body and url and (m := re.search(r"/steam/apps/(\d+)/library_hero", url)):
+                body = await self._cached_art(HEADER.format(appid=m[1]))
             if body:
                 return web.Response(body=body[0], content_type=body[1], headers=headers)
             raise web.HTTPNotFound()
@@ -1177,7 +1393,10 @@ class Games(_Images, Plugin):
                 body = await self._image(HERO.format(appid=gid), ("hero", gid))
                 if body:
                     return web.Response(body=body[0], content_type=body[1], headers=headers)
-        raise web.HTTPNotFound()
+        body = await self._image(HEADER.format(appid=gid), ("header", gid)) if self.config.get("cdn") else None
+        if not body:
+            raise web.HTTPNotFound()
+        return web.Response(body=body[0], content_type=body[1], headers=headers)
 
     async def _free_art(self, req):
         """The picture of a game Epic gives away, only one its feed named."""
@@ -1208,8 +1427,8 @@ class Games(_Images, Plugin):
         if gid is None or not any(g["id"] == gid for g in self.games):
             return None
         lang = lang if lang in details.MARKETS else "en"
-        # the version drops the pages cached before Epic's store page and Wikipedia were asked
-        key = f"{gid}|{lang}|3"
+        # the version drops the pages cached before the tolerant name match, the wide picture and the logo
+        key = f"{gid}|{lang}|4"
         known = self.pages.get(key)
         now = time.time()
         if isinstance(known, dict) and now - known.get("at", 0) < known.get("keep", PAGE_KEEP if known.get("page") else MISS_KEEP):
@@ -1217,17 +1436,22 @@ class Games(_Images, Plugin):
         found = await asyncio.to_thread(self._local_page, how)
         keep = PAGE_KEEP if found else MISS_KEEP
         # a store fills in what the launcher's catalog lacks: Epic's has no genres and often no screenshots
-        if self.config.get("cdn") and not (found and all(found.get(k) for k in ("text", "shots", "released", "genres"))):
+        asked = _asked(self.overrides.get(gid))
+        matched = asked[1].isdigit()
+        if self.config.get("cdn") and (matched or not (found and all(found.get(k) for k in ("text", "shots", "released", "genres")))):
             async with self.asking:
-                online = await self._online_page(gid, how, lang)
+                online = await self._online_page(gid, how, lang, asked)
             if online:
                 feats = set(online.get("features") or []) | set((found or {}).get("features") or [])
-                found = {**online, **{k: v for k, v in (found or {}).items() if v}, "features": [f for f in details.FEATURES if f in feats]}
-            elif self.offline_at >= now:
+                first, rest = (online, found or {}) if matched else (found or {}, online)
+                found = {**rest, **{k: v for k, v in first.items() if v}, "features": [f for f in details.FEATURES if f in feats]}
+            if self.offline_at >= now:
                 # a store that didn't answer is asked again tomorrow, not in a month
                 keep = MISS_KEEP
         elif not self.config.get("cdn") and not found:
             return known.get("page") if isinstance(known, dict) else None
+        if _asked(self.overrides.get(gid)) != asked:
+            return found
         self.pages[key] = {"at": now, "page": found, "keep": keep}
         if len(self.pages) > MAX_PAGES:
             for old in sorted(self.pages, key=lambda k: self.pages[k].get("at", 0))[:len(self.pages) - MAX_PAGES]:
@@ -1239,8 +1463,9 @@ class Games(_Images, Plugin):
     def _local_page(self, how):
         if how.get("legendary"):
             return self.library._read(Path(how["legendary"]), MAX_LOCALCONFIG, lambda text: _json_then(text, details.epic_page))
+        ids = {h["catalog"] for h in (how, *self.how.values()) if h.get("catalog")}
         if how.get("eglv2"):
-            items = self.library._read(Path(how["eglv2"]), MAX_EGL_CATALOG, launchers.eglv2_catalog) or {}
+            items = self.library._read(Path(how["eglv2"]), MAX_EGL_CATALOG, launchers.eglv2_catalog, only=ids) or {}
             item = items.get(how["catalog"])
             prod = Path(how["eglv2"]).parent
             slugs = self.library._read(prod / "product-mapping-cache.json", MAX_EGL_CATALOG, details.epic_slugs) or {}
@@ -1248,12 +1473,12 @@ class Games(_Images, Plugin):
             return details.epic_page(item, arts.get(slugs.get(how.get("namespace"))) or arts.get(details.slug((item or {}).get("title"))))
         if how.get("catalog"):
             for cache in launchers.epic_catalog_files():
-                items = self.library._read(cache, MAX_EGL_CATALOG, details.epic_catcache, binary=True) or {}
+                items = self.library._read(cache, MAX_EGL_CATALOG, details.epic_catcache, binary=True, only=ids) or {}
                 if how["catalog"] in items:
                     return details.epic_page(items[how["catalog"]])
         return None
 
-    async def _online_page(self, gid, how, lang):
+    async def _online_page(self, gid, how, lang, asked):
         language = STORE_LANGUAGE.get(lang, "english")
         locale = f"{lang}-{details.MARKETS.get(lang, 'US')}"
         found = []
@@ -1267,17 +1492,42 @@ class Games(_Images, Plugin):
             found.append(details.xbox_page(xbox))
         if slug := self._epic_slug(how):
             found.append(details.epic_content_page(await self._json(details.EPIC_CONTENT.format(locale=self._epic_locale(lang), slug=slug))))
-        name = next((g["name"] for g in self.games if g["id"] == gid), "")
-        return await self._fill(details.merge(found), name, lang)
+        game = next((g for g in self.games if g["id"] == gid), {"name": ""})
+        nickname, match = asked
+        auto = game.get("auto") or game["name"]
+        name = nickname or auto
+        page = await self._fill(details.merge(found), name, lang, match)
+        # a nickname no store knows: the launcher's own name finds the game
+        if name != auto and not (page or {}).get("cover"):
+            name = auto
+            page = await self._fill(page, name, lang, match)
+        if name and not (page or {}).get("cover") and (art := await self._griddb(name)):
+            page = details.merge([page, art])
+        return page
 
-    async def _fill(self, page, name, lang):
-        """What the game's own store left out, from Steam when it sells the same name, then its text from Wikipedia."""
+    async def _griddb(self, name):
+        """A cover, a wide picture and a logo from SteamGridDB for a game no store sells under its name, with the user's own key."""
+        key = str(self.config.get("griddb") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9]{16,64}", key):
+            return None
+        auth = {"Authorization": f"Bearer {key}"}
+        found = await self._json(f"{details.GRIDDB}/search/autocomplete/{quote(name[:100], safe='')}", auth)
+        if not (game := details.griddb_match(found, name)):
+            return None
+        art = {k: details.griddb_url(await self._json(details.GRIDDB + path.format(id=game), auth)) for k, path in details.GRIDDB_ART.items()}
+        return {**details.page(cover=art["cover"], wide=art["wide"]), "logo": art["logo"]} if any(art.values()) else None
+
+    async def _fill(self, page, name, lang, match=""):
+        """What the game's own store left out, from Steam when it sells the same name, then its text from Wikipedia. match is the
+        Steam game the user picked in the editor, which then comes first, or "none" for a game Steam doesn't sell."""
         language = STORE_LANGUAGE.get(lang, "english")
-        if name and not (page and page.get("text") and page.get("genres")):
-            appid = details.steam_match(await self._json(details.steam_search_url(name, language)), name)
+        if match.isdigit() or (name and match != "none" and not (page and page.get("text") and page.get("genres"))):
+            appid = match if match.isdigit() else details.steam_match(await self._json(details.steam_search_url(name, language)), name)
             store = await self._store(appid, language) if appid else None
-            if store:
-                page = details.merge([page, {**details.page(), **store, "cover": CDN.format(appid=appid)}])
+            # the pictures of a game the user picked don't need its store page, which Steam may refuse for a while
+            if store or match.isdigit():
+                steam = {**details.page(), **(store or {}), "cover": CDN.format(appid=appid), "wide": HERO.format(appid=appid), "logo": LOGO.format(appid=appid)}
+                page = details.merge([steam, page] if match else [page, steam])
         if name and not (page or {}).get("text"):
             text = details.wiki_text(await self._json(details.wiki_url(name, lang)), lang if lang in details.WIKI_GAME else "en")
             if text:
@@ -1296,10 +1546,12 @@ class Games(_Images, Plugin):
         slug = slugs.get(how["namespace"])
         return slug if isinstance(slug, str) and details.SLUG.fullmatch(slug) else None
 
-    async def _json(self, url):
+    async def _json(self, url, headers=None):
         try:
-            async with self.http.get(url, allow_redirects=False) as r:
+            async with self.http.get(url, headers=headers, allow_redirects=False) as r:
                 data = await read_capped(r, MAX_STORE) if r.status == 200 else b""
+                if r.status == 429 or r.status >= 500:
+                    self.offline_at = time.time()
             return json.loads(data) if 0 < len(data) <= MAX_STORE else None
         except BAD:
             self.offline_at = time.time()
@@ -1319,6 +1571,7 @@ class Games(_Images, Plugin):
         found = await self._image(url, ("art", url))
         if found:
             await asyncio.to_thread(self._keep_art, file, found[0])
+            self.images.pop(("art", url), None)
         return found
 
     def _keep_art(self, file, data):
@@ -1328,15 +1581,15 @@ class Games(_Images, Plugin):
         for old in kept[:max(0, len(kept) - MAX_ART)]:
             old.unlink(missing_ok=True)
 
-    async def _other_cover(self, how):
+    async def _other_cover(self, how, matched=False):
         headers = {"Cache-Control": "private, max-age=3600"}
 
         async def online():
             found = await self._other_page(how, "en")
             return await self._cached_art(found["cover"]) if found and found.get("cover") else None
 
-        # a store poster beats a square logo from the game's files
-        if how.get("fit") == "logo" and self.config.get("cdn") and (body := await online()):
+        # a store poster beats a square logo from the game's files, and the Steam game the user picked beats both
+        if (matched or how.get("fit") == "logo") and self.config.get("cdn") and (body := await online()):
             return web.Response(body=body[0], content_type=body[1], headers=headers)
         path, base = how.get("cover"), how.get("cover_base")
         # only the picture the game's own files or the user's settings name, inside the folder it came from
@@ -1346,21 +1599,23 @@ class Games(_Images, Plugin):
                     return web.Response(body=await asyncio.to_thread(path.read_bytes), content_type=launchers.image_type(path), headers=headers)
             except OSError:
                 pass
-        if how.get("fit") != "logo" and (body := await online()):
+        if not matched and how.get("fit") != "logo" and (body := await online()):
             return web.Response(body=body[0], content_type=body[1], headers=headers)
-        if how.get("icon"):
-            from dashhub.apps import app_icon
+        return await self._program_icon(how.get("icon"))
 
-            data = await asyncio.to_thread(app_icon, *how["icon"])
-            if data:
-                kind = "image/svg+xml" if b"<svg" in data[:2048] else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/png"
-                return web.Response(body=data, content_type=kind, headers=headers)
-        raise web.HTTPNotFound()
+    async def _program_icon(self, program):
+        from dashhub.apps import app_icon
+
+        data = await asyncio.to_thread(app_icon, *program) if program else None
+        if not data:
+            raise web.HTTPNotFound()
+        kind = "image/svg+xml" if b"<svg" in data[:2048] else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/png"
+        return web.Response(body=data, content_type=kind, headers={"Cache-Control": "private, max-age=3600"})
 
     async def _page(self, req):
         """The store page of an installed game, only when the user allowed asking Steam: it sees which game is asked for."""
         appid = str(req.query.get("id") or "")
-        if not is_appid(appid) or not any(g["id"] == appid for g in self.games + self._recent()):
+        if not is_appid(appid) or not (self._suggested(appid) or any(g["id"] == appid for g in self.games + self._recent())):
             raise web.HTTPNotFound()
         if not self.config.get("cdn"):
             return None
@@ -1372,8 +1627,11 @@ class Games(_Images, Plugin):
             try:
                 async with self.http.get(STORE, params={"appids": appid, "l": language}, allow_redirects=False) as r:
                     data = await read_capped(r, MAX_STORE) if r.status == 200 else b""
+                    if r.status != 200:
+                        self.offline_at = time.time()
                 page = store_page(json.loads(data), appid) if 0 < len(data) <= MAX_STORE else None
             except BAD:
+                self.offline_at = time.time()
                 page = None
             if page is None:
                 return None
@@ -1387,14 +1645,14 @@ class Games(_Images, Plugin):
         if gid in self.how:
             found = dict(await self._other_page(self.how[gid], str(req.query.get("lang") or "en")[:2]) or {})
             self._remember(gid, found)
-            for key in ("cover", "wide", "store"):
+            for key in ("cover", "wide", "store", "logo"):
                 found.pop(key, None)
             name = next((g["name"] for g in self.games if g["id"] == gid), "")
             if details.same_name(found.get("text")) == details.same_name(name):
                 found.pop("text", None)
             if not self.config.get("cdn"):
                 found["shots"] = []
-            return web.json_response({k: v for k, v in found.items() if v})
+            return web.json_response(self._personal(gid, {k: v for k, v in found.items() if v}, req))
         if not is_appid(gid):
             return web.json_response({})
         store = await self._page(req)
@@ -1404,7 +1662,18 @@ class Games(_Images, Plugin):
             self._remember(gid, store)
         if not self.config.get("cdn") and "achievements" in page:
             page["achievements"] = {**page["achievements"], "list": [{**a, "image": None} for a in page["achievements"]["list"]]}
-        return web.json_response(page)
+        return web.json_response(self._personal(gid, page, req))
+
+    def _personal(self, gid, page, req):
+        """The description and tags the user wrote in the editor in place of the store's, and their own rating and note. raw is
+        the store's page alone, for the editor to show what a field falls back to."""
+        mine = {} if req.query.get("raw") else self.overrides.get(gid) or {}
+        if mine.get("text"):
+            page = {**page, "text": mine["text"]}
+            page.pop("source", None)
+        if mine.get("tags"):
+            page = {**page, "genres": mine["tags"]}
+        return {**page, **{k: mine[k] for k in ("stars", "note") if mine.get(k)}}
 
     @action("launch", "games.start_a_game", icon="gamepad", short="games.short_play", fields=[
         field("game", "games.game", kind="remote", url="/p/games/games", custom=True, help="games.game_help"),
@@ -1440,7 +1709,7 @@ class Games(_Images, Plugin):
             elif how.get("program"):
                 if not how["program"].exists():
                     raise RuntimeError(self.t("games.program_missing"))
-                await asyncio.to_thread(start_program, how["program"], "", how["program"].parent)
+                await asyncio.to_thread(start_program, how["program"], how.get("args", ""), how["program"].parent)
         except (OSError, ValueError):
             raise RuntimeError(self.t("games.game_did_not_start")) from None
 
@@ -1500,7 +1769,7 @@ class Games(_Images, Plugin):
         games = [g for g in launchers.arrange(self.games, str(show or "")) if g["source"] != "custom" and g["state"] == "ready"
                  and (not launcher or g["source"] == launcher)]
         if not games:
-            self.random_at = 0.0
+            self.random_at = -math.inf
             raise RuntimeError(self.t("games.no_game_to_pick"))
         await self.launch(secrets.choice(games)["id"])
 
@@ -1534,13 +1803,16 @@ class Games(_Images, Plugin):
         if not self.games:
             await self.poll()
         match = next((g for g in self.games if g["id"] == wanted), None) or \
-            next((g for g in self.games if wanted and g["name"].casefold() == wanted.casefold()), None)
+            next((g for g in self.games if wanted and wanted.casefold() in (g["name"].casefold(), g.get("auto", "").casefold())), None)
         if not match:
             raise RuntimeError(self.t("games.game_not_installed"))
         return match
 
     def _deck_url(self, sid):
-        return f"http://127.0.0.1:{self.host.settings['port']}/p/games/cover?id={quote(str(sid), safe='')}"
+        # a key is square: the icon the user picked fits it better than a tall cover
+        mine = self.overrides.get(str(sid)) or {}
+        extra = ("&icon=1" if mine.get("icon") else "") + (f"&v={v}" if (v := overrides.version(mine)) else "")
+        return f"http://127.0.0.1:{self.host.settings['port']}/p/games/cover?id={quote(str(sid), safe='')}{extra}"
 
     def games_of(self, w):
         """What a library widget shows: the games of the libraries it names, or every game, or the ones it picked."""
@@ -1782,10 +2054,12 @@ class Steam(_Images, Plugin):
 
 class _Launcher:
     """One launcher as an extension of its own: on, its games are in the library and it offers a library of only them."""
+    # a launcher known only by the registry has no folder to add
+    folders = True
 
     def __init_subclass__(cls):
         cls.name, cls.description, cls.icon = f"{cls.id}.name", f"{cls.id}.description", cls.id
-        cls.settings = [field("folders", "games.extra_folders", kind="folders", default=[], help=f"{cls.id}.folders_help")]
+        cls.settings = [field("folders", "games.extra_folders", kind="folders", default=[], help=f"{cls.id}.folders_help")] if cls.folders else []
         cls.presets = [preset(f"{cls.id}.library", cls.id, "games.library", w=8, h=4, launcher=cls.id)]
 
     async def start(self):
@@ -1823,3 +2097,38 @@ if HERE["xbox"]:
 if HERE["lutris"]:
     class Lutris(_Launcher, Plugin):
         id = "lutris"
+
+
+if HERE["riot"]:
+    class Riot(_Launcher, Plugin):
+        id = "riot"
+        keywords = ["League of Legends", "VALORANT"]
+
+
+if HERE["battlenet"]:
+    class Battlenet(_Launcher, Plugin):
+        id, folders = "battlenet", False
+
+
+if HERE["ea"]:
+    class Ea(_Launcher, Plugin):
+        id, folders = "ea", False
+
+
+if HERE["ubisoft"]:
+    class Ubisoft(_Launcher, Plugin):
+        id, folders = "ubisoft", False
+
+
+if HERE["amazon"]:
+    class Amazon(_Launcher, Plugin):
+        id = "amazon"
+
+
+class Itch(_Launcher, Plugin):
+    id = "itch"
+
+
+if HERE["rockstar"]:
+    class Rockstar(_Launcher, Plugin):
+        id, folders = "rockstar", False

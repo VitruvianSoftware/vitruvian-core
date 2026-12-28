@@ -1,12 +1,55 @@
 import ctypes
 import hashlib
 from ctypes import wintypes as w
+from functools import lru_cache
+from uuid import UUID
 
 import pythoncom
 from pywintypes import com_error
-from win32com.client import GetObject
 
+from ..windows import wmi
 from .brightness import percentage
+
+
+CONSOLE_DISPLAY_STATE = UUID("6fe69556-704a-47a0-8f24-c28d936fda47").bytes_le
+DEVICE_NOTIFY_CALLBACK = 2
+_display = {"state": 1}
+
+
+class PowerSetting(ctypes.Structure):
+    _fields_ = [("setting", ctypes.c_ubyte * 16), ("length", w.DWORD), ("data", w.DWORD)]
+
+
+PowerCallback = ctypes.WINFUNCTYPE(w.ULONG, w.LPVOID, w.ULONG, ctypes.POINTER(PowerSetting))
+
+
+class PowerSubscription(ctypes.Structure):
+    _fields_ = [("callback", PowerCallback), ("context", w.LPVOID)]
+
+
+@PowerCallback
+def _display_changed(_context, _kind, setting):
+    if setting:
+        _display["state"] = setting.contents.data
+    return 0
+
+
+@lru_cache(maxsize=1)
+def _watch_display():
+    # Windows calls back with the current state at once, then on each change. The cached result keeps the subscription alive.
+    subscription, handle = PowerSubscription(_display_changed, None), w.HANDLE()
+    register = ctypes.WinDLL("powrprof").PowerSettingRegisterNotification
+    register.argtypes = [ctypes.c_char_p, w.DWORD, ctypes.POINTER(PowerSubscription), ctypes.POINTER(w.HANDLE)]
+    register.restype = w.DWORD
+    error = register(CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_CALLBACK, ctypes.byref(subscription), ctypes.byref(handle))
+    if error:
+        print(f"brightness: display state unavailable ({error})", flush=True)
+    return subscription, handle
+
+
+def display_off():
+    _watch_display()
+    return _display["state"] == 0
 
 
 def _key(source, identifier):
@@ -14,20 +57,24 @@ def _key(source, identifier):
 
 
 def _read_panels(result, models, target, value, relative):
-    service = GetObject(r"winmgmts:\\.\root\wmi")
-    for panel in service.ExecQuery("SELECT * FROM WmiMonitorBrightness WHERE Active = TRUE"):
-        instance = str(panel.InstanceName)
+    for panel in wmi.rows(r"\\.\root\wmi:WmiMonitorBrightness"):
+        if not wmi.get(panel, "Active"):
+            continue
+        instance = str(wmi.get(panel, "InstanceName"))
         parts = instance.split("\\")
         if len(parts) > 1:
             models.add(parts[1].upper())
         key = _key("wmi", instance)
         if target not in (None, "all", key):
             continue
-        level = int(panel.CurrentBrightness)
+        level = int(wmi.get(panel, "CurrentBrightness"))
         if target is not None:
             new = percentage(level + value if relative else value)
             try:
-                new = min(panel.Level, key=lambda x: abs(new - x), default=new)
+                from win32com.client import GetObject
+
+                service = GetObject(r"winmgmts:\\.\root\wmi")
+                new = min(wmi.get(panel, "Level"), key=lambda x: abs(new - x), default=new)
                 methods = next(m for m in service.InstancesOf("WmiMonitorBrightnessMethods") if m.InstanceName == instance)
                 params = methods.Methods_.Item("WmiSetBrightness").InParameters.SpawnInstance_()
                 params.Properties_.Item("Timeout").Value = 0
@@ -64,8 +111,14 @@ class DisplayDevice(ctypes.Structure):
                 ("id", w.WCHAR * 128), ("key", w.WCHAR * 128)]
 
 
-def windows_displays(target=None, value=0, relative=False):
-    result, panels = _panels(target, value, relative)
+def windows_inputs(target=None, source=None):
+    return windows_displays(target, source, input_mode=True)
+
+
+def windows_displays(target=None, value=0, relative=False, input_mode=False):
+    result, panels = _panels(None if input_mode else target, 0 if input_mode else value, relative)
+    if input_mode:
+        result = {}
     if target and target.startswith("wmi_"):
         return result
     call = ctypes.WINFUNCTYPE(w.BOOL, w.HMONITOR, w.HDC, ctypes.POINTER(w.RECT), w.LPARAM)
@@ -78,6 +131,11 @@ def windows_displays(target=None, value=0, relative=False):
     ddc.DestroyPhysicalMonitors.argtypes = [w.DWORD, ctypes.POINTER(PhysicalMonitor)]
     ddc.GetMonitorBrightness.argtypes = [w.HANDLE] + [ctypes.POINTER(w.DWORD)] * 3
     ddc.SetMonitorBrightness.argtypes = [w.HANDLE, w.DWORD]
+    if input_mode:
+        ddc.GetVCPFeatureAndVCPFeatureReply.argtypes = [w.HANDLE, w.BYTE, ctypes.POINTER(w.DWORD), ctypes.POINTER(w.DWORD), ctypes.POINTER(w.DWORD)]
+        ddc.SetVCPFeature.argtypes = [w.HANDLE, w.BYTE, w.DWORD]
+        ddc.GetCapabilitiesStringLength.argtypes = [w.HANDLE, ctypes.POINTER(w.DWORD)]
+        ddc.CapabilitiesRequestAndCapabilitiesReply.argtypes = [w.HANDLE, ctypes.POINTER(ctypes.c_char), w.DWORD]
     reason = "core.brightness_ddc_unavailable"
     handles = []
 
@@ -95,12 +153,18 @@ def windows_displays(target=None, value=0, relative=False):
         parts = device.id.split("\\")
         if len(parts) > 1 and parts[1].upper() in panels:
             continue
-        identity = f"{info.device}/{device.id}"
+        identity = f"{info.device}/{device.id}" + (f"/{device.key}" if input_mode else "")
         count = w.DWORD()
+        if input_mode and not device.id:
+            continue
         if not ddc.GetNumberOfPhysicalMonitorsFromHMONITOR(monitor, ctypes.byref(count)) or not count.value:
+            if input_mode:
+                continue
             key = _key("ddc", f"{identity}/0")
             if target in (None, "all", key):
                 result[key] = (device.label or info.device, None, reason)
+            continue
+        if input_mode and count.value != 1:
             continue
         physical = (PhysicalMonitor * count.value)()
         if not ddc.GetPhysicalMonitorsFromHMONITOR(monitor, count, physical):
@@ -109,6 +173,25 @@ def windows_displays(target=None, value=0, relative=False):
             for n, screen in enumerate(physical):
                 key = _key("ddc", f"{identity}/{n}")
                 if target not in (None, "all", key):
+                    continue
+                display_name = info.device.rsplit("\\", 1)[-1]
+                name = f"{screen.name or device.label or display_name} · {display_name}" if screen.name or device.label else display_name
+                if input_mode:
+                    from .monitor_inputs import parse_sources
+                    current, maximum = w.DWORD(), w.DWORD()
+                    if not ddc.GetVCPFeatureAndVCPFeatureReply(screen.handle, 0x60, None, ctypes.byref(current), ctypes.byref(maximum)) or not current.value:
+                        continue
+                    size, sources = w.DWORD(), []
+                    if ddc.GetCapabilitiesStringLength(screen.handle, ctypes.byref(size)) and 1 < size.value <= 65536:
+                        caps = ctypes.create_string_buffer(size.value)
+                        if ddc.CapabilitiesRequestAndCapabilitiesReply(screen.handle, caps, size):
+                            sources = parse_sources(caps.value.decode(errors="replace"))
+                    if value is not None:
+                        if sources and value not in set(sources) | {current.value}:
+                            continue
+                        if not ddc.SetVCPFeature(screen.handle, 0x60, value):
+                            continue
+                    result[key] = (name, current.value, sources)
                     continue
                 low, current, high = w.DWORD(), w.DWORD(), w.DWORD()
                 level = None
@@ -119,9 +202,7 @@ def windows_displays(target=None, value=0, relative=False):
                         new = percentage(level + value if relative else value)
                         raw = low.value + round(new * span / 100)
                         level = percentage((raw - low.value) * 100 / span) if ddc.SetMonitorBrightness(screen.handle, raw) else None
-                display_name = info.device.rsplit("\\", 1)[-1]
-                result[key] = (f"{screen.name or device.label or display_name} · {display_name}" if screen.name or device.label else display_name,
-                               level, reason)
+                result[key] = (name, level, reason)
         finally:
             ddc.DestroyPhysicalMonitors(count, physical)
     return result

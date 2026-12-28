@@ -550,7 +550,9 @@ class HostVisibleTest(unittest.TestCase):
             for m in ("\n    def ", "\n    @")
             if m in source[start + 1 :]
         )
-        namespace = {}
+        import types as _types
+
+        namespace = {"screens": _types.SimpleNamespace(others=lambda d: d)}
         exec("class Host:\n" + source[start:end], namespace)  # noqa: S102 - our own vendored source
         host = namespace["Host"]()
 

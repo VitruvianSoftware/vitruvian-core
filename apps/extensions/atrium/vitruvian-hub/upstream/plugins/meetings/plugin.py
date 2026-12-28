@@ -86,7 +86,7 @@ def _windows_raise(app):
 
 def _x11_raise(app):
     def xdotool(*args):
-        return subprocess.run(["xdotool", *args], capture_output=True, text=True, timeout=5).stdout.split()
+        return subprocess.run(["xdotool", *args], capture_output=True, text=True, errors="replace", timeout=5).stdout.split()
 
     found = xdotool("search", "--onlyvisible", "--name", X11_TITLES[app])
     if not found:
@@ -119,6 +119,7 @@ def raise_window(app):
 
 class Meetings(Plugin):
     id = "meetings"
+    keywords = ["Microsoft Teams", "Zoom", "Google Meet"]
     name = "meetings.name"
     description = "meetings.description"
     icon = "webcam"

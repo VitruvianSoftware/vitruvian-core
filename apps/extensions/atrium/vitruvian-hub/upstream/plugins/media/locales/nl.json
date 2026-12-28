@@ -12,7 +12,7 @@
   "media.word_by_word_lyrics_when_available": "Songtekst per woord als die er is",
   "media.whole_line_without_word_timing": "De hele regel tonen als een nummer geen timing per woord heeft",
   "media.whole_line_help": "Zonder dit schat DashHub wanneer elk woord wordt gezongen op basis van de lengte van de regel. Met dit aan verschijnt een regel zonder timing per woord in één keer, in elke songtekststijl. Nummers met timing per woord houden hun animatie.",
-  "media.only_the_title_and_artist_are": "Alleen de titel en de artiest worden naar LRCLIB, Unison, lrc.red en lrcmux gestuurd, en alleen als een scherm de songtekst toont.",
+  "media.only_the_title_and_artist_are": "Alleen de titel en de artiest worden naar LRCLIB, Unison, lrc.red, ReccoBeats, iTunes en lrcmux gestuurd, en alleen als een scherm de songtekst toont.",
   "media.now_playing_any_app": "Nu aan het spelen (elke app)",
   "media.lyrics_text": "Songtekst",
   "media.next_text": "Volgende",
@@ -22,6 +22,11 @@
   "media.play_something_on_spotify_or_in": "Speel iets af op Spotify of in je browser. Het verschijnt hier, met de songtekst.",
   "media.play_something_on_spotify_or_in_2": "Speel iets af op Spotify of in je browser.",
   "media.look_up_lyrics_online": "Songtekst online opzoeken",
+  "media.lyrics_pick": "Keuze van songtekst",
+  "media.lyrics_pick_auto": "Automatisch: de nauwkeurigste timing",
+  "media.lyrics_pick_order": "Mijn volgorde: de eerste site die het nummer heeft",
+  "media.lyrics_sites": "Songtekstsites, favoriet eerst",
+  "media.lyrics_sites_help": "Songteksten zonder timing verschijnen alleen als geen enkele site ze met timing heeft.",
   "media.system_now_playing_helper": "Nu aan het spelen uit elke app lezen",
   "media.system_now_playing_helper_help": "Toont wat elke app afspeelt, ook browsers en Podcasts, via een kleine helper die draait in de Perl die bij macOS zit. Hij gebruikt een privé-interface van Apple die door een macOS-update kan stukgaan. DashHub gebruikt daarna nowplaying-cli als dat is geïnstalleerd, of Muziek en Spotify."
 }

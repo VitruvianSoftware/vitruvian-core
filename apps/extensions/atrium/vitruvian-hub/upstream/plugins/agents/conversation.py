@@ -1,13 +1,17 @@
 import json
 import os
 import re
+from functools import lru_cache
 
-from . import tools
+from dashhub import i18n
+
+from . import pictures, tools
 
 MAX_BYTES = 6 << 20
 MAX_ENTRIES = 150
 TEXT = 3000
 RESULT = 600
+STRIP = 12
 HIDDEN = ("<environment_context>", "<user_instructions>", "<permissions", "# AGENTS.md", "<system-reminder>", "<external_",
           "<command-", "<local-command", "<task-notification>", "<turn_aborted>", "<subagent_notification>", "<agent-message")
 EXIT = re.compile(r"(?:exit code|exited with code)[:\s]+(-?\d+)", re.I)
@@ -189,11 +193,13 @@ def _finish(call, result):
                            for q in call["questions"]} if given else {}
         return
     call.update(state="error" if result["error"] else "done", result=result["text"])
+    if result.get("pictures"):
+        call["pictures"] = [{**p, "name": p["name"] or call["text"]} for p in result["pictures"]]
 
 
 def _new(e, said):
     """False for a user message already seen (Claude logs the same prompt twice when it is queued)."""
-    if e["role"] != "user":
+    if e["role"] != "user" or not e["text"]:
         return True
     key = e["text"].strip()[:200]
     if key in said:
@@ -217,6 +223,8 @@ def _group(entries):
                 out[-1]["failed"] += bool(e["role"] == "result" and e.get("error"))
             elif e["role"] == "tool":
                 out.append({"role": "actions", "n": 1, "failed": 0, "items": [{"text": e["text"], "sub": e.get("sub", ""), "icon": e.get("icon", "")}]})
+            if e.get("pictures"):
+                out[-1]["pictures"] = [*out[-1].get("pictures", []), *e["pictures"]][-STRIP:]
             continue
         out.append(e)
     answered = True
@@ -243,7 +251,7 @@ def shape(entries):
     return out[-MAX_ENTRIES:], len(out) > MAX_ENTRIES
 
 
-def read(path, cwd="", main=False):
+def read(path, cwd="", main=False, local=True):
     limit = 12000 if main else TEXT
     size = os.path.getsize(path)
     with open(path, "rb") as f:
@@ -251,9 +259,13 @@ def read(path, cwd="", main=False):
         if size > MAX_BYTES:
             f.seek(size - MAX_BYTES)
             f.readline()
+        at = f.tell() if size > MAX_BYTES else 0
         body = f.read()
     entries, opening, said, calls, early = [], [], set(), {}, {}
     for n, raw in enumerate([first, *body.split(b"\n")] if size > MAX_BYTES else (first + body).split(b"\n")):
+        here = 0 if n == 0 else at
+        if n or size <= MAX_BYTES:
+            at += len(raw) + 1
         if raw.startswith(SKIPPED):
             continue
         try:
@@ -262,7 +274,8 @@ def read(path, cwd="", main=False):
             continue
         if not isinstance(o, dict):
             continue
-        found = [e for e in _link(_codex(o, cwd, limit) if "payload" in o else _claude(o, cwd, limit), calls, early) if _new(e, said)]
+        shown = pictures.attach(_codex(o, cwd, limit) if "payload" in o else _claude(o, cwd, limit), o, here, cwd, local)
+        found = [e for e in _link(shown, calls, early) if _new(e, said)]
         if n == 0 and size > MAX_BYTES:
             opening = found[:1]
         else:
@@ -275,6 +288,18 @@ def read(path, cwd="", main=False):
     if task and task[0] not in entries:
         entries = task + entries
     return entries, cut
+
+
+@lru_cache(maxsize=4)
+def _answer(path, stamp, cwd, main, local, language):
+    messages, cut = read(path, cwd, main, local)
+    return json.dumps({"messages": messages, "cut": cut})
+
+
+def answer(path, cwd="", main=False, local=True):
+    # An open sheet asks again every 3 s, most often for a file nobody wrote to since.
+    found = os.stat(path)
+    return _answer(path, (found.st_mtime_ns, found.st_size), cwd, main, local, i18n.current())
 
 
 def first_words(text, limit=80):
@@ -330,17 +355,21 @@ def readable(path):
     return re.search(rb'"type"\s*:\s*"(assistant|user)"', head) is not None
 
 
+def _lines(path, state, size):
+    """The whole lines from state["offset"] to `size`, one at a time: a long session writes hundreds of megabytes."""
+    with open(path, "rb") as f:
+        f.seek(state["offset"])
+        while state["offset"] < size and (raw := f.readline()).endswith(b"\n"):
+            state["offset"] += len(raw)
+            yield raw
+
+
 def scan(path, state=None):
     state = dict(state or {"offset": 0})
     size = os.path.getsize(path)
     if size < state["offset"]:
         state = {"offset": 0}
-    with open(path, "rb") as f:
-        f.seek(state["offset"])
-        chunk = f.read(size - state["offset"])
-    end = chunk.rfind(b"\n") + 1
-    state["offset"] += end
-    for raw in chunk[:end].split(b"\n"):
+    for raw in _lines(path, state, size):
         title = b'-title"' in raw or b'"summary"' in raw
         user = not state.get("first") and b'"user"' in raw
         usage = b'"usage"' in raw and b'"assistant"' in raw

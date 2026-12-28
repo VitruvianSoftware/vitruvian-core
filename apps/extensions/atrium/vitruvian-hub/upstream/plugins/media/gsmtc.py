@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 import datetime as dt
 
 from winsdk.windows.media.control import (
@@ -7,12 +9,43 @@ from winsdk.windows.media.control import (
 from winsdk.windows.storage.streams import Buffer, InputStreamOptions
 
 
+EVENTS = ("media_properties_changed", "playback_info_changed", "timeline_properties_changed")
+
+
 class Backend:
-    def __init__(self):
-        self.manager = None
+    def __init__(self, changed):
+        self.manager = self.app = None
+        self.changed = changed
+        self.loop = asyncio.get_running_loop()
+        self.watched = []
 
     def reset(self):
+        self._unwatch()
         self.manager = None
+
+    def _listen(self, source, event, callback):
+        # Windows calls back from a thread of its own.
+        return source, event, getattr(source, f"add_{event}")(lambda *_: self.loop.call_soon_threadsafe(callback))
+
+    def _unwatch(self):
+        for source, event, token in self.watched:
+            with contextlib.suppress(OSError):
+                getattr(source, f"remove_{event}")(token)
+        self.watched, self.app = [], None
+
+    def _sessions_changed(self):
+        self._unwatch()
+        self.changed()
+
+    def _watch(self, session):
+        app = session and session.source_app_user_model_id
+        if app == self.app and self.watched:
+            return
+        self._unwatch()
+        self.app = app
+        self.watched = [self._listen(self.manager, event, self._sessions_changed) for event in ("sessions_changed", "current_session_changed")]
+        if session:
+            self.watched += [self._listen(session, event, self.changed) for event in EVENTS]
 
     async def _session(self, prefer):
         if self.manager is None:
@@ -24,6 +57,7 @@ class Backend:
 
     async def read(self, prefer):
         s = await self._session(prefer)
+        self._watch(s)
         if s is None:
             return None
         p = await s.try_get_media_properties_async()

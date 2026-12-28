@@ -17,15 +17,16 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
-from .. import deck, devices, i18n
+from .. import deck, devices, display_failover, i18n
 from ..host import Host
 from ..android import SCREEN_PREFIX
+from ..legacy import MARK
 from .companion import NATIVE
 from ..paths import offered, raw_settings
 from ..apps import installed_apps
 
 LOCAL = {"127.0.0.1", "::1"}
-PC_ONLY = {"/edit", "/setup", "/app"}
+PC_ONLY = {"/edit", "/setup", "/app", "/desktop"}
 READ_ONLY = {"GET", "HEAD"}
 ROLES = ("none", "view", "control")
 RESTART = "restart"
@@ -120,6 +121,13 @@ def screen_of(settings, ip):
     return found if found is not None or not ip or not companion else companion(ip)
 
 
+def display_peer(settings, ip):
+    screen = screen_of(settings, ip)
+    if screen is None:
+        return None
+    return display_failover.origin(screen.get("display_failover") or settings.get("display_failover"))
+
+
 def lens(settings, ip):
     """How a client is shown the PC: the role its data is filtered for, and whether it gets the agents' commands.
     A device the owner never added gets view-style data and no commands, even when `others` lets it in."""
@@ -155,12 +163,12 @@ def _refused(app, ip):
         _notify_pc(i18n.t("core.device_asks_title"), i18n.t("core.device_asks_body", ip=ip))
 
 
-def _notify_pc(title, body):
+def _notify_pc(title, body, buttons=(), on_answer=None, port=None):
     from .. import overlay
 
     async def send():
         try:
-            await overlay.notify(title, body)
+            await overlay.notify(title, body, buttons, on_answer, CLAIM_TTL, port)
         except Exception as e:
             print(f"notification failed: {e!r}", flush=True)
     with contextlib.suppress(RuntimeError):
@@ -177,9 +185,11 @@ code{{padding:2px 8px;border-radius:8px;background:#27252e;font:15px ui-monospac
 <body><main><h1>{title}</h1>{steps}<small>{retry}</small></main></body></html>"""
 
 
-def refused_page(ip, server=False, editor=""):
+def refused_page(ip, server=False, editor="", moved=False):
     ip = str(ip)
-    if not server:
+    if moved:
+        steps = [("core.refused_editor_server", editor), ("core.refused_moved_server", None)] if server else [("core.refused_moved_pc", None)]
+    elif not server:
         steps = [("core.refused_where", ip)]
     elif ip in LOCAL:
         steps = [("core.refused_local_server", None)]
@@ -188,7 +198,7 @@ def refused_page(ip, server=False, editor=""):
     else:
         steps = [("core.refused_editor_server", editor), ("core.refused_allow", ip)]
     body = "".join(f"<p>{html.escape(i18n.t(key, ip=ip))}</p>" + (f"<p><code>{html.escape(value)}</code></p>" if value else "") for key, value in steps)
-    page = REFUSED_PAGE.format(title=html.escape(i18n.t("core.refused_title")), steps=body, retry=html.escape(i18n.t("core.refused_retry")),
+    page = REFUSED_PAGE.format(title=html.escape(i18n.t("core.refused_moved_title" if moved else "core.refused_title")), steps=body, retry=html.escape(i18n.t("core.refused_retry")),
                                lang=html.escape(i18n.current()))
     return web.HTTPForbidden(text=page, content_type="text/html",
                              headers={"Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"})
@@ -353,6 +363,71 @@ def _server_gate(req, settings, hosts):
     return req
 
 
+CLAIM_TTL = 600
+
+
+def claim_of(app, ip):
+    claim = app.get("claims", {}).get(ip)
+    return claim if claim and time.time() - claim["at"] < CLAIM_TTL and claim["from"] in {c.get("ip") for c in app["settings"]["clients"]} else None
+
+
+def _claim(app, old, ip, key):
+    """A browser DashHub knows comes from a new address while the old one is in use: the owner says whether it is the same device."""
+    claims, new = app["claims"], not claim_of(app, ip)
+    claims[ip] = {"from": old, "key": key, "at": time.time()}
+    while len(claims) > 16:
+        claims.pop(next(iter(claims)))
+    host, settings = app["host"], app["settings"]
+    if new and getattr(host, "managed", False) and not settings.get("_server") and not host.usage.editing():
+        row = next(c for c in settings["clients"] if c.get("ip") == old)
+        _notify_pc(i18n.t("core.moved_title", name=row.get("name") or old), i18n.t("core.moved_body", ip=ip, old=old),
+                   (i18n.t("core.moved_yes"), i18n.t("core.moved_no")), lambda button: settle_claim(app, ip, button == 0), settings["port"])
+
+
+def settle_claim(app, ip, same):
+    claim = claim_of(app, ip)
+    app["claims"].pop(ip, None)
+    if not claim:
+        return False
+    if same:
+        return devices.move(app, "clients", claim["from"], ip, claim["key"])
+    # From now on it is a device like any other, which the owner can still allow by itself.
+    app["known"].drop(claim["key"])
+    app["refused"][ip] = time.time()
+    return True
+
+
+def _follow(req, settings, hosts):
+    """An allowed browser that the network gave a new address keeps its place: its cookie proves it is the same one."""
+    known, token = req.app.get("known"), req.cookies.get(devices.screen_cookie(settings))
+    ip = req.remote
+    if not known or not token or not (_private(ip) or _tailnet(ip)) or ip == shared_address() or req.host.lower() not in hosts:
+        return
+    held = known.holder(token)
+    if held is None or held["ip"] == ip or screen_of(settings, ip) is not None:
+        return
+    # The old address still shows pages on another browser: perhaps a router or a VPN that several devices share.
+    if any(getattr(q, "ip", None) == held["ip"] and getattr(q, "token", None) != token for q in req.app["host"].clients):
+        return _claim(req.app, held["ip"], ip, devices.digest(token))
+    devices.move(req.app, "clients", held["ip"], ip)
+
+
+def _remember(req, settings, resp):
+    known, name = req.app.get("known"), devices.screen_cookie(settings)
+    ip = req.remote
+    if (not known or resp.prepared or not (_private(ip) or _tailnet(ip)) or ip == shared_address()
+            or not any(isinstance(c, dict) and c.get("ip") == ip for c in settings["clients"])):
+        return
+    token = req.cookies.get(name)
+    held = known.holder(token)
+    if held is None:
+        token = known.issue(ip)
+    elif held["ip"] != ip:
+        return
+    if token:
+        resp.set_cookie(name, token, max_age=400 * 86400, path="/", httponly=True, samesite="Lax")
+
+
 def guard(settings):
     # The PC's own name, bare or under a zone no public site can have, so a screen may be given the name instead of the address.
     name = socket.gethostname().lower().split(".")[0]
@@ -368,10 +443,24 @@ def guard(settings):
     async def middleware(req, handler):
         bridge = req.app.get("android")
         usb = bridge is not None and bridge.is_request(req)
+        tablets = req.app.get("old_tablets")
+        drawn = tablets is not None and tablets.is_request(req)
+        if drawn:
+            req = tablets.request(req)
+        elif req.remote in LOCAL and MARK in req.headers.get("User-Agent", ""):
+            # A page drawn for an old tablet only comes through its own port: here it would be taken for this PC.
+            raise web.HTTPForbidden()
+        radio = req.app.get("bluetooth")
+        wireless = radio is not None and radio.is_request(req)
+        if wireless:
+            req = radio.request(req, req.path in NATIVE)
+        inner = usb or drawn or wireless
         address = req.remote
         named = settings.get("_named", {}).get(address)
         if named:
             req = req.clone(remote=named)
+        if drawn and (req.path in NATIVE or req.path == AGENT_REMOTE):
+            raise web.HTTPForbidden()
         if req.path in NATIVE:
             if req.method != "POST" or "companion" not in req.app:
                 raise web.HTTPForbidden()
@@ -380,6 +469,8 @@ def guard(settings):
                 if not bridge.screen:
                     raise web.HTTPForbidden()
                 req["companion_link"] = bridge.screen
+            elif wireless:
+                pass
             elif not (_private(address) or _tailnet(address)) or req.host.lower() not in hosts:
                 raise web.HTTPForbidden()
             elif req.headers.get("Origin", f"http://{req.host}") not in (f"http://{req.host}", f"https://{req.host}"):
@@ -407,6 +498,8 @@ def guard(settings):
             req = _server_gate(req, settings, hosts)
         if usb:
             req = bridge.request(req)
+        elif not inner:
+            _follow(req, settings, hosts)
         role = access(settings, req.remote)
         client_token = os.environ.get("VITRUVIAN_HUB_CLIENT_TOKEN", "")
         client_hdr = req.headers.get("X-Vitruvian-Hub-Client", "")
@@ -430,22 +523,30 @@ def guard(settings):
             raise web.HTTPForbidden(text=reason + "\n")
         # Speakers on the network fetch the built-in sounds without being allowed as screens.
         if role == "none" and not (req.method == "GET" and req.path.startswith("/sounds/") and _private(address)):
-            _refused(req.app, req.remote)
-            if req.method == "GET" and req.path == "/":
+            claimed = claim_of(req.app, req.remote)
+            if not claimed:
+                _refused(req.app, req.remote)
+            if req.method == "GET" and req.path in ("/", "/old-tablet"):
                 if server and not req.app["admin_auth"].configured:
                     from .hosting import _page, welcome_page
 
                     return _page(welcome_page(req))
                 if not server:
-                    raise refused_page(req.remote)
+                    raise refused_page(req.remote, moved=bool(claimed))
                 from .hosting import secure_url
 
-                raise refused_page(address, True, secure_url(req, "/edit"))
+                raise refused_page(address, True, secure_url(req, "/edit"), bool(claimed))
             raise web.HTTPForbidden()
-        if not usb and req.host.lower() not in hosts:
+        if not inner and req.host.lower() not in hosts:
             raise web.HTTPForbidden(text=_unknown_host(server))
         origin = req.headers.get("Origin")
-        if not usb and origin and urlsplit(origin).netloc.lower() not in hosts:
+        if req.path == display_failover.READY_PATH:
+            # One credential-free probe for an explicitly paired screen and the configured reciprocal origin.
+            peer = display_peer(settings, req.remote)
+            if (inner or req.method != "GET" or req.query_string or role not in ("view", "control")
+                    or not peer or origin != peer):
+                raise web.HTTPForbidden()
+        elif not inner and origin and urlsplit(origin).netloc.lower() not in hosts:
             raise web.HTTPForbidden()
         if req.method != "GET" and not origin and req.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
             raise web.HTTPForbidden()
@@ -467,13 +568,19 @@ def guard(settings):
                 return resp
             else:
                 raise web.HTTPForbidden()
-        # A view-only screen still says what it shows: its report changes nothing on the PC but its own entry.
-        if role == "view" and req.method not in READ_ONLY and req.path != "/api/screen":
+        # A view-only screen still says what it shows: its report changes nothing on the PC but its own entry. The touches of an
+        # old tablet land in a page that has its rights.
+        if role == "view" and req.method not in READ_ONLY and req.path not in ("/api/screen", "/api/audio", "/api/old-tablet/touch"):
             raise web.HTTPForbidden()
         req["role"] = role
         req["see"], req["commands"] = ("control", True) if req.get("phone_client") else lens(settings, req.remote)
         try:
-            return await handler(req)
+            resp = await handler(req)
+            if req.method == "GET" and req.path == "/" and not inner:
+                _remember(req, settings, resp)
+            if wireless:
+                radio.shrink(req, resp)
+            return resp
         except (web.HTTPException, ConnectionError):
             raise
         except Exception:
@@ -487,15 +594,21 @@ def _host(req) -> Host:
     return req.app["host"]
 
 
+def _device(req):
+    if req.remote in LOCAL and urlsplit(req.headers.get("Referer", "")).path == "/desktop" and not req.app["settings"].get("_server"):
+        return devices.DESKTOP
+    return devices.for_ip(req.app, req.remote)
+
+
 def _widget(req):
-    widget = deck.find(_host(req).deck_for(devices.for_ip(req.app, req.remote)), req.match_info["wid"])
+    widget = deck.find(_host(req).deck_for(_device(req)), req.match_info["wid"])
     if not widget:
         raise web.HTTPNotFound()
     return widget
 
 
 def _sse(event, data):
-    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8", "replace")
 
 
 async def _installed(app):
@@ -512,6 +625,7 @@ async def _installed(app):
 TRAY = {"open": "core.tray_open", "recast": "core.tray_recast", "uncast": "core.tray_uncast", "restart": "core.tray_restart",
         "log": "core.tray_log", "update_install": "core.tray_update_install", "update_check": "core.tray_update_check",
         "update_force": "core.tray_update_force", "quit": "core.tray_quit"}
+TRAY_ALL = {"recast": "core.tray_recast_all", "uncast": "core.tray_uncast_all"}
 
 
 def _managed_event(event, **details):
@@ -522,7 +636,9 @@ def _announce(app, event):
     if not app["managed"]:
         return
     running = app["settings"]
+    casts = [{"ip": d["ip"], "name": d["name"], "on": not d["paused"]} for d in devices.listed(app) if d["kind"] == "cast"]
+    texts = {**TRAY, **(TRAY_ALL if len(casts) > 1 else {})}
     line = {"event": event, "port": running["port"], "url": f"http://127.0.0.1:{running['port']}/app",
             "hub_url": running["hub_url"], "lang": i18n.current(), "autostart": raw_settings()["autostart"],
-            "tray": {item: i18n.t(key) for item, key in TRAY.items()}}
+            "tray": {item: i18n.t(key) for item, key in texts.items()}, "casts": casts}
     _managed_event(**line)

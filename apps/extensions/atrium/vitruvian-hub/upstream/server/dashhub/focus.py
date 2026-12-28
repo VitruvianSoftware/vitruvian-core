@@ -49,8 +49,14 @@ class Window:
     window_id: str = ""
 
 
+@lru_cache(maxsize=2048)
+def whole(name):
+    """The name of a program without a letter cut in half: macOS shortens a long name by the byte."""
+    return (name or "").encode("utf-8", "ignore").decode()
+
+
 def app_name(name):
-    return re.sub(r"\.(exe|app)$", "", re.split(r"[/\\]", (name or "").strip().lower())[-1])
+    return re.sub(r"\.(exe|app)$", "", re.split(r"[/\\]", whole(name).strip().lower())[-1])
 
 
 def bundle_name(executable):
@@ -70,15 +76,24 @@ def name_of(pid):
                     return bundle.lower()
             except (psutil.Error, OSError):
                 pass
-        return (process.name() or "").lower()
+        return whole(process.name()).lower()
     except (psutil.Error, OSError, ValueError, TypeError):
         return ""
 
 
+def programs():
+    """The name of every program by process id, in lower case."""
+    if sys.platform != "win32":
+        return {p.pid: whole(p.info["name"]).lower() for p in psutil.process_iter(["name"])}
+    from .windows import load
+
+    return {pid: name or name_of(pid) for pid, name in load.programs(psutil.pids())}
+
+
 def running_names():
-    mac = sys.platform == "darwin"
-    return {app_name((bundle_name(p.info.get("exe")) if mac else "") or p.info["name"])
-            for p in psutil.process_iter(["name", "exe"] if mac else ["name"])} - {""}
+    if sys.platform != "darwin":
+        return {app_name(name) for name in set(programs().values())} - {""}
+    return {app_name(bundle_name(p.info.get("exe")) or p.info["name"]) for p in psutil.process_iter(["name", "exe"])} - {""}
 
 
 class LaunchWatch:
@@ -151,7 +166,7 @@ def backend(env=None, platform=None):
 
 def _run(*args):
     try:
-        out = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=2)
+        out = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=2)
         return out.stdout if out.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -166,11 +181,25 @@ def is_fullscreen(cls, caption, maximized, window, monitor):
 
 
 _named = [(None, 0, "")]
+_full = [None, 0.0, False]
+FULL_FOR = 2
+
+
+def _fills_screen(window):
+    """Asked up to ten times a second: a window that has not moved or changed style gives the same answer, checked again every FULL_FOR in case the screen did."""
+    import win32api
+    import win32con
+    import win32gui
+
+    shape, now = (window, win32gui.GetWindowRect(window), win32gui.GetWindowLong(window, win32con.GWL_STYLE)), time.monotonic()
+    if shape != _full[0] or now - _full[1] >= FULL_FOR:
+        bounds = win32api.GetMonitorInfo(win32api.MonitorFromWindow(window, win32con.MONITOR_DEFAULTTONEAREST))["Monitor"]
+        maximized = win32gui.GetWindowPlacement(window)[1] == win32con.SW_SHOWMAXIMIZED
+        _full[:] = shape, now, is_fullscreen(win32gui.GetClassName(window), shape[2] & win32con.WS_CAPTION, maximized, shape[1], bounds)
+    return _full[2]
 
 
 def _windows(fullscreen, details=False):
-    import win32api
-    import win32con
     import win32gui
     import win32process
 
@@ -207,11 +236,7 @@ def _windows(fullscreen, details=False):
         full = None
         if fullscreen and name:
             try:
-                monitor = win32api.MonitorFromWindow(window, win32con.MONITOR_DEFAULTTONEAREST)
-                bounds = win32api.GetMonitorInfo(monitor)["Monitor"]
-                caption = win32gui.GetWindowLong(window, win32con.GWL_STYLE) & win32con.WS_CAPTION
-                maximized = win32gui.GetWindowPlacement(window)[1] == win32con.SW_SHOWMAXIMIZED
-                full = is_fullscreen(win32gui.GetClassName(window), caption, maximized, win32gui.GetWindowRect(window), bounds)
+                full = _fills_screen(window)
             except Exception:
                 pass
         if not details:

@@ -1,0 +1,1 @@
+var e={"windows.open":`Otwarte okna`,"windows.none":`Brak otwartych okien`,"windows.none_hint":`Okna pojawiają się tutaj, gdy je otwierasz.`,"windows.unavailable":`Nie można wyświetlić listy okien`,"windows.minimized":`Zminimalizowane`};export{e as default};

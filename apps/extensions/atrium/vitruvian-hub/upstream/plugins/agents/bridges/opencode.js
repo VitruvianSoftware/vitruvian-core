@@ -258,6 +258,8 @@ async function setup(ctx) {
   return () => controller.abort();
 }
 
+const WRITES = /write|edit|patch|bash|shell/i;
+
 export const DashHubPlugin = async ({ directory = "", serverUrl } = {}) => {
   const calls = new Map();
   const parents = new Map();
@@ -354,12 +356,17 @@ export const DashHubPlugin = async ({ directory = "", serverUrl } = {}) => {
     },
     "tool.execute.before": async (input, output) => {
       if (input?.callID) calls.set(input.callID, output?.args ?? {});
-      run({ hook_event_name: "PreToolUse", ...tool(input, { tool_input: output?.args ?? {}, tool_use_id: input?.callID }) });
+      const payload = { hook_event_name: "PreToolUse", ...tool(input, { tool_input: output?.args ?? {}, tool_use_id: input?.callID }) };
+      // DashHub reads the file before the tool changes it.
+      if (WRITES.test(input?.tool ?? "")) await ask(payload, 1000);
+      else run(payload);
     },
-    "tool.execute.after": async (input) => {
+    "tool.execute.after": async (input, output) => {
       const args = calls.get(input?.callID) ?? {};
       calls.delete(input?.callID);
-      run({ hook_event_name: "PostToolUse", ...tool(input, { tool_input: args, tool_use_id: input?.callID }) });
+      const { files, filediff, diff, exists } = output?.metadata ?? {};
+      run({ hook_event_name: "PostToolUse", ...tool(input, { tool_input: args, tool_use_id: input?.callID,
+        tool_response: { metadata: { files, filediff, diff, exists } } }) });
     },
     "experimental.session.compacting": async (input) => {
       run({ hook_event_name: "PreCompact", ...who(input?.sessionID), cwd: directory, trigger: "auto" });

@@ -1,0 +1,1 @@
+var e={"windows.open":`開いているウィンドウ`,"windows.none":`開いているウィンドウはありません`,"windows.none_hint":`ウィンドウを開くとここに表示されます。`,"windows.unavailable":`ウィンドウの一覧を取得できません`,"windows.minimized":`最小化中`};export{e as default};

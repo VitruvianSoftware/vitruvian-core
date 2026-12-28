@@ -1,4 +1,4 @@
-const { html, hooks, state, editing, now, registerWidget, Icon, run, guess, openSheet, t, Empty } = window.DashHub;
+const { html, hooks, live: state = window.DashHub.state, deck, editing, now, registerWidget, Icon, run, guess, openSheet, t, Empty, widgetFor } = window.DashHub;
 
 const clock = (s) => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, "0")}`;
 
@@ -12,6 +12,22 @@ function positionNow(m) {
 }
 
 const pin = (m, pos) => (override = { key: `${m.title}|${m.at}`, pos, at: now() });
+
+// How early the lyrics show on this screen. A screen that shows the pages of another machine has that machine in front of its name.
+function leadOf(m) {
+	const { all, screens = {} } = state.value.media_lead ?? {};
+	const name = deck.value?.layout_key ?? "";
+	return screens[name] ?? screens[name.split("/").pop()] ?? all ?? m.offset ?? 0.5;
+}
+
+// The player corrects its position by a few hundredths of a second: going back that little would put out a word and light it again.
+function forward(seen, m, lead) {
+	const pos = positionNow(m) + lead;
+	const back = seen.current?.title === m.title && m.playing ? seen.current.pos - pos : 0;
+	if (back > 0 && back < 0.35) return seen.current.pos;
+	seen.current = { title: m.title, pos };
+	return pos;
+}
 
 function toggle(w, m, source) {
 	if (editing.value) return;
@@ -29,7 +45,7 @@ function usePosition(m, every = 1000) {
 		const arm = () => {
 			id = setTimeout(
 				() => {
-					tick((n) => n + 1);
+					if (every >= 1000 || !document.querySelector(".sheet.gone")) tick((n) => n + 1);
 					arm();
 				},
 				every >= 1000 ? (1 - (positionNow(m) % 1)) * 1000 + 15 : every
@@ -45,6 +61,8 @@ function usePosition(m, every = 1000) {
 	return [positionNow(m), jump];
 }
 
+const moreButtons = (m, w, source) => (source.buttons ? (source.buttons(m, w) ?? []) : extras.flatMap((buttons) => buttons(m, w) ?? []));
+
 function Buttons({ w, m, source }) {
 	const go = (action, params) => !editing.value && run(w, action, params);
 	const button = (name, action, label, cls = "", disabled = false) =>
@@ -55,7 +73,7 @@ function Buttons({ w, m, source }) {
 			onClick=${() => (action === "toggle" ? toggle(w, m, source) : go(source.actions[action], source.params?.(w, action)))}>
 			<${Icon} name=${name} size=${cls ? 28 : 24} />
 		</button>`;
-	const more = source.buttons ? (source.buttons(m, w) ?? []) : extras.flatMap((buttons) => buttons(m, w) ?? []);
+	const more = moreButtons(m, w, source);
 	return html` <div class="mp-ctrl">
 		${button("prev", "prev", t("shared.player_previous_track"), "", m.can?.prev === false)}
 		${button(m.playing ? "pause" : "play", "toggle", t(m.playing ? "shared.player_pause" : "shared.player_play"), "mp-main")}
@@ -118,14 +136,14 @@ function Seek({ w, m, source, pos, jump }) {
 	</div>`;
 }
 
-function Art({ src, onClick, label }) {
+function Art({ src, onClick, label, over }) {
 	const img = html`<img
 		class="mp-art"
 		alt=""
 		src=${src}
 		onError=${(e) => (e.currentTarget.style.visibility = "hidden")}
 		onLoad=${(e) => (e.currentTarget.style.visibility = "")} />`;
-	return onClick ? html`<button class="mp-artbtn" aria-label=${label} onClick=${onClick}>${img}</button>` : img;
+	return onClick ? html`<button class="mp-artbtn" aria-label=${label} onClick=${onClick}>${img}${over}</button>` : img;
 }
 
 function Info({ m, w, source }) {
@@ -137,38 +155,40 @@ function Info({ m, w, source }) {
 	</div>`;
 }
 
-const dynamicLookups = new Map();
+const LOOKING = { lines: [], loading: true };
+const lookups = new Map();
+
+function lookUp(key, url) {
+	const known = lookups.get(key);
+	if (known) return known;
+	const look = { data: null };
+	look.done = fetch(url)
+		.then((r) => r.json())
+		.catch(() => ({ lines: [], synced: false }))
+		.then((data) => {
+			look.data = data;
+			if (!data.lines?.length && lookups.get(key) === look) lookups.delete(key);
+			return data;
+		});
+	lookups.set(key, look);
+	if (lookups.size > 8) lookups.delete(lookups.keys().next().value);
+	return look;
+}
 
 function useLyrics(m, url, dynamic) {
-	const key = m.has && url ? `${m.title}|${m.artist}` : "";
-	const request = dynamic && key ? JSON.stringify([key, url, m.dur ?? 0]) : key;
-	const [data, setData] = hooks.useState({ lines: [], synced: false, key: "" });
+	// The catalogue shows a made-up track, which no service has lyrics for: its example brings them.
+	// The length is left out: it changes before the title does, and two players round the same song differently.
+	const key = m.has && url && !m.lyrics ? JSON.stringify([m.title, (m.artist || "").split(",")[0], dynamic, state.value.media_sites]) : "";
+	const [shown, show] = hooks.useState({});
 	hooks.useEffect(() => {
-		if (!key) return setData({ lines: [], synced: false, key: "" });
+		if (!key) return;
 		let alive = true;
-		setData({ lines: [], synced: false, key: "", loading: true, request });
-		const fetchLyrics = () => fetch(url).then((r) => r.json());
-		let pending = dynamic ? dynamicLookups.get(request) : null;
-		if (!pending) {
-			pending = fetchLyrics();
-			if (dynamic) {
-				dynamicLookups.set(request, pending);
-				pending.then(
-					(d) => {
-						if (!d.lines?.length) dynamicLookups.delete(request);
-					},
-					() => dynamicLookups.delete(request)
-				);
-				if (dynamicLookups.size > 4) dynamicLookups.delete(dynamicLookups.keys().next().value);
-			}
-		}
-		pending.then((d) => alive && setData(dynamic ? { ...d, request } : d)).catch(() => alive && setData({ lines: [], synced: false, key, request }));
-		return () => {
-			alive = false;
-		};
-	}, [request]);
-	if (dynamic && key && data.request !== request) return { lines: [], loading: true };
-	return data;
+		lookUp(key, url).done.then((data) => alive && show({ key, data }));
+		return () => (alive = false);
+	}, [key]);
+	if (m.lyrics) return m.lyrics;
+	// Read at once, so a tile that comes back does not say again that it is looking.
+	return (shown.key === key ? shown.data : lookups.get(key)?.data) ?? LOOKING;
 }
 
 function Credit({ c }) {
@@ -179,11 +199,13 @@ function Credit({ c }) {
 	</div>`;
 }
 
-function Lines({ m, source, style }) {
+function Lines({ m, source, style, colors, hideCredit }) {
 	const Dynamic = window.DashHub.dynamicLyrics;
 	const dynamic = style === "dynamic" && Boolean(Dynamic);
+	const lead = leadOf(m);
 	const url = source.lyrics?.(m);
 	const data = useLyrics(m, dynamic && url ? url + (url.includes("?") ? "&" : "?") + "style=dynamic" : url, dynamic);
+	const credit = hideCredit ? null : data.credit;
 	if (dynamic && data.synced && data.lines.length) {
 		const track = (m.title || "") + "|" + (m.artist || "");
 		const local = state.value.media;
@@ -191,31 +213,43 @@ function Lines({ m, source, style }) {
 			source.localAudio && local?.playing && local.title === m.title && (local.artist || "") === (m.artist || "") && Math.abs(positionNow(local) - positionNow(m)) < 2.5;
 		return html`<${Dynamic}
 			data=${data}
-			position=${() => positionNow(m) + (m.offset ?? 0)}
+			position=${() => positionNow(m) + lead}
 			playing=${m.playing}
 			withAudio=${withAudio}
 			track=${track}
 			whole=${Boolean(m.whole)}
-			credit=${html`<${Credit} c=${data.credit} />`} />`;
+			colors=${colors}
+			credit=${html`<${Credit} c=${credit} />`} />`;
 	}
-	return html`<${ClassicLines} m=${m} data=${data} style=${style} />`;
+	return html`<${ClassicLines} m=${m} data=${data} style=${style} early=${lead} credit=${credit} />`;
 }
 
-function ClassicLines({ m, data, style }) {
+function ClassicLines({ m, data: given, style, early, credit }) {
+	// The note of the introduction, or no line would be lit before the first one.
+	const data = hooks.useMemo(() => (given.synced && given.lines[0]?.[0] > 2 ? { ...given, lines: [[0, ""], ...given.lines] } : given), [given]);
 	const box = hooks.useRef(null);
 	const inner = hooks.useRef(null);
 	const [, tick] = hooks.useState(0);
 	let current = -1;
-	const lead = (m.offset ?? 0) + (data.words ? 0 : 0.3);
-	const pos = positionNow(m) + lead;
+	const lead = early + (data.words ? 0 : 0.3);
+	const seen = hooks.useRef(null);
+	const pos = forward(seen, m, lead);
 	if (data.synced) for (let i = 0; i < data.lines.length; i++) if (data.lines[i][0] <= pos) current = i;
 	const next = data.synced ? data.lines[current + 1]?.[0] : undefined;
 	hooks.useEffect(() => {
 		if (!m.playing || next === undefined) return;
-		let frame = 0;
-		const check = () => (positionNow(m) + lead >= next ? tick((n) => n + 1) : (frame = requestAnimationFrame(check)));
+		let frame = 0,
+			timer = 0;
+		// A closed sheet keeps its place in the song without asking for frames, each one makes the browser draw the whole page.
+		const again = () => (box.current?.closest(".sheet.gone") ? check() : (frame = requestAnimationFrame(check)));
+		// Capped at 100 ms, because a seek made on another tile moves the position without telling this one.
+		const check = () => {
+			const at = positionNow(m) + lead;
+			if (at >= next) tick((n) => n + 1);
+			else timer = setTimeout(again, Math.min(100, (next - at) * 1000));
+		};
 		check();
-		return () => cancelAnimationFrame(frame);
+		return () => (cancelAnimationFrame(frame), clearTimeout(timer));
 	}, [next, lead, m.at, m.playing, m.title]);
 	hooks.useEffect(() => {
 		const line = inner.current?.children[Math.max(0, current)];
@@ -231,12 +265,12 @@ function ClassicLines({ m, data, style }) {
 			<div class="ly-inner" ref=${inner}>
 				${data.lines.map((line, i) =>
 					i === current && sung
-						? html`<${Words} key=${i} m=${m} line=${sung} />`
+						? html`<${Words} key=${i} m=${m} line=${sung} early=${early} />`
 						: html`<p key=${i} class=${`${i === current ? "now" : i < current ? "past" : ""}${line[3] ? " alt" : ""}`}>${line[1] ? backing(line[1]) : "♪"}</p>`
 				)}
 			</div>
 		</div>
-		<${Credit} c=${data.credit} />`;
+		<${Credit} c=${credit} />`;
 }
 
 // Background vocals are usually written in parentheses: "(Oh, baby)".
@@ -272,20 +306,30 @@ function karaoke(lines, i) {
 	return [start, text, backingWords(timed), ...lines[i].slice(3)];
 }
 
-function Words({ m, line }) {
+function Words({ m, line, early }) {
 	const ref = hooks.useRef(null);
+	const seen = hooks.useRef(null);
 	hooks.useEffect(() => {
 		let frame = 0,
+			timer = 0,
 			painted = -Infinity;
 		const lit = [];
 		const spread = new Map();
 		const words = ref.current?.querySelectorAll(".w") ?? [];
 		const track = ref.current?.closest(".track");
+		const sheet = ref.current?.closest(".sheet");
+		const again = () => (frame = requestAnimationFrame(paint));
 		const paint = (stamp = 0) => {
-			if (m.playing) frame = requestAnimationFrame(paint);
-			if (stamp - painted < 100 && track?.classList.contains("moving")) return;
+			const runs = m.playing && !sheet?.classList.contains("gone");
+			// About 60 a second also on a faster screen: each one draws the words again, and a word fills up too slowly to show more.
+			if (stamp - painted < (track?.classList.contains("moving") ? 100 : 14)) return runs && again();
+			const pos = forward(seen, m, early);
+			if (runs) {
+				const sung = line[2].some(([start, end]) => start <= pos && pos < end);
+				if (sung && (!sheet || sheet.classList.contains("show"))) again();
+				else timer = setTimeout(again, Math.min(100, ...line[2].map(([start]) => (start > pos ? (start - pos) * 1000 : 100))));
+			}
 			painted = stamp;
-			const pos = positionNow(m) + (m.offset ?? 0);
 			const groups = new Map();
 			line[2].forEach(([start, end], i) => {
 				const p = Math.round((pos >= end ? 1 : pos <= start ? 0 : (pos - start) / Math.max(0.05, end - start)) * 200) / 200;
@@ -307,8 +351,10 @@ function Words({ m, line }) {
 			});
 		};
 		paint();
-		return () => cancelAnimationFrame(frame);
-	}, [line, m.at, m.playing, m.title, m.offset]);
+		const wake = () => (cancelAnimationFrame(frame), clearTimeout(timer), paint());
+		sheet?.addEventListener("wake", wake);
+		return () => (cancelAnimationFrame(frame), clearTimeout(timer), sheet?.removeEventListener("wake", wake));
+	}, [line, m.at, m.playing, m.title, early]);
 	const groups = [];
 	line[2].forEach(([, , text], i) => (i === 0 || /\s$/.test(line[2][i - 1][2]) ? groups.push([i]) : groups.at(-1).push(i)));
 	const word = ([, , text, background]) => html`<span class=${`w${background ? " bg" : ""}`}>${text.trimEnd()}</span>`;
@@ -329,6 +375,8 @@ function placement(start) {
 }
 
 function Nothing({ source, big, w }) {
+	const own = source.empty?.(w);
+	if (own) return own;
 	return html`<${Empty} icon="music" title=${t("shared.player_nothing_playing")} hint=${source.hint?.(big)} />${source.badge && html`<${source.badge} w=${w} />`}`;
 }
 
@@ -349,7 +397,7 @@ function Panels({ w, m, source, panel }) {
 				</button>`
 			)}
 		</div>
-		<div class="ps-panel">${current.id === "lyrics" ? html`<${Lines} m=${m} source=${source} style=${w.style} />` : html`<${current.render} w=${w} m=${m} />`}</div>
+		<div class="ps-panel">${current.id === "lyrics" ? html`<${Lines} m=${m} source=${source} style=${w.style} colors=${w.lyricsColors} hideCredit=${w.hideCredit} />` : html`<${current.render} w=${w} m=${m} />`}</div>
 	</div>`;
 }
 
@@ -358,7 +406,9 @@ function PlayerSheet({ w, source, panel }) {
 	const [pos, jump] = usePosition(m, 250);
 	if (!m.has) return html`<${Nothing} source=${source} big w=${w} />`;
 	const immersive = w.immersive !== false;
-	return html` <div class=${`ps${immersive ? " immersive" : ""}${source.id ? ` src-${source.id}` : ""}`}>
+	const level = source.volume?.(m, w);
+	const volume = level?.level == null ? null : { control: level.control };
+	return html` <div class=${`ps${volume ? " with-volume" : ""}${immersive ? " immersive" : ""}${source.id ? ` src-${source.id}` : ""}`}>
 		${immersive && html`<img class="ps-bg" src=${source.art(m, w)} alt="" />`}
 		<div class="ps-side">
 			<${Art} src=${source.art(m, w)} />
@@ -367,7 +417,10 @@ function PlayerSheet({ w, source, panel }) {
 			<${Seek} w=${w} m=${m} source=${source} pos=${pos} jump=${jump} />
 		</div>
 		${source.badge && html`<${source.badge} w=${w} m=${m} />`}
-		${source.panels?.length ? html`<${Panels} w=${w} m=${m} source=${source} panel=${panel} />` : html`<${Lines} m=${m} source=${source} style=${w.style} />`}
+		${panel && source.panels?.length ? html`<${Panels} w=${w} m=${m} source=${source} panel=${panel} />` : html`<${Lines} m=${m} source=${source} style=${w.style} colors=${w.lyricsColors} hideCredit=${w.hideCredit} />`}
+		${volume && html`<div class="ps-volume">
+			<${widgetFor("slider")} popup w=${{ ...w, ...volume, label: t("shared.home_volume"), icon: "volume", direction: "v", design: "fill", swipePages: false, showValue: false, w: 1, h: 4 }} />
+		</div>`}
 	</div>`;
 }
 
@@ -377,11 +430,14 @@ function Player({ w, source }) {
 	if (!m.has) return html`<${Nothing} source=${source} w=${w} />`;
 	const design = source.design?.(w) ?? (w.design || "ambient");
 	const tap = w.expand === false ? () => toggle(w, m, source) : () => openSheet(PlayerSheet, { w, source });
-	const seek = w.seek !== false && design !== "minimal" && design !== "art" && m.can?.seek !== false;
-	return html` <div class=${`mp d-${design}${seek ? "" : " no-seek"}${m.playing ? " playing" : ""}${source.id ? ` src-${source.id}` : ""}`}>
+	const progress = w.seek !== false && design !== "minimal" && design !== "art" && m.can?.seek !== false;
+	const seek = progress && design !== "ring";
+	const at = progress && m.dur ? Math.min(1, pos / m.dur).toFixed(4) : 0;
+	return html` <div class=${`mp d-${design}${seek ? "" : " no-seek"}${m.playing ? " playing" : ""}${moreButtons(m, w, source).length ? " has-more" : ""}${source.id ? ` src-${source.id}` : ""}`} style=${design === "ring" || design === "cassette" ? { "--at": at } : undefined}>
 		${design === "ambient" && html`<img class="mp-bg" alt="" src=${source.art(m, w)} onError=${(e) => (e.currentTarget.style.visibility = "hidden")} />`}
 		${design !== "bar" &&
-		html`<${Art} src=${source.art(m, w)} onClick=${tap} label=${t(w.expand === false ? "shared.player_play_or_pause" : "shared.player_open_full_screen")} />`}
+		html`<${Art} src=${source.art(m, w)} onClick=${tap} label=${t(w.expand === false ? "shared.player_play_or_pause" : "shared.player_open_full_screen")}
+			over=${design === "cassette" && html`<span class="mp-tape"><i /><i /></span>`} />`}
 		${design !== "art" && html`<${Info} m=${m} w=${w} source=${source} />`} ${design !== "minimal" && design !== "art" && html`<${Buttons} w=${w} m=${m} source=${source} />`}
 		${seek && html`<${Seek} w=${w} m=${m} source=${source} pos=${pos} jump=${jump} />`}
 		${source.badge && html`<${source.badge} w=${w} m=${m} />`}
@@ -391,7 +447,7 @@ function Player({ w, source }) {
 function Lyrics({ w, source }) {
 	const m = source.read(w) ?? {};
 	if (!m.has) return html`<${Empty} icon="music" title=${t("shared.lyrics_soon")} hint=${t("shared.lyrics_soon_hint")} />`;
-	return html`<${Lines} m=${m} source=${source} style=${w?.style} />`;
+	return html`<${Lines} m=${m} source=${source} style=${w?.style} colors=${w?.lyricsColors} hideCredit=${w?.hideCredit} />`;
 }
 
 window.DashHub.player = {

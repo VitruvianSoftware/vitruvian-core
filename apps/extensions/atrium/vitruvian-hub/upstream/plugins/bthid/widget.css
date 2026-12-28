@@ -1,0 +1,122 @@
+.hid {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.hid-pad {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 0;
+  border-radius: 14px;
+  background: var(--raise);
+  color: var(--text-2);
+  font-size: calc(14px * var(--ts, 1));
+  text-align: center;
+  touch-action: none;
+}
+
+.hid-pad span {
+  max-width: 100%;
+  padding: 8px;
+  overflow-wrap: anywhere;
+}
+
+.hid-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.hid-buttons .hid-key {
+  min-height: 52px;
+}
+
+.hid-key {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: var(--raise);
+  color: var(--text);
+  font-size: calc(18px * var(--ts, 1));
+  touch-action: manipulation;
+  transition: background 120ms var(--ease), color 120ms var(--ease);
+}
+
+.hid-key:active,
+.hid-key.on {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.hid-key.small {
+  font-size: calc(13px * var(--ts, 1));
+}
+
+.hid-key.wide {
+  flex-grow: 1.5;
+}
+
+.hid-key.space {
+  flex-grow: 4;
+}
+
+.hid-key:focus-visible,
+.hid-pad:focus-visible {
+  outline: 2px solid var(--accent-hi);
+  outline-offset: 2px;
+}
+
+.hid-board {
+  gap: 6px;
+}
+
+.hid-row {
+  display: flex;
+  flex: 1;
+  gap: 5px;
+  min-height: 0;
+}
+
+@container (max-width: 380px) {
+  .hid-board {
+    padding: 6px;
+  }
+
+  .hid-row {
+    gap: 3px;
+  }
+
+  .hid-key {
+    font-size: calc(16px * var(--ts, 1));
+  }
+}
+
+@container (max-height: 180px) {
+  .hid-media,
+  .hid-buttons {
+    display: none;
+  }
+}
+
+@container (max-width: 280px) {
+  .hid-board .hid-extra {
+    display: none;
+  }
+
+  .hid-key {
+    padding: 0;
+  }
+}

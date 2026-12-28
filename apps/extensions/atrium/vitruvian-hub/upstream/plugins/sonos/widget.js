@@ -1,4 +1,4 @@
-const { html, state, editing, registerWidget, Icon, Empty, run, t, openSheet, player, home } = window.DashHub;
+const { html, live: state = window.DashHub.state, editing, registerWidget, Icon, Empty, run, t, openSheet, player, home } = window.DashHub;
 const { Range, Button } = home.ui;
 
 const rooms = () => state.value.sonos_rooms ?? {};
@@ -76,6 +76,7 @@ registerWidget("sonos.rooms", Rooms);
 player.register("sonos.player", {
   read: (w) => groups()[groupOf(w)],
   path: (w) => ["sonos_groups", groupOf(w)],
+  volume: (m, w) => ({ control: "sonos.volume", level: rooms()[w.room]?.volume }),
   art: (m, w) => (m.art ? `/p/sonos/art?group=${encodeURIComponent(groupOf(w))}&k=${encodeURIComponent(m.key)}` : ""),
   actions: { toggle: "sonos.command", next: "sonos.command", prev: "sonos.command", seek: "sonos.seek" },
   params: (w, name) => ({ room: w.room ?? "", command: { toggle: "play_pause", next: "next", prev: "previous" }[name] }),

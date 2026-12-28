@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 
 BUILTIN = json.loads(Path(__file__).with_name("themes.json").read_text(encoding="utf-8"))
+# No longer offered, but an automation made before may still switch to one.
+RETIRED = json.loads(Path(__file__).with_name("themes_retired.json").read_text(encoding="utf-8"))
 _IDS = {t["id"] for t in BUILTIN}
 
 
@@ -10,4 +12,4 @@ def every(cfg):
 
 
 def find(cfg, theme_id):
-    return next((t for t in every(cfg) if t["id"] == theme_id), None)
+    return next((t for t in [*every(cfg), *RETIRED] if t["id"] == theme_id), None)

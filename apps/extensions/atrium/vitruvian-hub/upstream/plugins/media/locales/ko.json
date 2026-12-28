@@ -12,7 +12,7 @@
   "media.word_by_word_lyrics_when_available": "가능하면 단어별 가사",
   "media.whole_line_without_word_timing": "단어 타이밍이 없는 노래는 줄 전체 표시",
   "media.whole_line_help": "끄면 DashHub가 줄 길이로 각 단어를 부르는 시점을 추정해요. 켜면 단어 타이밍이 없는 줄은 모든 가사 스타일에서 한 번에 표시돼요. 단어별로 타이밍이 있는 노래는 애니메이션을 유지해요.",
-  "media.only_the_title_and_artist_are": "화면에 가사가 표시될 때만 제목과 아티스트만 LRCLIB, Unison, lrc.red, lrcmux로 전송돼요.",
+  "media.only_the_title_and_artist_are": "화면에 가사가 표시될 때만 제목과 아티스트만 LRCLIB, Unison, lrc.red, ReccoBeats, iTunes, lrcmux로 전송돼요.",
   "media.now_playing_any_app": "지금 재생 중(모든 앱)",
   "media.lyrics_text": "가사",
   "media.next_text": "다음",
@@ -22,6 +22,11 @@
   "media.play_something_on_spotify_or_in": "Spotify나 브라우저에서 무언가를 재생하세요. 가사와 함께 여기에 표시돼요.",
   "media.play_something_on_spotify_or_in_2": "Spotify나 브라우저에서 무언가를 재생하세요.",
   "media.look_up_lyrics_online": "온라인에서 가사 찾기",
+  "media.lyrics_pick": "가사 선택",
+  "media.lyrics_pick_auto": "자동: 타이밍이 가장 정확한 가사",
+  "media.lyrics_pick_order": "내 순서: 곡이 있는 첫 번째 사이트",
+  "media.lyrics_sites": "가사 사이트, 선호하는 순서대로",
+  "media.lyrics_sites_help": "타이밍이 없는 가사는 타이밍이 있는 가사가 어느 사이트에도 없을 때만 표시됩니다.",
   "media.system_now_playing_helper": "모든 앱에서 지금 재생 중 읽기",
   "media.system_now_playing_helper_help": "macOS에 포함된 Perl 안에서 실행되는 작은 도우미를 통해 브라우저와 팟캐스트를 포함한 모든 앱의 재생 항목을 표시해요. macOS 업데이트로 깨질 수 있는 Apple 비공개 인터페이스를 사용해요. 그러면 DashHub는 nowplaying-cli가 설치돼 있으면 그것을, 아니면 음악과 Spotify를 사용해요."
 }
