@@ -13,6 +13,19 @@ package enum SwitcherWindowSelection {
         current.contains { $0.id == selected.id || (selected.isAppEntry && $0.pid == selected.pid) }
     }
 
+    package static func excludesFrontmostApp(pid: pid_t, regularBundleIdentifier: String?,
+                                             remembered: WindowEnumerator.WindowList,
+                                             defaults: UserDefaults = .standard) -> Bool {
+        let rules = SwitcherAppRule.rules(storedValue: defaults[Preferences.switcherAppRules])
+        guard !rules.isEmpty else { return false }
+        // A regular app identifies itself even before its first window arrives.
+        // An embedded helper's windows use the host app's rule.
+        let bundleIdentifier = regularBundleIdentifier ?? remembered.items.first {
+            $0.windowOwnerPID == pid || $0.pid == pid
+        }.flatMap { remembered.bundleIdentifiers[$0.pid] }
+        return SwitcherSupport.hidesApp(bundleIdentifier: bundleIdentifier, appRules: rules)
+    }
+
     /// `defaults` holds the switcher's preferences; `orderByUse` puts the
     /// windows in the order they were last used, the tracker's by default.
     package static func select(
