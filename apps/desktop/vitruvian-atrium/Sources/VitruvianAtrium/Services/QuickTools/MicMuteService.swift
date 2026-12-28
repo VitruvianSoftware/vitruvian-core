@@ -82,11 +82,12 @@ package final class MicMuteService: ObservableObject {
     /// Core Audio registers by object ID and property address. Keep the UID as
     /// well so an input that reuses a departed device's ID gets a fresh listener.
     /// Touched only on the HAL queue, which runs one sweep at a time, as are
-    /// the three below.
+    /// the four below.
     nonisolated(unsafe) private var deviceListeners: [DeviceListener: (uid: String, lifetime: ListenerLifetime)] = [:]
     nonisolated(unsafe) private var listenersToRenew: Set<DeviceListener> = []
     nonisolated(unsafe) private var previousInventory: InputInventory?
     nonisolated(unsafe) private var observedDeviceListChange: UInt64 = 0
+    nonisolated(unsafe) private var checkingRenewedListeners = false
     /// Reading or writing a device property can block for as long as the audio
     /// daemon holds the device (a headset connecting, an interface waking),
     /// and that is exactly the moment the listeners fire. Sweeping every
@@ -123,9 +124,11 @@ package final class MicMuteService: ObservableObject {
     /// Core Audio may call from multiple threads. A burst only needs one
     /// handoff to main, and all sweeps are still serialized on the HAL queue.
     nonisolated private let callbackLock = NSLock()
-    // The five below are guarded by callbackLock.
+    // The six below are guarded by callbackLock.
     nonisolated(unsafe) private var callbackQueued = false
     nonisolated(unsafe) private var deviceListChange: UInt64 = 0
+    /// Collect control addresses for the list notice and any post-renewal check.
+    nonisolated(unsafe) private var controlsAfterListChange: Set<DeviceListener>?
     nonisolated(unsafe) private var audioGeneration: UInt64 = 0
     nonisolated(unsafe) private var lastConfirmedReset: UInt64 = 0
     nonisolated(unsafe) private var resetObservationMissing = false
@@ -168,6 +171,7 @@ package final class MicMuteService: ObservableObject {
             service.callbackLock.withLock {
                 service.audioGeneration &+= 1
                 service.lastConfirmedReset = service.audioGeneration
+                service.controlsAfterListChange = nil
             }
             service.environment.main {
                 guard service.wantsMute || service.wantsSystemListeners || service.applyInFlight else { return }
@@ -175,17 +179,27 @@ package final class MicMuteService: ObservableObject {
                 service.syncSystemListeners(wanted: service.wantsMute || service.wantsSystemListeners)
             }
         } else {
-            if object == AudioObjectID(kAudioObjectSystemObject),
-               changed.contains(where: { $0.mSelector == kAudioHardwarePropertyDevices }) {
-                service.callbackLock.withLock { service.deviceListChange &+= 1 }
+            service.scheduleReapply {
+                if object == AudioObjectID(kAudioObjectSystemObject) {
+                    if changed.contains(where: { $0.mSelector == kAudioHardwarePropertyDevices }) {
+                        service.deviceListChange &+= 1
+                        service.controlsAfterListChange = []
+                    }
+                } else if service.controlsAfterListChange != nil {
+                    for address in changed where address.mScope == kAudioDevicePropertyScopeInput
+                        && MicMuteService.watchedDeviceSelectors.contains(address.mSelector) {
+                        service.controlsAfterListChange?.insert(DeviceListener(
+                            device: object, selector: address.mSelector, scope: address.mScope, element: address.mElement))
+                    }
+                }
             }
-            service.scheduleReapply()
         }
         return noErr
     }
 
-    nonisolated private func scheduleReapply() {
+    nonisolated private func scheduleReapply(recordChanges: () -> Void = {}) {
         let needsHandoff = callbackLock.withLock {
+            recordChanges()
             if callbackQueued { return false }
             callbackQueued = true
             return true
@@ -346,27 +360,35 @@ package final class MicMuteService: ObservableObject {
     /// query. If one opens while the remaining inputs are being checked, its
     /// listener gets the next turn without this sweep writing over the change.
     nonisolated private func callAppOpenedInput(in devices: inout [InputDevice], owned: Set<String>,
+                                                needsControlNotice: Bool,
                                                 readings: inout [InputDevice: InputControls]) -> Bool {
-        var opened: [InputDevice] = []
-        for device in devices {
-            guard let previous = quietInputs[device], owned.contains(device.uid) else { continue }
+        func opened(_ device: InputDevice) -> Bool {
+            guard let previous = quietInputs[device], owned.contains(device.uid) else { return false }
             let current = inputControls(device.id, readSwitch: true)
             readings[device] = current
-            if current.opened(since: previous) { opened.append(device) }
+            guard current.opened(since: previous) else { return false }
+            guard needsControlNotice else { return true }
+            let notices = callbackLock.withLock { controlsAfterListChange }
+            return notices?.contains { listener in
+                guard listener.device == device.id, let registration = deviceListeners[listener],
+                      registration.uid == device.uid, registration.lifetime.isCurrent(observationGeneration),
+                      let value = controlValue(of: device.id, at: listener.address) else { return false }
+                if listener.selector == kAudioDevicePropertyMute {
+                    return previous.mutedElements?.contains(listener.element) == true
+                        && current.muteSwitch == 0 && value == 0
+                }
+                return previous.gain == .silent && current.gain == .audible
+                    && value > Double(MicMuteSupport.silenceThreshold)
+            } == true
         }
-        guard !opened.isEmpty else { return false }
+        let candidates = devices.filter { opened($0) }
+        guard !candidates.isEmpty else { return false }
         let captured = devicesCapturedByOtherProcesses()
         // IDs can be reused while the audio server answers. Both the decision
         // and the subsequent writes must address the devices that are here now.
         devices = inputDevices()
         let present = Set(devices)
-        for device in opened where present.contains(device) && captured.contains(device.id) {
-            guard let previous = quietInputs[device] else { continue }
-            let current = inputControls(device.id, readSwitch: true)
-            readings[device] = current
-            if current.opened(since: previous) { return true }
-        }
-        return false
+        return candidates.contains { present.contains($0) && captured.contains($0.id) && opened($0) }
     }
 
     // MARK: - Applying
@@ -437,19 +459,30 @@ package final class MicMuteService: ObservableObject {
         let listChange = callbackLock.withLock { deviceListChange }
         let inventory = inputInventory()
         if serviceRestarted || !requestedMute { previousInventory = nil }
-        if requestedMute { observeDeviceList(inventory, change: listChange) }
+        let renewingListeners = requestedMute && observeDeviceList(inventory, change: listChange)
+        let needsControlNotice = renewingListeners || checkingRenewedListeners
         var devices = inventory?.devices ?? []
         let trackControls = requestedMute && defaults[Preferences.micMuteFollowCallApps]
             && canFollowCallApps(in: audioGeneration)
         var readings: [InputDevice: InputControls] = [:]
         var follow = false
         if trackControls, let followRequest, !quietInputs.isEmpty,
-           callAppOpenedInput(in: &devices, owned: Set(mutedDevices ?? []), readings: &readings) {
+           callAppOpenedInput(in: &devices, owned: Set(mutedDevices ?? []),
+                              needsControlNotice: needsControlNotice, readings: &readings) {
             // A newer explicit request or disabling the opt-in wins while the HAL is busy.
             follow = canFollowCallApps(in: audioGeneration) && defaults[Preferences.micMuteFollowCallApps]
-                && callbackLock.withLock { deviceListChange == listChange }
                 && inputVolumeLock.withLock { inputVolumeLifetime == followRequest }
         }
+        callbackLock.withLock {
+            if deviceListChange == listChange {
+                // The post-registration check needs fresh evidence if gain
+                // opened while the headset's listener was missing.
+                controlsAfterListChange = renewingListeners && !follow ? [] : nil
+            } else {
+                follow = false
+            }
+        }
+        checkingRenewedListeners = renewingListeners && !follow
         let muted = requestedMute && !follow
         let legacyVolume = defaults[Preferences.micMuteSavedVolume]
         var outcome: MuteOutcome
@@ -458,9 +491,9 @@ package final class MicMuteService: ObservableObject {
                            savedChannelVolumes: savedChannelVolumes ?? [:], savedControls: savedControls ?? [:],
                            mutedDevices: mutedDevices, legacyVolume: legacyVolume,
                            trackControls: trackControls, readings: readings)
-            // The first mute of an input can finish before its listener is
-            // installed. Recheck once after subscribing to cover that interval.
-            outcome.checkNewInputs = outcome.quietInputs.keys.contains { quietInputs[$0] == nil }
+            // A control can open between the mute and its listener's installation
+            // or renewal. Recheck once after subscribing to cover that interval.
+            outcome.checkNewInputs = checkingRenewedListeners || outcome.quietInputs.keys.contains { quietInputs[$0] == nil }
             quietInputs = outcome.quietInputs
         } else {
             outcome = unmute(devices, savedVolumes: savedVolumes ?? [:],
@@ -839,7 +872,7 @@ package final class MicMuteService: ObservableObject {
             // A saved level only leaves once the device really opened: a
             // restore that failed keeps the claim and the level, so the next
             // attempt still knows the device is this app's to release.
-            switch MicMuteSupport.restoreNeed(muteSwitch: muteSwitchValue(of: device.id),
+            switch MicMuteSupport.restoreNeed(muteSwitch: readMuteSwitch(of: device.id).value,
                                               volume: inputVolume(of: device.id),
                                               hasSavedVolume: savedVolumes[device.uid] != nil
                                                 || savedChannelVolumes[device.uid] != nil) {
@@ -894,8 +927,8 @@ package final class MicMuteService: ObservableObject {
             }
             if gain == .unavailable { gain = .silent }
         }
-        let muteSwitch = readSwitch || gain == .unavailable ? muteSwitchValue(of: device) : nil
-        return InputControls(gain: gain, muteSwitch: muteSwitch)
+        let muteSwitch = readSwitch || gain == .unavailable ? readMuteSwitch(of: device) : nil
+        return InputControls(gain: gain, muteSwitch: muteSwitch?.value, mutedElements: muteSwitch?.mutedElements)
     }
 
     nonisolated private func isVirtualInput(_ device: InputDevice) -> Bool {
@@ -923,6 +956,17 @@ package final class MicMuteService: ObservableObject {
         var listedIDs: Set<AudioDeviceID> = []
         var unresolvedIDs: Set<AudioDeviceID> = []
         var inactiveIDs: Set<AudioDeviceID> = []
+
+        func explainsDeviceListChange(from previous: Self) -> Bool {
+            let unresolved = unresolvedIDs.union(previous.unresolvedIDs)
+            // An unreadable object can disappear from the resolved inputs
+            // without disconnecting. Only a change on an identified object
+            // can account for the notification.
+            let changedIDs = listedIDs.symmetricDifference(previous.listedIDs)
+            if changedIDs.contains(where: { !unresolved.contains($0) }) { return true }
+            let changedInputs = Set(devices).symmetricDifference(previous.devices)
+            return changedInputs.contains { !unresolved.contains($0.id) }
+        }
     }
 
     nonisolated private func inputInventory() -> InputInventory? {
@@ -1047,7 +1091,7 @@ package final class MicMuteService: ObservableObject {
         }
     }
 
-    nonisolated private func muteSwitchValue(of device: AudioDeviceID) -> UInt32? {
+    nonisolated private func readMuteSwitch(of device: AudioDeviceID) -> (value: UInt32?, mutedElements: ClosedRange<UInt32>?) {
         var main = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute,
                                                mScope: kAudioDevicePropertyScopeInput,
                                                mElement: kAudioObjectPropertyElementMain)
@@ -1055,7 +1099,7 @@ package final class MicMuteService: ObservableObject {
         var unreadable = false
         if environment.hal.hasProperty(device, &main) {
             if let value = controlValue(of: device, at: main) {
-                if value == 1 { return 1 }
+                if value == 1 { return (1, main.mElement...main.mElement) }
                 sawOpenSwitch = true
             } else {
                 unreadable = true
@@ -1064,7 +1108,8 @@ package final class MicMuteService: ObservableObject {
         // A channel switch only silences that channel. Without an engaged
         // main switch, every input channel needs a readable, engaged switch.
         var allMuted = true
-        for channel in 1...max(inputChannelCount(of: device), 1) {
+        let channels = 1...UInt32(clamping: max(inputChannelCount(of: device), 1))
+        for channel in channels {
             var address = main
             address.mElement = AudioObjectPropertyElement(channel)
             guard environment.hal.hasProperty(device, &address) else {
@@ -1081,9 +1126,8 @@ package final class MicMuteService: ObservableObject {
                 allMuted = false
             }
         }
-        if allMuted { return 1 }
-        if unreadable { return nil }
-        return sawOpenSwitch ? 0 : nil
+        if allMuted { return (1, channels) }
+        return (sawOpenSwitch && !unreadable ? 0 : nil, nil)
     }
 
     /// Legacy restores have no per-control snapshot. Even then, success
@@ -1376,17 +1420,23 @@ package final class MicMuteService: ObservableObject {
     /// A device-list change can cover an unplug and reconnect between reads.
     /// If the final inventory cannot account for the notifications, a reused
     /// ID and UID do not prove that its old listeners or quiet readings survived.
-    nonisolated private func observeDeviceList(_ inventory: InputInventory?, change: UInt64) {
+    /// Returns whether the registrations need renewal and a subsequent check.
+    nonisolated private func observeDeviceList(_ inventory: InputInventory?, change: UInt64) -> Bool {
         guard previousInventory == nil || change != observedDeviceListChange,
-              let inventory, inventory.unresolvedIDs.isEmpty else { return }
-        if let previousInventory, change &- observedDeviceListChange > 1
-            || (inventory.listedIDs == previousInventory.listedIDs
-                && Set(inventory.devices) == Set(previousInventory.devices)) {
-            listenersToRenew.formUnion(deviceListeners.keys)
-            quietInputs.removeAll()
+              let inventory else { return false }
+        defer {
+            previousInventory = inventory
+            observedDeviceListChange = change
         }
-        previousInventory = inventory
-        observedDeviceListChange = change
+        guard let previous = previousInventory else { return false }
+        let explained = change &- observedDeviceListChange == 1 && inventory.explainsDeviceListChange(from: previous)
+        let partial = !inventory.unresolvedIDs.isEmpty || !previous.unresolvedIDs.isEmpty
+        // A visible arrival can coincide with a same-ID reconnect hidden
+        // by a partial inventory. Its old registrations may already be gone.
+        guard !explained || partial else { return false }
+        listenersToRenew.formUnion(deviceListeners.keys)
+        if !explained { quietInputs.removeAll() }
+        return true
     }
 
     /// Runs on `halQueue`. Keep working listeners in place while the input
@@ -1469,8 +1519,11 @@ package final class MicMuteService: ObservableObject {
                 watch(kAudioDevicePropertyDeviceIsRunningSomewhere, scope: kAudioObjectPropertyScopeGlobal)
             }
         }
+        // Keep a listed but unreadable device's current listener until its
+        // identity is known and its replacement can be registered.
         for (listener, registration) in deviceListeners where wanted[listener] != registration.uid
-            || !registration.lifetime.isCurrent(generation) || listenersToRenew.contains(listener) {
+            || !registration.lifetime.isCurrent(generation)
+            || (listenersToRenew.contains(listener) && !inventory.unresolvedIDs.contains(listener.device)) {
             var address = listener.address
             if retireListener(registration.lifetime, on: listener.device, at: &address) {
                 deviceListeners.removeValue(forKey: listener)
