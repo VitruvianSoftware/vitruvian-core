@@ -81,11 +81,12 @@ enum DisplaySpeakerVolumeTests {
 
         @discardableResult
         func apply(_ change: BrightnessSupport.SpeakerChange,
-                   settings: MonitorVolumeKeySettings = MonitorVolumeKeySettings())
+                   settings: MonitorVolumeKeySettings = MonitorVolumeKeySettings(),
+                   unmuteCeiling: ((UInt16) -> UInt16)? = nil)
             -> (level: BrightnessSupport.SpeakerLevel, muted: Bool?)? {
             BrightnessSupport.applySpeakerChange(change, hasNativeMute: hasNativeMute,
                 unmutesLeavingZero: unmutesLeavingZero, keySettings: settings,
-                restore: &restore, needsUnmute: &needsUnmute,
+                unmuteCeiling: unmuteCeiling ?? settings.ceiling(for:), restore: &restore, needsUnmute: &needsUnmute,
                 read: { code in
                     if code == BrightnessSupport.audioVolumeCode { return (self.raw, self.maximum) }
                     guard let muted = self.muted else { return nil }

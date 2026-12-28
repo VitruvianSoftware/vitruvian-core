@@ -58,6 +58,10 @@ enum BrightnessRig {
         var ignoresSpeakerLevel = false
         /// The level some firmware puts back when it is unmuted.
         var levelOnUnmute: UInt16?
+        /// Takes the command that mutes and stays audible.
+        var ignoresMute = false
+        /// Runs once an unmute has landed, before the monitor answers again.
+        var afterUnmute: (() -> Void)?
         /// Runs at each speaker write, before it lands.
         var onSpeakerWrite: (() -> Void)?
         /// Every speaker write that reached the monitor, once per command:
@@ -122,8 +126,12 @@ enum BrightnessRig {
                         if !ignoresSpeakerLevel { speakerLevel = value }
                     } else if speakerMuted != nil {
                         speakerWrites.append(value == BrightnessSupport.audioMutedValue ? "mute:on" : "mute:off")
-                        speakerMuted = value == BrightnessSupport.audioMutedValue
-                        if value == BrightnessSupport.audioUnmutedValue, let levelOnUnmute { speakerLevel = levelOnUnmute }
+                        let mutes = value == BrightnessSupport.audioMutedValue
+                        if !mutes || !ignoresMute { speakerMuted = mutes }
+                        if value == BrightnessSupport.audioUnmutedValue {
+                            if let levelOnUnmute { speakerLevel = levelOnUnmute }
+                            afterUnmute?()
+                        }
                     }
                 }
                 lastPacket = packet

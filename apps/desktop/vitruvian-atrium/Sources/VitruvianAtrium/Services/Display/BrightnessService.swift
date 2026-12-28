@@ -3375,8 +3375,10 @@ package final class BrightnessService: ObservableObject {
     }
 
     /// `whileCurrent` is asked before every physical send: a write that
-    /// stopped being wanted while it waited for the bus is dropped.
+    /// stopped being wanted while it waited for the bus is dropped. With
+    /// `acceptPartialWrite`, one the monitor already took still counts.
     nonisolated private func ddcSend(to id: CGDirectDisplayID, service: CFTypeRef, chip: UInt32, packet: [UInt8],
+                                     acceptPartialWrite: Bool = false,
                                      whileCurrent: () -> Bool = { true }) -> Bool {
         guard let write = environment.hardware.writeI2C else { return false }
         paceDDCCommand(for: id)
@@ -3386,7 +3388,7 @@ package final class BrightnessService: ObservableObject {
         for attempt in 0...BrightnessSupport.retryAttempts {
             for _ in 0..<BrightnessSupport.writeCycles {
                 environment.hardware.pause(BrightnessSupport.writePauseMicroseconds)
-                guard whileCurrent() else { return false }
+                guard whileCurrent() else { return acceptPartialWrite && success }
                 let accepted = write(service, chip,
                                      BrightnessSupport.dataAddress,
                                      &bytes, UInt32(bytes.count)) == KERN_SUCCESS
@@ -3533,7 +3535,8 @@ package final class BrightnessService: ObservableObject {
                                       for id: CGDirectDisplayID,
                                       service: CFTypeRef,
                                       chip: UInt32,
-                                      classifyingChannel: Bool = false) -> DDCProbe {
+                                      classifyingChannel: Bool = false,
+                                      whileCurrent: () -> Bool = { true }) -> DDCProbe {
         guard let write = environment.hardware.writeI2C,
               let read = environment.hardware.readI2C else { return .dead }
         paceDDCCommand(for: id)
@@ -3548,6 +3551,7 @@ package final class BrightnessService: ObservableObject {
             var requestAccepted = false
             for _ in 0..<writeCycles {
                 environment.hardware.pause(BrightnessSupport.writePauseMicroseconds)
+                guard whileCurrent() else { return .dead }
                 if write(service, chip,
                          BrightnessSupport.dataAddress,
                          &request, UInt32(request.count)) == KERN_SUCCESS {
@@ -3556,6 +3560,7 @@ package final class BrightnessService: ObservableObject {
                 }
             }
             environment.hardware.pause(BrightnessSupport.readPauseMicroseconds)
+            guard whileCurrent() else { return .dead }
             var reply = [UInt8](repeating: 0, count: BrightnessSupport.replyLength)
             if requestAccepted, read(service, chip, 0,
                     &reply, UInt32(reply.count)) == KERN_SUCCESS,
@@ -3681,12 +3686,12 @@ package final class BrightnessService: ObservableObject {
         drainPendingAudio()
     }
 
-    nonisolated private func isCurrentSpeakerChange(_ job: SpeakerJob, checkingLevel: Bool = true) -> Bool {
+    nonisolated private func isCurrentSpeakerChange(_ job: SpeakerJob) -> Bool {
         let target = job.target
         return stateLock.withLock {
             audioLifetime == target.connectionGeneration && audioRoutes[target.displayID]?.path == target.path
                 && (target.deviceID == nil || target.outputGeneration == audioOutputGeneration)
-                && (!checkingLevel || job.levelRevision == nil || job.levelRevision == speakerLevelRevisions[target.path, default: 0])
+                && (job.levelRevision == nil || job.levelRevision == speakerLevelRevisions[target.path, default: 0])
         }
     }
 
@@ -3697,12 +3702,19 @@ package final class BrightnessService: ObservableObject {
         let id = target.displayID
         let hardware = environment.hardware
         guard let route = stateLock.withLock({ audioRoutes[id] }), route.path == target.path else { return nil }
-        func current(checkingLevel: Bool = true) -> Bool {
+        func originalMonitorIsConnected() -> Bool {
+            let connected = stateLock.withLock {
+                guard audioLifetime == target.connectionGeneration, let live = audioRoutes[id] else { return false }
+                return live.path == route.path && live.fingerprint == route.fingerprint
+                    && live.service === route.service && live.chipAddress == route.chipAddress
+            }
+            return connected && restorationDisplayFingerprint(id) == route.fingerprint
+                && hardware.activeDisplays().contains(id) && !hardware.isAsleep(id)
+        }
+        func current() -> Bool {
             guard wantsMonitorVolume,
                   !job.requiresKeys || environment.defaults[Preferences.displayVolumeKeysEnabled],
-                  isCurrentSpeakerChange(job, checkingLevel: checkingLevel),
-                  restorationDisplayFingerprint(id) == route.fingerprint,
-                  hardware.activeDisplays().contains(id), !hardware.isAsleep(id) else { return false }
+                  isCurrentSpeakerChange(job), originalMonitorIsConnected() else { return false }
             guard let device = target.deviceID else { return true }
             let sound = environment.soundOutput
             guard let output = sound.current(), output.id == device,
@@ -3718,33 +3730,39 @@ package final class BrightnessService: ObservableObject {
         var needsUnmute = pendingSpeakerUnmutes[target.path] == target.connectionGeneration
         // A key obeys the step and limits; a slider reaches the whole range.
         let keySettings = job.requiresKeys ? monitorVolumeKeySettings : MonitorVolumeKeySettings()
+        func unmuteCeiling(_ maximum: UInt16) -> UInt16 {
+            let original = keySettings.ceiling(for: maximum)
+            guard job.requiresKeys else { return original }
+            return min(original, monitorVolumeKeySettings.ceiling(for: maximum))
+        }
         var sentUnmute = false
         let result = BrightnessSupport.applySpeakerChange(job.change, hasNativeMute: route.hasNativeMute,
-            unmutesLeavingZero: route.unmutesLeavingZero, keySettings: keySettings, restore: &restore,
-            needsUnmute: &needsUnmute, read: { code in
-                guard current(), !sentUnmute || !job.requiresKeys || self.monitorVolumeKeySettings == keySettings,
-                      case let .replied(value, maximum) = self.ddcProbe(code, for: id, service: route.service,
-                                                                       chip: route.chipAddress)
-                else { return nil }
+            unmutesLeavingZero: route.unmutesLeavingZero, keySettings: keySettings, unmuteCeiling: unmuteCeiling,
+            restore: &restore, needsUnmute: &needsUnmute, read: { code in
+                guard sentUnmute || current() else { return nil }
+                let reply = self.ddcProbe(code, for: id, service: route.service, chip: route.chipAddress,
+                                          whileCurrent: originalMonitorIsConnected)
+                guard case let .replied(value, maximum) = reply else { return nil }
                 return (value, maximum)
             }, write: { code, value in
                 let packet = BrightnessSupport.writePacket(code: code, value: value)
+                let unmutes = code == BrightnessSupport.audioMuteCode && value == BrightnessSupport.audioUnmutedValue
+                let mutes = code == BrightnessSupport.audioMuteCode && value == BrightnessSupport.audioMutedValue
                 let accepted = self.ddcSend(to: id, service: route.service, chip: route.chipAddress,
-                                            packet: packet) {
-                    // Settings can change while the bus is pacing a write. A
-                    // protective re-mute still belongs to the original target.
-                    let mutes = code == BrightnessSupport.audioMuteCode && value == BrightnessSupport.audioMutedValue
-                    return current(checkingLevel: !(sentUnmute && mutes))
-                        && (!job.requiresKeys || mutes || self.monitorVolumeKeySettings == keySettings)
+                                            packet: packet, acceptPartialWrite: unmutes) {
+                    // Once the monitor has accepted unmute, finish protecting that
+                    // connection even if the keys now belong to another output.
+                    if sentUnmute && (mutes || (code == BrightnessSupport.audioVolumeCode && value == 0)) {
+                        return originalMonitorIsConnected()
+                    }
+                    return current() && (!job.requiresKeys || mutes || self.monitorVolumeKeySettings == keySettings)
                 }
-                if accepted, code == BrightnessSupport.audioMuteCode, value == BrightnessSupport.audioUnmutedValue {
-                    sentUnmute = true
-                }
+                if accepted, unmutes { sentUnmute = true }
                 return accepted
             })
         pendingSpeakerUnmutes[target.path] = needsUnmute ? target.connectionGeneration : nil
         speakerRestoreLevels[target.path] = restore
-        guard let result else { return nil }
+        guard let result, current() else { return nil }
         let panel = BrightnessSupport.SpeakerTarget(displayID: id, path: target.path,
                                                    connectionGeneration: target.connectionGeneration)
         return BrightnessDisplay.Audio(target: panel, volume: result.level.volume, muted: result.muted)
