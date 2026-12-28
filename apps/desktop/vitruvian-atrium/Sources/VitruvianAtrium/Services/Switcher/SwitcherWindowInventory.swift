@@ -47,7 +47,7 @@ package final class SwitcherWindowInventory {
     private let discoveryQueue = DispatchQueue(label: "com.vitruviansoftware.vitruvian.switcher.discovery", qos: .utility)
     private let titles = SwitcherWindowTitles()
 
-    var onReady: (() -> Void)?
+    var onReady: (([SwitcherItem]) -> Void)?
     private(set) var isReady = false
 
     func start() {
@@ -161,6 +161,7 @@ package final class SwitcherWindowInventory {
             frontmostPID: frontmostPID,
             focusedWindowID: focused,
             displayScope: displayScope)
+        titles.refreshUnobserved(in: list.items, accessibilityGranted: Permissions.shared.accessibility)
         return (list, focused)
     }
 
@@ -335,6 +336,7 @@ package final class SwitcherWindowInventory {
             terminatedDuringRefresh.contains(item.pid) || terminatedDuringRefresh.contains(item.windowOwnerPID)
                 || item.windowID.map { destroyedDuringRefresh.contains($0) } == true
         }
+        let refreshedItems = updated.items
         if let pids {
             let retained = remembered.items.filter { !pids.contains($0.pid) }
             updated.items = retained + updated.items
@@ -351,6 +353,6 @@ package final class SwitcherWindowInventory {
         setFallbackPolling(!observesWindowEvents || !watching)
         titles.update(updated.accessibilityElements)
         isReady = true
-        onReady?()
+        onReady?(refreshedItems)
     }
 }

@@ -283,10 +283,13 @@ package final class AppSwitcher: ObservableObject {
 
     private init() {
         SessionActivity.shared.onChange { [weak self] _ in self?.syncWithPreferences() }
-        windowInventory.onReady = { [weak self] in
-            guard let self,
-                  let generation = self.routeLock.withLock({ self.routePendingSessionStart?.generation }) else { return }
-            self.beginPendingSession(generation: generation)
+        windowInventory.onReady = { [weak self] items in
+            guard let self else { return }
+            if let generation = self.routeLock.withLock({ self.routePendingSessionStart?.generation }) {
+                self.beginPendingSession(generation: generation)
+            } else {
+                self.updateSessionTitles(from: items)
+            }
         }
     }
 
@@ -1546,6 +1549,19 @@ package final class AppSwitcher: ObservableObject {
         isSearchPinned = true
         recomputeLayouts(for: windows)
         resizePanel()
+    }
+
+    private func updateSessionTitles(from current: [SwitcherItem]) {
+        guard sessionActive, let retitled = SwitcherSupport.adoptingTitles(from: current, in: sessionItems) else { return }
+        sessionItems = retitled
+        let previousIDs = windows.map(\.id)
+        applySearchFilter(preferredItemID: selectedItemID)
+        if !windows.lazy.map(\.id).elementsEqual(previousIDs) {
+            // A stationary pointer may now be over a different document.
+            hoveredWindowIndex = nil
+            hoverAnchor = NSEvent.mouseLocation
+            cancelIconRowEdgeHover()
+        }
     }
 
     private func applySearchFilter(preferredItemID: String?) {
