@@ -101,6 +101,7 @@ enum MixerInputVolumeContract {
         nonisolated(unsafe) static var streamChannels: [UInt32: [UInt32]] = [:]
         nonisolated(unsafe) static var streamReadFails = false
         nonisolated(unsafe) static var afterWrite: (() -> Void)?
+        nonisolated(unsafe) static var afterGainRead: [Key: () -> Void] = [:]
         nonisolated(unsafe) static var afterUIDRead: (() -> Void)?
         nonisolated(unsafe) static var current: UInt32 = 10
         nonisolated(unsafe) static var uids: [UInt32: String] = [:]
@@ -220,6 +221,7 @@ enum MixerInputVolumeContract {
             streamChannels = [:]
             streamReadFails = false
             afterWrite = nil
+            afterGainRead = [:]
             afterUIDRead = nil
             processes = []
             processListReads = 0
@@ -306,6 +308,7 @@ enum MixerInputVolumeContract {
             if readFails.contains(k) { return -1 }
             if let v = levels[k] {
                 p.storeBytes(of: v, as: Float.self)
+                afterGainRead.removeValue(forKey: k)?()
                 return noErr
             }
             switch a.pointee.mSelector {
@@ -413,26 +416,48 @@ enum MixerInputVolumeContract {
         @discardableResult
         static func RemovePropertyListener(
             _ d: UInt32, _ a: UnsafePointer<AudioObjectPropertyAddress>,
-            _ cb: AudioObjectPropertyListenerProc, _ client: UnsafeMutableRawPointer?
+            _ cb: @escaping AudioObjectPropertyListenerProc, _ client: UnsafeMutableRawPointer?
         ) -> OSStatus {
             let key = Key(d, a.pointee)
             listenerRemovals.append(key)
             if failedListenerRemovals.contains(key) { return kAudioHardwareNotReadyError }
-            procs[key] = nil
+            if let entries = procs[key], !entries.isEmpty {
+                let procedure = unsafeBitCast(cb, to: UInt.self)
+                guard let index = entries.firstIndex(where: {
+                    unsafeBitCast($0.0, to: UInt.self) == procedure && $0.1 == client
+                }) else {
+                    return kAudioHardwareIllegalOperationError
+                }
+                var remaining = entries
+                remaining.remove(at: index)
+                procs[key] = remaining.isEmpty ? nil : remaining
+            }
             removals += 1
             afterListenerRemoval.removeValue(forKey: key)?()
             return noErr
         }
+        static func soleListenerClient(for key: Key) -> UnsafeMutableRawPointer? {
+            guard let registered = procs[key], registered.count == 1 else { return nil }
+            return registered[0].1
+        }
         /// The callback a listener registered now would still get after it is
         /// gone: one CoreAudio had already queued.
-        static func pendingNotification(for key: Key) -> (() -> Void)? {
+        static func pendingNotification(for key: Key, changes: [Key]? = nil) -> (() -> Void)? {
             guard let registered = procs[key], !registered.isEmpty else { return nil }
-            return { call(registered, for: key) }
+            let changed = changes ?? [key]
+            guard !changed.isEmpty, changed.allSatisfy({ $0.d == key.d }) else { return nil }
+            let addresses = changed.map { AudioObjectPropertyAddress(mSelector: $0.s, mScope: $0.scope, mElement: $0.e) }
+            return {
+                addresses.withUnsafeBufferPointer { buffer in
+                    guard let first = buffer.baseAddress else { return }
+                    for (proc, client) in registered { _ = proc(key.d, UInt32(buffer.count), first, client) }
+                }
+            }
         }
         @discardableResult
-        static func notifyIfRegistered(_ key: Key) -> Bool {
-            guard let registered = procs[key], !registered.isEmpty else { return false }
-            call(registered, for: key)
+        static func notifyIfRegistered(_ key: Key, changes: [Key]? = nil) -> Bool {
+            guard let notify = pendingNotification(for: key, changes: changes) else { return false }
+            notify()
             return true
         }
         /// Calls back each listener registered at `key`, as CoreAudio does.
@@ -457,6 +482,9 @@ enum MixerInputVolumeContract {
     static func run(_ suite: TestSuite) {
         func check(_ condition: @autoclosure () -> Bool, _ name: String) {
             suite.expect(condition(), name)
+        }
+        func signal(_ key: Key) {
+            check(HAL.notifyIfRegistered(key), "the HAL delivers the registered property notification")
         }
         func near(_ x: Double?, _ y: Double) -> Bool { x.map { abs($0 - y) < 0.0001 } ?? false }
         // What the floating confirmation says, in the app's language.
@@ -1919,6 +1947,8 @@ enum MixerInputVolumeContract {
         let text = L10n.shared.s
         let microphone = HAL.key(10)
         let secondInput = HAL.key(20)
+        let devicesChanged = HAL.key(AudioObjectID(kAudioObjectSystemObject), 0, kAudioHardwarePropertyDevices,
+                                     scope: kAudioObjectPropertyScopeGlobal)
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let callPID: Int32 = ownPID == 4242 ? 4243 : 4242
         func prepare(_ followCalls: Bool? = true) {
@@ -2165,8 +2195,6 @@ enum MixerInputVolumeContract {
                          "a fresh unmute on the returning headset restores the original saved level")
         }
 
-        let devicesChanged = HAL.key(AudioObjectID(kAudioObjectSystemObject), 0, kAudioHardwarePropertyDevices,
-                                     scope: kAudioObjectPropertyScopeGlobal)
         let otherStreams = HAL.key(30, 0, kAudioDevicePropertyStreams)
         enum Reconnect: CaseIterable {
             case headsetOnly, withNewDevice, oldGainAfterList, oldGainDuringRemoval, oldGainDuringRegistration
@@ -2240,6 +2268,254 @@ enum MixerInputVolumeContract {
         }
         let defaultInput = HAL.key(AudioObjectID(kAudioObjectSystemObject), 0, kAudioHardwarePropertyDefaultInputDevice,
                                    scope: kAudioObjectPropertyScopeGlobal)
+        let channelGain = HAL.key(10, 3)
+        enum GainDelivery: CaseIterable { case afterConfirmation, oldAtAdd, newAtAdd, pendingAtRemoval, noNotification }
+        for delivery in GainDelivery.allCases {
+            prepare()
+            HAL.devices = [10, 20]
+            HAL.streamChannels[10] = [3]
+            HAL.levels[channelGain] = 0.625
+            HAL.levels[secondInput] = 0.75
+            mute()
+            record()
+            guard let oldGain = HAL.pendingNotification(for: channelGain) else {
+                suite.expect(false, "the original channel has a gain listener")
+                continue
+            }
+            HAL.writes = []
+            if delivery == .pendingAtRemoval {
+                // The sweep already read the quiet channel under its original registration.
+                HAL.afterGainRead[secondInput] = {
+                    oldGain()
+                    HAL.levels[channelGain] = nil
+                }
+            } else {
+                HAL.levels[channelGain] = nil
+            }
+            // A normal sweep discovers the disappearing property without a device-list or layout callback.
+            suite.expect(HAL.notifyIfRegistered(defaultInput), "the HAL requests an inventory check")
+            Queue.main.run()
+            HAL.muteQueue.run()
+            suite.expect(!HAL.listeners.contains(channelGain) && HAL.afterGainRead[secondInput] == nil,
+                         "the obsolete registration is removed even when its delivery is already queued")
+            if delivery != .pendingAtRemoval { Queue.drain() }
+
+            HAL.levels[channelGain] = 0
+            if delivery != .afterConfirmation {
+                HAL.afterListenerAdd[channelGain] = {
+                    HAL.levels[channelGain] = 0.8
+                    if delivery == .oldAtAdd { oldGain() }
+                    if delivery == .newAtAdd {
+                        suite.expect(HAL.notifyIfRegistered(channelGain), "the replacement reports gain during its installation")
+                    }
+                }
+            }
+            if delivery == .pendingAtRemoval {
+                // Preference sync reconciles listeners while the first sweep is still awaiting publication.
+                HAL.muteService.syncWithPreferences()
+                HAL.muteQueue.run()
+                suite.expect(HAL.listeners.contains(channelGain), "the replacement is installed before the queued notice is processed")
+            }
+            notifyRegistered(defaultInput)
+            suite.expect(HAL.listeners.contains(channelGain) && HAL.afterListenerAdd[channelGain] == nil,
+                         "the same channel address is registered again on the same input")
+            if delivery == .afterConfirmation {
+                suite.expect(HAL.levels[channelGain] == 0 && HAL.muteService.isMuted,
+                             "the replacement channel has settled at zero before the old callback arrives")
+                HAL.levels[channelGain] = 0.8
+                oldGain()
+                Queue.drain()
+            }
+            suite.expect(HAL.muteService.isMuted && HAL.levels[microphone] == 0 && HAL.levels[channelGain] == 0
+                         && HAL.levels[secondInput] == 0 && !HAL.writes.contains(secondInput) && Feedback.messages.isEmpty,
+                         "a replaced channel cannot release mute from an unconfirmed opening or an old delivery (\(delivery))")
+            HAL.levels[channelGain] = 0.7
+            notifyRegistered(channelGain)
+            suite.expect(!HAL.muteService.isMuted && HAL.levels[microphone] == 0.5 && HAL.levels[channelGain] == 0.625
+                         && HAL.levels[secondInput] == 0.75 && Feedback.messages == [text.micUnmutedHUD],
+                         "a new delivery from the confirmed replacement restores the saved gains")
+        }
+
+        prepare()
+        mute()
+        let retiredGain = HAL.pendingNotification(for: microphone)
+        let oldClient = HAL.soleListenerClient(for: microphone)
+        suite.expect(AudioListenerClients.owner(of: oldClient) === HAL.muteService,
+                     "the original gain listener has a registered service owner")
+        HAL.failedListenerRemovals = [microphone]
+        HAL.muteService.unmuteForTeardown()
+        Queue.drain()
+        suite.expect(oldClient != nil && HAL.soleListenerClient(for: microphone) == oldClient
+                     && AudioListenerClients.owner(of: oldClient) == nil,
+                     "the refused HAL removal retains the opaque client but releases its owner registration")
+        suite.expect(retiredGain != nil && HAL.notifyIfRegistered(microphone) && Queue.main.work.isEmpty
+                     && !HAL.muteService.isMuted && HAL.levels[microphone] == 0.5,
+                     "a refused removal can still deliver after teardown without waking the main queue")
+        HAL.failedListenerRemovals = []
+        HAL.listenerAdds = []
+        HAL.listenerRemovals = []
+        mute()
+        let newClient = HAL.soleListenerClient(for: microphone)
+        suite.expect(newClient != oldClient && AudioListenerClients.owner(of: newClient) === HAL.muteService,
+                     "reactivation registers a distinct opaque client owned by the service")
+        record()
+        HAL.levels[microphone] = 0.8
+        retiredGain?()
+        Queue.drain()
+        suite.expect(HAL.listenerRemovals.contains(microphone) && HAL.listenerAdds.contains(microphone)
+                     && HAL.muteService.isMuted && HAL.levels[microphone] == 0 && Feedback.messages.isEmpty,
+                     "reactivation replaces the retired listener and rejects its old delivery as an unmute")
+        HAL.levels[microphone] = 0.7
+        notifyRegistered(microphone)
+        suite.expect(!HAL.muteService.isMuted && HAL.levels[microphone] == 0.5 && Feedback.messages == [text.micUnmutedHUD],
+                     "the replacement gain listener follows the next real click after reactivation")
+        suite.expect(newClient != nil && !HAL.listeners.contains(microphone) && AudioListenerClients.owner(of: newClient) == nil,
+                     "unmute releases the replacement's HAL registration and registry entry")
+
+        prepare()
+        HAL.devices = [10, 20]
+        HAL.streamChannels[10] = [3]
+        let firstChannel = HAL.key(10, 1)
+        HAL.levels[firstChannel] = 0.25
+        HAL.levels[channelGain] = 0.625
+        HAL.levels[secondInput] = 0.75
+        mute()
+        record()
+        HAL.writes = []
+        HAL.levels[channelGain] = 0.8
+        suite.expect(HAL.notifyIfRegistered(firstChannel, changes: [firstChannel, channelGain]),
+                     "the first channel's registration delivers a mixed address array")
+        Queue.drain()
+        suite.expect(HAL.muteService.isMuted && HAL.levels[firstChannel] == 0 && HAL.levels[channelGain] == 0
+                     && HAL.levels[secondInput] == 0 && !HAL.writes.contains(secondInput) && Feedback.messages.isEmpty,
+                     "an extra address in another channel's delivery cannot authorize the open channel")
+        HAL.levels[channelGain] = 0.7
+        suite.expect(HAL.notifyIfRegistered(channelGain, changes: [firstChannel, channelGain]),
+                     "the third channel's own registration reports its changed gain in a mixed delivery")
+        Queue.drain()
+        suite.expect(!HAL.muteService.isMuted && HAL.levels[firstChannel] == 0.25 && HAL.levels[channelGain] == 0.625
+                     && HAL.levels[secondInput] == 0.75 && Feedback.messages == [text.micUnmutedHUD],
+                     "the registration's own address remains valid within a mixed callback")
+
+        for topology in [HAL.key(10, 0, kAudioDevicePropertyStreams),
+                         HAL.key(10, 0, kAudioObjectPropertyControlList, scope: kAudioObjectPropertyScopeGlobal)] {
+            prepare()
+            HAL.devices = [10, 20]
+            HAL.streamChannels[10] = [3]
+            HAL.levels[channelGain] = 0.625
+            HAL.levels[secondInput] = 0.75
+            mute()
+            record()
+            let delayedTopology = HAL.pendingNotification(for: topology)
+            HAL.levels[channelGain] = 0.8
+            HAL.writes = []
+            suite.expect(HAL.notifyIfRegistered(channelGain, changes: [channelGain, topology]),
+                         "the gain listener reports the opening and a structural change in one delivery")
+            Queue.drain()
+            suite.expect(delayedTopology != nil && HAL.muteService.isMuted && HAL.levels[microphone] == 0
+                         && HAL.levels[channelGain] == 0 && HAL.levels[secondInput] == 0
+                         && !HAL.writes.contains(secondInput) && Feedback.messages.isEmpty,
+                         "the mixed delivery keeps both inputs muted before the dedicated topology callback arrives")
+            delayedTopology?()
+            Queue.drain()
+            suite.expect(HAL.muteService.isMuted && !HAL.writes.contains(secondInput) && Feedback.messages.isEmpty,
+                         "the delayed topology delivery cannot release the other input")
+            HAL.levels[channelGain] = 0.7
+            notifyRegistered(channelGain)
+            suite.expect(!HAL.muteService.isMuted && HAL.levels[microphone] == 0.5 && HAL.levels[channelGain] == 0.625
+                         && HAL.levels[secondInput] == 0.75 && Feedback.messages == [text.micUnmutedHUD],
+                         "the next confirmed gain click restores both inputs after a mixed structural delivery")
+        }
+
+        prepare()
+        HAL.devices = [10, 20]
+        HAL.levels[secondInput] = 0.75
+        mute()
+        record()
+        HAL.writes = []
+        var deliveries = 0
+        var deliveriesBeforeSilence: Int?
+        func changeGainDuringRead() {
+            deliveries += 1
+            HAL.levels[microphone] = deliveries.isMultiple(of: 2) ? 0.7 : 0.9
+            suite.expect(HAL.notifyIfRegistered(microphone), "the active gain listener reports the changing level")
+            if deliveries < 48 { HAL.afterGainRead[microphone] = changeGainDuringRead }
+        }
+        HAL.afterGainRead[microphone] = changeGainDuringRead
+        HAL.afterWrite = {
+            if HAL.levels[microphone] == 0 { deliveriesBeforeSilence = deliveries }
+            HAL.afterGainRead[microphone] = nil
+        }
+        HAL.levels[microphone] = 0.7
+        notifyRegistered(microphone)
+        suite.expect((1...16).contains(deliveriesBeforeSilence ?? 0) && HAL.muteService.isMuted
+                     && HAL.levels[microphone] == 0 && HAL.levels[secondInput] == 0
+                     && !HAL.writes.contains(secondInput) && Feedback.messages.isEmpty,
+                     "a continuously changing gain is silenced after bounded work while callbacks are still arriving")
+        HAL.levels[microphone] = 0.7
+        notifyRegistered(microphone)
+        suite.expect(!HAL.muteService.isMuted && HAL.levels[microphone] == 0.5
+                     && HAL.levels[secondInput] == 0.75 && Feedback.messages == [text.micUnmutedHUD],
+                     "the first stable click after the gain callback storm restores both inputs")
+
+        enum DuringScan: CaseIterable {
+            case beforeHeadsetRead, afterHeadsetRead, defaultInputOnly, rereadQuietChannel, processLookup, quietNoticeBeforeLookup
+        }
+        for moment in DuringScan.allCases {
+            prepare()
+            HAL.devices = moment == .beforeHeadsetRead || moment == .defaultInputOnly ? [20, 10] : [10, 20]
+            HAL.streamChannels[10] = [3]
+            HAL.levels[firstChannel] = 0.25
+            HAL.levels[channelGain] = 0.625
+            HAL.levels[secondInput] = 0.75
+            mute()
+            record()
+            var delivered = false
+            func clickThirdChannel() {
+                HAL.levels[channelGain] = 0.8
+                delivered = HAL.notifyIfRegistered(channelGain)
+            }
+            switch moment {
+            case .beforeHeadsetRead, .afterHeadsetRead, .defaultInputOnly:
+                HAL.afterGainRead[secondInput] = clickThirdChannel
+                notifyRegistered(moment == .defaultInputOnly ? defaultInput : secondInput)
+            case .rereadQuietChannel:
+                HAL.afterGainRead[secondInput] = {
+                    suite.expect(HAL.notifyIfRegistered(firstChannel), "the quiet first channel notifies after its initial read")
+                    HAL.afterGainRead[firstChannel] = clickThirdChannel
+                }
+                notifyRegistered(defaultInput)
+            case .processLookup, .quietNoticeBeforeLookup:
+                HAL.levels[firstChannel] = 0.7
+                HAL.writes = []
+                if moment == .quietNoticeBeforeLookup {
+                    suite.expect(HAL.levels[channelGain] == 0 && HAL.notifyIfRegistered(channelGain),
+                                 "the third channel reports zero in the same batch as the first channel's opening")
+                }
+                HAL.afterProcessListRead = {
+                    HAL.levels[firstChannel] = 0
+                    if moment == .processLookup {
+                        clickThirdChannel()
+                    } else {
+                        HAL.levels[channelGain] = 0.8
+                    }
+                }
+                notifyRegistered(firstChannel)
+                if moment == .quietNoticeBeforeLookup {
+                    suite.expect(HAL.afterProcessListRead == nil && HAL.muteService.isMuted && HAL.levels[microphone] == 0
+                                 && HAL.levels[firstChannel] == 0 && HAL.levels[channelGain] == 0 && HAL.levels[secondInput] == 0
+                                 && !HAL.writes.contains(secondInput) && Feedback.messages.isEmpty,
+                                 "a third-channel opening without a new callback cannot reuse its earlier quiet notification")
+                    clickThirdChannel()
+                    Queue.drain()
+                }
+            }
+            suite.expect(delivered && !HAL.muteService.isMuted && HAL.levels[microphone] == 0.5
+                         && HAL.levels[firstChannel] == 0.25 && HAL.levels[channelGain] == 0.625
+                         && HAL.levels[secondInput] == 0.75 && Feedback.messages == [text.micUnmutedHUD],
+                         "the new third-channel click during \(moment) restores all saved gains without a second click")
+        }
+
         let deviceChanges = [
             HAL.key(10, 0, kAudioDevicePropertyDeviceIsAlive, scope: kAudioObjectPropertyScopeGlobal),
             HAL.key(10, 0, kAudioDevicePropertyDeviceHasChanged, scope: kAudioObjectPropertyScopeGlobal),
