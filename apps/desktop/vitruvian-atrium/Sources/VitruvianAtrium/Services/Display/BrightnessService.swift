@@ -179,6 +179,11 @@ package final class BrightnessService: ObservableObject {
         let chipAddress: UInt32
         let hasNativeMute: Bool
         let unmutesLeavingZero: Bool
+
+        var sliderEndpoint: SpeakerSliderFeedback.Endpoint {
+            let id = registryEntryID == 0 ? nil : registryEntryID
+            return .init(registryEntryID: id, fallbackService: id == nil ? service : nil, chipAddress: chipAddress)
+        }
     }
 
     private struct Route {
@@ -3667,15 +3672,18 @@ package final class BrightnessService: ObservableObject {
 
     /// A confirmed drag can still be held when the monitor disconnects or another control moves it.
     private func confirmSliderWrite(_ request: SpeakerSliderFeedback.Request, target: BrightnessSupport.SpeakerTarget,
-                                    requiresKeys: Bool) {
+                                    requiresKeys: Bool, confirmation: SpeakerSliderFeedback.Confirmation) {
         request.confirmed { [weak self] in
             let id = target.displayID
             let hardware = self?.environment.hardware
             guard let self, let hardware, self.acceptsSpeakerTarget(target, requiresKeys: requiresKeys),
                   let route = self.stateLock.withLock({
                       self.speakerSliderIntents[target.path] === request ? self.audioRoutes[id] : nil
-                  }), route.path == target.path, self.restorationDisplayFingerprint(id) == route.fingerprint,
+                  }), route.path == target.path,
+                  confirmation.endpoint.matches(route.sliderEndpoint, confirmedOwnWrite: confirmation.wrote),
+                  self.restorationDisplayFingerprint(id) == route.fingerprint,
                   hardware.activeDisplays().contains(id), !hardware.isAsleep(id) else { return }
+            if let entryID = confirmation.endpoint.registryEntryID, !hardware.endpointIsConnected(entryID) { return }
             self.environment.soundOutput.playVolumeFeedback()
         }
     }
@@ -3719,7 +3727,8 @@ package final class BrightnessService: ObservableObject {
 
     /// The work queue is done with the change in flight: publish what the
     /// monitor read back, if the change still matters, and start the next.
-    private func finishSpeakerChange(_ result: (audio: BrightnessDisplay.Audio, confirmsSliderWrite: Bool)?) {
+    private func finishSpeakerChange(_ result: (audio: BrightnessDisplay.Audio,
+                                                sliderConfirmation: SpeakerSliderFeedback.Confirmation?)?) {
         guard let pending = inFlightAudio else { return }
         let target = pending.job.target
         let current = isCurrentSpeakerChange(pending.job)
@@ -3728,8 +3737,9 @@ package final class BrightnessService: ObservableObject {
             if displays[index].audio != result?.audio { displays[index].audio = result?.audio }
             if result == nil { refresh(force: true) }
         }
-        if current, result?.confirmsSliderWrite == true, let feedback = pending.sliderFeedback {
-            confirmSliderWrite(feedback, target: target, requiresKeys: pending.job.requiresKeys)
+        if current, let confirmation = result?.sliderConfirmation, let feedback = pending.sliderFeedback {
+            confirmSliderWrite(feedback, target: target, requiresKeys: pending.job.requiresKeys,
+                               confirmation: confirmation)
         }
         pending.completion(current && result != nil)
         inFlightAudio = nil
@@ -3749,11 +3759,12 @@ package final class BrightnessService: ObservableObject {
     /// change while the paced read/write is waiting must not transfer it.
     nonisolated private func writeSpeakers(_ job: SpeakerJob,
                                            sliderWrites: SpeakerSliderFeedback.Writes? = nil)
-        -> (audio: BrightnessDisplay.Audio, confirmsSliderWrite: Bool)? {
+        -> (audio: BrightnessDisplay.Audio, sliderConfirmation: SpeakerSliderFeedback.Confirmation?)? {
         let target = job.target
         let id = target.displayID
         let hardware = environment.hardware
         guard let route = stateLock.withLock({ audioRoutes[id] }), route.path == target.path else { return nil }
+        var wrote = false
         var volumeMaximum: UInt16 = 0
         var sentUnmute = false
         func canVerifyUnmute() -> Bool { hardware.endpointIsConnected(route.registryEntryID) }
@@ -3785,6 +3796,7 @@ package final class BrightnessService: ObservableObject {
             }
         }
         guard current() else { return nil }
+        sliderWrites?.begin(on: route.sliderEndpoint)
         var restore = speakerRestoreLevels[target.path]
         var needsUnmute = pendingSpeakerUnmutes[target.path] == target.connectionGeneration
         // A key obeys the step and limits; a slider reaches the whole range.
@@ -3818,6 +3830,7 @@ package final class BrightnessService: ObservableObject {
                     return current() && (!job.requiresKeys || mutes || self.monitorVolumeKeySettings == keySettings)
                 }
                 if accepted {
+                    wrote = true
                     if code == BrightnessSupport.audioVolumeCode {
                         sliderWrites?.volume = BrightnessSupport.SpeakerLevel((value, volumeMaximum))
                     } else if code == BrightnessSupport.audioMuteCode {
@@ -3840,7 +3853,8 @@ package final class BrightnessService: ObservableObject {
                                                    connectionGeneration: target.connectionGeneration)
         let confirmed = sliderWrites?.volume == result.level
             || (sliderWrites?.muted != nil && sliderWrites?.muted == result.muted)
-        return (BrightnessDisplay.Audio(target: panel, volume: result.level.volume, muted: result.muted), confirmed)
+        return (BrightnessDisplay.Audio(target: panel, volume: result.level.volume, muted: result.muted),
+                confirmed ? (route.sliderEndpoint, wrote) : nil)
     }
 
     /// A volume key no monitor claimed while the sound leaves through one:

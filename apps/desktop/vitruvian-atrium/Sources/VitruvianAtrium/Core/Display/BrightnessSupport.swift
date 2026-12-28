@@ -1300,12 +1300,44 @@ package enum BrightnessSupport {
 /// Each mounted slider waits for both the end of its edit and the monitor's
 /// confirmation of its last request. Either can arrive first.
 package final class SpeakerSliderFeedback {
+    package struct Endpoint: @unchecked Sendable {
+        package let registryEntryID: UInt64?
+        package let fallbackService: CFTypeRef?
+        package let chipAddress: UInt32
+
+        package init(registryEntryID: UInt64?, fallbackService: CFTypeRef?, chipAddress: UInt32) {
+            self.registryEntryID = registryEntryID
+            self.fallbackService = fallbackService
+            self.chipAddress = chipAddress
+        }
+
+        package func matches(_ live: Self, confirmedOwnWrite: Bool = false) -> Bool {
+            guard chipAddress == live.chipAddress else { return false }
+            if let id = registryEntryID, let liveID = live.registryEntryID {
+                return id == liveID
+            }
+            // A rescan can wrap the same proxy again. An unidentified wrapper
+            // cannot inherit another's write, but this request can confirm its own.
+            return confirmedOwnWrite || fallbackService === live.fallbackService
+        }
+    }
+
+    package typealias Confirmation = (endpoint: Endpoint, wrote: Bool)
+
     /// Consecutive requests from one drag can land on the same hardware step.
     /// Only the serial DDC queue records and verifies these writes.
     package final class Writes: @unchecked Sendable {
+        private var endpoint: Endpoint?
         package var volume: BrightnessSupport.SpeakerLevel?
         package var muted: Bool?
         package init() {}
+
+        package func begin(on endpoint: Endpoint) {
+            guard self.endpoint?.matches(endpoint) != true else { return }
+            self.endpoint = endpoint
+            volume = nil
+            muted = nil
+        }
     }
 
     package final class Request: @unchecked Sendable {

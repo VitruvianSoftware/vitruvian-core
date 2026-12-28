@@ -118,6 +118,7 @@ enum DisplaySpeakerVolumeTests {
         discoveryChecks(suite)
         queueChecks(suite)
         sliderFeedbackChecks(suite)
+        sliderEndpointChangeChecks(suite)
         routingChecks(suite)
         settingChecks(suite)
     }
@@ -743,6 +744,119 @@ enum DisplaySpeakerVolumeTests {
             desk.drain()
             suite.expect(monitor.speakerLevel == 50 && desk.speakerFeedbackClicks == 0,
                          "accepting the new volume but failing to release the zero latch cannot sound a click")
+        }
+    }
+
+    private static func sliderEndpointChangeChecks(_ suite: TestSuite) {
+        enum Rescan { case beforeFinalRequest, beforeFinalRead, beforeRelease }
+        let chip = BrightnessSupport.ddcChipAddress(epicProviderClass: nil)
+        let converterChip = BrightnessSupport.ddcChipAddress(
+            epicProviderClass: BrightnessSupport.hdmiConverterProviderClass)
+        let routes: [(firstID: UInt64?, scannedID: UInt64?, address: UInt32)] = [
+            (1, 2, chip), (1, 1, chip), (nil, nil, chip), (1, 1, converterChip),
+        ]
+        func makeDesk(registryEntryID: UInt64?) -> (Rig.Desk, BrightnessService, Rig.Display, Rig.Monitor) {
+            let desk = Rig.Desk()
+            desk.defaults.set(true, forKey: DefaultsKey.displayVolumeEnabled)
+            let monitor = Rig.Monitor(current: 50)
+            monitor.speakerLevel = 40
+            monitor.speakerMuted = false
+            let display = Rig.Display(id: id, monitor: monitor)
+            display.registryEntryID = registryEntryID
+            desk.displays = [display]
+            desk.screenNames = [id: "Monitor A"]
+            let service = BrightnessService(environment: desk.environment)
+            service.start()
+            desk.drain()
+            return (desk, service, display, monitor)
+        }
+        func rescan(_ desk: Rig.Desk, _ service: BrightnessService, _ display: Rig.Display,
+                    id: UInt64?, address: UInt32) -> Rig.Monitor {
+            let replacement = Rig.Monitor(current: 50)
+            replacement.speakerLevel = 80
+            replacement.speakerMuted = false
+            replacement.behindConverter = address != chip
+            display.monitor = replacement
+            display.registryEntryID = id
+            service.refresh(force: true)
+            desk.drain()
+            return replacement
+        }
+
+        for timing in [Rescan.beforeFinalRequest, .beforeFinalRead, .beforeRelease] {
+            for (firstID, scannedID, address) in routes {
+                let (desk, service, display, firstMonitor) = makeDesk(registryEntryID: firstID)
+                defer { desk.tearDown() }
+                let feedback = SpeakerSliderFeedback()
+                func currentTarget() -> BrightnessSupport.SpeakerTarget { audio(service)!.target }
+                func set(_ value: Double) {
+                    service.requestSpeakers(.set(volume: value, muted: nil), target: currentTarget(),
+                                            sliderFeedback: feedback.request())
+                }
+                feedback.editingChanged(true)
+                set(0.8)
+                desk.drain()
+                if timing == .beforeFinalRequest {
+                    _ = rescan(desk, service, display, id: scannedID, address: address)
+                }
+                if timing == .beforeFinalRead {
+                    _ = rescan(desk, service, display, id: scannedID, address: address)
+                }
+                set(0.801)
+                desk.drain()
+                if timing == .beforeRelease {
+                    _ = rescan(desk, service, display, id: scannedID, address: address)
+                }
+                feedback.editingChanged(false)
+                let sameEndpoint = firstID != nil && firstID == scannedID && address == chip
+                suite.expect(firstMonitor.speakerWrites == ["volume:80"]
+                             && desk.speakerFeedbackClicks == (sameEndpoint ? 1 : 0),
+                             "a rounded final read can confirm only its original endpoint (\(firstID as Any) -> \(scannedID as Any), address \(address), \(timing))")
+                if timing == .beforeFinalRequest, scannedID == 2 {
+                    let priorClicks = desk.speakerFeedbackClicks
+                    let secondMonitor = display.monitor!
+                    feedback.editingChanged(true)
+                    set(0.65)
+                    feedback.editingChanged(false)
+                    desk.drain()
+                    suite.expect(secondMonitor.speakerWrites == ["volume:65"]
+                                 && desk.speakerFeedbackClicks == priorClicks + 1,
+                                 "the replacement monitor can confirm and sound its own slider write")
+                }
+            }
+        }
+
+        let feedback = SpeakerSliderFeedback()
+        for (roundedFinalValue, freshWrapper) in [(false, false), (true, false), (false, true)] {
+            let (desk, service, display, monitor) = makeDesk(registryEntryID: nil)
+            defer { desk.tearDown() }
+            let target = audio(service)!.target
+            feedback.editingChanged(true)
+            service.requestSpeakers(.set(volume: 0.8, muted: nil), target: target, sliderFeedback: feedback.request())
+            desk.drain()
+            if roundedFinalValue {
+                service.requestSpeakers(.set(volume: 0.801, muted: nil), target: target, sliderFeedback: feedback.request())
+                desk.drain()
+            }
+            if freshWrapper {
+                _ = rescan(desk, service, display, id: nil, address: chip)
+            }
+            feedback.editingChanged(false)
+            suite.expect(monitor.speakerWrites == ["volume:80"] && desk.speakerFeedbackClicks == 1,
+                         "a confirmed write still clicks without a registry entry ID (rounded final: \(roundedFinalValue), fresh wrapper: \(freshWrapper))")
+        }
+
+        do {
+            let (desk, service, display, monitor) = makeDesk(registryEntryID: 1)
+            defer { desk.tearDown() }
+            let target = audio(service)!.target
+            feedback.editingChanged(true)
+            service.requestSpeakers(.set(volume: 0.8, muted: nil), target: target, sliderFeedback: feedback.request())
+            desk.drain()
+            display.registryEntryID = 2
+            feedback.editingChanged(false)
+            suite.expect(monitor.speakerWrites == ["volume:80"] && desk.speakerFeedbackClicks == 0,
+                         "unplugging the confirmed endpoint before the route refresh revokes the release click")
         }
     }
 
