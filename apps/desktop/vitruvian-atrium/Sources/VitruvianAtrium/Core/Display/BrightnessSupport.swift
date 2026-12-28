@@ -1296,3 +1296,64 @@ package enum BrightnessSupport {
         return best.serviceOrdinal
     }
 }
+
+/// Each mounted slider waits for both the end of its edit and the monitor's
+/// confirmation of its last request. Either can arrive first.
+package final class SpeakerSliderFeedback {
+    /// Consecutive requests from one drag can land on the same hardware step.
+    /// Only the serial DDC queue records and verifies these writes.
+    package final class Writes: @unchecked Sendable {
+        package var volume: BrightnessSupport.SpeakerLevel?
+        package var muted: Bool?
+        package init() {}
+    }
+
+    package final class Request: @unchecked Sendable {
+        private weak var owner: SpeakerSliderFeedback?
+        package private(set) weak var previous: Request?
+        package var writes = Writes()
+
+        fileprivate init(owner: SpeakerSliderFeedback, previous: Request?) {
+            self.owner = owner
+            self.previous = previous
+        }
+
+        package func confirmed(_ play: @escaping () -> Void) {
+            guard let owner, owner.latest === self else { return }
+            owner.playOnRelease = play
+            owner.playIfReady()
+        }
+    }
+
+    private var editing = false
+    private var latest: Request?
+    private var playOnRelease: (() -> Void)?
+
+    package init() {}
+
+    package func request() -> Request {
+        // Arrow keys and accessibility actions may send a single value write.
+        let request = Request(owner: self, previous: editing ? latest : nil)
+        latest = request
+        playOnRelease = nil
+        return request
+    }
+
+    package func editingChanged(_ editing: Bool) {
+        if editing { cancel() }
+        self.editing = editing
+        playIfReady()
+    }
+
+    package func cancel() {
+        editing = false
+        latest = nil
+        playOnRelease = nil
+    }
+
+    private func playIfReady() {
+        guard !editing, let play = playOnRelease else { return }
+        cancel()
+        play()
+    }
+}

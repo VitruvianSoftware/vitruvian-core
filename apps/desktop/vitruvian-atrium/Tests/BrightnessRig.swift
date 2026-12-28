@@ -54,8 +54,13 @@ enum BrightnessRig {
         var speakerMaximum: UInt16 = 100
         /// The MCCS mute; nil when the monitor has no such control.
         var speakerMuted: Bool?
+        /// What an unmuted speaker reports on the mute control (2 by MCCS, 0 on zero-latched monitors).
+        var speakerUnmutedReads = BrightnessSupport.audioUnmutedValue
         /// Takes speaker volume writes and then keeps its old level.
         var ignoresSpeakerLevel = false
+        var rejectsSpeakerVolume = false
+        var rejectsSpeakerUnmute = false
+        var answersSpeakerVolumeRead = true
         /// The level some firmware puts back when it is unmuted.
         var levelOnUnmute: UInt16?
         /// Takes the command that mutes and stays audible.
@@ -120,11 +125,14 @@ enum BrightnessRig {
                packet[2] == BrightnessSupport.audioVolumeCode || packet[2] == BrightnessSupport.audioMuteCode {
                 let value = UInt16(packet[3]) << 8 | UInt16(packet[4])
                 if packet != lastPacket {
-                    onSpeakerWrite?()
                     if packet[2] == BrightnessSupport.audioVolumeCode {
+                        if rejectsSpeakerVolume { return 1 }
+                        onSpeakerWrite?()
                         speakerWrites.append("volume:\(value)")
                         if !ignoresSpeakerLevel { speakerLevel = value }
                     } else if speakerMuted != nil {
+                        if value == BrightnessSupport.audioUnmutedValue && rejectsSpeakerUnmute { return 1 }
+                        onSpeakerWrite?()
                         speakerWrites.append(value == BrightnessSupport.audioMutedValue ? "mute:on" : "mute:off")
                         let mutes = value == BrightnessSupport.audioMutedValue
                         if !mutes || !ignoresMute { speakerMuted = mutes }
@@ -151,11 +159,12 @@ enum BrightnessRig {
                 speakerRequest = nil
                 guard answersReads, let level = speakerLevel else { return 1 }
                 if code == BrightnessSupport.audioVolumeCode {
+                    guard answersSpeakerVolumeRead else { return 1 }
                     return reply(code: code, current: level, maximum: speakerMaximum, into: bytes, count: count)
                 }
                 guard let muted = speakerMuted else { return 1 }
                 return reply(code: code, current: muted ? BrightnessSupport.audioMutedValue
-                                                        : BrightnessSupport.audioUnmutedValue,
+                                                        : speakerUnmutedReads,
                              maximum: 2, into: bytes, count: count)
             }
             guard answersReads, requested else { return 1 }
@@ -294,6 +303,7 @@ enum BrightnessRig {
         /// may have changed, and whether the volume keys may have.
         var soundRouteChanges = 0
         var volumeKeyChanges = 0
+        var speakerFeedbackClicks = 0
         private var soundOutputChanged: (@MainActor () -> Void)?
         var isWatchingSoundOutput: Bool { soundOutputChanged != nil }
 
@@ -384,7 +394,8 @@ enum BrightnessRig {
                     return { [unowned self] in self.soundOutputChanged = nil }
                 },
                 routeChanged: { [unowned self] in self.soundRouteChanges += 1 },
-                keysChanged: { [unowned self] in self.volumeKeyChanges += 1 })
+                keysChanged: { [unowned self] in self.volumeKeyChanges += 1 },
+                playVolumeFeedback: { [unowned self] in self.speakerFeedbackClicks += 1 })
         }
 
         private var hardware: BrightnessService.Hardware {

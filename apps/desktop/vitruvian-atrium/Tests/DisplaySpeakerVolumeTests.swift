@@ -117,6 +117,7 @@ enum DisplaySpeakerVolumeTests {
         transactionChecks(suite)
         discoveryChecks(suite)
         queueChecks(suite)
+        sliderFeedbackChecks(suite)
         routingChecks(suite)
         settingChecks(suite)
     }
@@ -520,6 +521,228 @@ enum DisplaySpeakerVolumeTests {
             desk.drain()
             suite.expect(refused == false && monitor.speakerWrites.isEmpty,
                          "a key change is refused while the volume keys are not given to the monitor")
+        }
+    }
+
+    private static func sliderFeedbackChecks(_ suite: TestSuite) {
+        func connect(level: UInt16 = 40, maximum: UInt16 = 100, muted: Bool? = false,
+                     unmutedReads: UInt16 = BrightnessSupport.audioUnmutedValue, keys: Bool = false)
+            -> (Rig.Desk, BrightnessService, Rig.Display, Rig.Monitor, BrightnessSupport.SpeakerTarget) {
+            let desk = Rig.Desk()
+            desk.defaults.set(true, forKey: DefaultsKey.displayVolumeEnabled)
+            desk.defaults.set(keys, forKey: DefaultsKey.displayVolumeKeysEnabled)
+            let monitor = Rig.Monitor(current: 50)
+            monitor.speakerLevel = level
+            monitor.speakerMaximum = maximum
+            monitor.speakerMuted = muted
+            monitor.speakerUnmutedReads = unmutedReads
+            let display = Rig.Display(id: id, monitor: monitor)
+            desk.displays = [display]
+            desk.screenNames = [id: "Monitor A"]
+            desk.soundOutput = Device(id: 31, name: "Monitor A", transport: kAudioDeviceTransportTypeHDMI)
+            let service = BrightnessService(environment: desk.environment)
+            service.start()
+            desk.drain()
+            let target = audio(service)!.target
+            return (desk, service, display, monitor, target)
+        }
+        func set(_ service: BrightnessService, _ target: BrightnessSupport.SpeakerTarget,
+                 _ feedback: SpeakerSliderFeedback, _ volume: Double,
+                 completion: @escaping (Bool) -> Void = { _ in }) {
+            service.requestSpeakers(.set(volume: volume, muted: nil), target: target,
+                                    sliderFeedback: feedback.request(), completion: completion)
+        }
+
+        let feedback = SpeakerSliderFeedback()
+        for releaseFirst in [false, true] {
+            for (muted, unmutedReads): (Bool?, UInt16) in [
+                (true, BrightnessSupport.audioUnmutedValue),
+                (nil, BrightnessSupport.audioUnmutedValue),
+                (false, 0),
+            ] {
+                let (desk, service, _, monitor, target) = connect(
+                    level: 0, muted: muted, unmutedReads: unmutedReads, keys: releaseFirst)
+                defer { desk.tearDown() }
+                desk.defaults.set(5, forKey: DefaultsKey.ddcVolumeMaximum)
+                feedback.editingChanged(true)
+                set(service, target, feedback, 0.6)
+                if releaseFirst { feedback.editingChanged(false) } else { desk.drain() }
+                suite.expect(desk.speakerFeedbackClicks == 0,
+                             "the speaker slider waits for both release and confirmation")
+                // Only the selected output changed. This row still controls the same monitor.
+                desk.playThrough(Device(id: 32, name: "Other", transport: kAudioDeviceTransportTypeHDMI))
+                if releaseFirst { desk.drain() } else { feedback.editingChanged(false) }
+                feedback.editingChanged(false)
+                suite.expect(monitor.speakerLevel == 60 && desk.speakerFeedbackClicks == 1,
+                             "native mute, volume-only and zero-latched monitors click once on a manual adjustment")
+            }
+        }
+
+        for (level, raw): (Double, UInt16) in [(0, 0), (1, 10), (0.41, 4)] {
+            let (desk, service, _, monitor, target) = connect(level: raw, maximum: 10, muted: nil)
+            defer { desk.tearDown() }
+            feedback.editingChanged(true)
+            set(service, target, feedback, level)
+            feedback.editingChanged(false)
+            desk.drain()
+            suite.expect(monitor.speakerWrites.isEmpty && desk.speakerFeedbackClicks == 0,
+                         "an endpoint or a rounded value already on the monitor makes no sound")
+        }
+
+        do {
+            let (desk, service, _, monitor, target) = connect()
+            defer { desk.tearDown() }
+            feedback.editingChanged(true)
+            feedback.editingChanged(false)
+            suite.expect(desk.speakerFeedbackClicks == 0, "releasing without setting any volume stays silent")
+            set(service, target, feedback, 0.7)
+            desk.drain()
+            suite.expect(monitor.speakerLevel == 70 && desk.speakerFeedbackClicks == 1,
+                         "a keyboard or accessibility adjustment without drag callbacks clicks after confirmation")
+        }
+
+        do {
+            let (desk, service, _, monitor, target) = connect()
+            defer { desk.tearDown() }
+            feedback.editingChanged(true)
+            var replaced: [Bool] = []
+            set(service, target, feedback, 0.5)
+            set(service, target, feedback, 0.6) { replaced.append($0) }
+            set(service, target, feedback, 0.7)
+            suite.expect(replaced == [false] && desk.speakerFeedbackClicks == 0,
+                         "a coalesced setter completes synchronously")
+            feedback.editingChanged(false)
+            desk.drain()
+            suite.expect(monitor.speakerWrites == ["volume:70"] && desk.speakerFeedbackClicks == 1,
+                         "the newest setter survives the superseded callback without writing again on release")
+            feedback.editingChanged(true)
+            set(service, target, feedback, 0.8)
+            desk.drain()
+            set(service, target, feedback, 0.801)
+            feedback.editingChanged(false)
+            desk.drain()
+            suite.expect(desk.speakerFeedbackClicks == 2 && monitor.speakerWrites.count == 2,
+                         "a final setter on the same hardware step preserves the drag's single confirmed change")
+        }
+
+        for (beforeReadback, rejectFinalRead) in [(false, false), (true, false), (false, true)] {
+            let (desk, service, _, monitor, target) = connect()
+            defer { desk.tearDown() }
+            feedback.editingChanged(true)
+            if beforeReadback {
+                monitor.onSpeakerWrite = {
+                    monitor.onSpeakerWrite = nil
+                    MainActor.assumeIsolated { set(service, target, feedback, 0.801) }
+                }
+            }
+            set(service, target, feedback, 0.8)
+            if !desk.work.pending.isEmpty { desk.work.pending.removeFirst()() }
+            if !beforeReadback { set(service, target, feedback, 0.801) }
+            monitor.answersSpeakerVolumeRead = !rejectFinalRead
+            feedback.editingChanged(false)
+            desk.drain()
+            suite.expect(desk.speakerFeedbackClicks == (rejectFinalRead ? 0 : 1) && monitor.speakerLevel == 80
+                         && monitor.speakerWrites == ["volume:80"],
+                         "an in-flight change requires the last setter's readback (before readback: \(beforeReadback), read fails: \(rejectFinalRead))")
+        }
+
+        do {
+            let (desk, service, _, monitor, target) = connect()
+            defer { desk.tearDown() }
+            feedback.editingChanged(true)
+            set(service, target, feedback, 0.7)
+            desk.drain()
+            service.requestSpeakers(.set(volume: 0.8, muted: nil), target: target)
+            desk.drain()
+            set(service, target, feedback, 0.801)
+            feedback.editingChanged(false)
+            desk.drain()
+            suite.expect(desk.speakerFeedbackClicks == 0 && monitor.speakerWrites == ["volume:70", "volume:80"],
+                         "a final no-op cannot borrow an earlier drag change superseded by another control")
+        }
+
+        do {
+            let (desk, service, _, monitor, target) = connect()
+            defer { desk.tearDown() }
+            feedback.editingChanged(true)
+            set(service, target, feedback, 0.5)
+            desk.drain()
+            desk.defaults.set(false, forKey: DefaultsKey.displayVolumeEnabled)
+            service.syncSpeakers()
+            desk.drain()
+            var refused: Bool?
+            set(service, target, feedback, 0.7) { refused = $0 }
+            desk.defaults.set(true, forKey: DefaultsKey.displayVolumeEnabled)
+            service.syncSpeakers()
+            desk.drain()
+            feedback.editingChanged(false)
+            suite.expect(refused == false && desk.speakerFeedbackClicks == 0 && monitor.speakerWrites.count == 1,
+                         "a synchronously refused final setter revokes the earlier success before release")
+        }
+
+        for invalidate: (Rig.Desk, BrightnessService, Rig.Display) -> Void in [
+            { desk, service, _ in desk.displays = []; service.refresh(force: true); desk.drain() },
+            { _, _, display in display.fingerprint = "another-monitor" },
+            { _, _, display in display.asleep = true },
+            { _, service, _ in service.requestSpeakers(.set(volume: nil, muted: true), target: audio(service)!.target) },
+            { _, _, _ in feedback.cancel() },
+        ] {
+            let (desk, service, display, _, target) = connect()
+            defer { desk.tearDown() }
+            feedback.editingChanged(true)
+            set(service, target, feedback, 0.7)
+            desk.drain()
+            invalidate(desk, service, display)
+            feedback.editingChanged(false)
+            desk.drain()
+            suite.expect(desk.speakerFeedbackClicks == 0,
+                         "a removed target, cancelled edit or newer intent revokes a waiting click")
+        }
+
+        do {
+            let (desk, service, _, _, target) = connect()
+            defer { desk.tearDown() }
+            feedback.editingChanged(true)
+            set(service, target, feedback, 0.7)
+            feedback.editingChanged(false)
+            feedback.editingChanged(true)
+            desk.drain()
+            feedback.editingChanged(false)
+            suite.expect(desk.speakerFeedbackClicks == 0,
+                         "starting another drag invalidates a released edit awaiting its readback")
+        }
+
+        for interrupt: (Rig.Desk, BrightnessService, Rig.Monitor) -> Void in [
+            { _, _, monitor in monitor.rejectsSpeakerVolume = true },
+            { _, _, monitor in monitor.ignoresSpeakerLevel = true },
+            { _, _, monitor in monitor.speakerMaximum = 0 },
+            { desk, service, _ in desk.defaults.set(false, forKey: DefaultsKey.displayVolumeEnabled); service.syncSpeakers() },
+            { desk, service, _ in desk.displays = []; service.refresh(force: true) },
+            { _, _, _ in feedback.cancel() },
+        ] {
+            let (desk, service, _, monitor, target) = connect()
+            defer { desk.tearDown() }
+            feedback.editingChanged(true)
+            set(service, target, feedback, 0.5)
+            desk.drain()
+            set(service, target, feedback, 0.7)
+            feedback.editingChanged(false)
+            interrupt(desk, service, monitor)
+            desk.drain()
+            suite.expect(desk.speakerFeedbackClicks == 0,
+                         "a failed or cancelled final level stays silent even after an earlier level succeeded")
+        }
+
+        do {
+            let (desk, service, _, monitor, target) = connect(level: 0, muted: false, unmutedReads: 0)
+            defer { desk.tearDown() }
+            monitor.rejectsSpeakerUnmute = true
+            feedback.editingChanged(true)
+            set(service, target, feedback, 0.5)
+            feedback.editingChanged(false)
+            desk.drain()
+            suite.expect(monitor.speakerLevel == 50 && desk.speakerFeedbackClicks == 0,
+                         "accepting the new volume but failing to release the zero latch cannot sound a click")
         }
     }
 
