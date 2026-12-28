@@ -536,6 +536,9 @@ enum SwitcherModelFeatureTests {
                      && SwitcherSupport.ownersWithUnobservedTitles(in: [cover, report], observed: [11: [1]], ownPID: 5)
                         == [11],
                      "a watched window stops asking, and a refused sibling keeps asking")
+        suite.expect(SwitcherSupport.ownersWithUnobservedTitles(in: [cover], observed: [11: [1]], pending: [11], ownPID: 5)
+                        == [11],
+                     "a watch being replaced asks for a read until it is back")
     }
 
     static func run(_ suite: TestSuite) {

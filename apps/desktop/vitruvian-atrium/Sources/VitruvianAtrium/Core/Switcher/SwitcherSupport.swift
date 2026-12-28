@@ -913,13 +913,15 @@ package enum SwitcherSupport {
     }
 
     /// The processes with a listed window whose title nothing watches, so
-    /// their titles have to be read again. The app's own need no watching.
+    /// their titles have to be read again. One whose watch is still being set
+    /// up counts as unwatched. The app's own need no watching.
     package static func ownersWithUnobservedTitles(in items: [SwitcherItem], observed: [pid_t: Set<CGWindowID>],
-                                                   ownPID: pid_t) -> Set<pid_t> {
+                                                   pending: Set<pid_t> = [], ownPID: pid_t) -> Set<pid_t> {
         Set(items.compactMap { item -> pid_t? in
-            guard let id = item.windowID, item.pid != ownPID, item.windowOwnerPID != ownPID,
-                  observed[item.windowOwnerPID]?.contains(id) != true else { return nil }
-            return item.windowOwnerPID
+            let owner = item.windowOwnerPID
+            guard let id = item.windowID, item.pid != ownPID, owner != ownPID,
+                  pending.contains(owner) || observed[owner]?.contains(id) != true else { return nil }
+            return owner
         })
     }
 

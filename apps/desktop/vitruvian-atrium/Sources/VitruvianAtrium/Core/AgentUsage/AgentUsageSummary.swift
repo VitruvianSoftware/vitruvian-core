@@ -126,6 +126,8 @@ package struct AgentBucket: Equatable, Identifiable {
     package var byProvider: [AgentProvider: AgentTotals] = [:]
     package var observedCursorActivity = false
     package var id: Date { start }
+    /// Any use at all, including Cursor replies that came without token counts.
+    package var hasActivity: Bool { observedCursorActivity || byProvider.values.contains { $0.requests > 0 } }
 
     package var total: AgentTotals {
         byProvider.values.reduce(into: AgentTotals(includesUnmeteredCursorActivity: observedCursorActivity)) { $0 += $1 }

@@ -70,10 +70,17 @@ package enum MicMuteSupport {
         package enum Gain: Sendable { case unavailable, unreadable, silent, audible }
         package let gain: Gain
         package let muteSwitch: UInt32?
+        /// Gain addresses actually read at or below the silence threshold.
+        package let silentGains: Set<String>
+        /// Mute elements actually observed engaged: the main switch or all channels.
+        package let mutedElements: ClosedRange<UInt32>?
 
-        package init(gain: Gain, muteSwitch: UInt32?) {
+        package init(gain: Gain, muteSwitch: UInt32?, silentGains: Set<String> = [],
+                     mutedElements: ClosedRange<UInt32>? = nil) {
             self.gain = gain
             self.muteSwitch = muteSwitch
+            self.silentGains = silentGains
+            self.mutedElements = mutedElements
         }
 
         package var isSilenced: Bool {

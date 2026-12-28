@@ -200,6 +200,11 @@ enum CursorAgentTests {
                      && unknown.days.allSatisfy { !$0.total.hasPartialCost } && unknown.hours.allSatisfy { !$0.total.hasPartialCost }
                      && unknown.usage(.week).projects.allSatisfy { !$0.totals.hasPartialCost },
                      "a replay without a reliable date qualifies the period and map without guessing its day, hour or project row")
+        let observedOnly = Int(calendar.startOfDay(for: now).timeIntervalSince1970 / 60) - 3 * 1440
+        let quiet = snapshot([CursorTranscriptActivity(project: "current", minutes: IndexSet(integer: observedOnly), undatedThrough: now)])
+        suite.expect(quiet.days.suffix(5).map(\.hasActivity) == [false, true, true, true, true]
+                     && quiet.days.suffix(4).first?.total.requests == 0,
+                     "a dated Cursor reply without counters makes its day active, and an undated one makes none")
         let expiredMinute = Int(mixed.days[0].start.timeIntervalSince1970 / 60) - 1
         let outside = snapshot([CursorTranscriptActivity(project: "previous", minutes: IndexSet(integer: expiredMinute))])
         suite.expect(!outside.hasPartialCost(.month) && !outside.historyTotal().hasPartialCost,
