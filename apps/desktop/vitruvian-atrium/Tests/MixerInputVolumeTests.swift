@@ -86,6 +86,8 @@ enum MixerInputVolumeContract {
         /// Every add and remove the services asked for, in order, failed or not.
         nonisolated(unsafe) static var listenerAdds: [Key] = []
         nonisolated(unsafe) static var listenerRemovals: [Key] = []
+        nonisolated(unsafe) static var afterListenerAdd: [Key: () -> Void] = [:]
+        nonisolated(unsafe) static var afterListenerRemoval: [Key: () -> Void] = [:]
         nonisolated(unsafe) static var failedListenerKeys: Set<Key> = []
         nonisolated(unsafe) static var failedListenerRemovals: Set<Key> = []
         nonisolated(unsafe) static var listenerFails = false
@@ -198,6 +200,8 @@ enum MixerInputVolumeContract {
             writes = []
             listenerAdds = []
             listenerRemovals = []
+            afterListenerAdd = [:]
+            afterListenerRemoval = [:]
             failedListenerKeys = []
             failedListenerRemovals = []
             procs = [:]
@@ -404,6 +408,7 @@ enum MixerInputVolumeContract {
             listenerAdds.append(key)
             if listenerFails || failedListenerKeys.contains(key) { return -1 }
             procs[key, default: []].append((cb, client))
+            afterListenerAdd.removeValue(forKey: key)?()
             return noErr
         }
         @discardableResult
@@ -416,7 +421,14 @@ enum MixerInputVolumeContract {
             if failedListenerRemovals.contains(key) { return kAudioHardwareNotReadyError }
             procs[key] = nil
             removals += 1
+            afterListenerRemoval.removeValue(forKey: key)?()
             return noErr
+        }
+        /// The callback a listener registered now would still get after it is
+        /// gone: one CoreAudio had already queued.
+        static func pendingNotification(for key: Key) -> (() -> Void)? {
+            guard let registered = procs[key], !registered.isEmpty else { return nil }
+            return { call(registered, for: key) }
         }
         @discardableResult
         static func notifyIfRegistered(_ key: Key) -> Bool {
@@ -1632,11 +1644,10 @@ enum MixerInputVolumeContract {
         suite.expect(original == expected, "mute watches topology and only the controls present on the physical input")
         expectCalls("the first mute installs each listener once", adding: original)
 
-        for _ in 0..<5 { notify(gain) }
         HAL.levels[gain] = 0.8
         notify(gain)
         suite.expect(HAL.levels[gain] == 0, "the next gain notification still silences a physical microphone")
-        expectCalls("separate notifications and re-muting gain keep existing listeners")
+        expectCalls("re-muting gain keeps existing listeners")
 
         HAL.muteElements[channelSwitch] = nil
         HAL.failedListenerRemovals = [channelSwitch]
@@ -1679,8 +1690,15 @@ enum MixerInputVolumeContract {
         let expanded = HAL.listeners
         suite.expect(original.isSubset(of: expanded) && expanded.contains(thirdChannel) && expanded.contains(headset),
                      "an arriving headset and an additional input channel are watched")
-        let extra = expanded.subtracting(original)
-        expectCalls("a larger input layout registers only the new listeners", adding: extra)
+        let expandedInputListeners = expanded.filter { $0.d != system }
+        expectCalls("a device arrival renews existing input listeners once and registers the new controls",
+                    adding: expandedInputListeners, removing: inputListeners)
+
+        let sweepsAfterArrival = HAL.muteService.applyGeneration
+        for _ in 0..<5 { notify(headset) }
+        suite.expect(HAL.muteService.applyGeneration == sweepsAfterArrival + 5 && HAL.listeners == expanded,
+                     "each gain notification after renewal settles in one sweep")
+        expectCalls("repeated gain notifications between device-list changes keep the renewed listeners")
 
         let uid = HAL.key(10, 0, kAudioDevicePropertyDeviceUID, scope: global)
         let streams = HAL.key(10, 0, kAudioDevicePropertyStreams)
@@ -1711,7 +1729,8 @@ enum MixerInputVolumeContract {
         HAL.levels[thirdChannel] = nil
         notify(devicesChanged)
         suite.expect(HAL.listeners == original, "departed inputs and channels lose their listeners")
-        expectCalls("a smaller input layout removes only the departed listeners", removing: extra)
+        expectCalls("a device departure removes old input listeners and registers the remaining controls once",
+                    adding: inputListeners, removing: expandedInputListeners)
 
         HAL.uids[10] = "replacement input"
         HAL.levels[gain] = 0.625
@@ -1824,6 +1843,26 @@ enum MixerInputVolumeContract {
             suite.expect(service.isMuted && HAL.levels[gain] == 0 && HAL.listeners.contains(gain),
                          "a listed device that regains streams or becomes alive reopens no microphone")
         }
+
+        let service = startMute()
+        Queue.drain()
+        let inputListeners = HAL.listeners.filter { $0.d == 10 }
+        HAL.devices.append(20)
+        HAL.levels[HAL.key(20)] = 0.75
+        HAL.readFails = [uid]
+        HAL.failedListenerKeys = inputListeners
+        HAL.listenerRemovals = []
+        notify(devicesChanged)
+        suite.expect(inputListeners.isSubset(of: HAL.listeners) && inputListeners.isDisjoint(with: HAL.listenerRemovals),
+                     "partial discovery preserves live listeners on an input that cannot accept new registrations")
+        HAL.readFails = []
+        HAL.failedListenerKeys = []
+        HAL.listenerAdds = []
+        HAL.levels[gain] = 0.8
+        notify(gain)
+        suite.expect(service.isMuted && HAL.levels[gain] == 0 && inputListeners.isSubset(of: HAL.listeners)
+                     && Set(HAL.listenerRemovals) == inputListeners && Set(HAL.listenerAdds) == inputListeners,
+                     "the preserved gain listener triggers mute and deferred renewal once the input is readable")
 
         let failures: [(label: String, data: Set<Key>, size: Set<Key>)] = [
             ("UID", [uid], []), ("input streams", [], [streams]), ("device list", [devicesChanged], []),
@@ -2123,6 +2162,154 @@ enum MixerInputVolumeContract {
                          "a fresh unmute on the returning headset restores the original saved level")
         }
 
+        let devicesChanged = HAL.key(AudioObjectID(kAudioObjectSystemObject), 0, kAudioHardwarePropertyDevices,
+                                     scope: kAudioObjectPropertyScopeGlobal)
+        let otherStreams = HAL.key(30, 0, kAudioDevicePropertyStreams)
+        enum Reconnect: CaseIterable {
+            case headsetOnly, withNewDevice, oldGainAfterList, oldGainDuringRemoval, oldGainDuringRegistration
+        }
+        func checkReconnect(_ reconnect: Reconnect, followCalls: Bool, partialInventory: Bool) {
+            prepare(followCalls)
+            HAL.devices = [10, 20, 30]
+            // Exercise both a partial first inventory and an input that
+            // becomes unreadable only when the headset reconnects.
+            if partialInventory && !followCalls { HAL.sizeReadFails = [otherStreams] }
+            HAL.levels[secondInput] = 0.75
+            mute()
+            record()
+
+            guard let oldGain = HAL.pendingNotification(for: microphone) else {
+                suite.expect(false, "the headset has a gain listener before disconnecting")
+                return
+            }
+            HAL.dropListeners(forDevice: 10)
+            if reconnect != .headsetOnly { HAL.devices.append(40) }
+            if partialInventory { HAL.sizeReadFails = [otherStreams] }
+            HAL.levels[microphone] = 0.8
+            HAL.writes = []
+            var reopenedDuringRenewal = false
+            let reopen = {
+                reopenedDuringRenewal = HAL.levels[microphone] == 0
+                HAL.levels[microphone] = 0.9
+                if reconnect != .withNewDevice { oldGain() }
+            }
+            switch reconnect {
+            case .withNewDevice, .oldGainDuringRemoval: HAL.afterListenerRemoval[microphone] = reopen
+            case .oldGainDuringRegistration: HAL.afterListenerAdd[microphone] = reopen
+            case .headsetOnly, .oldGainAfterList: break
+            }
+            suite.expect(HAL.notifyIfRegistered(devicesChanged), "the HAL announces the headset reconnection")
+            if reconnect == .oldGainAfterList { oldGain() }
+            Queue.drain()
+            if reconnect != .headsetOnly && reconnect != .oldGainAfterList {
+                suite.expect(reopenedDuringRenewal, "the headset reopened after being silenced during listener renewal")
+            }
+            suite.expect(HAL.muteService.isMuted && HAL.levels[microphone] == 0
+                            && HAL.levels[secondInput] == 0 && !HAL.writes.contains(secondInput)
+                            && Feedback.messages.isEmpty,
+                         "\(reconnect) keeps both inputs muted (partial inventory: \(partialInventory), follow calls: \(followCalls))")
+
+            HAL.levels[microphone] = 0.7
+            suite.expect(HAL.notifyIfRegistered(microphone), "the reconnected headset delivers its next gain change")
+            Queue.drain()
+            if followCalls {
+                suite.expect(!HAL.muteService.isMuted && HAL.levels[microphone] == 0.5
+                                && HAL.levels[secondInput] == 0.75 && Feedback.messages == [text.micUnmutedHUD],
+                             "a fresh unmute from the call restores both saved gains after reconnect")
+            } else {
+                suite.expect(HAL.muteService.isMuted && HAL.levels[microphone] == 0
+                                && HAL.levels[secondInput] == 0 && Feedback.messages.isEmpty,
+                             "with call following off, the next gain change still leaves both inputs muted")
+            }
+        }
+
+        for partialInventory in [false, true] {
+            for followCalls in [false, true] {
+                for reconnect in Reconnect.allCases {
+                    checkReconnect(reconnect, followCalls: followCalls, partialInventory: partialInventory)
+                }
+            }
+        }
+
+        func notifyRegistered(_ property: Key) {
+            suite.expect(HAL.notifyIfRegistered(property), "the HAL delivers the change to a registered listener")
+            Queue.drain()
+        }
+        for removalFails in [false, true] {
+            prepare()
+            HAL.devices = [10, 20]
+            HAL.levels[secondInput] = 0.75
+            mute()
+            record()
+            if removalFails { HAL.failedListenerRemovals = [microphone] } else { HAL.failedListenerKeys = [microphone] }
+            HAL.devices.append(40)
+            notifyRegistered(devicesChanged)
+            suite.expect(HAL.listeners.contains(microphone) == removalFails && HAL.listenerRemovals.contains(microphone),
+                         "failed removal leaves the old gain listener, while failed registration leaves none")
+
+            HAL.writes = []
+            HAL.levels[microphone] = 0.8
+            notifyRegistered(secondInput)
+            suite.expect(HAL.muteService.isMuted && HAL.levels[microphone] == 0 && HAL.levels[secondInput] == 0
+                         && !HAL.writes.contains(secondInput) && Feedback.messages.isEmpty,
+                         "a notification from the other input cannot release mute while renewal is still failing")
+
+            HAL.failedListenerRemovals = []
+            HAL.failedListenerKeys = []
+            HAL.afterListenerAdd[microphone] = { HAL.levels[microphone] = 0.9 }
+            notifyRegistered(secondInput)
+            suite.expect(HAL.afterListenerAdd[microphone] == nil && HAL.muteService.isMuted
+                         && HAL.levels[microphone] == 0 && HAL.levels[secondInput] == 0
+                         && !HAL.writes.contains(secondInput) && Feedback.messages.isEmpty,
+                         "the newly registered gain listener gets a quiet baseline after a failed renewal")
+            HAL.levels[microphone] = 0.7
+            notifyRegistered(microphone)
+            suite.expect(!HAL.muteService.isMuted && HAL.levels[microphone] == 0.5
+                         && HAL.levels[secondInput] == 0.75 && Feedback.messages == [text.micUnmutedHUD],
+                         "the next gain change on the recovered headset follows the call and restores both inputs")
+        }
+
+        let arrivingInput = HAL.key(40)
+        for captured in [microphone, arrivingInput] {
+            prepare()
+            HAL.devices = [10, 20]
+            HAL.levels[secondInput] = 0.75
+            mute()
+            let pendingGain = HAL.pendingNotification(for: microphone)
+            suite.expect(pendingGain != nil, "the old headset has a pending gain notification")
+            HAL.dropListeners(forDevice: 10)
+            HAL.devices.append(40)
+            HAL.levels[microphone] = 0.8
+            HAL.levels[arrivingInput] = 0.625
+            record(captured.d)
+            HAL.writes = []
+            // The mute sweep sees all three inputs. Only its listener reconciliation fails to read the list.
+            HAL.afterWrite = { HAL.readFails = [devicesChanged] }
+            suite.expect(HAL.notifyIfRegistered(devicesChanged), "the HAL announces the device change")
+            Queue.main.run()
+            HAL.muteQueue.run()
+            suite.expect(HAL.readFails.contains(devicesChanged) && HAL.levels[microphone] == 0
+                         && HAL.levels[secondInput] == 0 && HAL.levels[arrivingInput] == 0
+                         && !HAL.listeners.contains(microphone) && !HAL.listeners.contains(arrivingInput),
+                         "the first sweep silences all inputs before the unreadable list prevents registration")
+            HAL.readFails = []
+            HAL.afterListenerAdd[captured] = {
+                HAL.levels[captured] = 0.9
+                pendingGain?()
+            }
+            Queue.drain()
+            suite.expect(HAL.afterListenerAdd[captured] == nil && HAL.muteService.isMuted
+                         && HAL.levels[microphone] == 0 && HAL.levels[secondInput] == 0 && HAL.levels[arrivingInput] == 0
+                         && !HAL.writes.contains(secondInput) && Feedback.messages.isEmpty,
+                         "an old headset callback cannot release any input while device \(captured.d) gains a listener")
+            HAL.levels[captured] = 0.7
+            notifyRegistered(captured)
+            suite.expect(!HAL.muteService.isMuted && HAL.levels[microphone] == 0.5
+                         && HAL.levels[secondInput] == 0.75 && HAL.levels[arrivingInput] == 0.625
+                         && Feedback.messages == [text.micUnmutedHUD],
+                         "the next gain change on device \(captured.d) restores all three saved gains")
+        }
+
         prepare()
         HAL.mute[10] = 0
         mute()
@@ -2169,18 +2356,41 @@ enum MixerInputVolumeContract {
                         && HAL.levels[secondInput] == 0.75 && Feedback.messages.last == text.micUnmutedHUD,
                      "a click before the first mute installs its listeners is followed without another notification")
 
-        prepare()
-        mute()
-        HAL.writeFails = [microphone]
-        HAL.muteService.setMuted(false)
-        Queue.drain()
-        suite.expect(HAL.muteService.isMuted && HAL.muteService.hasOutstandingClaims,
-                     "a failed manual restore retains the active mute")
-        HAL.writeFails = []
-        record()
-        HAL.levels[microphone] = 0.7
-        notify()
-        suite.expect(!HAL.muteService.isMuted && HAL.levels[microphone] == 0.5,
-                     "a call's next unmute can recover after a failed manual restoration")
+        for reconnect in [false, true] {
+            prepare()
+            mute()
+            HAL.devices.append(20)
+            HAL.levels[secondInput] = 0.75
+            notifyRegistered(devicesChanged)
+            let service = HAL.muteService
+            HAL.writeFails = [microphone, secondInput]
+            service.setMuted(false)
+            Queue.drain()
+            suite.expect(service.isMuted && service.hasOutstandingClaims && HAL.levels[microphone] == 0
+                         && HAL.levels[secondInput] == 0 && Feedback.messages == [text.micUnmutePartialHUD],
+                         "a wholly rejected manual restore leaves both inputs muted")
+            HAL.writeFails = []
+            HAL.writes = []
+            Feedback.messages = []
+            record()
+            if reconnect {
+                let oldGain = HAL.pendingNotification(for: microphone)
+                suite.expect(oldGain != nil, "the headset still has its original listener after the rejected restore")
+                HAL.dropListeners(forDevice: 10)
+                HAL.devices.append(40)
+                HAL.levels[microphone] = 0.8
+                suite.expect(HAL.notifyIfRegistered(devicesChanged), "one device-list event announces the arrival")
+                oldGain?()
+                Queue.drain()
+                suite.expect(service.isMuted && HAL.levels[microphone] == 0 && HAL.levels[secondInput] == 0
+                             && !HAL.writes.contains(secondInput) && Feedback.messages.isEmpty,
+                             "the old headset callback after a rejected restore cannot release either input")
+            }
+            HAL.levels[microphone] = 0.7
+            notifyRegistered(microphone)
+            suite.expect(!service.isMuted && HAL.levels[microphone] == 0.5 && HAL.levels[secondInput] == 0.75
+                         && Feedback.messages == [text.micUnmutedHUD],
+                         "a call's next unmute restores both inputs after a failed manual restoration")
+        }
     }
 }

@@ -95,9 +95,10 @@ extension NotchControlItem {
 /// external monitors are driven over DDC/CI, the same protocol their own
 /// buttons use, addressed per display through its I2C service.
 ///
-/// Display control stops its screen observer, brightness routes and I2C work
-/// when turned off. Pending restores keep wake and lid observation until they
-/// succeed. Keyboard light state is read when Quick toggles opens or one of
+/// Turning display control off removes its screen observer and brightness routes.
+/// An accepted speaker unmute finishes verification on its original connection.
+/// Pending restores keep wake and lid observation until they succeed.
+/// Keyboard light state is read when Quick toggles opens or one of
 /// its global shortcuts is pressed.
 /// While display control is on, the service observes screen changes, unlock
 /// and sleep/wake events, with no standing timers. Everything else
@@ -174,6 +175,7 @@ package final class BrightnessService: ObservableObject {
         let path: String
         let fingerprint: String
         let service: CFTypeRef
+        let registryEntryID: UInt64?
         let chipAddress: UInt32
         let hasNativeMute: Bool
         let unmutesLeavingZero: Bool
@@ -394,6 +396,8 @@ package final class BrightnessService: ObservableObject {
         package var setBrightnessSmooth: ((CGDirectDisplayID, Float) -> Int32)?
         /// The external monitors' DDC endpoints; nil where DDC is missing.
         package var externalServices: (@Sendable () -> [ExternalService])?
+        /// Whether the DDC endpoint with this registry entry is still there.
+        package var endpointIsConnected: @Sendable (UInt64?) -> Bool
         package var writeI2C: I2C?
         package var readI2C: I2C?
         /// Sleeps the calling thread, for the pacing DDC displays need.
@@ -420,6 +424,7 @@ package final class BrightnessService: ObservableObject {
                      setBrightness: ((CGDirectDisplayID, Float) -> Int32)?,
                      setBrightnessSmooth: ((CGDirectDisplayID, Float) -> Int32)?,
                      externalServices: (@Sendable () -> [ExternalService])?,
+                     endpointIsConnected: @escaping @Sendable (UInt64?) -> Bool,
                      writeI2C: I2C?, readI2C: I2C?,
                      pause: @escaping @Sendable (UInt32) -> Void,
                      uptimeMicroseconds: @escaping @Sendable () -> UInt64,
@@ -437,6 +442,7 @@ package final class BrightnessService: ObservableObject {
             self.setBrightness = setBrightness
             self.setBrightnessSmooth = setBrightnessSmooth
             self.externalServices = externalServices
+            self.endpointIsConnected = endpointIsConnected
             self.writeI2C = writeI2C
             self.readI2C = readI2C
             self.pause = pause
@@ -507,6 +513,7 @@ package final class BrightnessService: ObservableObject {
             setBrightness: liveSetBrightness(BrightnessBridge.setBrightness),
             setBrightnessSmooth: liveSetBrightness(BrightnessBridge.setBrightnessSmooth),
             externalServices: liveExternalServices,
+            endpointIsConnected: { BrightnessService.speakerEndpointIsConnected($0) },
             writeI2C: liveI2C(BrightnessBridge.writeI2C),
             readI2C: liveI2C(BrightnessBridge.readI2C),
             pause: { usleep($0) },
@@ -671,6 +678,7 @@ package final class BrightnessService: ObservableObject {
     // The speaker state below is guarded by stateLock unless it says otherwise.
     nonisolated(unsafe) private var audioRoutes: [CGDirectDisplayID: AudioRoute] = [:]
     nonisolated(unsafe) private var audioLifetime: UInt64 = 0
+    nonisolated(unsafe) private var disabledSpeakerLifetime: UInt64?
     nonisolated(unsafe) private var speakerLevelRevisions: [String: UInt64] = [:]
     /// Includes real external displays that have no controllable row in the panel.
     nonisolated(unsafe) private var audioDisplayNames: [(id: UInt32, name: String)] = []
@@ -1025,7 +1033,7 @@ package final class BrightnessService: ObservableObject {
     package func syncWithPreferences() {
         let wanted = AppFeature.brightness.isAvailable
             && environment.defaults[Preferences.brightnessControlEnabled]
-        if wanted { start() } else if running { stop() }
+        if wanted { start() } else if running { stop(disablingControls: true) }
         syncSpeakers()
         syncKeyTap()
         syncKeyboardBrightnessHotkeys()
@@ -1045,9 +1053,7 @@ package final class BrightnessService: ObservableObject {
         if needsAudioScan { audioScanQueued = wantsSpeakers }
         stateLock.unlock()
         if !wantsSpeakers {
-            stateLock.withLock {
-                if !audioRoutes.isEmpty { audioLifetime &+= 1; audioRoutes = [:] }
-            }
+            stateLock.withLock { invalidateSpeakerRoutes(disablingControls: true) }
             cancelPendingAudio()
             if displays.contains(where: { $0.audio != nil }) {
                 displays = displays.map { var display = $0; display.audio = nil; return display }
@@ -1136,7 +1142,15 @@ package final class BrightnessService: ObservableObject {
         refresh()
     }
 
-    package func stop() {
+    package func stop(disablingControls: Bool = false) {
+        stateLock.withLock {
+            rebuildGeneration += 1
+            invalidateSpeakerRoutes(disablingControls: disablingControls)
+        }
+        tearDownDisplayControls()
+    }
+
+    private func tearDownDisplayControls() {
         // Keep the reset guard intact while preferences or feature state
         // changes during the asynchronous permission teardown. The reset
         // owner releases it explicitly through resumeInputTaps().
@@ -1159,12 +1173,9 @@ package final class BrightnessService: ObservableObject {
         rebuildDebounce?.cancel()
         rebuildDebounce = nil
         stateLock.lock()
-        rebuildGeneration += 1
         rebuildingTopology = nil
         routes = [:]
         pendingLevels = [:]
-        audioRoutes = [:]
-        audioLifetime &+= 1
         speakerLevelRevisions.removeAll()
         scannedAudio = false
         audioScanQueued = nil
@@ -2809,8 +2820,7 @@ package final class BrightnessService: ObservableObject {
         let canPublishDiscovery = discoveryIsCurrent && topologyChanged
         if discoveryIsCurrent {
             if topologyChanged {
-                audioLifetime &+= 1
-                audioRoutes.removeAll()
+                invalidateSpeakerRoutes()
                 recheckedWriteOnlyPaths = []
                 ddcRetryAttempts = [:]
                 serviceDiscoveryRetries = .init()
@@ -3096,7 +3106,8 @@ package final class BrightnessService: ObservableObject {
             ddcRetryAttempts[speakerKey] = nil
             built[candidate.index].audio = probed.state
             newAudioRoutes[id] = AudioRoute(path: path, fingerprint: fingerprint, service: matched.service,
-                                           chipAddress: matched.chipAddress, hasNativeMute: probed.hasNativeMute,
+                                           registryEntryID: matched.registryEntryID, chipAddress: matched.chipAddress,
+                                           hasNativeMute: probed.hasNativeMute,
                                            unmutesLeavingZero: probed.unmutesLeavingZero)
         }
 
@@ -3375,8 +3386,10 @@ package final class BrightnessService: ObservableObject {
     }
 
     /// `whileCurrent` is asked before every physical send: a write that
-    /// stopped being wanted while it waited for the bus is dropped.
+    /// stopped being wanted while it waited for the bus is dropped. With
+    /// `acceptPartialWrite`, one the monitor already took still counts.
     nonisolated private func ddcSend(to id: CGDirectDisplayID, service: CFTypeRef, chip: UInt32, packet: [UInt8],
+                                     acceptPartialWrite: Bool = false,
                                      whileCurrent: () -> Bool = { true }) -> Bool {
         guard let write = environment.hardware.writeI2C else { return false }
         paceDDCCommand(for: id)
@@ -3386,7 +3399,7 @@ package final class BrightnessService: ObservableObject {
         for attempt in 0...BrightnessSupport.retryAttempts {
             for _ in 0..<BrightnessSupport.writeCycles {
                 environment.hardware.pause(BrightnessSupport.writePauseMicroseconds)
-                guard whileCurrent() else { return false }
+                guard whileCurrent() else { return acceptPartialWrite && success }
                 let accepted = write(service, chip,
                                      BrightnessSupport.dataAddress,
                                      &bytes, UInt32(bytes.count)) == KERN_SUCCESS
@@ -3533,7 +3546,8 @@ package final class BrightnessService: ObservableObject {
                                       for id: CGDirectDisplayID,
                                       service: CFTypeRef,
                                       chip: UInt32,
-                                      classifyingChannel: Bool = false) -> DDCProbe {
+                                      classifyingChannel: Bool = false,
+                                      whileCurrent: () -> Bool = { true }) -> DDCProbe {
         guard let write = environment.hardware.writeI2C,
               let read = environment.hardware.readI2C else { return .dead }
         paceDDCCommand(for: id)
@@ -3548,6 +3562,7 @@ package final class BrightnessService: ObservableObject {
             var requestAccepted = false
             for _ in 0..<writeCycles {
                 environment.hardware.pause(BrightnessSupport.writePauseMicroseconds)
+                guard whileCurrent() else { return .dead }
                 if write(service, chip,
                          BrightnessSupport.dataAddress,
                          &request, UInt32(request.count)) == KERN_SUCCESS {
@@ -3556,6 +3571,7 @@ package final class BrightnessService: ObservableObject {
                 }
             }
             environment.hardware.pause(BrightnessSupport.readPauseMicroseconds)
+            guard whileCurrent() else { return .dead }
             var reply = [UInt8](repeating: 0, count: BrightnessSupport.replyLength)
             if requestAccepted, read(service, chip, 0,
                     &reply, UInt32(reply.count)) == KERN_SUCCESS,
@@ -3636,11 +3652,17 @@ package final class BrightnessService: ObservableObject {
         return target.deviceID == nil || monitorSpeakerOutput()?.target == target
     }
 
+    /// Called under stateLock. Only turning the controls off can leave an
+    /// accepted unmute to verify. A physical invalidation or an explicit stop revokes it.
+    nonisolated private func invalidateSpeakerRoutes(disablingControls: Bool = false) {
+        if disablingControls && audioRoutes.isEmpty { return }
+        disabledSpeakerLifetime = disablingControls ? audioLifetime : nil
+        audioLifetime &+= 1
+        audioRoutes.removeAll()
+    }
+
     private func suspendSpeakerRoutes() {
-        stateLock.withLock {
-            audioLifetime &+= 1
-            audioRoutes.removeAll()
-        }
+        stateLock.withLock { invalidateSpeakerRoutes() }
         cancelPendingAudio()
         environment.soundOutput.routeChanged()
     }
@@ -3681,12 +3703,12 @@ package final class BrightnessService: ObservableObject {
         drainPendingAudio()
     }
 
-    nonisolated private func isCurrentSpeakerChange(_ job: SpeakerJob, checkingLevel: Bool = true) -> Bool {
+    nonisolated private func isCurrentSpeakerChange(_ job: SpeakerJob) -> Bool {
         let target = job.target
         return stateLock.withLock {
             audioLifetime == target.connectionGeneration && audioRoutes[target.displayID]?.path == target.path
                 && (target.deviceID == nil || target.outputGeneration == audioOutputGeneration)
-                && (!checkingLevel || job.levelRevision == nil || job.levelRevision == speakerLevelRevisions[target.path, default: 0])
+                && (job.levelRevision == nil || job.levelRevision == speakerLevelRevisions[target.path, default: 0])
         }
     }
 
@@ -3697,12 +3719,25 @@ package final class BrightnessService: ObservableObject {
         let id = target.displayID
         let hardware = environment.hardware
         guard let route = stateLock.withLock({ audioRoutes[id] }), route.path == target.path else { return nil }
-        func current(checkingLevel: Bool = true) -> Bool {
+        var sentUnmute = false
+        func canVerifyUnmute() -> Bool { hardware.endpointIsConnected(route.registryEntryID) }
+        func originalMonitorIsConnected() -> Bool {
+            if sentUnmute && !canVerifyUnmute() { return false }
+            let connected = stateLock.withLock {
+                guard let live = audioRoutes[id] else {
+                    return sentUnmute && disabledSpeakerLifetime == target.connectionGeneration
+                }
+                return audioLifetime == target.connectionGeneration && live.path == route.path
+                    && live.fingerprint == route.fingerprint && live.service === route.service
+                    && live.chipAddress == route.chipAddress
+            }
+            return connected && restorationDisplayFingerprint(id) == route.fingerprint
+                && hardware.activeDisplays().contains(id) && !hardware.isAsleep(id)
+        }
+        func current() -> Bool {
             guard wantsMonitorVolume,
                   !job.requiresKeys || environment.defaults[Preferences.displayVolumeKeysEnabled],
-                  isCurrentSpeakerChange(job, checkingLevel: checkingLevel),
-                  restorationDisplayFingerprint(id) == route.fingerprint,
-                  hardware.activeDisplays().contains(id), !hardware.isAsleep(id) else { return false }
+                  isCurrentSpeakerChange(job), originalMonitorIsConnected() else { return false }
             guard let device = target.deviceID else { return true }
             let sound = environment.soundOutput
             guard let output = sound.current(), output.id == device,
@@ -3718,33 +3753,39 @@ package final class BrightnessService: ObservableObject {
         var needsUnmute = pendingSpeakerUnmutes[target.path] == target.connectionGeneration
         // A key obeys the step and limits; a slider reaches the whole range.
         let keySettings = job.requiresKeys ? monitorVolumeKeySettings : MonitorVolumeKeySettings()
-        var sentUnmute = false
+        func unmuteCeiling(_ maximum: UInt16) -> UInt16 {
+            let original = keySettings.ceiling(for: maximum)
+            guard job.requiresKeys else { return original }
+            return min(original, monitorVolumeKeySettings.ceiling(for: maximum))
+        }
         let result = BrightnessSupport.applySpeakerChange(job.change, hasNativeMute: route.hasNativeMute,
-            unmutesLeavingZero: route.unmutesLeavingZero, keySettings: keySettings, restore: &restore,
-            needsUnmute: &needsUnmute, read: { code in
-                guard current(), !sentUnmute || !job.requiresKeys || self.monitorVolumeKeySettings == keySettings,
-                      case let .replied(value, maximum) = self.ddcProbe(code, for: id, service: route.service,
-                                                                       chip: route.chipAddress)
-                else { return nil }
+            unmutesLeavingZero: route.unmutesLeavingZero, keySettings: keySettings, unmuteCeiling: unmuteCeiling,
+            canVerifyUnmute: canVerifyUnmute, restore: &restore, needsUnmute: &needsUnmute, read: { code in
+                guard sentUnmute || current() else { return nil }
+                let reply = self.ddcProbe(code, for: id, service: route.service, chip: route.chipAddress,
+                                          whileCurrent: originalMonitorIsConnected)
+                guard case let .replied(value, maximum) = reply else { return nil }
                 return (value, maximum)
             }, write: { code, value in
                 let packet = BrightnessSupport.writePacket(code: code, value: value)
+                let unmutes = code == BrightnessSupport.audioMuteCode && value == BrightnessSupport.audioUnmutedValue
+                let mutes = code == BrightnessSupport.audioMuteCode && value == BrightnessSupport.audioMutedValue
                 let accepted = self.ddcSend(to: id, service: route.service, chip: route.chipAddress,
-                                            packet: packet) {
-                    // Settings can change while the bus is pacing a write. A
-                    // protective re-mute still belongs to the original target.
-                    let mutes = code == BrightnessSupport.audioMuteCode && value == BrightnessSupport.audioMutedValue
-                    return current(checkingLevel: !(sentUnmute && mutes))
-                        && (!job.requiresKeys || mutes || self.monitorVolumeKeySettings == keySettings)
+                                            packet: packet, acceptPartialWrite: unmutes) {
+                    // Once the monitor has accepted unmute, finish protecting that
+                    // connection even if the keys now belong to another output.
+                    if sentUnmute && (mutes || (code == BrightnessSupport.audioVolumeCode && value == 0)) {
+                        return originalMonitorIsConnected()
+                    }
+                    if unmutes && !canVerifyUnmute() { return false }
+                    return current() && (!job.requiresKeys || mutes || self.monitorVolumeKeySettings == keySettings)
                 }
-                if accepted, code == BrightnessSupport.audioMuteCode, value == BrightnessSupport.audioUnmutedValue {
-                    sentUnmute = true
-                }
+                if accepted, unmutes { sentUnmute = true }
                 return accepted
             })
         pendingSpeakerUnmutes[target.path] = needsUnmute ? target.connectionGeneration : nil
         speakerRestoreLevels[target.path] = restore
-        guard let result else { return nil }
+        guard let result, current() else { return nil }
         let panel = BrightnessSupport.SpeakerTarget(displayID: id, path: target.path,
                                                    connectionGeneration: target.connectionGeneration)
         return BrightnessDisplay.Audio(target: panel, volume: result.level.volume, muted: result.muted)
@@ -3938,14 +3979,27 @@ package final class BrightnessService: ObservableObject {
         /// The I2C address DDC is spoken on: the standard one, or the one a
         /// built-in HDMI port's converter passes on.
         package var chipAddress: UInt32
+        /// The endpoint's own registry entry: a monitor that leaves and comes
+        /// back gets another one, even on the same port.
+        package var registryEntryID: UInt64?
 
         // Spelled out because a memberwise initializer never leaves its module.
         package init(identity: BrightnessSupport.ServiceIdentity, service: CFTypeRef,
+                     registryEntryID: UInt64? = nil,
                      chipAddress: UInt32 = BrightnessSupport.chipAddress) {
             self.identity = identity
             self.service = service
+            self.registryEntryID = registryEntryID
             self.chipAddress = chipAddress
         }
+    }
+
+    nonisolated private static func speakerEndpointIsConnected(_ entryID: UInt64?) -> Bool {
+        guard let entryID, entryID != 0, let matching = IORegistryEntryIDMatching(entryID) else { return false }
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, matching)
+        guard service != IO_OBJECT_NULL else { return false }
+        IOObjectRelease(service)
+        return true
     }
 
     /// External displays hang off the IORegistry as a framebuffer entry
@@ -3994,8 +4048,10 @@ package final class BrightnessService: ObservableObject {
                       location == "External",
                       let service = createWithService(kCFAllocatorDefault, entry)?.takeRetainedValue()
                 else { continue }
+                var entryID: UInt64 = 0
+                let hasID = IORegistryEntryGetRegistryEntryID(entry, &entryID) == KERN_SUCCESS
                 results.append(ExternalService(
-                    identity: pending, service: service,
+                    identity: pending, service: service, registryEntryID: hasID ? entryID : nil,
                     chipAddress: BrightnessSupport.ddcChipAddress(
                         epicProviderClass: Self.ancestorProperty(entry, "EPICProviderClass") as? String)))
             }

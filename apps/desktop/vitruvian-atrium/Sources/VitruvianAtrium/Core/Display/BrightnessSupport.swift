@@ -982,7 +982,7 @@ package enum BrightnessSupport {
     /// monitor reported. The transport checks the target before each write.
     package static func applySpeakerChange(
         _ change: SpeakerChange, hasNativeMute: Bool, unmutesLeavingZero: Bool,
-        keySettings: MonitorVolumeKeySettings,
+        keySettings: MonitorVolumeKeySettings, unmuteCeiling: (UInt16) -> UInt16, canVerifyUnmute: () -> Bool,
         restore: inout SpeakerLevel?, needsUnmute: inout Bool,
         read: (UInt8) -> VCPReading?, write: (UInt8, UInt16) -> Bool
     ) -> (level: SpeakerLevel, muted: Bool?)? {
@@ -1037,6 +1037,9 @@ package enum BrightnessSupport {
         func setNativeMute(_ value: Bool) -> Bool {
             write(audioMuteCode, muteDeviceValue(value)) && readMute() == value
         }
+        func silenceAfterUnmute() {
+            if !setNativeMute(true) { _ = write(audioVolumeCode, 0) }
+        }
         if hasNativeMute {
             if desiredMute == true, muted != true, !setNativeMute(true) { return nil }
         } else if desiredMute == true {
@@ -1053,7 +1056,11 @@ package enum BrightnessSupport {
             guard target > 0 else { return (initial, muted) }
         }
 
-        if unmutesLeavingZero && initial.raw == 0 && target > 0 { needsUnmute = true }
+        let releasesZeroLatch = !hasNativeMute && unmutesLeavingZero && target > 0 && (initial.raw == 0 || needsUnmute)
+        if (hasNativeMute && desiredMute == false) || releasesZeroLatch {
+            guard canVerifyUnmute() else { return nil }
+        }
+        if releasesZeroLatch { needsUnmute = true }
         var confirmed = initial
         if target != initial.raw {
             guard write(audioVolumeCode, target),
@@ -1062,12 +1069,13 @@ package enum BrightnessSupport {
             confirmed = actual
         }
         if !hasNativeMute {
-            if unmutesLeavingZero, needsUnmute, confirmed.raw > 0 {
+            if releasesZeroLatch {
                 guard confirmed.raw <= keySettings.ceiling(for: confirmed.maximum),
                       write(audioMuteCode, audioUnmutedValue) else { return nil }
                 // Firmware can restore its previous (loud) level as part of unmute.
-                guard readMute() == false, SpeakerLevel(read(audioVolumeCode)) == confirmed else {
-                    if !setNativeMute(true) { _ = write(audioVolumeCode, 0) }
+                guard readMute() == false, SpeakerLevel(read(audioVolumeCode)) == confirmed,
+                      confirmed.raw <= unmuteCeiling(confirmed.maximum) else {
+                    silenceAfterUnmute()
                     return nil
                 }
                 needsUnmute = false
@@ -1082,8 +1090,8 @@ package enum BrightnessSupport {
             // change must still be present after that last command.
             let final = SpeakerLevel(read(audioVolumeCode))
             guard readMute() == false, let final, !requestsLevel || final == confirmed,
-                  final.raw <= keySettings.ceiling(for: final.maximum) else {
-                if muted == true || initial.raw == 0 { _ = setNativeMute(true) }
+                  final.raw <= unmuteCeiling(final.maximum) else {
+                if muted == true || initial.raw == 0 { silenceAfterUnmute() }
                 return nil
             }
             return (final, false)

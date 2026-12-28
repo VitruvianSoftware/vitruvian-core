@@ -116,7 +116,7 @@ enum NotchEventBindingsTests {
         recorder.arrival?(NotchDownloadItem(id: "file", url: URL(fileURLWithPath: "/tmp/file.zip"), name: "file.zip",
                                            receivedBytes: nil, fraction: 1, completed: true, active: false))
         suite.expect(recorder.downloads == ["file.zip"], "a download's arrival reaches the island")
-        agentEvents.send(.budgetReached(spent: 1, budget: 1))
+        agentEvents.send(.budgetReached(spent: 1, budget: 1, partial: false))
         clipboard.send()
         suite.expect(recorder.agentEvents == 1 && recorder.clipboard == 1, "agent events and copies reach the island")
 

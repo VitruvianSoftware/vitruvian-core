@@ -895,6 +895,34 @@ package struct SwitcherSessionOpening: Equatable {
 }
 
 package enum SwitcherSupport {
+    /// `sessionItems` with the titles `current` gives the same windows, or nil
+    /// when none changed. An open session keeps its order, its frames and the
+    /// windows it already dropped, and a window that changed hands keeps its title.
+    package static func adoptingTitles(from current: [SwitcherItem], in sessionItems: [SwitcherItem]) -> [SwitcherItem]? {
+        let byID = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+        var items = sessionItems
+        var changed = false
+        for index in items.indices {
+            let item = items[index]
+            guard let updated = byID[item.id], updated.pid == item.pid,
+                  updated.windowOwnerPID == item.windowOwnerPID, updated.title != item.title else { continue }
+            items[index].title = updated.title
+            changed = true
+        }
+        return changed ? items : nil
+    }
+
+    /// The processes with a listed window whose title nothing watches, so
+    /// their titles have to be read again. The app's own need no watching.
+    package static func ownersWithUnobservedTitles(in items: [SwitcherItem], observed: [pid_t: Set<CGWindowID>],
+                                                   ownPID: pid_t) -> Set<pid_t> {
+        Set(items.compactMap { item -> pid_t? in
+            guard let id = item.windowID, item.pid != ownPID, item.windowOwnerPID != ownPID,
+                  observed[item.windowOwnerPID]?.contains(id) != true else { return nil }
+            return item.windowOwnerPID
+        })
+    }
+
     /// How long the shortcut must be held before the panel appears. A quick
     /// press can still switch directly without flashing the panel, while zero
     /// gives users who prefer immediate visual feedback an instant surface.

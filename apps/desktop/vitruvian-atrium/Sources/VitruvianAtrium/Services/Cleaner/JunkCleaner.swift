@@ -267,8 +267,8 @@ package final class JunkCleaner: ObservableObject {
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let fm = FileManager.default
-            // Refresh plugin ownership even for a cache-only selection. Share one
-            // fresh app inventory across the removal checks that need it.
+            // A recommended cache or log may have lost its owning app since the
+            // scan. Share one fresh app inventory across the removal checks.
             // `stubborn` is a subset of `chosen`, so the second and third
             // passes are covered by the same inventories.
             let audioPluginIDs = Self.audioPluginOracle(for: chosen) {
@@ -346,7 +346,7 @@ package final class JunkCleaner: ObservableObject {
     /// and leftovers, and adds the plugins to the leftover owners.
     nonisolated
     package static func audioPluginOracle(for chosen: [Item], build: () -> Set<String>) -> Set<String> {
-        chosen.contains { $0.category == .leftovers || $0.category == .caches } ? build() : []
+        chosen.contains { [.leftovers, .caches, .logs].contains($0.category) } ? build() : []
     }
 
     /// Exact match guard against ever removing a critical root, even if a
@@ -372,21 +372,23 @@ package final class JunkCleaner: ObservableObject {
               UninstallerSupport.fileIdentity(at: url) == expectedIdentity,
               !UninstallerSupport.isSymbolicLink(url),
               url.resolvingSymlinksInPath().standardizedFileURL.path == path else { return false }
-        let isLeftoverCache = item.category == .leftovers
-            && url.deletingLastPathComponent().lastPathComponent == "Caches"
+        let parent = url.deletingLastPathComponent()
+        let isLeftoverCache = item.category == .leftovers && parent.lastPathComponent == "Caches"
         if item.category == .caches || isLeftoverCache {
-            let name = url.lastPathComponent
-            guard !CleanerPolicy.isExcludedCacheEntry(name, audioPluginIDs: audioPluginIDs) else { return false }
-            // If the vendor's app was uninstalled, a fresh scan would now offer
-            // its sibling cache as an unchecked leftover.
-            if item.category == .caches, item.recommended, !audioPluginIDs.isEmpty,
-               let owner = leftoverOwner(entry: name, url: url, usesContainerMetadata: false),
-               !CleanerSupport.isProtectedBundleID(owner),
-               CleanerSupport.sharesVendorNamespace(candidate: owner, withInstalled: audioPluginIDs),
-               !hasLivingOwner(owner, installed: installedApps(), places: places) { return false }
+            guard !CleanerPolicy.isExcludedCacheEntry(url.lastPathComponent,
+                                                      audioPluginIDs: audioPluginIDs) else { return false }
         }
+        // A plugin alone cannot justify a recommendation that a fresh scan
+        // would now offer as an unchecked leftover.
+        if [.caches, .logs].contains(item.category), item.recommended, !audioPluginIDs.isEmpty,
+           let owner = leftoverOwner(entry: url.lastPathComponent, url: url, usesContainerMetadata: false),
+           !CleanerSupport.isProtectedBundleID(owner),
+           CleanerSupport.isOwned(candidate: owner, byInstalled: audioPluginIDs)
+               || CleanerSupport.sharesVendorNamespace(candidate: owner, withInstalled: audioPluginIDs),
+           !hasLivingOwner(owner, installed: installedApps(), places: places) { return false }
         if item.category == .leftovers {
-            let installed = isLeftoverCache ? installedApps() : installedApps().union(audioPluginIDs)
+            let apps = installedApps()
+            let installed = usesAppOwnersForLeftovers(in: parent, places: places) ? apps : apps.union(audioPluginIDs)
             guard isDirectLeftoverRootChild(url, places: places),
                   CleanerSupport.isAttributableBundleID(item.detail),
                   !CleanerSupport.isProtectedBundleID(item.detail),
@@ -618,9 +620,19 @@ package final class JunkCleaner: ObservableObject {
         }
     }
 
+    /// Plugin caches have a separate exclusion. The user log scanner recommends
+    /// eligible unclaimed entries, so only apps can establish ownership there.
+    nonisolated
+    private static func usesAppOwnersForLeftovers(in directory: URL, places: Places) -> Bool {
+        if directory.lastPathComponent == "Caches" { return true }
+        guard directory.lastPathComponent == "Logs" else { return false }
+        let userLibrary = URL(fileURLWithPath: places.home + "/Library", isDirectory: true)
+        return CleanerSupport.isDirectChild(directory, of: userLibrary)
+    }
+
     nonisolated
     /// `installed` is the installed apps; `audioPluginIDs` the installed audio
-    /// plugins, which own their data everywhere but in Caches.
+    /// plugins, which own their data everywhere but in Caches and the user's Logs.
     package static func scanLeftovers(installed installedApps: Set<String>, audioPluginIDs: Set<String> = [],
                                       places: Places) -> [Item] {
         let fm = FileManager.default
@@ -629,10 +641,8 @@ package final class JunkCleaner: ObservableObject {
         var found: [Item] = []
         for library in libraries {
             for root in leftoverRoots {
-                let dir = library + "/" + root.path
-                // Plugin cache families are excluded directly. Treating a plugin as a
-                // vendor-wide cache owner would promote its siblings to recommended caches.
-                let owners = root.path == "Caches" ? installedApps : installed
+                let dir = URL(fileURLWithPath: library + "/" + root.path, isDirectory: true)
+                let owners = usesAppOwnersForLeftovers(in: dir, places: places) ? installedApps : installed
                 appendLeftovers(in: dir,
                                 usesContainerMetadata: root.usesContainerMetadata,
                                 installed: owners,
@@ -646,14 +656,13 @@ package final class JunkCleaner: ObservableObject {
     }
 
     nonisolated
-    package static func appendLeftovers(in dir: String,
+    package static func appendLeftovers(in root: URL,
                                         usesContainerMetadata: Bool,
                                         installed: Set<String>,
                                         audioPluginIDs: Set<String> = [],
                                         places: Places,
                                         fm: FileManager,
                                         into found: inout [Item]) {
-        let root = URL(fileURLWithPath: dir, isDirectory: true)
         let keys: Set<URLResourceKey> = [.isSymbolicLinkKey]
         guard let entries = try? fm.contentsOfDirectory(at: root,
                                                         includingPropertiesForKeys: Array(keys),

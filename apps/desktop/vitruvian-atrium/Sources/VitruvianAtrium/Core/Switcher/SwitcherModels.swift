@@ -98,7 +98,7 @@ package enum WindowSwitchMinimizedPlacement: String, CaseIterable {
 /// the user can still switch to the desktop/menu bar like the system switcher.
 package struct SwitcherItem: Identifiable, Equatable {
     package let id: String
-    package let title: String
+    package var title: String
     package let appName: String
     /// The regular app represented by this entry. App grouping, icons, MRU,
     /// activation and quit actions use this process.

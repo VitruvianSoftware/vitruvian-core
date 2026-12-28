@@ -1018,14 +1018,21 @@ enum AppManagementFeatureTests {
             pluginBuilds += 1
             return ["com.vendor.synth"]
         }
+        let logRow = JunkCleaner.Item(url: oracleCache, category: .logs, size: 1,
+                                      detail: "com.vendor.editor", recommended: true)
+        let logPlugins = JunkCleaner.audioPluginOracle(for: [logRow]) {
+            pluginBuilds += 1
+            return ["com.vendor.synth"]
+        }
         let screenshotRow = JunkCleaner.Item(url: oracleCache, category: .screenshots, size: 1,
                                              detail: "com.vendor.editor", recommended: true)
         let screenshotPlugins = JunkCleaner.audioPluginOracle(for: [screenshotRow]) {
             pluginBuilds += 1
             return ["com.vendor.synth"]
         }
-        suite.expect(cachePlugins == ["com.vendor.synth"] && screenshotPlugins.isEmpty && pluginBuilds == 1,
-               "a clean refreshes plugin ownership even for a cache-only selection, and only when it can ask")
+        suite.expect(cachePlugins == ["com.vendor.synth"] && logPlugins == cachePlugins
+                     && screenshotPlugins.isEmpty && pluginBuilds == 2,
+               "a clean refreshes plugin ownership even for a selection of only caches or logs, and only when it can ask")
         let oraclePlaces = JunkCleaner.Places(home: oracleRoot.path, screenshotFolders: { [] },
                                               isRegistered: { _ in false })
         var appLookups = 0

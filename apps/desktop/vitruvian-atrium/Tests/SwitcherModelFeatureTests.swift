@@ -501,7 +501,45 @@ enum SwitcherModelFeatureTests {
                      "a rejected candidate gate suppresses the obsolete successful source answer")
     }
 
+    /// Titles read again reach an open session, and only the windows nothing
+    /// watches ask for another read.
+    private static func titleRecoveryChecks(_ suite: TestSuite) {
+        func document(_ id: CGWindowID, _ title: String, pid: pid_t = 10, owner: pid_t = 11,
+                      frame: CGRect = .zero) -> SwitcherItem {
+            .window(id: id, title: title, appName: "Editor", pid: pid, windowOwnerPID: owner,
+                    isOnScreen: true, frame: frame)
+        }
+        let cover = document(1, "Cover"), report = document(2, "Report"), notes = document(3, "Notes")
+        let closed = document(4, "Appendix"), app = SwitcherItem.appOnly(appName: "Finder", pid: 20)
+        let session = [cover, report, notes, app]
+        let moved = document(2, "Budget", frame: CGRect(x: 10, y: 20, width: 30, height: 40))
+        suite.expect(SwitcherSupport.adoptingTitles(from: [moved], in: session)
+                        == [cover, document(2, "Budget"), notes, app],
+                     "a recovered title reaches the session without changing the window's frame")
+        suite.expect(SwitcherSupport.adoptingTitles(from: [closed, moved, document(1, "Budget cover")], in: session)
+                        == [document(1, "Budget cover"), document(2, "Budget"), notes, app],
+                     "recovering titles preserves order and app entries and keeps closed windows out")
+        suite.expect(SwitcherSupport.adoptingTitles(from: [document(3, "Budget notes", owner: 99)], in: session) == nil
+                     && SwitcherSupport.adoptingTitles(from: [document(3, "Budget notes", pid: 99)], in: session) == nil,
+                     "a window with a new owner or host cannot rename a session entry")
+        suite.expect(SwitcherSupport.adoptingTitles(from: session, in: session) == nil,
+                     "unchanged titles leave the session alone")
+
+        let own = document(8, "Settings", pid: 5, owner: 5), helped = document(9, "Draft", pid: 30, owner: 31)
+        suite.expect(SwitcherSupport.ownersWithUnobservedTitles(in: [own, app], observed: [:], ownPID: 5).isEmpty,
+                     "a local window and a windowless app require no title reads")
+        suite.expect(SwitcherSupport.ownersWithUnobservedTitles(in: [cover, report, helped], observed: [:], ownPID: 5)
+                        == [11, 31],
+                     "each unwatched window asks its owning process once")
+        suite.expect(SwitcherSupport.ownersWithUnobservedTitles(in: [cover, report, helped],
+                                                                observed: [11: [1, 2], 31: []], ownPID: 5) == [31]
+                     && SwitcherSupport.ownersWithUnobservedTitles(in: [cover, report], observed: [11: [1]], ownPID: 5)
+                        == [11],
+                     "a watched window stops asking, and a refused sibling keeps asking")
+    }
+
     static func run(_ suite: TestSuite) {
+        titleRecoveryChecks(suite)
         ScrollingTitleMotionTests.run(suite)
         scrollNavigationChecks(suite)
         secureInputRegressionChecks(suite)

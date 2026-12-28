@@ -634,6 +634,7 @@ private struct NotchAgentLimitsCard: View {
     @ViewBuilder private var estimate: some View {
         if provider == .claude, let block = snapshot.claudeBlock {
             let length = block.end.timeIntervalSince(block.start)
+            let amount = AgentFormat.cost(block.totals)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(text.session)
@@ -644,14 +645,15 @@ private struct NotchAgentLimitsCard: View {
                         .font(.system(size: 9.5))
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 2)
-                    Text(AgentFormat.cost(block.totals.cost))
+                    Text(amount)
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .monospacedDigit()
+                        .accessibilityLabel(text.costDescription(amount, partial: block.totals.hasPartialCost))
                 }
                 NotchAgentMeter(value: length > 0 ? now.timeIntervalSince(block.start) / length : 0,
                                 tint: provider.tint, height: 4, dimmed: true)
             }
-            .help(text.estimated)
+            .help(text.costDescription(text.estimated, partial: block.totals.hasPartialCost))
             setUpLimits
         } else if provider == .claude {
             Text(text.noSession).font(.system(size: 10.5)).foregroundStyle(.secondary)
@@ -675,7 +677,6 @@ private struct NotchAgentLimitsCard: View {
                 usage.openCodeRoutes.reduce(0) { $0 + $1.totals.weight(byCost: byCost) },
                 .leastNonzeroMagnitude
             )
-            let costPrefix = ocTotals.unpriced > 0 ? "≥ " : ""
             VStack(alignment: .leading, spacing: 5) {
                 if !routes.isEmpty {
                     ForEach(routes) { route in
@@ -709,7 +710,7 @@ private struct NotchAgentLimitsCard: View {
                             route.name,
                             "\(route.totals.requests) req",
                             text.tokens(AgentFormat.tokens(route.totals.tokens.total)),
-                            (route.totals.unpriced > 0 ? "≥ " : "") + AgentFormat.cost(route.totals.cost)
+                            AgentFormat.cost(route.totals)
                         ].joined(separator: " · "))
                     }
                 }
@@ -725,7 +726,7 @@ private struct NotchAgentLimitsCard: View {
                 }
                 HStack(spacing: 4) {
                     if ocTotals.cost > 0 {
-                        Text(costPrefix + AgentFormat.cost(ocTotals.cost))
+                        Text(AgentFormat.cost(ocTotals))
                             .font(.system(size: 9.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.8))
                         Text("·")
@@ -743,7 +744,7 @@ private struct NotchAgentLimitsCard: View {
                     Spacer(minLength: 2)
                     lastUsed
                 }
-                .help(ocTotals.unpriced > 0 ? text.unpriced : text.valueNote)
+                .help(ocTotals.hasPartialCost ? text.partialCostNote : text.valueNote)
             }
         } else {
             Text(text.noSession).font(.system(size: 10.5)).foregroundStyle(.secondary)
@@ -798,10 +799,7 @@ private struct NotchAgentSpendCard: View {
     let text: NotchAgentStrings
 
     private var scopedTotals: AgentTotals {
-        if providers.count == 1, let p = providers.first {
-            return snapshot.usage(period).byProvider[p] ?? AgentTotals()
-        }
-        return snapshot.usage(period).total
+        snapshot.usage(period).totals(for: providers)
     }
     private var scopedFullyPriced: Bool {
         providers.count == 1 ? scopedTotals.unpriced == 0 : snapshot.usage(period).fullyPriced
@@ -812,9 +810,16 @@ private struct NotchAgentSpendCard: View {
     private var scopedCostMetrics: AgentCostMetrics? {
         snapshot.effectiveCostMetrics(for: providers)
     }
+    /// A provider's own figures are whole; only those added up from logs can miss some.
+    private func derivedCostIsPartial(_ period: AgentPeriod) -> Bool {
+        if providers.count == 1, snapshot.costMetrics[providers[0]] != nil { return false }
+        return snapshot.hasPartialCost(period, for: providers)
+    }
 
     var body: some View {
         let usage = snapshot.usage(period)
+        let partial = snapshot.hasPartialCost(period, for: providers)
+        let amount = AgentFormat.cost(scopedTotals.cost, partial: partial)
         NotchAgentCardChrome {
             VStack(alignment: .leading, spacing: 5) {
                 NotchAgentCardHeader(title: text.spendCard, symbol: NotchAgentCard.spend.symbol) {
@@ -831,7 +836,7 @@ private struct NotchAgentSpendCard: View {
                     }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text((scopedFullyPriced ? "" : "≥ ") + AgentFormat.cost(scopedTotals.cost))
+                    Text(amount)
                         .font(.system(size: 22, weight: .medium, design: .rounded))
                         .monospacedDigit()
                         .lineLimit(1)
@@ -842,11 +847,14 @@ private struct NotchAgentSpendCard: View {
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .help(scopedFullyPriced ? text.valueNote : text.unpriced)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(text.apiValue)
+                .accessibilityValue(text.costDescription(amount, partial: partial))
+                .help(partial ? text.partialCostNote : text.valueNote)
                 if let metrics = scopedCostMetrics {
                     HStack(spacing: 6) {
-                        figure("Today", AgentFormat.cost(metrics.todayCost))
-                        figure("30d cost", AgentFormat.cost(metrics.thirtyDayCost))
+                        figure("Today", AgentFormat.cost(metrics.todayCost, partial: derivedCostIsPartial(.today)))
+                        figure("30d cost", AgentFormat.cost(metrics.thirtyDayCost, partial: derivedCostIsPartial(.month)))
                         figure("Latest tokens", short: "Latest", AgentFormat.tokens(metrics.latestTokens))
                         figure("30d tokens", short: "30d tok.", AgentFormat.tokens(metrics.thirtyDayTokens))
                     }
@@ -891,8 +899,9 @@ private struct NotchAgentSpendCard: View {
         HStack(spacing: 3) {
             ForEach(providers) { provider in
                 if let plan = snapshot.plans[provider], let price = plan.monthlyPrice, price > 0,
-                   let spent = usage.byProvider[provider]?.cost, spent > 0 {
-                    let multiple = (spent / price).formatted(.number.precision(.fractionLength(spent / price < 10 ? 1 : 0))) + "×"
+                   let totals = usage.byProvider[provider], !totals.hasPartialCost, totals.cost > 0 {
+                    let ratio = totals.cost / price
+                    let multiple = ratio.formatted(.number.precision(.fractionLength(ratio < 10 ? 1 : 0))) + "×"
                     NotchAgentChip(text: multiple, tint: provider.tint)
                         .help(text.planMultiple(multiple, plan: "\(provider.displayName) \(plan.name)"))
                 }
@@ -1024,10 +1033,7 @@ private struct NotchAgentTrendCard: View {
     @Environment(\.locale) private var locale
 
     private var scopedPeriodTotals: AgentTotals {
-        if providers.count == 1, let p = providers.first {
-            return snapshot.usage(period).byProvider[p] ?? AgentTotals()
-        }
-        return snapshot.usage(period).total
+        snapshot.usage(period).totals(for: providers)
     }
 
     private var scopedCostMetrics: AgentCostMetrics? {
@@ -1056,6 +1062,7 @@ private struct NotchAgentTrendCard: View {
 
     var body: some View {
         let byCost = providers.count == 1 ? scopedPeriodTotals.unpriced == 0 : snapshot.usage(period).fullyPriced
+        let caption = self.caption(byCost: byCost)
         NotchAgentCardChrome {
             VStack(alignment: .leading, spacing: 6) {
                 NotchAgentCardHeader(title: text.trendCard, symbol: NotchAgentCard.trend.symbol) {
@@ -1072,11 +1079,12 @@ private struct NotchAgentTrendCard: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        Text(caption(byCost: byCost))
+                        Text(caption.reading)
                             .font(.system(size: 9.5, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                            .accessibilityLabel(text.costDescription(caption.reading, partial: caption.partial))
                     }
                 }
                 NotchAgentBars(buckets: buckets, providers: providers, byCost: byCost, hovered: $hovered)
@@ -1086,24 +1094,24 @@ private struct NotchAgentTrendCard: View {
     }
 
     private func scopedBucketTotals(_ bucket: AgentBucket) -> AgentTotals {
-        if providers.count == 1, let p = providers.first {
-            return bucket.byProvider[p] ?? AgentTotals()
-        }
-        return bucket.total
+        bucket.totals(for: providers)
     }
 
-    private func caption(byCost: Bool) -> String {
+    private func caption(byCost: Bool) -> (reading: String, partial: Bool) {
+        let buckets = self.buckets
         if let hovered, let bucket = buckets.first(where: { $0.start == hovered }) {
-            let bucketTotals = scopedBucketTotals(bucket)
             // A pointed-at bar reads its tokens beside its cost.
-            let tokens = byCost ? " · " + value(bucketTotals, byCost: false) : ""
-            return label(bucket.start, long: true) + " · " + value(bucketTotals, byCost: byCost) + tokens
+            let total = scopedBucketTotals(bucket)
+            let partial = byCost && total.hasPartialCost
+            let tokens = text.tokens(AgentFormat.tokens(total.tokens.total))
+            let value = byCost ? AgentFormat.cost(total.cost, partial: partial) + " · " + tokens : tokens
+            return (label(bucket.start, long: true) + " · " + value, partial)
         }
-        return text.period(period) + " · " + value(scopedPeriodTotals, byCost: byCost)
-    }
-
-    private func value(_ totals: AgentTotals, byCost: Bool) -> String {
-        byCost ? AgentFormat.cost(totals.cost) : text.tokens(AgentFormat.tokens(totals.tokens.total))
+        let total = scopedPeriodTotals
+        let partial = byCost && total.hasPartialCost
+        let value = byCost ? AgentFormat.cost(total.cost, partial: partial)
+            : text.tokens(AgentFormat.tokens(total.tokens.total))
+        return (text.period(period) + " · " + value, partial)
     }
 
     private func label(_ date: Date, long: Bool) -> String {
@@ -1164,6 +1172,10 @@ private struct NotchAgentShareCard: View {
     private func row(_ share: AgentShare, peak: Double) -> some View {
         let weight = share.totals.weight(byCost: byCost)
         let tint = share.provider?.tint ?? .white
+        let tokens = AgentFormat.tokens(share.totals.tokens.total)
+        let amount = AgentFormat.cost(share.totals)
+        let reading = text.costDescription([share.name, text.tokens(tokens), amount].joined(separator: " · "),
+                                           partial: share.totals.hasPartialCost)
         return HStack(spacing: 6) {
             Text(share.name)
                 .font(.system(size: 10.5, weight: .medium))
@@ -1174,15 +1186,15 @@ private struct NotchAgentShareCard: View {
                 .fill(tint.opacity(0.85))
                 .frame(width: max(3, 44 * weight / peak), height: 4)
                 .frame(width: 44, alignment: .leading)
-            Text(byCost ? AgentFormat.cost(share.totals.cost) : AgentFormat.tokens(share.totals.tokens.total))
+            Text(byCost ? amount : tokens)
                 .font(.system(size: 10, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .frame(minWidth: 40, alignment: .trailing)
         }
         .frame(height: 14)
-        .help([share.name, text.tokens(AgentFormat.tokens(share.totals.tokens.total)),
-               AgentFormat.cost(share.totals.cost)].joined(separator: " · "))
+        .accessibilityRepresentation { Text(verbatim: reading) }
+        .help(reading)
     }
 }
 
@@ -1198,7 +1210,9 @@ private struct NotchAgentActivityCard: View {
     private var scopedDays: [AgentBucket] {
         guard providers.count == 1, let p = providers.first else { return snapshot.days }
         return snapshot.days.map { day in
-            AgentBucket(start: day.start, byProvider: day.byProvider[p].map { [p: $0] } ?? [:])
+            var scoped = AgentBucket(start: day.start, byProvider: day.byProvider[p].map { [p: $0] } ?? [:])
+            scoped.observedCursorActivity = p == .cursor && day.observedCursorActivity
+            return scoped
         }
     }
 
@@ -1215,7 +1229,8 @@ private struct NotchAgentActivityCard: View {
 
     var body: some View {
         let days = scopedDays
-        let byCost = days.allSatisfy { $0.total.unpriced == 0 }
+        let total = snapshot.historyTotal(for: providers)
+        let byCost = total.unpriced == 0
         NotchAgentCardChrome {
             VStack(alignment: .leading, spacing: 6) {
                 NotchAgentCardHeader(title: text.activityCard, symbol: NotchAgentCard.activity.symbol) {
@@ -1234,7 +1249,7 @@ private struct NotchAgentActivityCard: View {
                     HStack(alignment: .top, spacing: 14) {
                         NotchAgentHeatmap(days: days, byCost: byCost, hovered: $hovered)
                             .frame(width: map, height: proxy.size.height)
-                        figures(days: days, byCost: byCost)
+                        figures(days: days, total: total, byCost: byCost)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
                 }
@@ -1244,39 +1259,45 @@ private struct NotchAgentActivityCard: View {
 
     /// The total for the whole map, its active days and its busiest day; a
     /// hovered day takes the place of the busiest one.
-    private func figures(days: [AgentBucket], byCost: Bool) -> some View {
+    private func figures(days: [AgentBucket], total: AgentTotals, byCost: Bool) -> some View {
         let active = days.filter { $0.total.requests > 0 }
         let busiest = active.max { $0.total.weight(byCost: byCost) < $1.total.weight(byCost: byCost) }
         let pointed = hovered.flatMap { date in days.first { $0.start == date } }
+        let partial = byCost && total.hasPartialCost
+        let amount = value(total, byCost: byCost, partial: partial)
         return VStack(alignment: .leading, spacing: 2) {
-            Text(value(days.reduce(into: AgentTotals()) { $0 += $1.total }, byCost: byCost))
+            Text(amount)
                 .font(.system(size: 17, weight: .medium, design: .rounded))
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                .accessibilityLabel(text.costDescription(amount, partial: partial))
             Text(AgentFormat.span(days: days.count, locale: locale))
                 .font(.system(size: 9.5)).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 4)
             figure(text.activeDays, "\(active.count)")
             if let day = pointed ?? busiest {
+                let dayPartial = byCost && day.total.hasPartialCost
+                let date = day.start.formatted(.dateTime.day().month(.abbreviated).locale(locale))
                 figure(pointed == nil ? text.busiestDay : day.start.formatted(.dateTime.weekday(.wide).locale(locale)),
-                       day.start.formatted(.dateTime.day().month(.abbreviated).locale(locale)) + " · " + value(day.total, byCost: byCost))
+                       date + " · " + value(day.total, byCost: byCost, partial: dayPartial), partial: dayPartial)
             }
         }
     }
 
-    private func figure(_ label: String, _ value: String) -> some View {
+    private func figure(_ label: String, _ value: String, partial: Bool = false) -> some View {
         HStack(spacing: 6) {
             Text(label).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 4)
             Text(value).monospacedDigit().lineLimit(1)
+                .accessibilityLabel(text.costDescription(value, partial: partial))
         }
         .font(.system(size: 10, weight: .medium))
         .minimumScaleFactor(0.85)
     }
 
-    private func value(_ totals: AgentTotals, byCost: Bool) -> String {
-        byCost ? AgentFormat.cost(totals.cost) : AgentFormat.tokens(totals.tokens.total)
+    private func value(_ totals: AgentTotals, byCost: Bool, partial: Bool) -> String {
+        byCost ? AgentFormat.cost(totals.cost, partial: partial) : AgentFormat.tokens(totals.tokens.total)
     }
 }
 
