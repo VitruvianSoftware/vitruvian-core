@@ -23,6 +23,10 @@ package struct AgentTotals: Equatable {
     package var requests = 0
     /// Responses from a model without a known price, left out of `cost`.
     package var unpriced = 0
+    /// A Cursor reply in this total's scope had no usable counters.
+    package var includesUnmeteredCursorActivity = false
+
+    package var hasPartialCost: Bool { unpriced > 0 || includesUnmeteredCursorActivity }
 
     package mutating func add(_ record: AgentUsageRecord) {
         tokens += record.tokens
@@ -37,6 +41,7 @@ package struct AgentTotals: Equatable {
         lhs.savings += rhs.savings
         lhs.requests += rhs.requests
         lhs.unpriced += rhs.unpriced
+        lhs.includesUnmeteredCursorActivity = lhs.includesUnmeteredCursorActivity || rhs.includesUnmeteredCursorActivity
     }
 
     /// Cost when every response had a price, tokens otherwise, so shares
@@ -44,12 +49,13 @@ package struct AgentTotals: Equatable {
     package func weight(byCost: Bool) -> Double { byCost ? cost : Double(tokens.total) }
 
     // Spelled out because a memberwise initializer never leaves its module.
-    package init(tokens: AgentTokens = AgentTokens(), cost: Double = 0.0, savings: Double = 0.0, requests: Int = 0, unpriced: Int = 0) {
+    package init(tokens: AgentTokens = AgentTokens(), cost: Double = 0.0, savings: Double = 0.0, requests: Int = 0, unpriced: Int = 0, includesUnmeteredCursorActivity: Bool = false) {
         self.tokens = tokens
         self.cost = cost
         self.savings = savings
         self.requests = requests
         self.unpriced = unpriced
+        self.includesUnmeteredCursorActivity = includesUnmeteredCursorActivity
     }
 }
 
@@ -83,6 +89,13 @@ package struct AgentPeriodUsage: Equatable {
     /// Whether every recorded usage entry in the period could be priced.
     package var fullyPriced: Bool { total.unpriced == 0 }
 
+    /// One provider's page reads that provider's totals; any other page, all of them.
+    package func totals(for providers: [AgentProvider]) -> AgentTotals {
+        guard providers.count == 1 else { return total }
+        return byProvider[providers[0]] ?? AgentTotals(
+            includesUnmeteredCursorActivity: providers[0] == .cursor && total.includesUnmeteredCursorActivity)
+    }
+
     // Spelled out because a memberwise initializer never leaves its module.
     package init(
         total: AgentTotals = AgentTotals(),
@@ -111,10 +124,17 @@ package struct AgentPeriodUsage: Equatable {
 package struct AgentBucket: Equatable, Identifiable {
     package let start: Date
     package var byProvider: [AgentProvider: AgentTotals] = [:]
+    package var observedCursorActivity = false
     package var id: Date { start }
 
     package var total: AgentTotals {
-        byProvider.values.reduce(into: AgentTotals()) { $0 += $1 }
+        byProvider.values.reduce(into: AgentTotals(includesUnmeteredCursorActivity: observedCursorActivity)) { $0 += $1 }
+    }
+
+    package func totals(for providers: [AgentProvider]) -> AgentTotals {
+        guard providers.count == 1 else { return total }
+        return byProvider[providers[0]] ?? AgentTotals(
+            includesUnmeteredCursorActivity: providers[0] == .cursor && observedCursorActivity)
     }
 
     // Spelled out because a memberwise initializer never leaves its module.
@@ -139,8 +159,25 @@ package struct AgentBlock: Equatable {
     }
 }
 
+package struct CursorTranscriptActivity {
+    package let project: String
+    package var minutes = IndexSet()
+    package var modelMinutes: [String: Int] = [:]
+    /// An undated replay supplies only an upper bound.
+    package var undatedThrough: Date?
+
+    // Spelled out because a memberwise initializer never leaves its module.
+    package init(project: String, minutes: IndexSet = IndexSet(), modelMinutes: [String: Int] = [:], undatedThrough: Date? = nil) {
+        self.project = project
+        self.minutes = minutes
+        self.modelMinutes = modelMinutes
+        self.undatedThrough = undatedThrough
+    }
+}
+
 package struct AgentUsageSnapshot: Equatable {
     package static let dayCount = 91
+    package static let historyDuration = TimeInterval(dayCount) * 86_400
 
     package var loaded = false
     package var now = Date.distantPast
@@ -164,6 +201,7 @@ package struct AgentUsageSnapshot: Equatable {
     package var dailySpend: [AgentProvider: [AgentDailyCost]] = [:]
     /// The enabled Cursor transcript root can exist before the first session.
     package var cursorProjectsFound = false
+    package private(set) var hasUndatedCursorActivity = false
 
     package func usage(_ period: AgentPeriod) -> AgentPeriodUsage { periods[period] ?? AgentPeriodUsage() }
     package func working(_ provider: AgentProvider) -> [AgentLiveSession] { live.filter { $0.provider == provider } }
@@ -269,16 +307,85 @@ package struct AgentUsageSnapshot: Equatable {
         self.dailySpend = dailySpend
     }
 
+    /// Everything the activity map covers, for one provider's page or for all.
+    package func historyTotal(for providers: [AgentProvider] = []) -> AgentTotals {
+        let undated = hasUndatedCursorActivity && (providers.count != 1 || providers[0] == .cursor)
+        return days.reduce(into: AgentTotals(includesUnmeteredCursorActivity: undated)) { $0 += $1.totals(for: providers) }
+    }
+
     /// Cursor transcripts can omit counters even when all recorded usage has a price.
     /// One provider's page asks about that provider alone.
     package func hasPartialCost(_ period: AgentPeriod, for providers: [AgentProvider] = []) -> Bool {
         let usage = usage(period)
         if providers.count == 1 {
-            return providers[0] == .cursor || (usage.byProvider[providers[0]]?.unpriced ?? 0) > 0
+            return usage.totals(for: providers).hasPartialCost || (providers[0] == .cursor && usage.byProvider[.cursor] == nil)
         }
-        if !usage.fullyPriced || usage.byProvider[.cursor] != nil || seen == [.cursor] { return true }
-        guard let activity = lastActivity[.cursor], let start = days.suffix(period.days).first?.start else { return false }
-        return activity >= start && activity <= now
+        return usage.total.hasPartialCost || (seen == [.cursor] && usage.byProvider[.cursor] == nil)
+    }
+
+    /// Apply transcript observations to the publication, leaving measured records and their rankings intact.
+    package mutating func includeCursorActivity(_ activity: [CursorTranscriptActivity]) {
+        guard !activity.isEmpty else { return }
+        let dayStarts = days.map(\.start)
+        let hourStarts = hours.map(\.start)
+        let lastMinute = Int((now.timeIntervalSince1970 / 60).rounded(.down))
+        // Seek past each visited bucket, even when every minute has an unmetered reply.
+        func mark(_ buckets: inout [AgentBucket], starts: [Date], minutes: IndexSet) -> Int? {
+            func nextMinute(from start: Date) -> Int? {
+                minutes.integerGreaterThanOrEqualTo(max(0, Int((start.timeIntervalSince1970 / 60).rounded(.up))))
+            }
+            var next = starts.first.flatMap(nextMinute)
+            var last: Int?
+            while let minute = next, minute <= lastMinute {
+                let date = Date(timeIntervalSince1970: Double(minute) * 60)
+                guard let index = AgentUsageSummary.index(of: date, in: starts) else { break }
+                buckets[index].observedCursorActivity = true
+                buckets[index].byProvider[.cursor]?.includesUnmeteredCursorActivity = true
+                last = index
+                guard index + 1 < starts.count else { break }
+                next = nextMinute(from: starts[index + 1])
+            }
+            return last
+        }
+        var lastDay = -1
+        var projectDays: [String: Int] = [:]
+        var modelDays: [String: Int] = [:]
+        for source in activity {
+            if let through = source.undatedThrough, through <= now,
+               let day = AgentUsageSummary.index(of: through, in: dayStarts) {
+                hasUndatedCursorActivity = true
+                lastDay = max(lastDay, day)
+            }
+            guard let day = mark(&days, starts: dayStarts, minutes: source.minutes) else { continue }
+            lastDay = max(lastDay, day)
+            if day == days.count - 1 { _ = mark(&hours, starts: hourStarts, minutes: source.minutes) }
+            if !source.project.isEmpty {
+                projectDays[source.project] = max(projectDays[source.project] ?? -1, day)
+            }
+            for (model, minute) in source.modelMinutes where minute <= lastMinute {
+                let date = Date(timeIntervalSince1970: Double(minute) * 60)
+                if let day = AgentUsageSummary.index(of: date, in: dayStarts) {
+                    let name = AgentPricing.displayName(model)
+                    modelDays[name] = max(modelDays[name] ?? -1, day)
+                }
+            }
+        }
+        guard lastDay >= 0 else { return }
+        seen.insert(.cursor)
+        for period in AgentPeriod.allCases {
+            let firstDay = max(0, days.count - period.days)
+            guard lastDay >= firstDay, var usage = periods[period] else { continue }
+            usage.total.includesUnmeteredCursorActivity = true
+            usage.byProvider[.cursor]?.includesUnmeteredCursorActivity = true
+            for index in usage.projects.indices where (projectDays[usage.projects[index].id] ?? -1) >= firstDay {
+                usage.projects[index].totals.includesUnmeteredCursorActivity = true
+            }
+            for index in usage.models.indices where usage.models[index].provider == .cursor
+                && (modelDays[usage.models[index].name] ?? -1) >= firstDay {
+                usage.models[index].totals.includesUnmeteredCursorActivity = true
+            }
+            periods[period] = usage
+        }
     }
 }
 

@@ -37,7 +37,7 @@ package final class AgentUsageService: ObservableObject {
     package let events = PassthroughSubject<AgentUsageEvent, Never>()
 
     /// The history the island can show: thirteen weeks for the activity map.
-    nonisolated package static let horizon = TimeInterval(AgentUsageSnapshot.dayCount) * 86_400
+    nonisolated package static let horizon = AgentUsageSnapshot.historyDuration
     private static let tick: TimeInterval = 30
     /// File events report a written file only once it closes, and some
     /// agents keep their log open for the whole session: logs written in the
@@ -401,11 +401,16 @@ package final class AgentUsageService: ObservableObject {
     /// Saves what was read, when reading moved on since the last save. Runs
     /// on `queue`.
     nonisolated
-    private func saveProgress() {
+    private func saveProgress(now: Date = Date()) {
         // Restored copies have no individual readings until replay. A stop
         // between them must keep the archive that still contains their total.
         guard readerSession >= 0, !cursors.values.contains(where: \.needsUsageReplay) else { return }
-        lastSave = Date()
+        // Quiet transcripts can age out without another read.
+        let horizon = now.addingTimeInterval(-AgentUsageSnapshot.historyDuration)
+        for cursor in cursors.values where cursor.provider == .cursor {
+            cursor.dropCursorCoverage(before: horizon)
+        }
+        lastSave = now
         Self.saveProgress(mark: progressMark, savedMark: &savedMark, providers: enabled, store: store, cursors: cursors)
     }
 
@@ -439,6 +444,9 @@ package final class AgentUsageService: ObservableObject {
                 hasher.combine(cursor.modified)
                 hasher.combine(cursor.cursorPrefix.boundaryChecksum)
                 hasher.combine(cursor.cursorPrefix.needsVerification)
+                hasher.combine(cursor.state.cursorUnmeteredMinutes.count)
+                hasher.combine(cursor.state.cursorUnmeteredResponses.count)
+                hasher.combine(cursor.state.cursorUndatedResponseThrough)
             }
             return mark &+ hasher.finalize()
         }
@@ -756,7 +764,7 @@ package final class AgentUsageService: ObservableObject {
             }
             checkLimits()
             reportRenewals(now: now)
-            if now.timeIntervalSince(lastSave) >= Self.saveInterval { saveProgress() }
+            if now.timeIntervalSince(lastSave) >= Self.saveInterval { saveProgress(now: now) }
             // Publish only when stored values or sliding time windows change.
             if changed || inputs != before || AgentUsageSummary.movesWithClock(published, now: now) {
                 schedulePublish()
@@ -794,9 +802,10 @@ package final class AgentUsageService: ObservableObject {
         if let claudePlan { plans[.claude] = claudePlan }
         if let codex = AgentPlans.codex(planType: store.codexPlan) { plans[.codex] = codex }
         let hasCursor = watchedRoots.contains { $0.provider == .cursor }
-        let lastCursorActivity = hasCursor ? cursors.values.lazy.compactMap { $0.state.cursorLastActivity }.max() : nil
+        let transcripts = hasCursor ? cursors.values.filter { $0.provider == .cursor } : []
         var next = store.snapshot(plans: plans, providers: enabled, now: Date(), cursorProjectsFound: hasCursor,
-                                  cursorLastActivity: lastCursorActivity)
+                                  cursorActivity: transcripts.map { $0.transcriptActivity(in: store) },
+                                  cursorLastActivity: transcripts.compactMap(\.state.cursorLastActivity).max())
         next.identities = identities
         next.credits = cachedCredits
         published = next
@@ -1052,7 +1061,7 @@ package final class AgentUsageService: ObservableObject {
         let spent = snapshot.usage(.today).total.cost
         guard spent >= budget, budgetDay != today else { return }
         budgetDay = today
-        report(.budgetReached(spent: spent, budget: budget))
+        report(.budgetReached(spent: spent, budget: budget, partial: snapshot.hasPartialCost(.today)))
     }
 
     // MARK: Plans and limits

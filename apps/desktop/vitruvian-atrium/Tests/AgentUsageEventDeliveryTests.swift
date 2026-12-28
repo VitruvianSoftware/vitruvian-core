@@ -32,7 +32,7 @@ enum AgentUsageEventDeliveryTests {
                                       usedPercent: 90, resetsAt: nil)
         let events: [AgentUsageEvent] = [finished, .limitWarning(provider: .claude, window: window),
                                        .limitReset(provider: .claude, window: window),
-                                       .budgetReached(spent: 2, budget: 1)]
+                                       .budgetReached(spent: 2, budget: 1, partial: false)]
         // Stop/restart can finish on main before any queued event is delivered.
         session += 1
         suite.expect(delivered(events).isEmpty,

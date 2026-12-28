@@ -106,6 +106,9 @@ package struct NotchAgentStrings {
     package func cached(_ share: String) -> String { String(format: cachedFormat, share) }
     package func written(_ count: String) -> String { String(format: writtenFormat, count) }
     package func saved(_ amount: String) -> String { String(format: savedFormat, amount) }
+    package func costDescription(_ reading: String, partial: Bool) -> String {
+        partial ? reading + " · " + partialCostNote : reading
+    }
     package func planMultiple(_ multiple: String, plan: String) -> String { String(format: planMultipleFormat, multiple, plan) }
     package func finished(_ agent: String) -> String { String(format: finishedFormat, agent) }
     package func left(_ share: String) -> String { String(format: leftFormat, share) }
@@ -1002,7 +1005,7 @@ extension NotchAgentStrings {
         empty: "Пока нет данных об использовании Claude Code, Codex, OpenCode, GitHub Copilot или Cursor. Они появятся здесь, как только один из них начнёт работу на этом Mac.",
         loading: "Чтение данных…",
         noCards: "Выберите, что показывает эта страница, в настройках Dynamic Island.",
-        partialCostNote: "Данные о количестве токенов или ценах моделей могут быть неполными. Показанная сумма — нижняя граница. Тире означает, что стоимость неизвестна.",
+        partialCostNote: "Данные о количестве токенов или ценах моделей могут быть неполными. Общая стоимость не ниже указанной суммы. Тире означает, что стоимость неизвестна.",
         streak: "Дней подряд",
         activeDays: "Активные дни",
         busiestDay: "Самый активный день",
