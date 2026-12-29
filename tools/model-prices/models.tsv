@@ -32,7 +32,7 @@ sonnet	anthropic/claude-sonnet-5.5	2	10	0.2	2.5
 haiku-5-5	anthropic/claude-haiku-5.5	0.1	0.5	0.01	0.125
 haiku	anthropic/claude-haiku-4.5	1	5	0.1	1.25
 gemini-4-neon|gemini-pro-orchestrator-neon	google/gemini-4-neon	3	15	0.3	0
-gemini-pro-orchestrator	-	2	10	0.2	0
+gemini-pro-orchestrator	-	4	20	0.2	0
 gemini-4-hydrogen	google/gemini-4-hydrogen	1.5	7.5	0.075	0
-gemini-4-(carbon|argon)	google/gemini-4-carbon	2	10	0.2	0
+gemini-4-(carbon|argon)	google/gemini-4-carbon	4	20	0.2	0
 gemini-3\.8-flash	google/gemini-3.8-flash	0.75	3.75	0.075	0
