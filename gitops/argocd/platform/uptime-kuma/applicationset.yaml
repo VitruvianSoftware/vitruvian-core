@@ -47,7 +47,11 @@ spec:
           values: |
             persistence:
               enabled: true
-              storageClass: local-path
+              # nfs, not local-path: a local-path PV pins this pod to the
+              # node that first bound it (james-mbp16), so the uptime
+              # monitor went down whenever that laptop slept - the same
+              # failure that took headscale down 2026-12-28/29.
+              storageClass: nfs
               size: 4Gi
             ingress:
               enabled: false
