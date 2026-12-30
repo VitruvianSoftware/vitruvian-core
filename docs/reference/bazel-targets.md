@@ -144,7 +144,7 @@ Additional tooling:
 
 | Target | What it does |
 |---|---|
-| `//tools/gitops:{apply,delete,diff,get,patch,status,helm,kubeseal}` | kubectl/helm/kubeseal passthroughs with the right kubeconfig baked in |
+| `//tools/gitops:{apply,delete,diff,exec,get,patch,status,helm,kubeseal}` | kubectl/helm/kubeseal passthroughs with the right kubeconfig baked in |
 | `//tools/gitops:{describe,logs,events,top,explain,api-resources}` | Read-only kubectl passthroughs (agent-guard sends raw `kubectl` reads here) |
 | `//tools/gitops:prom-query` | One PromQL instant query against the homelab Prometheus, read only, one series per line (`-- '<promql>'`; `--json` for the raw answer) |
 | `//gitops/argocd/platform/<component>:{apply,diff,delete}` | Per-component manifest ops (cert-manager, cilium, cnpg, prometheus, grafana, …) |
