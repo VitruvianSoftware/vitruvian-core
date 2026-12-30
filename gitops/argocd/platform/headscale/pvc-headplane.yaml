@@ -29,7 +29,9 @@ metadata:
 spec:
   accessModes:
     - ReadWriteOnce
-  storageClassName: local-path
+  # nfs, not local-path: local-path pinned headplane (and headscale) to
+  # james-mbp16, which sleeps; see applicationset.yaml persistence.config.
+  storageClassName: nfs
   resources:
     requests:
       storage: 512Mi
