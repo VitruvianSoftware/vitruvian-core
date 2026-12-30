@@ -59,7 +59,7 @@
     "jest-cli": "catalog:",
     "jest-environment-node": "catalog:",
     "jest-junit": "catalog:",
-    "js-yaml": "^5.5.0",
+    "js-yaml": "^5.5.1",
     "ts-jest": "catalog:",
     "typescript": "catalog:backstage"
   },
