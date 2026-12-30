@@ -149,7 +149,7 @@ overrides:
   '@backstage/plugin-catalog-backend@4': ^4.0.2
   '@cesium/widgets': 14.3.0
   '@graphql-tools/utils@8': ^12.0.1
-  '@grpc/grpc-js@1': ^1.14.5
+  '@grpc/grpc-js@1': ^1.14.6
   '@hono/node-server@2': ^2.1.6
   '@octokit/plugin-paginate-rest@6': ^9.2.2
   '@octokit/request-error@3': ^5.1.1
@@ -190,10 +190,10 @@ overrides:
   lodash@4: ^4.18.1
   markdown-it@14: ^14.3.3
   mermaid>katex: ^0.18.2
-  minimatch@10: ^11.0.10
-  minimatch@11: ^11.0.10
+  minimatch@10: ^11.0.25
+  minimatch@11: ^11.0.25
   minimatch@3: ^3.1.5
-  minimatch@9: ^11.0.10
+  minimatch@9: ^11.0.25
   multer@2: ^2.5.0
   mysql2@3: ^3.25.0
   nanoid@3: ^3.3.20
@@ -3888,8 +3888,8 @@ packages:
     peerDependencies:
       graphql: ^0.8.0 || ^0.9.0 || ^0.10.0 || ^0.11.0 || ^0.12.0 || ^0.13.0 || ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
 
-  '@grpc/grpc-js@1.14.5':
-    resolution: {integrity: sha512-7VZM+SVdEcUUqSQeNI3zM8Qs/BhQKZndPo2h5VkYkAM8Iz0wJIa8mKV5ekQGqG8UUsnkQ0NMxIxwkIHYvj0qOw==}
+  '@grpc/grpc-js@1.14.7':
+    resolution: {integrity: sha512-W4W/fcBMGRVtG6dW2c7cw2mnpS3hvbBd+oQXjh2iYFTZDk1JJmcNqkM5KSaPubQpamlUUurrlb7G1s9NJeERmQ==}
     engines: {node: '>=12.10.0'}
 
   '@grpc/proto-loader@0.7.15':
@@ -4447,8 +4447,8 @@ packages:
     resolution: {integrity: sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==}
     engines: {node: '>=18.0.0'}
 
-  '@isaacs/nonrecursive-glob-match@1.1.0':
-    resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
+  '@isaacs/nonrecursive-glob-match@1.1.14':
+    resolution: {integrity: sha512-eqjzNmPw1AyLqUOgS+CPLPCYk05vmZ1yXZeUg+Mv0Fg2YTCtPWVT87/Mf9Ybmhdvp4MSpUQofsme45w6pj+p9Q==}
 
   '@isaacs/string-locale-compare@1.1.0':
     resolution: {integrity: sha512-SQ7Kzhh9+D+ZW9MA0zkYv3VXhIDNx+LzM6EJ+/65I3QY+enU6Itte7E5XX7EWrqLW2FN4n06GWzBnPoC3th2aQ==}
@@ -15504,8 +15504,8 @@ packages:
   minimalistic-crypto-utils@1.0.1:
     resolution: {integrity: sha512-JIYlbt6g8i5jKfJ3xz7rF0LXmv2TkDxBLUkiBeZ7bAx4GnnNMr8xFpGnOxn6GhTEHx3SjRrZEoU+j04prX1ktg==}
 
-  minimatch@11.0.13:
-    resolution: {integrity: sha512-TWcAlkmh2ownNpGJH476QHAIPg4OOf/tp1RsGS6xsvdc9xmrhRvImOZamqTrcW6z22e/DAuMnGwGPS0loIE88w==}
+  minimatch@11.0.31:
+    resolution: {integrity: sha512-0VVQGntbs5RFfnaw6ANgBB/l2Vxwxah4TK+yhXnTkpSpnQiBksd+msHqiZj3qhn3iTwZpFWTXZPfnOQCMTtcfA==}
     engines: {node: 20 || >=22}
 
   minimatch@3.1.5:
@@ -21563,7 +21563,7 @@ snapshots:
       lodash: 4.18.1
       logform: 2.7.0
       luxon: 3.7.2
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       mysql2: 3.27.0(@types/node@26.6.6)
       node-fetch: 2.7.0(encoding@0.1.13)
       node-forge: 1.6.0
@@ -22227,7 +22227,7 @@ snapshots:
       '@backstage/cli-node': 0.3.4(@swc/core@1.16.21(@swc/helpers@0.5.24))
       cleye: 2.6.0
       fs-extra: 11.4.1
-      minimatch: 11.0.13
+      minimatch: 11.0.31
     transitivePeerDependencies:
       - '@swc/core'
 
@@ -22271,7 +22271,7 @@ snapshots:
       chalk: 4.1.2
       cleye: 2.6.0
       fs-extra: 11.4.1
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       ora: 5.4.1
       replace-in-file: 7.2.0
       semver: 7.8.6
@@ -22874,7 +22874,7 @@ snapshots:
   '@backstage/eslint-plugin@0.3.2':
     dependencies:
       '@manypkg/get-packages': 1.1.3
-      minimatch: 11.0.13
+      minimatch: 11.0.31
 
   '@backstage/filter-predicates@0.1.5':
     dependencies:
@@ -23192,7 +23192,7 @@ snapshots:
       lodash: 4.18.1
       luxon: 3.7.2
       matcher: 4.0.0
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       passport: 0.7.0
       zod: 4.6.7
       zod-validation-error: 5.0.0(zod@4.6.7)
@@ -23330,7 +23330,7 @@ snapshots:
       '@octokit/webhooks-types': 7.6.1
       git-url-parse: 15.0.0
       lodash: 4.18.1
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       octokit: 3.2.2
     transitivePeerDependencies:
       - '@backstage/backend-test-utils'
@@ -23395,7 +23395,7 @@ snapshots:
       knex: 3.3.0(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.6))(pg@8.23.1)
       lodash: 4.18.1
       luxon: 3.7.2
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       p-limit: 3.1.0
       prom-client: 15.1.3
       yaml: 2.9.1
@@ -23977,7 +23977,7 @@ snapshots:
       '@modelcontextprotocol/sdk': 1.32.2(@cfworker/json-schema@4.1.1)(zod@4.6.7)
       express: 4.22.3
       express-promise-router: 4.1.1(@types/express@4.17.25)(express@4.22.3)
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       zod: 4.6.7
     transitivePeerDependencies:
       - '@backstage/backend-test-utils'
@@ -25489,7 +25489,7 @@ snapshots:
     dependencies:
       '@eslint/object-schema': 3.0.5
       debug: 4.4.3(supports-color@5.5.0)
-      minimatch: 11.0.13
+      minimatch: 11.0.31
     transitivePeerDependencies:
       - supports-color
 
@@ -25652,7 +25652,7 @@ snapshots:
       '@google-cloud/paginator': 7.1.0
       '@google-cloud/projectify': 6.1.0
       '@google-cloud/promisify': 4.0.0
-      '@grpc/grpc-js': 1.14.5
+      '@grpc/grpc-js': 1.14.7
       '@opentelemetry/api': 1.10.0
       arrify: 2.0.1
       dot-prop: 6.0.1
@@ -25775,7 +25775,7 @@ snapshots:
     dependencies:
       graphql: 15.10.3
 
-  '@grpc/grpc-js@1.14.5':
+  '@grpc/grpc-js@1.14.7':
     dependencies:
       '@grpc/proto-loader': 0.8.1
       '@js-sdsl/ordered-map': 4.4.2
@@ -26271,7 +26271,7 @@ snapshots:
     dependencies:
       minipass: 7.1.3
 
-  '@isaacs/nonrecursive-glob-match@1.1.0': {}
+  '@isaacs/nonrecursive-glob-match@1.1.14': {}
 
   '@isaacs/string-locale-compare@1.1.0': {}
 
@@ -27832,7 +27832,7 @@ snapshots:
       hosted-git-info: 9.0.3
       json-stringify-nice: 1.1.4
       lru-cache: 11.5.3
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       nopt: 9.0.0
       npm-install-checks: 8.0.0
       npm-package-arg: 13.0.2
@@ -27876,7 +27876,7 @@ snapshots:
       '@npmcli/name-from-folder': 4.0.0
       '@npmcli/package-json': 7.0.5
       glob: 14.0.6
-      minimatch: 11.0.13
+      minimatch: 11.0.31
 
   '@npmcli/metavuln-calculator@9.0.3':
     dependencies:
@@ -28237,7 +28237,7 @@ snapshots:
 
   '@opentelemetry/exporter-trace-otlp-grpc@0.220.0(@opentelemetry/api@1.9.1)':
     dependencies:
-      '@grpc/grpc-js': 1.14.5
+      '@grpc/grpc-js': 1.14.7
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/otlp-exporter-base': 0.220.0(@opentelemetry/api@1.9.1)
       '@opentelemetry/otlp-grpc-exporter-base': 0.220.0(@opentelemetry/api@1.9.1)
@@ -28277,7 +28277,7 @@ snapshots:
 
   '@opentelemetry/otlp-grpc-exporter-base@0.220.0(@opentelemetry/api@1.9.1)':
     dependencies:
-      '@grpc/grpc-js': 1.14.5
+      '@grpc/grpc-js': 1.14.7
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/core': 2.9.0(@opentelemetry/api@1.9.1)
       '@opentelemetry/otlp-exporter-base': 0.220.0(@opentelemetry/api@1.9.1)
@@ -28988,7 +28988,7 @@ snapshots:
 
   '@pulumi/pulumi@3.268.0(ts-node@10.9.2(@swc/core@1.16.22(@swc/helpers@0.5.24))(@types/node@26.6.6)(typescript@6.0.3))(typescript@6.0.3)':
     dependencies:
-      '@grpc/grpc-js': 1.14.5
+      '@grpc/grpc-js': 1.14.7
       '@logdna/tail-file': 2.2.0
       '@npmcli/arborist': 9.9.1
       '@opentelemetry/api': 1.9.1
@@ -29021,7 +29021,7 @@ snapshots:
 
   '@pulumi/pulumi@3.278.0(ts-node@10.9.2(@swc/core@1.16.22(@swc/helpers@0.5.24))(@types/node@26.6.6)(typescript@5.8.3))(typescript@5.8.3)':
     dependencies:
-      '@grpc/grpc-js': 1.14.5
+      '@grpc/grpc-js': 1.14.7
       '@logdna/tail-file': 2.2.0
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/core': 2.12.0(@opentelemetry/api@1.9.1)
@@ -29053,7 +29053,7 @@ snapshots:
 
   '@pulumi/pulumi@3.278.0(ts-node@10.9.2(@swc/core@1.16.22(@swc/helpers@0.5.24))(@types/node@26.6.6)(typescript@6.0.3))(typescript@6.0.3)':
     dependencies:
-      '@grpc/grpc-js': 1.14.5
+      '@grpc/grpc-js': 1.14.7
       '@logdna/tail-file': 2.2.0
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/core': 2.12.0(@opentelemetry/api@1.9.1)
@@ -30977,7 +30977,7 @@ snapshots:
       '@swagger-api/apidom-error': 1.12.0
       '@types/ramda': 0.30.2
       axios: 1.23.0
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       ramda: 0.30.1
       ramda-adjunct: 5.1.0(ramda@0.30.1)
     optionalDependencies:
@@ -31371,13 +31371,13 @@ snapshots:
 
   '@ts-morph/common@0.25.0':
     dependencies:
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       path-browserify: 1.0.1
       tinyglobby: 0.2.17
 
   '@ts-morph/common@0.29.0':
     dependencies:
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       path-browserify: 1.0.1
       tinyglobby: 0.2.17
 
@@ -31394,7 +31394,7 @@ snapshots:
   '@tufjs/models@4.1.0':
     dependencies:
       '@tufjs/canonical-json': 2.0.0
-      minimatch: 11.0.13
+      minimatch: 11.0.31
 
   '@tweenjs/tween.js@25.0.0': {}
 
@@ -32179,7 +32179,7 @@ snapshots:
       '@typescript-eslint/types': 8.65.0
       '@typescript-eslint/visitor-keys': 8.65.0
       debug: 4.4.3(supports-color@5.5.0)
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       semver: 7.8.6
       tinyglobby: 0.2.17
       ts-api-utils: 2.5.0(typescript@5.8.3)
@@ -32194,7 +32194,7 @@ snapshots:
       '@typescript-eslint/types': 8.72.2
       '@typescript-eslint/visitor-keys': 8.72.2
       debug: 4.4.3(supports-color@5.5.0)
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       semver: 7.8.6
       tinyglobby: 0.2.17
       ts-api-utils: 2.5.0(typescript@6.0.3)
@@ -33339,7 +33339,7 @@ snapshots:
       isbinaryfile: 5.0.7
       mem-fs: 4.1.3
       mem-fs-editor: 12.0.4(@types/node@26.6.6)(mem-fs@4.1.3)
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       p-transform: 5.0.1
       pretty-bytes: 7.1.0
       slash: 5.1.0
@@ -33354,7 +33354,7 @@ snapshots:
   '@yeoman/transform@2.1.2(@types/node@26.6.6)':
     dependencies:
       '@types/node': 26.6.6
-      minimatch: 11.0.13
+      minimatch: 11.0.31
 
   '@yeoman/types@1.11.1(@types/node@26.6.6)(@yeoman/adapter@4.0.2(@types/node@26.6.6))(mem-fs@4.1.3)':
     dependencies:
@@ -35650,7 +35650,7 @@ snapshots:
   dockerode@4.0.12:
     dependencies:
       '@balena/dockerignore': 1.0.2
-      '@grpc/grpc-js': 1.14.5
+      '@grpc/grpc-js': 1.14.7
       '@grpc/proto-loader': 0.7.15
       docker-modem: 5.0.7
       protobufjs: 7.6.6
@@ -35784,7 +35784,7 @@ snapshots:
     dependencies:
       '@one-ini/wasm': 0.2.1
       commander: 14.0.3
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       semver: 7.8.6
 
   ee-first@1.1.1: {}
@@ -36317,7 +36317,7 @@ snapshots:
       imurmurhash: 0.1.4
       is-glob: 4.0.3
       json-stable-stringify-without-jsonify: 1.0.1
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       natural-compare: 1.4.0
       optionator: 0.9.4
     optionalDependencies:
@@ -37365,7 +37365,7 @@ snapshots:
 
   glob@14.0.6:
     dependencies:
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       minipass: 7.1.3
       path-scurry: 3.0.0
 
@@ -37478,7 +37478,7 @@ snapshots:
 
   google-gax@4.6.1(encoding@0.1.13):
     dependencies:
-      '@grpc/grpc-js': 1.14.5
+      '@grpc/grpc-js': 1.14.7
       '@grpc/proto-loader': 0.7.15
       '@types/long': 4.0.2
       abort-controller: 3.0.0
@@ -37496,7 +37496,7 @@ snapshots:
 
   google-gax@6.12.1:
     dependencies:
-      '@grpc/grpc-js': 1.14.5
+      '@grpc/grpc-js': 1.14.7
       '@grpc/proto-loader': 0.8.1
       '@opentelemetry/api': 1.9.1
       duplexify: 4.1.3
@@ -37993,7 +37993,7 @@ snapshots:
 
   ignore-walk@8.0.0:
     dependencies:
-      minimatch: 11.0.13
+      minimatch: 11.0.31
 
   ignore@5.3.2: {}
 
@@ -40458,7 +40458,7 @@ snapshots:
       ejs: 5.0.2
       isbinaryfile: 5.0.7
       mem-fs: 4.1.3
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       multimatch: 8.0.0
       normalize-path: 3.0.0
       textextensions: 6.11.0
@@ -40810,9 +40810,9 @@ snapshots:
 
   minimalistic-crypto-utils@1.0.1: {}
 
-  minimatch@11.0.13:
+  minimatch@11.0.31:
     dependencies:
-      '@isaacs/nonrecursive-glob-match': 1.1.0
+      '@isaacs/nonrecursive-glob-match': 1.1.14
       brace-expansion: 5.0.13
 
   minimatch@3.1.5:
@@ -41028,7 +41028,7 @@ snapshots:
     dependencies:
       array-differ: 4.0.0
       array-union: 3.0.1
-      minimatch: 11.0.13
+      minimatch: 11.0.31
 
   mute-stream@0.0.8: {}
 
@@ -41266,7 +41266,7 @@ snapshots:
       chokidar: 3.6.0
       debug: 4.4.3(supports-color@5.5.0)
       ignore-by-default: 1.0.1
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       pstree.remy: 1.1.8
       semver: 7.8.6
       simple-update-notifier: 2.0.0
@@ -45272,7 +45272,7 @@ snapshots:
     dependencies:
       '@istanbuljs/schema': 0.1.6
       glob: 14.0.6
-      minimatch: 11.0.13
+      minimatch: 11.0.31
 
   text-decoder@1.2.7:
     dependencies:
@@ -45685,7 +45685,7 @@ snapshots:
     dependencies:
       '@babel/runtime': 7.29.16
       locutus: 3.0.36
-      minimatch: 11.0.13
+      minimatch: 11.0.31
       walk: 2.3.15
 
   typanion@3.14.0: {}

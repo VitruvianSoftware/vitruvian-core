@@ -47,7 +47,7 @@ reason = "npm i18next 22.5.1, reached via @backstage/core-app-api 1.20.5 in Back
 
 [[IgnoredVulns]]
 id = "GHSA-w5hq-g745-h8pq"
-ignoreUntil = 2026-12-23
+ignoreUntil = 2027-03-31
 reason = "npm uuid 3.4.0, reached via @material-table/core 3.2.5 in @backstage/core-components. Fixed only in 11.1.1 (12.0.1, 13.0.1); uuid dropped its default export in v7, and overriding uuid@3 to 11.1.1 crashed the Backstage catalog page at runtime (#3004). uuid@8/9/10 remain overridden to ^11.1.1."
 
 [[IgnoredVulns]]
@@ -60,22 +60,22 @@ reason = "PERMANENT: no fixed version exists in any range. npm elliptic 6.6.1 in
 
 [[IgnoredVulns]]
 id = "GHSA-5v7r-6r5c-r473"
-ignoreUntil = 2026-12-23
+ignoreUntil = 2027-03-31
 reason = "npm file-type 16.5.4, reached via @trendyol-js/openstack-swift-sdk 0.0.7 in @backstage/plugin-techdocs-backend. Fixed only in 21.3.1 (five majors higher, ESM-only vs 16.x CommonJS)."
 
 [[IgnoredVulns]]
 id = "GHSA-337j-9hxr-rhxg"
-ignoreUntil = 2026-12-23
+ignoreUntil = 2027-03-31
 reason = "npm react-router 6.30.6 in Backstage (catalogs.backstage). Fixed only in 7.18.0; Backstage 1.x requires React Router v6 (v7 is a major breaking rewrite)."
 
 [[IgnoredVulns]]
 id = "GHSA-wrjc-x8rr-h8h6"
-ignoreUntil = 2026-12-23
+ignoreUntil = 2027-03-31
 reason = "npm react-router 6.30.6 in Backstage (catalogs.backstage). Fixed only in 7.18.0; Backstage 1.x requires React Router v6 (v7 is a major breaking rewrite)."
 
 [[IgnoredVulns]]
 id = "GHSA-mrhx-c7xc-m3w5"
-ignoreUntil = 2026-12-23
+ignoreUntil = 2027-03-31
 reason = "npm zod (3.25.76), reached via Backstage packages (@backstage/catalog-model 1.10.1, @backstage/cli-module-auth 0.1.4, @backstage/cli-module-new 0.1.7). Fixed only in 4.6.6, a new major version; direct zod consumers in this repo already use ^4.6.7."
 
 # libsignal (apps/desktop/vitruvian-courier/libsignal/Cargo.lock, added 2026-10-16 for Vitruvian Courier's
@@ -331,3 +331,136 @@ reason = "npm css-what 6.2.2, build-time only: the root pnpm-lock.yaml reaches i
 id = "GHSA-9j36-46c5-8qff"
 ignoreUntil = 2027-03-12
 reason = "npm css-what 6.2.2, build-time only: the root pnpm-lock.yaml reaches it through svgo 2.8.4 and html-webpack-plugin 5 -> pretty-error -> renderkid 3 -> css-select 4.3.0, parsing selectors from the project's own templates and SVGs at build time, never untrusted input, and in no shipped bundle. Fixed in 8.1.0, which css-select 4 does not accept."
+
+# osv-scan backlog, 2026-12-30: additional tar 7.5.24 advisories (same root cause as above).
+
+[[IgnoredVulns]]
+id = "GHSA-2h56-6pjq-xv8m"
+ignoreUntil = 2027-01-31
+reason = "npm tar 7.5.24 (raised from 7.5.22 by the tar@7 override). Fixed only in tar 8, which drops 7.x's tar/c, tar/x entry points; Backstage (backend-defaults 0.19.1, scaffolder-node 1.0.1, cli-module-build 0.1.10) still requires tar ^7.5.21, as do pacote and @yarnpkg/core. Short window on purpose: revisit when Backstage moves to tar 8."
+
+[[IgnoredVulns]]
+id = "GHSA-5mp5-f8vr-fwgg"
+ignoreUntil = 2027-01-31
+reason = "npm tar 7.5.24 (raised from 7.5.22 by the tar@7 override). Fixed only in tar 8, which drops 7.x's tar/c, tar/x entry points; Backstage (backend-defaults 0.19.1, scaffolder-node 1.0.1, cli-module-build 0.1.10) still requires tar ^7.5.21, as do pacote and @yarnpkg/core. Short window on purpose: revisit when Backstage moves to tar 8."
+
+[[IgnoredVulns]]
+id = "GHSA-5vw7-xqq4-x9hg"
+ignoreUntil = 2027-01-31
+reason = "npm tar 7.5.24 (raised from 7.5.22 by the tar@7 override). Fixed only in tar 8, which drops 7.x's tar/c, tar/x entry points; Backstage (backend-defaults 0.19.1, scaffolder-node 1.0.1, cli-module-build 0.1.10) still requires tar ^7.5.21, as do pacote and @yarnpkg/core. Short window on purpose: revisit when Backstage moves to tar 8."
+
+[[IgnoredVulns]]
+id = "GHSA-8282-h5g3-523j"
+ignoreUntil = 2027-01-31
+reason = "npm tar 7.5.24 (raised from 7.5.22 by the tar@7 override). Fixed only in tar 8, which drops 7.x's tar/c, tar/x entry points; Backstage (backend-defaults 0.19.1, scaffolder-node 1.0.1, cli-module-build 0.1.10) still requires tar ^7.5.21, as do pacote and @yarnpkg/core. Short window on purpose: revisit when Backstage moves to tar 8."
+
+[[IgnoredVulns]]
+id = "GHSA-844h-fxvq-x544"
+ignoreUntil = 2027-01-31
+reason = "npm tar 7.5.24 (raised from 7.5.22 by the tar@7 override). Fixed only in tar 8, which drops 7.x's tar/c, tar/x entry points; Backstage (backend-defaults 0.19.1, scaffolder-node 1.0.1, cli-module-build 0.1.10) still requires tar ^7.5.21, as do pacote and @yarnpkg/core. Short window on purpose: revisit when Backstage moves to tar 8."
+
+[[IgnoredVulns]]
+id = "GHSA-9pfw-68pj-348w"
+ignoreUntil = 2027-01-31
+reason = "npm tar 7.5.24 (raised from 7.5.22 by the tar@7 override). Fixed only in tar 8, which drops 7.x's tar/c, tar/x entry points; Backstage (backend-defaults 0.19.1, scaffolder-node 1.0.1, cli-module-build 0.1.10) still requires tar ^7.5.21, as do pacote and @yarnpkg/core. Short window on purpose: revisit when Backstage moves to tar 8."
+
+[[IgnoredVulns]]
+id = "GHSA-fv35-hr65-fh5c"
+ignoreUntil = 2027-01-31
+reason = "npm tar 7.5.24 (raised from 7.5.22 by the tar@7 override). Fixed only in tar 8, which drops 7.x's tar/c, tar/x entry points; Backstage (backend-defaults 0.19.1, scaffolder-node 1.0.1, cli-module-build 0.1.10) still requires tar ^7.5.21, as do pacote and @yarnpkg/core. Short window on purpose: revisit when Backstage moves to tar 8."
+
+[[IgnoredVulns]]
+id = "GHSA-hjrx-998g-jwmr"
+ignoreUntil = 2027-01-31
+reason = "npm tar 7.5.24 (raised from 7.5.22 by the tar@7 override). Fixed only in tar 8, which drops 7.x's tar/c, tar/x entry points; Backstage (backend-defaults 0.19.1, scaffolder-node 1.0.1, cli-module-build 0.1.10) still requires tar ^7.5.21, as do pacote and @yarnpkg/core. Short window on purpose: revisit when Backstage moves to tar 8."
+
+[[IgnoredVulns]]
+id = "GHSA-p4w4-63wp-74wq"
+ignoreUntil = 2027-01-31
+reason = "npm tar 7.5.24 (raised from 7.5.22 by the tar@7 override). Fixed only in tar 8, which drops 7.x's tar/c, tar/x entry points; Backstage (backend-defaults 0.19.1, scaffolder-node 1.0.1, cli-module-build 0.1.10) still requires tar ^7.5.21, as do pacote and @yarnpkg/core. Short window on purpose: revisit when Backstage moves to tar 8."
+
+[[IgnoredVulns]]
+id = "GHSA-q375-c72j-q2hj"
+ignoreUntil = 2027-01-31
+reason = "npm tar 7.5.24 (raised from 7.5.22 by the tar@7 override). Fixed only in tar 8, which drops 7.x's tar/c, tar/x entry points; Backstage (backend-defaults 0.19.1, scaffolder-node 1.0.1, cli-module-build 0.1.10) still requires tar ^7.5.21, as do pacote and @yarnpkg/core. Short window on purpose: revisit when Backstage moves to tar 8."
+
+[[IgnoredVulns]]
+id = "GHSA-qm2x-gh7j-rqqf"
+ignoreUntil = 2027-01-31
+reason = "npm tar 7.5.24 (raised from 7.5.22 by the tar@7 override). Fixed only in tar 8, which drops 7.x's tar/c, tar/x entry points; Backstage (backend-defaults 0.19.1, scaffolder-node 1.0.1, cli-module-build 0.1.10) still requires tar ^7.5.21, as do pacote and @yarnpkg/core. Short window on purpose: revisit when Backstage moves to tar 8."
+
+# parse5 7.3.0 (test/type devDependencies only; parse5@8 is already overridden to ^8.1.1).
+
+[[IgnoredVulns]]
+id = "GHSA-wp8c-jm64-5g84"
+ignoreUntil = 2027-03-31
+reason = "npm parse5 7.3.0, reached only via test/type devDependencies (jest-environment-jsdom 30.4.1 -> jsdom 26.1.0 and @types/jsdom 21.1.7) in root pnpm-lock.yaml. Fixed only in 8.1.1 (major); parse5@8 is already overridden to ^8.1.1."
+
+# domutils 2.8.0 (build-time only via svgo 2.8.4 and renderkid 3.0.0 -> css-select 4.3.0 / htmlparser2 6.1.0).
+
+[[IgnoredVulns]]
+id = "GHSA-42h4-gpjh-8xhf"
+ignoreUntil = 2027-03-31
+reason = "npm domutils 2.8.0, build-time only via svgo 2.8.4 and renderkid 3.0.0 -> css-select 4.3.0 / htmlparser2 6.1.0 in root pnpm-lock.yaml. Fixed only in 4.1.0 (two majors higher)."
+
+[[IgnoredVulns]]
+id = "GHSA-5pwf-qwq7-cwxj"
+ignoreUntil = 2027-03-31
+reason = "npm domutils 2.8.0, build-time only via svgo 2.8.4 and renderkid 3.0.0 -> css-select 4.3.0 / htmlparser2 6.1.0 in root pnpm-lock.yaml. Fixed only in 4.1.0 (two majors higher)."
+
+[[IgnoredVulns]]
+id = "GHSA-67qx-9g9r-35qr"
+ignoreUntil = 2027-03-31
+reason = "npm domutils 2.8.0, build-time only via svgo 2.8.4 and renderkid 3.0.0 -> css-select 4.3.0 / htmlparser2 6.1.0 in root pnpm-lock.yaml. Fixed only in 4.1.0 (two majors higher)."
+
+[[IgnoredVulns]]
+id = "GHSA-f3vc-4w2g-4762"
+ignoreUntil = 2027-03-31
+reason = "npm domutils 2.8.0, build-time only via svgo 2.8.4 and renderkid 3.0.0 -> css-select 4.3.0 / htmlparser2 6.1.0 in root pnpm-lock.yaml. Fixed only in 4.1.0 (two majors higher)."
+
+[[IgnoredVulns]]
+id = "GHSA-pvqx-4ghw-x6gp"
+ignoreUntil = 2027-03-31
+reason = "npm domutils 2.8.0, build-time only via svgo 2.8.4 and renderkid 3.0.0 -> css-select 4.3.0 / htmlparser2 6.1.0 in root pnpm-lock.yaml. Fixed only in 4.1.0 (two majors higher)."
+
+# html-minifier-terser 6.1.0 (build-time only via html-webpack-plugin 5.6.8; no fixed version upstream).
+
+[[IgnoredVulns]]
+id = "GHSA-64vc-xmc6-68xc"
+ignoreUntil = 2027-03-31
+reason = "npm html-minifier-terser 6.1.0, build-time only via html-webpack-plugin 5.6.8 in root pnpm-lock.yaml. No fixed version upstream."
+
+[[IgnoredVulns]]
+id = "GHSA-8hjf-fpv2-qp3w"
+ignoreUntil = 2027-03-31
+reason = "npm html-minifier-terser 6.1.0, build-time only via html-webpack-plugin 5.6.8 in root pnpm-lock.yaml. No fixed version upstream."
+
+[[IgnoredVulns]]
+id = "GHSA-8qm5-hj8f-2jcg"
+ignoreUntil = 2027-03-31
+reason = "npm html-minifier-terser 6.1.0, build-time only via html-webpack-plugin 5.6.8 in root pnpm-lock.yaml. No fixed version upstream."
+
+[[IgnoredVulns]]
+id = "GHSA-fqqw-8w82-9whr"
+ignoreUntil = 2027-03-31
+reason = "npm html-minifier-terser 6.1.0, build-time only via html-webpack-plugin 5.6.8 in root pnpm-lock.yaml. No fixed version upstream."
+
+[[IgnoredVulns]]
+id = "GHSA-rhj3-8v7v-9x9v"
+ignoreUntil = 2027-03-31
+reason = "npm html-minifier-terser 6.1.0, build-time only via html-webpack-plugin 5.6.8 in root pnpm-lock.yaml. No fixed version upstream."
+
+[[IgnoredVulns]]
+id = "GHSA-w94h-pxwq-2r67"
+ignoreUntil = 2027-03-31
+reason = "npm html-minifier-terser 6.1.0, build-time only via html-webpack-plugin 5.6.8 in root pnpm-lock.yaml. No fixed version upstream."
+
+[[IgnoredVulns]]
+id = "GHSA-xj2w-hgmw-33h3"
+ignoreUntil = 2027-03-31
+reason = "npm html-minifier-terser 6.1.0, build-time only via html-webpack-plugin 5.6.8 in root pnpm-lock.yaml. No fixed version upstream."
+
+[[IgnoredVulns]]
+id = "GHSA-xwg2-h89f-j6f4"
+ignoreUntil = 2027-03-31
+reason = "npm html-minifier-terser 6.1.0, build-time only via html-webpack-plugin 5.6.8 in root pnpm-lock.yaml. No fixed version upstream."
