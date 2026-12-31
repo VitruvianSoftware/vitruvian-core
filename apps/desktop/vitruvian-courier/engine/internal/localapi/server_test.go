@@ -216,13 +216,15 @@ func TestLogsCarryNoTokensOrText(t *testing.T) {
 	secretFile := filepath.Join(t.TempDir(), "super_secret_file.png")
 	require.NoError(t, os.WriteFile(secretFile, []byte("confidential content"), 0o600))
 	ok(t, sess, "list_messages", map[string]any{"chatID": w.room}, nil)
+	ok(t, sess, "create_chat", map[string]any{"accountID": string(w.waLogin.ID), "participantIDs": []string{"+19495559999"}, "title": "Secret Title", "messageText": "very confidential opener"}, nil)
 	ok(t, sess, "send_message", map[string]any{"chatID": w.room, "text": "a very private sentence"}, nil)
 	ok(t, sess, "send_file", map[string]any{"chatID": w.room, "filePath": secretFile}, nil)
 	ok(t, sess, "search_messages", map[string]any{"query": "message"}, nil)
 	out := buf.String()
+	require.Contains(t, out, `"tool":"create_chat"`, "a call is logged by its tool's name")
 	require.Contains(t, out, `"tool":"send_message"`, "a call is logged by its tool's name")
 	require.Contains(t, out, `"tool":"send_file"`, "a call is logged by its tool's name")
-	for _, secretish := range []string{secret, "private", "message 0", w.room, "super_secret_file", "confidential"} {
+	for _, secretish := range []string{secret, "private", "message 0", w.room, "super_secret_file", "confidential", "+19495559999", "Secret Title"} {
 		require.NotContains(t, out, secretish)
 	}
 }

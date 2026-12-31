@@ -400,6 +400,69 @@ func TestSendMessageNeedsPermission(t *testing.T) {
 	require.Contains(t, fails(t, sess, "send_message", map[string]any{"chatID": w.room, "text": "  "}), "text is required")
 }
 
+func TestCreateChatSingleAndGroup(t *testing.T) {
+	w := newWorld(t, 1)
+	accountID := string(w.waLogin.ID)
+	tok, secret := w.token(t, false)
+	sess := w.connect(t, secret)
+
+	// Requires canSend permission.
+	msg := fails(t, sess, "create_chat", map[string]any{"accountID": accountID, "participantIDs": []string{"+19495550101"}})
+	require.Contains(t, msg, "isn't allowed to send messages")
+
+	require.NoError(t, w.s.SetAPITokenCanSend(context.Background(), tok.ID, true))
+
+	// Input validation.
+	require.Contains(t, fails(t, sess, "create_chat", map[string]any{"participantIDs": []string{"+19495550101"}}), "accountID is required")
+	require.Contains(t, fails(t, sess, "create_chat", map[string]any{"accountID": accountID, "participantIDs": []string{}}), "at least one")
+	require.Contains(t, fails(t, sess, "create_chat", map[string]any{"accountID": accountID, "participantIDs": []string{"  "}}), "empty entries")
+	require.Contains(t, fails(t, sess, "create_chat", map[string]any{"accountID": accountID, "participantIDs": []string{"+19495550101", "+19495550102"}, "type": "single"}), "exactly one")
+	require.Contains(t, fails(t, sess, "create_chat", map[string]any{"accountID": accountID, "participantIDs": []string{"+19495550101", "+19495550102"}}), "title is required")
+	require.Contains(t, fails(t, sess, "create_chat", map[string]any{"accountID": accountID, "participantIDs": []string{"+19495550101"}, "type": "broadcast"}), "single or group")
+	require.Contains(t, fails(t, sess, "create_chat", map[string]any{"accountID": "missing-account", "participantIDs": []string{"+19495550101"}}), "No account with that ID")
+
+	// Unknown person on DM.
+	w.wa.ResolveNotFound = func(identifier string) bool { return identifier == "nobody" }
+	require.Equal(t, "No person found for that identifier on this account.", fails(t, sess, "create_chat", map[string]any{"accountID": accountID, "participantIDs": []string{"nobody"}}))
+
+	// Single DM with optional opening message.
+	var dm struct {
+		ChatID    string `json:"chatID"`
+		MessageID string `json:"messageID"`
+		Deeplink  string `json:"deeplink"`
+	}
+	ok(t, sess, "create_chat", map[string]any{
+		"accountID":      accountID,
+		"participantIDs": []string{"+19495550101"},
+		"messageText":    "Merry **Christmas**!",
+	}, &dm)
+	require.NotEmpty(t, dm.ChatID)
+	require.NotEmpty(t, dm.MessageID)
+	require.Equal(t, "courier://chat/"+dm.ChatID, dm.Deeplink)
+	gotText := <-w.wa.Sent
+	require.Equal(t, "Merry Christmas!", gotText.Body)
+
+	// Group chat resolving phone numbers and deduplicating entries.
+	var group struct {
+		ChatID    string `json:"chatID"`
+		MessageID string `json:"messageID"`
+		Deeplink  string `json:"deeplink"`
+	}
+	ok(t, sess, "create_chat", map[string]any{
+		"accountID":      accountID,
+		"participantIDs": []string{"+19495550102", "+19495550103", "+19495550102"},
+		"title":          "Holiday Crew",
+	}, &group)
+	require.NotEmpty(t, group.ChatID)
+	require.Empty(t, group.MessageID)
+	require.Equal(t, "courier://chat/"+group.ChatID, group.Deeplink)
+	room, found, err := w.s.GetRoom(context.Background(), group.ChatID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.False(t, room.IsDirect)
+	require.Equal(t, "Holiday Crew", room.Name)
+}
+
 func TestSendFileNeedsPermission(t *testing.T) {
 	w := newWorld(t, 1)
 	tok, secret := w.token(t, false)

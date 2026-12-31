@@ -7,7 +7,7 @@ import "github.com/modelcontextprotocol/go-sdk/mcp"
 
 // toolDef is one tool as tools/list shows it. Its name and input schema (property names, types, enums, formats,
 // required) match protocol/mcp-tools.json exactly (TestToolsMatchReferenceSchemas), based on the reference
-// app plus Vitruvian Courier's send_file. The descriptions are Vitruvian Courier's own.
+// app plus Vitruvian Courier's create_chat and send_file. The descriptions are Vitruvian Courier's own.
 type toolDef struct {
 	name        string
 	description string
@@ -97,6 +97,19 @@ var toolDefs = []toolDef{
   "direction":{"type":"string","enum":["after","before"],"description":"Which way to page from cursor: before is older, after is newer. Defaults to before."}
 },"required":["chatID"]}`,
 		meta: chatAppMeta(),
+	},
+	{
+		name: "create_chat",
+		description: "Start a new one-to-one or group chat on an account (from get_accounts), or return the existing " +
+			"one-to-one chat if one already exists. Optionally sends an opening Markdown text message right away. " +
+			"Only works when this connection has been allowed to send messages in Vitruvian Courier's settings.",
+		schema: `{"type":"object","properties":{
+  "accountID":{"type":"string","description":"The account to start the chat on (from get_accounts)."},
+  "messageText":{"type":"string","description":"An opening message, in Markdown, sent right after the chat is created."},
+  "participantIDs":{"type":"array","items":{"type":"string"},"description":"One or more people to include: phone numbers (such as +19495551234), emails, usernames, or network user IDs."},
+  "title":{"type":"string","description":"The group's name (required when creating a group chat)."},
+  "type":{"type":"string","enum":["single","group"],"description":"One-to-one chat (single) or group chat (group). Defaults to single for one participant and group for two or more."}
+},"required":["accountID","participantIDs"]}`,
 	},
 	{
 		name: "send_message",

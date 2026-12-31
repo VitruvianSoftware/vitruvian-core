@@ -1,5 +1,5 @@
 {
-  "_comment": "Tool names and input schemas of the reference MCP server, captured 2026-11-01 from the running reference app (descriptions dropped), plus Vitruvian Courier's send_file tool; see engine/internal/localapi.",
+  "_comment": "Tool names and input schemas of the reference MCP server, captured 2026-11-01 from the running reference app (descriptions dropped), plus Vitruvian Courier's create_chat and send_file tools; see engine/internal/localapi.",
   "tools": [
     {
       "inputSchema": {
@@ -178,6 +178,34 @@
         "type": "object"
       },
       "name": "list_messages"
+    },
+    {
+      "inputSchema": {
+        "properties": {
+          "accountID": {
+            "type": "string"
+          },
+          "messageText": {
+            "type": "string"
+          },
+          "participantIDs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "enum": ["single", "group"],
+            "type": "string"
+          }
+        },
+        "required": ["accountID", "participantIDs"],
+        "type": "object"
+      },
+      "name": "create_chat"
     },
     {
       "inputSchema": {

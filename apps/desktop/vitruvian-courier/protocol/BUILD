@@ -36,7 +36,7 @@ filegroup(
 )
 
 # The MCP tools (names and input schemas), which the local API's tools must match exactly
-# (engine/internal/localapi's TestToolsMatchReferenceSchemas). Reference capture plus Vitruvian Courier's send_file.
+# (engine/internal/localapi's TestToolsMatchReferenceSchemas). Reference capture plus Vitruvian Courier's create_chat and send_file.
 filegroup(
     name = "mcp_tools",
     srcs = ["mcp-tools.json"],

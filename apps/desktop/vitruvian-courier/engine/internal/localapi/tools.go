@@ -102,6 +102,7 @@ func (s *Server) addTools() {
 		"search_messages":     s.searchMessages,
 		"get_chat":            s.getChat,
 		"list_messages":       s.listMessages,
+		"create_chat":         s.createChat,
 		"send_message":        s.sendMessage,
 		"send_file":           s.sendFile,
 		"archive_chat":        s.archiveChat,
@@ -1443,6 +1444,175 @@ func canSend(req *mcp.CallToolRequest) bool {
 	}
 	v, _ := req.Extra.TokenInfo.Extra["canSend"].(bool)
 	return v
+}
+
+func (s *Server) createChat(ctx context.Context, req *mcp.CallToolRequest, raw json.RawMessage) (any, error) {
+	if !canSend(req) {
+		return nil, fail("This connection isn't allowed to send messages. Turn on \"Can send messages\" for it in Vitruvian Courier's Settings → Integrations.")
+	}
+	var a struct {
+		AccountID      *string   `json:"accountID"`
+		MessageText    *string   `json:"messageText"`
+		ParticipantIDs *[]string `json:"participantIDs"`
+		Title          *string   `json:"title"`
+		Type           *string   `json:"type"`
+	}
+	if err := args(raw, &a); err != nil {
+		return nil, err
+	}
+	if a.AccountID == nil || strings.TrimSpace(*a.AccountID) == "" {
+		return nil, fail("accountID is required.")
+	}
+	if a.ParticipantIDs == nil || len(*a.ParticipantIDs) == 0 {
+		return nil, fail("participantIDs must have at least one participant.")
+	}
+	participants := make([]string, 0, len(*a.ParticipantIDs))
+	seen := make(map[string]struct{}, len(*a.ParticipantIDs))
+	for _, rawID := range *a.ParticipantIDs {
+		p := strings.TrimSpace(rawID)
+		if p == "" {
+			return nil, fail("participantIDs must not contain empty entries.")
+		}
+		if _, dup := seen[p]; dup {
+			continue
+		}
+		seen[p] = struct{}{}
+		participants = append(participants, p)
+	}
+	chatType := ""
+	if a.Type != nil {
+		chatType = strings.TrimSpace(*a.Type)
+	}
+	switch chatType {
+	case "":
+		if len(participants) == 1 {
+			chatType = "single"
+		} else {
+			chatType = "group"
+		}
+	case "single":
+		if len(participants) != 1 {
+			return nil, fail("a single chat takes exactly one participantID.")
+		}
+	case "group":
+	default:
+		return nil, fail("type must be single or group.")
+	}
+	title := ""
+	if a.Title != nil {
+		title = strings.TrimSpace(*a.Title)
+	}
+	if chatType == "group" && title == "" {
+		return nil, fail("title is required for a group chat.")
+	}
+
+	l := s.lookups(ctx)
+	if err := l.load(); err != nil {
+		return nil, err
+	}
+	var netName, loginID string
+	for _, acc := range l.accounts {
+		for _, login := range acc.Logins {
+			if login.AccountID == strings.TrimSpace(*a.AccountID) {
+				netName = acc.Network
+				loginID = login.AccountID
+				break
+			}
+		}
+		if netName != "" {
+			break
+		}
+	}
+	if netName == "" {
+		return nil, fail("No account with that ID.")
+	}
+
+	var roomID string
+	if chatType == "single" {
+		var resolved struct {
+			RoomID string `json:"room_id"`
+		}
+		if err := s.call(ctx, "people.resolve", map[string]any{
+			"network":    netName,
+			"account_id": loginID,
+			"identifier": participants[0],
+			"start_chat": true,
+		}, &resolved); err != nil {
+			var c coded
+			if errors.As(err, &c) && c.ProtocolCode() == codeNotFound {
+				return nil, fail("No person found for that identifier on this account.")
+			}
+			return nil, err
+		}
+		if resolved.RoomID == "" {
+			return nil, fail("This network didn't return a chat for that person.")
+		}
+		roomID = resolved.RoomID
+	} else {
+		userIDs := make([]string, 0, len(participants))
+		seenUsers := make(map[string]struct{}, len(participants))
+		for _, p := range participants {
+			uid := p
+			if !strings.HasPrefix(p, "@") {
+				var resolved struct {
+					UserID string `json:"user_id"`
+				}
+				if err := s.call(ctx, "people.resolve", map[string]any{
+					"network":    netName,
+					"account_id": loginID,
+					"identifier": p,
+					"start_chat": false,
+				}, &resolved); err != nil {
+					var c coded
+					if errors.As(err, &c) && c.ProtocolCode() == codeNotFound {
+						return nil, fail("No person found for that identifier on this account.")
+					}
+					return nil, err
+				}
+				uid = resolved.UserID
+			}
+			if uid == "" {
+				return nil, fail("No person found for that identifier on this account.")
+			}
+			if _, dup := seenUsers[uid]; dup {
+				continue
+			}
+			seenUsers[uid] = struct{}{}
+			userIDs = append(userIDs, uid)
+		}
+		var created struct {
+			RoomID string `json:"room_id"`
+		}
+		if err := s.call(ctx, "room.createGroup", map[string]any{
+			"network":    netName,
+			"account_id": loginID,
+			"name":       title,
+			"user_ids":   userIDs,
+		}, &created); err != nil {
+			return nil, err
+		}
+		roomID = created.RoomID
+	}
+
+	out := map[string]string{
+		"chatID":   roomID,
+		"deeplink": "courier://chat/" + roomID,
+	}
+	if a.MessageText != nil && strings.TrimSpace(*a.MessageText) != "" {
+		text, ents := fromMarkdown(*a.MessageText)
+		params := map[string]any{"room_id": roomID, "text": text}
+		if len(ents) > 0 {
+			params["entities"] = ents
+		}
+		var sent struct {
+			EventID string `json:"event_id"`
+		}
+		if err := s.call(ctx, "message.send", params, &sent); err != nil {
+			return nil, err
+		}
+		out["messageID"] = sent.EventID
+	}
+	return out, nil
 }
 
 func (s *Server) sendMessage(ctx context.Context, req *mcp.CallToolRequest, raw json.RawMessage) (any, error) {
