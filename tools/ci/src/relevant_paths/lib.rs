@@ -59,9 +59,12 @@
 use shell_compat::{capture, cat, env, env_or, env_or_empty, indent, out, subst};
 use std::process::Command;
 
+/// A `.txt` is docs only under docs/ (or another prefix here) or as a license
+/// text; any other may be data a build, test or tool reads (#7190). Kept equal
+/// to the planner's `is_docs_file` and to //tools/ci:affected_targets.
 const DEFAULT_IGNORE: &[u8] =
     b"^(gitops/|docs/|\\.agents/(agents|skills|rules)/|apps/web/vitruviansoftware-dev/)|\\.(\
-md|png|jpg|jpeg|svg|txt)$|(^|/)(catalog-info\\.yaml|OWNERS|CODEOWNERS)$";
+md|png|jpg|jpeg|svg)$|(^|/)((OFL|LICENSE)[^/]*\\.txt|catalog-info\\.yaml|OWNERS|CODEOWNERS)$";
 
 /// Whether a changed path is a pip lock: `requirements*.txt`, or a `.txt`
 /// file in a `requirements/` directory. Kept equal to the presubmit planner's
@@ -216,7 +219,7 @@ pub fn run(_args: &[Vec<u8>]) -> i32 {
 
     // A pip lock (requirements/all.txt, requirements*.txt) ends in .txt but is
     // a lockfile that every Python target resolves through, never docs. The
-    // ERE cannot except it from `\.txt$`, so it is checked here, as the
+    // ERE cannot except one under docs/, so it is checked here, as the
     // presubmit planner's is_pip_lock does (this tool is built with plain
     // rustc and cannot link the planner).
     if let Some(f) = changed_files

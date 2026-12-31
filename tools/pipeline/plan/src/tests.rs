@@ -4675,6 +4675,33 @@ fn repo_bazel_and_bazelignore_are_global() {
 }
 
 #[test]
+fn a_txt_is_docs_only_under_docs_or_as_a_license() {
+    // The tests of the other docs-only gates have the same lists, so the three
+    // cannot drift: tools/ci/src/relevant_paths/tests.rs and
+    // tools/ci/src/affected_targets/cli_test.rs.
+    for f in [
+        "tools/agent-app/workflow-allowlist.txt",
+        "tools/dupcheck/allow.txt",
+        "catalog/public-key.txt",
+        "apps/mcp/vitruvian-slack-mcp/version.txt",
+        "tools/license/ignore-globs.txt",
+        "apps/x/kt_license_header.txt",
+        "notes.txt",
+    ] {
+        assert!(!is_docs_only(&v(&[f, "docs/guide.md"])), "{f}");
+    }
+    for f in [
+        "docs/notes.txt",
+        "LICENSE.txt",
+        "apps/x/font/OFL.txt",
+        "apps/x/fonts/OFL-IBMPlexSans.txt",
+        "apps/x/osd_fonts/LICENSE-GPL3.txt",
+    ] {
+        assert!(is_docs_only(&v(&[f])), "{f}");
+    }
+}
+
+#[test]
 fn a_pip_lock_is_never_docs() {
     for f in [
         "requirements/all.txt",

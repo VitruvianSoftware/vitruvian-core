@@ -18,6 +18,8 @@ listed below is global: an unknown path runs everything.
   `CODEOWNERS`): a `.txt`, `.png`, `.svg` or `.jpg` file in a global directory may be data
   a toolchain reads, so it stays global. A pip lock (`requirements*.txt`,
   `requirements/*.txt`) is a lockfile, never docs, anywhere (`is_docs_only` included).
+  For `is_docs_only`, a `.txt` is docs only under a docs directory or as a license text
+  (`OFL*.txt`, `LICENSE*.txt`); any other may be data.
 - **Runtime wrappers (`RUNTIME_WRAPPERS`: `tools/bazel`):** not global. Every CI bazel
   call on Linux runs the wrapper, and ci.yaml's `macos-build` job runs on macOS for a
   `tools/bazel` change (it is in `//tools/ci:macos_paths`' `FIXED_TOOLS_ENTRIES`). The file

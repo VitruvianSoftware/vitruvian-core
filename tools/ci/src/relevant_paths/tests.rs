@@ -100,6 +100,26 @@ fn tidy_pr_regex() -> String {
     )
 }
 
+/// `.txt` files that are data, and the ones that are docs. The tests of the
+/// other docs-only gates have the same two lists, so the three cannot drift:
+/// tools/ci/src/affected_targets/cli_test.rs, tools/pipeline/plan/src/tests.rs.
+const TXT_DATA: &[&str] = &[
+    "tools/agent-app/workflow-allowlist.txt",
+    "tools/dupcheck/allow.txt",
+    "catalog/public-key.txt",
+    "apps/mcp/vitruvian-slack-mcp/version.txt",
+    "tools/license/ignore-globs.txt",
+    "apps/x/kt_license_header.txt",
+    "notes.txt",
+];
+const TXT_DOCS: &[&str] = &[
+    "docs/notes.txt",
+    "LICENSE.txt",
+    "apps/x/font/OFL.txt",
+    "apps/x/fonts/OFL-IBMPlexSans.txt",
+    "apps/x/osd_fonts/LICENSE-GPL3.txt",
+];
+
 const CONFORMANCE: &str = r"^docs/|\.md$";
 
 /// A throwaway repo with a base commit, then one commit changing `files`;
@@ -218,12 +238,11 @@ fn default_ignore_set_for_the_bazel_build_lanes() {
         "",
         &["apps/py/requirements_lock.txt", "docs/guide.md"],
     );
-    case(
-        "other .txt still skips",
-        false,
-        "",
-        &["docs/notes.txt", "notes.txt"],
-    );
+    // Any other .txt may be data a build, test or tool reads (#7190).
+    for f in TXT_DATA {
+        case("data .txt runs", true, "", &[f, "docs/guide.md"]);
+    }
+    case("docs and license .txt skip", false, "", TXT_DOCS);
 }
 
 #[test]

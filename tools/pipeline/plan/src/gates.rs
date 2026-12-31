@@ -39,7 +39,7 @@ const DOCS_PREFIXES: &[&str] = &[
     "devx/docs/",
     "apps/cli/vitruvian-devx/docs/",
 ];
-const DOCS_SUFFIXES: &[&str] = &[".md", ".png", ".jpg", ".jpeg", ".svg", ".txt"];
+const DOCS_SUFFIXES: &[&str] = &[".md", ".png", ".jpg", ".jpeg", ".svg"];
 const DOCS_NAMES: &[&str] = &["catalog-info.yaml", "OWNERS", "OWNERS.yaml", "CODEOWNERS"];
 
 const GLOBAL_FILES: &[&str] = &[
@@ -132,12 +132,21 @@ pub fn is_pip_lock(f: &str) -> bool {
         && (name.starts_with("requirements") || parts.next() == Some("requirements"))
 }
 
+/// Whether a file is a license text (`OFL.txt`, `LICENSE-GPL3.txt`). Outside
+/// DOCS_PREFIXES these are the only `.txt` files that are docs: any other may
+/// be data a build, test or tool reads (#7190).
+fn is_license_text(f: &str) -> bool {
+    let name = f.rsplit('/').next().unwrap_or(f);
+    name.ends_with(".txt") && (name.starts_with("OFL") || name.starts_with("LICENSE"))
+}
+
 fn is_docs_file(f: &str) -> bool {
     if is_pip_lock(f) {
         return false;
     }
     DOCS_PREFIXES.iter().any(|p| f.starts_with(p))
         || DOCS_SUFFIXES.iter().any(|s| f.ends_with(s))
+        || is_license_text(f)
         || DOCS_NAMES
             .iter()
             .any(|n| f == *n || f.ends_with(&format!("/{n}")))
@@ -150,8 +159,8 @@ pub fn is_docs_only(files: &[String]) -> bool {
 }
 
 /// The docs files check_global_impact skips under `tools/`: Markdown and the
-/// DOCS_NAMES metadata files only. Not the other docs suffixes (`.txt`,
-/// `.png`, `.svg`, ...): one of those in a global directory may be a data
+/// DOCS_NAMES metadata files only. Not a `.txt` or the other docs suffixes
+/// (`.png`, `.svg`, ...): one of those in a global directory may be a data
 /// file a toolchain reads, and an unknown file there stays global.
 fn is_global_exempt_doc(f: &str) -> bool {
     f.ends_with(".md")
