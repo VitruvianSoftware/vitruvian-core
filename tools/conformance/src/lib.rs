@@ -336,7 +336,7 @@ impl Context {
             ("CONCUR", "Postsubmit concurrency (main-gating lanes must key non-PR runs per commit)"),
             ("TIMEOUT", "Job timeouts (#209: every job bounded — no 6h default-timeout runners)"),
             ("SWEEP", "Full-sweep backstop (affected-scoped lanes → scheduled //... sweep)"),
-            ("CACHESAVE", "Actions cache saves (only bazel-repo-cache.yaml saves the Bazel repository cache; setup-bazel and other workflows restore only; LLVM cache saves only on hosted main)"),
+            ("CACHESAVE", "Actions cache saves (only bazel-repo-cache.yaml saves the Bazel repository cache; setup-bazel and other workflows restore only; LLVM cache saves only on hosted main; no cache path under runner.temp)"),
             ("NODETOOLCACHE", "Node toolcache (actions/setup-node preceded by node-toolcache, version == .nvmrc, main-only save, node-toolcache-v1)"),
             ("GOPROXY", "CI Go module fetches (#4187: GOPROXY falls through on a proxy.golang.org timeout)"),
             ("REMOTEFALLBACK", "Remote execution fallback (2026-12-17: a refused remote call runs the action on the runner, and every --config=remote job reports it)"),
