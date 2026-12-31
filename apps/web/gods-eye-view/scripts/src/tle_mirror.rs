@@ -40,7 +40,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The groups the client requests: the satellite catalog's (CATALOG_GROUPS in
 /// src/layers/satellites/policy.js), the space tool's (GROUPS in
@@ -68,6 +68,14 @@ pub const MIRRORED_GROUPS: &[&str] = &[
 /// server/providers/space/amateurSatellites.js). The scan checks the client
 /// still routes each one away from `/api/celestrak/`.
 pub const OWN_ROUTE_GROUPS: &[&str] = &["classified"];
+
+/// How long a run keeps starting new groups. When CelesTrak hangs, fetching all
+/// of them takes over 30 minutes; the workflow stops the job at 15, before it
+/// publishes anything. Stopping here first publishes the groups that did arrive.
+pub const FETCH_BUDGET: Duration = Duration::from_secs(10 * 60);
+
+/// The wait between a group's two tries.
+pub const RETRY_DELAY: Duration = Duration::from_secs(30);
 
 /// CelesTrak 403s bulk groups (`active`) without a descriptive User-Agent.
 pub const USER_AGENT: &str =
@@ -123,10 +131,13 @@ pub fn validate_group_response(resp: Result<HttpResponse, String>) -> Result<Str
 
 /// Fetches every group into `dir`, trying each twice. Returns `group: reason`
 /// for each group that failed; their files, if any, are left as they were.
+/// Once `out_of_time` says so, the groups not yet started count as failed
+/// without being fetched.
 pub fn mirror_with_fetcher<F>(
     dir: &Path,
     groups: &[&str],
     retry_delay: Duration,
+    mut out_of_time: impl FnMut() -> bool,
     mut fetch_fn: F,
 ) -> Result<Vec<String>, String>
 where
@@ -137,6 +148,10 @@ where
     let mut failed = Vec::new();
 
     for &group in groups {
+        if out_of_time() {
+            failed.push(format!("{}: not fetched, the run is out of time", group));
+            continue;
+        }
         let url = celestrak_group_url(group);
         let first_attempt = validate_group_response(fetch_fn(&url));
         let outcome = match first_attempt {
@@ -538,10 +553,12 @@ pub fn run(args: &[String]) -> Result<(), i32> {
         }
     };
 
+    let started = Instant::now();
     let failed = match mirror_with_fetcher(
         dir,
         MIRRORED_GROUPS,
-        Duration::from_secs(30),
+        RETRY_DELAY,
+        || started.elapsed() >= FETCH_BUDGET,
         curl_fetch,
     ) {
         Ok(f) => f,
