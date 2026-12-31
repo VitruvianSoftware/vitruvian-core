@@ -86,7 +86,7 @@
     "satellite.js": "^7.2.0",
     "vue": "^3.5.47",
     "vue-i18n": "^11.4.23",
-    "ws": "^8.23.0"
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@cesium/core": "0.1.1",
