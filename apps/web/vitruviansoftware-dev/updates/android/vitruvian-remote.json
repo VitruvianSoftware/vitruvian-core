@@ -2,14 +2,16 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.95",
-  "versionCode": 195,
+  "version": "0.1.96",
+  "versionCode": 196,
   "minSdk": 26,
-  "published": "2026-12-21",
+  "published": "2026-12-28",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.95/VitruvianRemote-0.1.95.apk",
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.96/VitruvianRemote-0.1.96.apk",
     "size": 17254273,
-    "sha256": "65ccdd91d97c40c6f286a61eefc8d22540703c40c0d023bf4d730e2b6f002625"
+    "sha256": "ad4b7e591fb54be8c9165e96b83ed6acbc5d54091ac2dca1d47797e0667cf11c"
   },
-  "notes": ["find the phone to mirror when adb's discovery sees nothing"]
+  "notes": [
+    "eliminate TCPMetadata retain cycle, agent spawn-loop leak, and idle polling churn"
+  ]
 }
