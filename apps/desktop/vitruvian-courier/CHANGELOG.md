@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.56](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.55...vitruvian-courier-v0.3.56) (2026-12-31)
+
+
+### Features
+
+* **courier:** add create_chat MCP tool for starting new DMs and groups ([#7182](https://github.com/VitruvianSoftware/vitruvian-core/issues/7182)) ([dac872c](https://github.com/VitruvianSoftware/vitruvian-core/commit/dac872c197441e2ad5238f5333795289b545d877))
+
 ## [0.3.55](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.54...vitruvian-courier-v0.3.55) (2026-12-19)
 
 
