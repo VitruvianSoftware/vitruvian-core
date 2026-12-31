@@ -57,21 +57,32 @@ out and builds code from the pushed branch, so its token stays narrowed to
 into the merge queue (which never exercises a ruleset bypass — protected-path
 PRs still wait for James's approval).
 
-### `queue-requeue.yaml` — re-queue PRs dropped for a runner GitHub never gave
+### `queue-requeue.yaml` — retry after an infrastructure failure, never a failed test
 
-**What it does:** after a merge-queue run fails, puts the PR back in the queue
-when the only reason was a job GitHub never started (`cancelled`, no runner,
-annotated "The job was not acquired by Runner of type hosted even after
-multiple attempts"). It waits for every queue run on the trial commit to
-finish, and leaves the PR out if any job failed for another reason, the PR
-moved, is held or a draft, or was already re-queued twice for that head. It
-comments on the PR before each re-queue; the comment is the counter. Logic:
-`//tools/ci:queue_requeue`.
+**What it does:** when a run ends red, decides whether the infrastructure or the
+change was the reason. It says infrastructure only on proof: a job GitHub never
+started, a machine that went away while a job ran, a failed code fetch from
+GitHub, an Android emulator that did not boot, a download that failed on the
+network, or Bazel's exit code 34 (the remote build service). A failed test,
+build or check, or a failure it does not recognise, is left alone.
 
-**Why:** four such drops in two days (#5751, #5827, #5811 twice), all Mac
-jobs, each re-queued by hand (#5827 after two and a half hours). Re-queuing skips no check; the queue tests the PR
-again. `workflows:` must list every workflow with a `merge_group` trigger, and
-`//tools/ci:queue_requeue_test` fails when one is missing.
+- **Merge queue** (`requeue`): waits for every queue run on the trial commit to
+  finish, then puts the PR back in the queue. It leaves the PR out if any job
+  failed for another reason, the PR moved, is held or a draft, or was already
+  re-queued twice for that head. It comments on the PR before each re-queue; the
+  comment is the counter.
+- **Pull request** (`rerun`): re-runs the run's failed jobs once, if the PR is
+  open and the run is still the newest on its head. Not after a job was stopped
+  by its time limit.
+
+Logic: `//tools/ci:queue_requeue`.
+
+**Why:** none of these say anything about the change, yet each needed a person:
+the queue dropped PRs this way (#5827 sat out for two and a half hours), and from
+12 to 26 December 2026 failed jobs on pull requests were re-run by hand 34 times,
+the red runs having waited 14.5 hours in all. A retry skips no check: the same checks run again
+and must pass. `workflows:` must list every workflow with a `merge_group`
+trigger, and `//tools/ci:queue_requeue_test` fails when one is missing.
 
 ### `flaky-record.yaml` — file every test that flaked in the merge queue
 

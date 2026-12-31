@@ -108,8 +108,6 @@ rust_test(
         "src/transient_lib/lib.rs",
         # go_test_lanes compiles it in with include_str!.
         "src/go_test_lanes/allowlist.txt",
-        # A module of gitops_values_render, next to its lib.rs.
-        "src/gitops_values_render/kinds.rs",
         "//packages/pycompat/vitruvian-pycompat:srcs",
         "//tools/gitops/appset-render:srcs",
         "@rules_rust//rust/toolchain:current_rust_stdlib_files",
@@ -118,14 +116,13 @@ rust_test(
         "@rules_rust//rust/toolchain:current_rustc_lib_files",
         # The beta gate's fallback runs its real --jq through Bazel's jq.
         "@jq_toolchains//:resolved_toolchain",
-    ] + [":" + t for t in _BUILD_CI_TOOLS] + [
-        "src/%s/%s.rs" % (t, f)
-        for t in _BUILD_CI_TOOLS
-        for f in [
-            "lib",
-            "main",
-        ]
-    ],
+    ] + [":" + t for t in _BUILD_CI_TOOLS] + glob(
+        ["src/%s/*.rs" % t for t in _BUILD_CI_TOOLS],
+        exclude = [
+            "src/*/tests.rs",
+            "src/*/*_test.rs",
+        ],
+    ),
     edition = "2021",
     env = {
         "JQ_BIN": "$(JQ_BIN)",
@@ -2012,12 +2009,17 @@ rust_test(
     deps = [":ci_testkit"],
 )
 
-# queue-requeue: put a PR back in the merge queue when the queue dropped it only
-# because GitHub never started one of its jobs. Standard library only: its
-# workflow builds it with the runner's rustc (.github/actions/build-ci-tool).
+# queue-requeue: after an infrastructure failure (never a failed test, build or
+# check), put the PR back in the merge queue, or re-run a pull request's failed
+# jobs once. Standard library only: its workflow builds it with the runner's
+# rustc (.github/actions/build-ci-tool).
 rust_library(
     name = "queue_requeue_lib",
-    srcs = ["src/queue_requeue/lib.rs"],
+    srcs = [
+        "src/queue_requeue/infra.rs",
+        "src/queue_requeue/lib.rs",
+        "src/queue_requeue/pr_run.rs",
+    ],
     crate_name = "queue_requeue",
     crate_root = "src/queue_requeue/lib.rs",
     edition = "2021",

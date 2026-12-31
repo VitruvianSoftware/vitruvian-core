@@ -476,8 +476,10 @@ runs:
         done
 
         adb shell input keyevent 82 || true
-        serial="$(adb devices | awk '$2 == "device" { print $1; exit }')"
-        if [ -z "${serial}" ]; then
+        # Just after boot the device can be offline for a moment, so wait for
+        # it for what is left of the boot time (at least 30 s).
+        left=$(( deadline - SECONDS ))
+        if ! serial="$(bash "${GITHUB_ACTION_PATH}/adb_serial.sh" "$(( left > 30 ? left : 30 ))")"; then
           echo "::error::Emulator booted but adb lists no device."
           exit 1
         fi

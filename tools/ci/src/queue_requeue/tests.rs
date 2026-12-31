@@ -19,10 +19,10 @@
 // SOFTWARE.
 
 //! Black-box tests for //tools/ci:queue_requeue, which puts a PR back in the
-//! merge queue when the queue dropped it only because GitHub never started one
-//! of its jobs. Runs the REAL binary with a fake `gh` (hermetic: no network,
-//! no token). The job shapes are the ones #5811's three drops on 2026-12-04
-//! actually had.
+//! merge queue, or re-runs a pull request's failed jobs, after a failure of the
+//! infrastructure and never after a failure of the change. Runs the REAL binary
+//! with a fake `gh` (hermetic: no network, no token). The job shapes and log
+//! lines are ones real runs had in December 2026.
 
 use ci_testkit::{assert_has, assert_lacks, bin, read, write, write_exe, Output, Run, TempDir};
 
@@ -54,6 +54,10 @@ case "$1" in
     ;;
   api)
     if [ "$2" = graphql ]; then answer pr; fi
+    if [ "$2" = -X ]; then
+      [ "$3 $4" = "POST repos/owner/repo/actions/runs/100/rerun-failed-jobs" ] && answer rerun
+      echo "unexpected fake gh write: $*" >&2; exit 99
+    fi
     path="$2"; [ "$2" = --paginate ] && path="$3"
     case "$path" in
       *actions/runs\?head_sha=*)
@@ -65,6 +69,10 @@ case "$1" in
         fi
         answer runs ;;
       */actions/runs/*/jobs*) id="${path#*/actions/runs/}"; answer "jobs.${id%%/*}" ;;
+      */actions/runs/100) answer run ;;
+      */actions/jobs/*/logs) id="${path#*/actions/jobs/}"; answer "log.${id%%/*}" ;;
+      */actions/workflows/77/runs\?head_sha=*) answer newer ;;
+      */pulls/5811) answer pull ;;
       */check-runs/*/annotations) id="${path#*/check-runs/}"; answer "ann.${id%%/*}" ;;
       */issues/*/comments*)
         if [ -f "${FX}/comments.1" ]; then
@@ -137,10 +145,10 @@ impl Rq {
         )
         .fx(
             "jobs.100",
-            "7\tcancelled\t\tvitruvian-courier-engine-macos\n\
-                 8\tfailure\tGitHub Actions 1000499555\tgate/all-required-passed\n\
-                 9\tsuccess\tGitHub Actions 1000499000\tvitruvian-sdk\n\
-                 6\tskipped\t\tvitruvian-tabs-web\n",
+            "7\tcancelled\t\t\tvitruvian-courier-engine-macos\n\
+                 8\tfailure\tGitHub Actions 1000499555\t\tgate/all-required-passed\n\
+                 9\tsuccess\tGitHub Actions 1000499000\t\tvitruvian-sdk\n\
+                 6\tskipped\t\t\tvitruvian-tabs-web\n",
         )
         .fx("ann.7", NOT_ACQUIRED)
         .fx("pr", &format!("OPEN\t{SHA}\t\tfalse\tfalse\tci\n"))
@@ -171,6 +179,7 @@ impl Rq {
             .path_first(&self.dir.join("bin"))
             .env("FX", self.dir.join("fx"))
             .env("FAKE_GH_LOG", &log)
+            .env("EVENT", "merge_group")
             .env("REPO", "owner/repo")
             .env("HEAD_BRANCH", &self.branch)
             .env("HEAD_SHA", TRIAL)
@@ -207,6 +216,11 @@ fn requeues_a_pr_github_never_started_a_job_for() {
         "Presubmit / vitruvian-courier-engine-macos",
         "names the job",
     );
+    assert_has(
+        &r.posted,
+        "GitHub never started it: it got no machine",
+        "says what went wrong",
+    );
     assert_has(&r.posted, "re-queue 1 of 2", "counts the attempt");
     assert_has(
         &r.posted,
@@ -230,6 +244,7 @@ fn requeues_a_pr_github_never_started_a_job_for() {
     );
     // Only failed runs are opened; CI passed.
     assert_lacks(&r.log, "runs/101/jobs", "a passing run is not opened");
+    assert_lacks(&r.log, "/logs", "no log is needed to know why");
     // Only the unstarted job's annotations are read.
     assert_lacks(
         &r.log,
@@ -246,11 +261,11 @@ fn requeues_when_the_queue_cancelled_the_sibling_run() {
     r.fx("runs", "100\tcompleted\tfailure\t2026-12-04T18:29:14Z\tCI\n101\tcompleted\tcancelled\t2026-12-04T18:29:14Z\tPresubmit\n")
         .fx(
             "jobs.100",
-            "7\tcancelled\t\tmacos-build\n8\tfailure\tGitHub Actions 1\tbuild-macos\n",
+            "7\tcancelled\t\t\tmacos-build\n8\tfailure\tGitHub Actions 1\t\tbuild-macos\n",
         )
         .fx(
             "jobs.101",
-            "20\tcancelled\tvitruvian-queue-abc\tvitruvian-sdk\n21\tcancelled\t\tgate/all-required-passed\n",
+            "20\tcancelled\tvitruvian-queue-abc\t\tvitruvian-sdk\n21\tcancelled\t\t\tgate/all-required-passed\n",
         );
     let ran = r.go();
     ran.yes(
@@ -268,9 +283,9 @@ fn a_real_test_failure_keeps_it_out() {
     let r = Rq::presubmit_drop();
     r.fx(
         "jobs.100",
-        "7\tcancelled\t\tvitruvian-courier-engine-macos\n\
-         8\tfailure\tGitHub Actions 1\tgate/all-required-passed\n\
-         9\tfailure\tGitHub Actions 2\tvitruvian-sdk\n",
+        "7\tcancelled\t\t\tvitruvian-courier-engine-macos\n\
+         8\tfailure\tGitHub Actions 1\t\tgate/all-required-passed\n\
+         9\tfailure\tGitHub Actions 2\tBuild + test\tvitruvian-sdk\n",
     );
     r.go().left_alone("vitruvian-sdk ended failure");
 }
@@ -282,7 +297,7 @@ fn a_real_failure_in_another_workflow_keeps_it_out() {
         "runs",
         "100\tcompleted\tfailure\t2026-12-04T18:29:14Z\tPresubmit\n101\tcompleted\tfailure\t2026-12-04T18:29:14Z\tCI\n",
     )
-    .fx("jobs.101", "30\tfailure\tGitHub Actions 3\tlicense-check\n");
+    .fx("jobs.101", "30\tfailure\tGitHub Actions 3\tBuild + test\tlicense-check\n");
     r.go().left_alone("CI / license-check ended failure");
 }
 
@@ -291,7 +306,7 @@ fn a_timed_out_job_keeps_it_out() {
     let r = Rq::presubmit_drop();
     r.fx(
         "jobs.100",
-        "7\tcancelled\t\tx-macos\n9\ttimed_out\tGitHub Actions 2\tvitruvian-sdk\n",
+        "7\tcancelled\t\t\tx-macos\n9\ttimed_out\tGitHub Actions 2\t\tvitruvian-sdk\n",
     );
     r.go().left_alone("ended timed_out");
 }
@@ -300,7 +315,8 @@ fn a_timed_out_job_keeps_it_out() {
 fn a_cancel_without_githubs_note_is_not_a_runner_drop() {
     let r = Rq::presubmit_drop();
     r.fx("ann.7", "The operation was canceled.");
-    r.go().left_alone("not a runner drop");
+    r.go()
+        .left_alone("no job failed because of the infrastructure");
 }
 
 #[test]
@@ -577,7 +593,7 @@ fn waits_for_sibling_runs_to_finish() {
             "runs.2",
             "100\tcompleted\tfailure\t2026-12-04T18:29:14Z\tPresubmit\n101\tcompleted\tfailure\t2026-12-04T18:29:14Z\tCI\n",
         )
-        .fx("jobs.101", "30\tfailure\tGitHub Actions 3\tlicense-check\n");
+        .fx("jobs.101", "30\tfailure\tGitHub Actions 3\tBuild + test\tlicense-check\n");
     let ran = r.go();
     ran.left_alone("CI / license-check ended failure");
     assert_eq!(
@@ -623,8 +639,16 @@ fn a_failed_requeue_warns_after_counting() {
 
 #[test]
 fn api_errors_warn_and_change_nothing() {
-    for broken in ["runs", "jobs.100", "ann.7", "pr", "comments", "suites"] {
+    for broken in [
+        "runs", "jobs.100", "ann.7", "log.9", "pr", "comments", "suites",
+    ] {
         let r = Rq::presubmit_drop();
+        if broken == "log.9" {
+            r.fx(
+                "jobs.100",
+                "9\tfailure\tGitHub Actions 2\tgo test\tgo-test-infra\n",
+            );
+        }
         r.fx(&format!("{broken}.rc"), "");
         let ran = r.go();
         ran.yes(ran.o.code == 0, &format!("{broken}: exits 0"));
@@ -652,14 +676,311 @@ fn ignores_branches_that_are_not_queue_branches() {
 #[test]
 fn requires_its_environment() {
     let r = Rq::presubmit_drop();
-    let o = Run::new(&bin("BIN"))
-        .path_first(&r.dir.join("bin"))
-        .env_remove("REPO")
-        .env_remove("HEAD_BRANCH")
-        .env_remove("HEAD_SHA")
-        .go();
-    assert_eq!(o.code, 1, "{}", o.all());
-    assert_has(&o.stderr, "must be set", "names what is missing");
+    for event in ["merge_group", "pull_request", "push", ""] {
+        let o = Run::new(&bin("BIN"))
+            .path_first(&r.dir.join("bin"))
+            .env("EVENT", event)
+            .env_remove("REPO")
+            .env_remove("HEAD_BRANCH")
+            .env_remove("HEAD_SHA")
+            .env_remove("RUN_ID")
+            .go();
+        assert_eq!(o.code, 1, "{event}: {}", o.all());
+        assert_has(&o.stderr, "must be set", event);
+    }
+}
+
+// --- infrastructure failures ---------------------------------------------------
+
+const SHUT_DOWN: &str = "2026-12-18T09:20:11.1234567Z ##[error]Process completed with exit code 143.\n\
+    2026-12-18T09:20:11.2234567Z ##[error]The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually started runner is canceled.\n";
+const DNS: &str = "2026-12-07T05:04:08.0000000Z (05:04:08) ERROR: no such package '@@rules_rust++i+rules_rust_tinyjson//': java.io.IOException: Error downloading [https://static.crates.io/crates/tinyjson/tinyjson-2.5.1.crate] to /Users/runner/x.tar.gz: Unknown host: static.crates.io\n";
+
+/// Each infrastructure failure as its job row, its annotations and its log,
+/// and the words that must say what went wrong.
+fn infrastructure_failures() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
+    vec![
+        // go-test-infra, 18 December: the machine ran out of memory.
+        (
+            "go test (IaC modules with tests)",
+            "",
+            SHUT_DOWN,
+            "its machine was shut down while it ran",
+        ),
+        // vitruvian-wand-macos, 7 December.
+        (
+            "Build & Test Unit vitruvian-wand-macos",
+            "",
+            DNS,
+            "a download failed on the network",
+        ),
+        // remote-boot, 18 December: GitHub answered 503.
+        (
+            "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "",
+            "",
+            "it could not fetch the code from GitHub",
+        ),
+        (
+            "Run ./.github/actions/fetch-history",
+            "",
+            "",
+            "it could not fetch the code from GitHub",
+        ),
+        // vitruvian-watch-launch, 9 December.
+        (
+            "Boot an Android emulator",
+            "",
+            "",
+            "its Android emulator did not start",
+        ),
+        // tidy-check, 17 December.
+        (
+            "Run //:tidy and verify the tree is clean",
+            "",
+            "2026-12-17T02:26:50.0Z ##[error]Process completed with exit code 34.\n",
+            "the remote build service failed",
+        ),
+        // No failed step: the runner vanished before it could report one.
+        (
+            "",
+            "The hosted runner: GitHub Actions 9 lost communication with the server.",
+            "",
+            "its machine stopped answering GitHub",
+        ),
+    ]
+}
+
+#[test]
+fn requeues_after_every_kind_of_infrastructure_failure() {
+    for (step, ann, log, why) in infrastructure_failures() {
+        let r = Rq::presubmit_drop();
+        r.fx(
+            "jobs.100",
+            &format!("7\tfailure\tGitHub Actions 2\t{step}\tthe-job\n8\tfailure\tGitHub Actions 1\t\tgate/all-required-passed\n"),
+        )
+        .fx("ann.7", ann)
+        .fx("log.7", log);
+        let ran = r.go();
+        ran.yes(ran.requeued(), step);
+        assert_has(&ran.posted, &format!("Presubmit / the-job ({why})"), step);
+        assert_has(&ran.o.stdout, why, step);
+    }
+}
+
+/// The queue often cancels a run before its gate has failed, so the run itself
+/// ends `cancelled` (#6988 on 19 December, never judged).
+#[test]
+fn judges_a_run_the_queue_cancelled() {
+    let r = Rq::presubmit_drop();
+    r.fx("runs", "100\tcompleted\tcancelled\t2026-12-04T18:29:14Z\tCI\n")
+        .fx("jobs.100", "7\tfailure\tGitHub Actions 2\tgo test\tgo-test-infra\n9\tcancelled\tGitHub Actions 3\t\tbuild-test\n")
+        .fx("log.7", SHUT_DOWN);
+    let ran = r.go();
+    ran.yes(ran.requeued(), "the run's own conclusion does not matter");
+}
+
+/// The entry behind a dropped one is rebuilt: its runs are cancelled and
+/// nothing in them failed.
+#[test]
+fn a_rebuilt_queue_entry_is_left_alone() {
+    let r = Rq::presubmit_drop();
+    r.fx(
+        "runs",
+        "100\tcompleted\tcancelled\t2026-12-04T18:29:14Z\tCI\n",
+    )
+    .fx(
+        "jobs.100",
+        "7\tcancelled\t\t\tmacos-build\n9\tcancelled\tGitHub Actions 3\t\tbuild-test\n",
+    )
+    .fx("ann.7", "The operation was canceled.");
+    r.go()
+        .left_alone("no job failed because of the infrastructure");
+}
+
+#[test]
+fn a_failed_test_beats_infrastructure_evidence_in_the_same_log() {
+    for log in [SHUT_DOWN, DNS] {
+        let r = Rq::presubmit_drop();
+        r.fx(
+            "jobs.100",
+            "7\tfailure\tGitHub Actions 2\tBuild + test\tbuild-test\n",
+        )
+        .fx(
+            "log.7",
+            &format!("2026-12-18T09:20:10.0Z //tools/ci:x_test      FAILED in 1.2s\n{log}"),
+        );
+        r.go()
+            .left_alone("Presubmit / build-test ended failure: a real failure");
+    }
+}
+
+#[test]
+fn a_failed_test_beats_an_infrastructure_failure_in_another_job() {
+    let r = Rq::presubmit_drop();
+    r.fx(
+        "jobs.100",
+        "7\tfailure\tGitHub Actions 2\tBoot an Android emulator\ta\n9\tfailure\tGitHub Actions 2\tBuild + test\tvitruvian-sdk\n",
+    )
+    .fx("log.9", "2026-12-18T09:20:10.0Z //x:y_test   FAILED in 1.2s\n");
+    r.go().left_alone("vitruvian-sdk ended failure");
+}
+
+// --- pull requests --------------------------------------------------------------
+
+const PR_ENV: &[(&str, &str)] = &[("EVENT", "pull_request"), ("RUN_ID", "100")];
+
+impl Rq {
+    /// A Presubmit run on a pull request where GitHub never started a Mac job.
+    fn pr_failure() -> Rq {
+        let r = Rq::presubmit_drop();
+        r.fx(
+            "run",
+            &format!("completed\tfailure\t1\t{SHA}\t77\t5811\tPresubmit\n"),
+        )
+        .fx("pull", &format!("open\t{SHA}\n"))
+        .fx("newer", "100\n98\n");
+        r
+    }
+}
+
+impl Ran {
+    fn reran(&self) -> bool {
+        self.log
+            .lines()
+            .any(|l| l == "api -X POST repos/owner/repo/actions/runs/100/rerun-failed-jobs")
+    }
+    fn not_rerun(&self, why: &str) {
+        self.yes(self.o.code == 0, "always exits 0");
+        self.yes(!self.log.contains("-X"), "must write nothing");
+        assert_has(&self.o.stdout, why, "the reason nothing was re-run");
+    }
+}
+
+#[test]
+fn reruns_a_pull_requests_failed_jobs_once() {
+    let ran = Rq::pr_failure().go_with(PR_ENV);
+    ran.yes(ran.o.code == 0, "exits 0");
+    ran.yes(ran.reran(), "re-runs the failed jobs of this run");
+    ran.yes(!ran.commented() && !ran.requeued(), "and does nothing else");
+    assert_has(
+        &ran.o.stdout,
+        "Presubmit / vitruvian-courier-engine-macos (GitHub never started it",
+        "says why",
+    );
+    let r = Rq::pr_failure();
+    r.fx(
+        "run",
+        &format!("completed\tfailure\t2\t{SHA}\t77\t5811\tPresubmit\n"),
+    );
+    r.go_with(PR_ENV).not_rerun("was already re-run 1 time(s)");
+}
+
+#[test]
+fn reruns_after_every_kind_of_infrastructure_failure() {
+    for (step, ann, log, why) in infrastructure_failures() {
+        let r = Rq::pr_failure();
+        r.fx(
+            "jobs.100",
+            &format!("7\tfailure\tGitHub Actions 2\t{step}\tthe-job\n"),
+        )
+        .fx("ann.7", ann)
+        .fx("log.7", log);
+        let ran = r.go_with(PR_ENV);
+        ran.yes(ran.reran(), step);
+        assert_has(&ran.o.stdout, why, step);
+    }
+}
+
+#[test]
+fn a_real_failure_on_a_pull_request_is_never_rerun() {
+    let r = Rq::pr_failure();
+    r.fx(
+        "jobs.100",
+        "7\tcancelled\t\t\tvitruvian-courier-engine-macos\n9\tfailure\tGitHub Actions 2\tBuild + test\tvitruvian-sdk\n",
+    );
+    r.go_with(PR_ENV)
+        .not_rerun("vitruvian-sdk ended failure: a real failure");
+}
+
+/// A run can end red with no failed job but the gate: nothing to go on.
+#[test]
+fn nothing_recognised_on_a_pull_request_is_never_rerun() {
+    let r = Rq::pr_failure();
+    r.fx("ann.7", "The operation was canceled.");
+    r.go_with(PR_ENV)
+        .not_rerun("no job failed because of the infrastructure");
+}
+
+#[test]
+fn a_job_past_its_time_limit_is_never_rerun() {
+    let r = Rq::pr_failure();
+    r.fx(
+        "jobs.100",
+        "7\tcancelled\t\t\tvitruvian-courier-engine-macos\n9\tcancelled\tGitHub Actions 2\t\tvitruvian-courier-app-macos\n",
+    );
+    r.go_with(PR_ENV)
+        .not_rerun("vitruvian-courier-app-macos was stopped while it ran");
+}
+
+/// CI keeps one run per PR and cancels the older one, so re-running an old run
+/// would cancel the run of the newer commit.
+#[test]
+fn never_reruns_a_run_that_is_no_longer_the_prs_newest() {
+    for (fixture, value, why) in [
+        (
+            "pull",
+            "open\t1111111111111111111111111111111111111111\n".to_string(),
+            "has new commits",
+        ),
+        ("pull", format!("closed\t{SHA}\n"), "is closed"),
+        (
+            "newer",
+            "101\n100\n".to_string(),
+            "is not the newest Presubmit run",
+        ),
+        (
+            "newer",
+            "100\n101\n".to_string(),
+            "is not the newest Presubmit run",
+        ),
+        ("newer", String::new(), "is not the newest Presubmit run"),
+        (
+            "run",
+            format!("in_progress\t\t1\t{SHA}\t77\t5811\tPresubmit\n"),
+            "is in_progress again",
+        ),
+        (
+            "run",
+            format!("completed\tcancelled\t1\t{SHA}\t77\t5811\tPresubmit\n"),
+            "ended cancelled",
+        ),
+        (
+            "run",
+            format!("completed\tfailure\t1\t{SHA}\t77\t\tPresubmit\n"),
+            "has no open pull request",
+        ),
+    ] {
+        let r = Rq::pr_failure();
+        r.fx(fixture, &value);
+        r.go_with(PR_ENV).not_rerun(why);
+    }
+}
+
+#[test]
+fn api_errors_on_a_pull_request_warn_and_change_nothing() {
+    for broken in ["run", "jobs.100", "ann.7", "pull", "newer", "rerun"] {
+        let r = Rq::pr_failure();
+        r.fx(&format!("{broken}.rc"), "");
+        let ran = r.go_with(PR_ENV);
+        ran.yes(ran.o.code == 0, broken);
+        ran.yes(broken == "rerun" || !ran.reran(), broken);
+        assert_has(
+            &ran.o.stdout,
+            "::warning title=Failed jobs not re-run::",
+            broken,
+        );
+    }
 }
 
 // --- the workflow -------------------------------------------------------------
@@ -721,7 +1042,15 @@ fn the_workflow_watches_every_merge_queue_workflow() {
     );
     for want in [
         "github.event.workflow_run.event == 'merge_group'",
+        "github.event.workflow_run.event == 'pull_request'",
+        "contains(fromJSON('[\"failure\", \"cancelled\"]'), github.event.workflow_run.conclusion)",
         "github.event.workflow_run.conclusion == 'failure'",
+        "github.event.workflow_run.run_attempt == 1",
+        "github.event.workflow_run.head_repository.full_name == github.repository",
+        "EVENT: merge_group",
+        "EVENT: pull_request",
+        "RUN_ID: ${{ github.event.workflow_run.id }}",
+        "actions: write",
         "HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}",
         "HEAD_SHA: ${{ github.event.workflow_run.head_sha }}",
         "tool: queue_requeue",
