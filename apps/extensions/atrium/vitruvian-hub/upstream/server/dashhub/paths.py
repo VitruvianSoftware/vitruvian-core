@@ -47,7 +47,8 @@ DATA = _data_dir()
 PLUGINS = BUNDLE / "plugins"
 USER_PLUGINS = DATA / "extensions"
 # bundled extensions whose folder is not their id
-FOLDERS = dict.fromkeys(("games", "steam", "epic", "gog", "xbox", "heroic", "lutris"), "game_launcher")
+FOLDERS = dict.fromkeys(("games", "steam", "epic", "gog", "xbox", "heroic", "lutris", "riot", "battlenet", "ea", "ubisoft", "amazon", "itch", "rockstar"),
+                        "game_launcher")
 
 
 def bundled(pid):
@@ -57,9 +58,9 @@ ICONS = DATA / "icons"
 SETTINGS = DATA / "settings.json"
 LOG = DATA / "dashhub.log"
 
-DEFAULTS = {"hub_ip": "", "pc_ip": "auto", "port": 0, "language": "auto", "onboarded": False, "autostart": True, "disabled": [], "opted": [],
+DEFAULTS = {"hub_ip": "", "pc_ip": "auto", "port": 0, "language": "auto", "time_format": "auto", "onboarded": False, "autostart": True, "disabled": [], "opted": [],
             "clients": [], "others": "none", "casts": [], "keyboard": "auto", "api_limits": {}, "seen_version": "",
-            "interfaces": []}
+            "interfaces": [], "display_failover": "", "old_tablets": False, "bluetooth": False, "hotspot": False, "apps": [], "desktop": {}}
 KEYBOARDS = ("auto", "azerty", "qwerty", "qwertz")
 PORTS = range(40000, 49000)
 
@@ -74,7 +75,7 @@ def read_json(path, default):
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=1), "utf-8")
+    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=1), "utf-8", "replace")
     tmp.replace(path)
 
 
@@ -136,11 +137,11 @@ def local_ip(toward):
 
 
 def up_addresses():
-    import psutil
+    from .interfaces import adapters
 
-    stats = psutil.net_if_stats()
+    stats, every = adapters()
     out = {}
-    for name, addrs in psutil.net_if_addrs().items():
+    for name, addrs in every.items():
         ips = [a.address for a in addrs if a.family == socket.AF_INET and not a.address.startswith(("127.", "169.254."))]
         if ips and (name not in stats or stats[name].isup):
             out[name] = ips
@@ -171,7 +172,7 @@ def address_for(settings, peer):
         return settings["pc_ip"]
     route = local_ip(peer)
     given, local = offered(settings), settings.get("_local") or ()
-    if route in (settings.get("_addresses") or local):
+    if route in (settings.get("_addresses") or local) or route == hotspot_ip(settings):
         return route
     if set(given) & set(local):
         return settings["pc_ip"]
@@ -192,8 +193,14 @@ def hub_url(settings, peer=""):
     return f"http://{address_for(settings, peer) if peer else settings['pc_ip']}:{settings['port']}/"
 
 
+def hotspot_ip(settings):
+    ip = settings.get("_hotspot")
+    return ip if ip and ip in (settings.get("_local") or ()) else None
+
+
 def offered(settings):
-    return list(dict.fromkeys([settings["pc_ip"], *(settings.get("_addresses") or ())]))
+    hotspot = hotspot_ip(settings)
+    return list(dict.fromkeys([settings["pc_ip"], *(settings.get("_addresses") or ()), *([hotspot] if hotspot else [])]))
 
 
 def page_url(settings, *wanted):

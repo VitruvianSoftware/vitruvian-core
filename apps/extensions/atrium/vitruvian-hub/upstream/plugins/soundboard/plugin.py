@@ -1,15 +1,14 @@
 import asyncio
 import html
 import re
-import sys
 from pathlib import Path
-from subprocess import DEVNULL
 from urllib.parse import quote
 
 import aiohttp
 from aiohttp import web
 
 from dashhub.api import Plugin, action, button, field
+from dashhub.player import play
 
 TYPES = {".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".wma", ".opus"}
 OUTPUTS = "/p/soundboard/outputs?first="
@@ -26,56 +25,16 @@ def clean(name):
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", html.unescape(str(name or ""))).strip(" .")[:80].strip(" .") or "sound"
     return name + "_" if name.upper() in RESERVED else name
 
-if sys.platform == "win32":
-    from winsdk.windows.devices.enumeration import DeviceInformation
-    from winsdk.windows.media.core import MediaSource
-    from winsdk.windows.media.playback import MediaPlayer
-    from winsdk.windows.storage import StorageFile
-
-    RENDER = "\\\\?\\SWD#MMDEVAPI#{}#{{e6327cad-dcec-4949-ae8a-991e976a79d2}}"
-
-    async def play(path, device, volume):
-        loop, player = asyncio.get_running_loop(), MediaPlayer()
-        done = loop.create_future()
-
-        def finish(ok):
-            return lambda *_: loop.call_soon_threadsafe(lambda: done.done() or done.set_result(ok))
-
-        if device:
-            player.audio_device = await DeviceInformation.create_from_id_async(RENDER.format(device))
-        player.volume = volume
-        player.add_media_ended(finish(True))
-        player.add_media_failed(finish(False))
-        player.source = MediaSource.create_from_storage_file(await StorageFile.get_file_from_path_async(str(path)))
-        player.play()
-        return lambda: (player.close(), finish(True)()), done
-
-elif sys.platform.startswith("linux"):
-    from dashhub.xdg import clean_env
-
-    async def play(path, device, volume):
-        args = [f"--device={device}"] if device else []
-        proc = await asyncio.create_subprocess_exec("paplay", *args, f"--volume={round(volume * 65536)}", str(path),
-                                                    env=clean_env(), stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL)
-
-        async def wait():
-            return await proc.wait() == 0
-
-        return lambda: proc.returncode is None and proc.kill(), asyncio.ensure_future(wait())
-
-elif sys.platform == "darwin":
-    from dashhub.macos.player import play_file as play
-
-else:
-    raise ImportError("The soundboard needs Windows, macOS or Linux")
-
 
 class Soundboard(Plugin):
     id = "soundboard"
     name = "soundboard.name"
     category = "sound"
+    keywords = ["MyInstants"]
     system = True
     icon = "megaphone"
+    interval = 5
+    on_demand = True
     description = "soundboard.description"
     settings = [
         field("device", "soundboard.output", kind="remote", url=OUTPUTS + "mic", default="mic", quick=True, help="soundboard.output_help"),
@@ -84,6 +43,11 @@ class Soundboard(Plugin):
     ]
     presets = [button("soundboard.soundboard_sound", "megaphone", "soundboard.play", sound="", device="", volume=100, again="stop")]
 
+    widgets = [dict(type="soundboard.board", may=["soundboard.play"], label="soundboard.board", icon="megaphone", w=6, h=4, fields=[
+        field("sounds", "soundboard.sounds_shown", kind="remote", multi=True, url="/p/soundboard/sounds", help="soundboard.sounds_shown_help"),
+        field("volume", "soundboard.volume", kind="range", default=100, min=0, max=100, step=5, plus="soundboard.percent"),
+    ])]
+
     async def start(self):
         self.playing, self.cast = {}, set()
         self.folder_path().mkdir(parents=True, exist_ok=True)
@@ -91,6 +55,9 @@ class Soundboard(Plugin):
 
     async def stop(self):
         await self.stop_all()
+
+    async def poll(self):
+        self.publish([{"name": f.name, "label": f.stem} for f in self._files()], part="files")
 
     def folder_path(self):
         return Path(self.config.get("folder") or self.data_dir / "soundboard").expanduser()
@@ -166,6 +133,7 @@ class Soundboard(Plugin):
             raise web.HTTPBadGateway(text=self.t("soundboard.myinstants_unreachable"))
         self.folder_path().mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
+        await self.poll()
         return web.json_response({"name": target.name})
 
     async def _rename(self, req):
@@ -178,6 +146,7 @@ class Soundboard(Plugin):
         if target != path:
             self._stop(path.name)
             path.rename(target)
+            await self.poll()
         return web.json_response({"name": target.name})
 
     async def _remove(self, req):
@@ -186,6 +155,7 @@ class Soundboard(Plugin):
         for path in paths:
             self._stop(path.name)
             path.unlink()
+        await self.poll()
         return web.json_response({"removed": len(paths)})
 
     async def _defaults(self):

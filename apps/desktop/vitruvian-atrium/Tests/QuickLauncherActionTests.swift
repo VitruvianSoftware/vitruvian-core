@@ -309,6 +309,9 @@ enum QuickLauncherContract {
         suite.expect(display(.keepAwake) == ("bolt.fill", true) && display(.micMute) == ("mic.slash.fill", true)
                      && display(.screenRecorder) == ("record.circle", false),
                      "Keep Awake and a muted microphone show their own active states")
+        state.micWarning = "Partial mute"
+        suite.expect(display(.micMute) == ("exclamationmark.triangle", true),
+                     "the launcher warns about incomplete confirmation while keeping the mute action active")
         suite.expect(QuickLauncherItem.allCases.allSatisfy { !display($0).0.isEmpty && (!display($0).1
                          || [.keepAwake, .micMute, .screenRecorder].contains($0)) },
                      "every tile has an icon, and only tools with a state of their own look active")

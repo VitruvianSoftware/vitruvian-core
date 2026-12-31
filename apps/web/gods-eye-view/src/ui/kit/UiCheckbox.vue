@@ -32,7 +32,8 @@ import { nextTick, ref } from 'vue';
 // checked state; `change` is emitted with the event too. Without a
 // modelValue the box is the browser's own and keeps whatever is ticked.
 // `restore` puts the box back to `modelValue` after a change its owner did
-// not take, so a refused preference shows the applied value again. The kit
+// not take, so a refused preference shows the applied value again.
+// `indeterminate` shows a group's box as partly ticked. The kit
 // classes `ui-checkbox` and `ui-checkbox__input` (checkbox.css) are the
 // label's centred flex row and the box, which keeps each skin's look.
 const props = defineProps({
@@ -41,6 +42,7 @@ const props = defineProps({
   inputAttrs: { type: Object, default: undefined },
   trailing: { type: Boolean, default: false },
   restore: { type: Boolean, default: false },
+  indeterminate: { type: Boolean, default: false },
 });
 const emit = defineEmits(['update:modelValue', 'change']);
 const input = ref(null);
@@ -72,6 +74,7 @@ function onChange(event) {
       class="ui-checkbox__input"
       v-bind="props.inputAttrs"
       :checked="props.modelValue"
+      :indeterminate="props.indeterminate || undefined"
       @change="onChange"
     />
     <slot v-if="!props.trailing" />

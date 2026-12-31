@@ -5,19 +5,33 @@ import time
 from urllib.parse import urlsplit
 
 from . import i18n, tiles
-from .deck import migrate_games, migrate_http, new_id, profile_trigger, walk, widget_controls
+from .deck import NAV, migrate_games, migrate_http, new_id, profile_trigger, walk, widget_controls
+from .logic import starts
 
 FORMAT = "dashhub.profile"
 VERSION = 1
 MAX_PAGES = 30
 MAX_WIDGETS = 400
+MAX_AUTOMATIONS = 100
 SENSITIVE = {"windows.command", "windows.open", "windows.app", "windows.power", "windows.lock", "windows.sleep", "windows.close_window",
-             "windows.recycle", "keyboard.text", "keyboard.hotkey", "network.wake", "youtube.chat",
+             "windows.recycle", "keyboard.text", "keyboard.hotkey", "bthid.text", "bthid.keys", "network.wake", "youtube.chat",
              "twitch.chat", "twitch.announce", "twitch.raid", "twitch.ad", "twitch.shoutout", "twitch.title", "twitch.category",
-             "docker.power", "proxmox.power"}
-SENSITIVE_PLUGINS = {"homeassistant", "googlehome"}
+             "docker.power", "proxmox.power", "nas.power",
+             "windows.window_focus", "windows.layout_restore", "windows.layout_delete",
+             "twitch.moderate", "kick.chat", "kick.moderate", "kick.title", "kick.category", "kick.add_reward", "kick.reward",
+             "youtube.moderate", "youtube.title",
+             "arr.drop", "arr.search_missing", "torrents.remove", "torrents.add", "todoist.add",
+             "gitlab.run", "gitlab.retry", "gitlab.cancel", "gitlab.control", "gitlab.todos_done",
+             "jira.move", "jira.assign", "linear.move", "linear.priority", "linear.assign"}
+SENSITIVE_PLUGINS = {"homeassistant", "googlehome", "mqtt"}
 # The sensitive actions that stop or delete something: a new button for one of them asks before it runs.
-ASK_FIRST = {"windows.power", "windows.sleep", "windows.close_window", "windows.recycle"}
+ASK_FIRST = {"windows.power", "windows.sleep", "windows.close_window", "windows.recycle", "windows.layout_delete",
+             "nas.power", "torrents.remove", "gitlab.run", "gitlab.cancel"}
+# All that an imported automation may do by itself. SENSITIVE is about a button, that a person taps.
+UNATTENDED = {*(f"flow.{k}" for k in ("delay", "if", "repeat", "set", "call", "automation", "stop_automation", "notify", "desktop_message", "pc_notify",
+                                      "page", "next_page", "prev_page", "profile", "profile_on", "profile_off")),
+              "sound.play", "timer.set", "brightness.set", "media.toggle", "media.next", "media.prev", "windows.mute", "windows.volume_step"}
+MAX_DEPTH = 100
 GESTURES = ("actions", "holdActions", "doubleActions", "leftActions", "rightActions")
 API_REF = re.compile(r"\bapi\.(\w+)")
 API_KEYS = ("name", "method", "url", "headers", "body", "path", "map", "whole", "mode", "script", "every", "open", "manual")
@@ -29,10 +43,60 @@ PARAM_NAME = re.compile(r"[A-Za-z][A-Za-z_-]{0,23}")
 HEADER_NAME = re.compile(r"[A-Za-z][A-Za-z-]{0,39}")
 UNSET_URL = "https://reconfigure.invalid"
 API_RUNS = ("api.run", "api.refresh")
+# The messages a screen shows, as public as the label of a button. An address or a long code in one still leaves it out.
+MESSAGES = {"flow.notify", "flow.pc_notify", "flow.desktop_message"}
+LONG_CODE = re.compile(r"(?=\S*\d)[\w+/=-]{16,}")
+ADDRESS = re.compile(r"://|\b\d{1,3}(?:\.\d{1,3}){3}\b")
+PATH_ROOT = re.compile(r'"path": "(\w+)\.')
+# The block a Custom HTML page declares its needs in, read the way web/src/widgets/htmlManifest.ts does.
+OPENER = re.compile(r"<script\b([^>]{0,300})>", re.I)
+CLOSER = re.compile(r"</script\s*>", re.I)
+MANIFEST_ID = re.compile(r"""(?:^|\s)id\s*=\s*(["']?)dashhub\1(?:\s|$)""", re.I)
+SYSTEMS = ("windows", "macos", "linux")
+EXTENSION = re.compile(r"[a-z][a-z0-9_]{1,39}")
+TIMER_REF = re.compile(r"\btimer\.(\w+)")
+# The actions that name a page, a profile, a sequence, an automation or a widget by its id.
+REFS = {"flow.page": "page", "flow.profile_on": "profile", "flow.profile_off": "profile", "flow.call": "sequence",
+        "flow.automation": "automation", "flow.stop_automation": "automation", "timer.set": "widget"}
 
 
 def _plugin_of(do):
     return str(do or "").split(".")[0]
+
+
+def _html_manifest(widget):
+    code = widget.get("html")
+    if widget.get("type") == "html" and isinstance(code, str):
+        for m in OPENER.finditer(code):
+            if MANIFEST_ID.search(m[1]) and "application/json" in m[1].lower():
+                end = CLOSER.search(code, m.end())
+                try:
+                    data = json.loads(code[m.end():end.start()]) if end else None
+                except (ValueError, RecursionError):
+                    data = None
+                return data if isinstance(data, dict) else {}
+    return {}
+
+
+def declared_needs(widget):
+    lists = [v for v in (widget.get("needs"), _html_manifest(widget).get("requires")) if isinstance(v, list)]
+    return {i for ids in lists for i in ids if isinstance(i, str) and EXTENSION.fullmatch(i)}
+
+
+def declared_systems(widget):
+    for given in (widget.get("os"), _html_manifest(widget).get("os")):
+        if found := {s for s in SYSTEMS if isinstance(given, list) and s in given}:
+            return found
+    return set(SYSTEMS)
+
+
+def listing(widget):
+    code = _html_manifest(widget)
+    summary, tags = widget.get("summary") or code.get("summary"), widget.get("tags") or code.get("tags")
+    summary = " ".join(summary.split())[:200] if isinstance(summary, str) else ""
+    tags = tags.split(",") if isinstance(tags, str) else tags if isinstance(tags, list) else []
+    tags = list(dict.fromkeys(t.strip().lower()[:24] for t in tags if isinstance(t, str) and t.strip()))[:8]
+    return {**({"summary": summary} if summary else {}), **({"tags": tags} if tags else {})}
 
 
 def _widget_actions(widget):
@@ -93,10 +157,19 @@ def _share_api(src):
     return {**api, **({"todo": todo} if todo else {})}
 
 
+def _shown(text):
+    # A value in braces is read on the deck that shows the message.
+    plain = re.sub(r"\{[^{}]*\}", "", text) if isinstance(text, str) else ""
+    return isinstance(text, str) and not ADDRESS.search(plain) and not LONG_CODE.search(plain)
+
+
 def _share_action(action, fields):
     """Keeps what shapes the action. Free text, which may hold a password or a token, is left for the owner to type again."""
     known = fields.get(action.get("do"))
     todo = []
+    action.pop("review", None)
+    if action.get("do") == "flow.notify":
+        action.pop("screens", None)  # The addresses of the screens of this network.
     for key in [k for k in action if k not in ("do", "off", "todo")]:
         kind = known.get(key) if known is not None else None
         if key in NESTED or (kind is not None and kind not in FREE_TEXT and kind != "json"):
@@ -104,6 +177,8 @@ def _share_action(action, fields):
         if kind == "json" and isinstance(action[key], list):
             for inner in walk(action[key]):
                 _share_action(inner, fields)
+            continue
+        if action.get("do") in MESSAGES and key in ("title", "body") and _shown(action[key]):
             continue
         todo += [key] * bool(action[key])
         del action[key]
@@ -116,6 +191,88 @@ def _runs(pages, sequences, automations=()):
     lists = [w.get(k) for p in pages for w in tiles.of(p) for k in GESTURES]
     lists += [s.get("actions") for s in [*sequences, *automations]]
     return [a for actions in lists for a in walk(actions) if a.get("do") in API_RUNS and isinstance(a.get("source"), str)]
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _conds(conds):
+    out = []
+    for c in conds if isinstance(conds, list) else []:
+        if not isinstance(c, dict):
+            continue
+        kept = {k: c[k] for k in ("path", "op", "join", "link") if isinstance(c.get(k), str)}
+        value = c.get("value")
+        if isinstance(value, (str, int, float)) and not ADDRESS.search(str(value)):
+            kept["value"] = value
+        if isinstance(c.get("conds"), list):
+            kept["conds"] = _conds(c["conds"])
+        out.append(kept)
+    return out
+
+
+def _trigger(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    out = {k: raw[k] for k in ("kind", "at", "join", "path", "timer", "keys", "button") if isinstance(raw.get(k), str)}
+    out.update({k: raw[k] for k in ("every", "hold", "count") if _is_number(raw.get(k))})
+    if isinstance(raw.get("days"), list):
+        out["days"] = [d for d in raw["days"] if _is_number(d)]
+    if "conds" in raw:
+        out["conds"] = _conds(raw["conds"])
+    return out
+
+
+def _dicts(value):
+    return [copy.deepcopy(x) for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+
+def _automation(auto):
+    """Only what shapes an automation: that its author turned it off stays, whether it was checked and any key not listed are left out."""
+    out = {k: auto[k] for k in ("id", "name") if isinstance(auto.get(k), str) and auto[k]}
+    if auto.get("enabled") is False:
+        out["enabled"] = False
+    out["trigger"] = _trigger(auto.get("trigger"))
+    if also := [_trigger(t) for t in _dicts(auto.get("also"))]:
+        out["also"] = also
+    out["actions"] = _dicts(auto.get("actions"))
+    only, repeat, tell = (auto.get(k) if isinstance(auto.get(k), dict) else {} for k in ("only", "repeat", "tell"))
+    if only:
+        out["only"] = {"conds": _conds(only.get("conds")), "join": "or" if only.get("join") == "or" else "and"}
+    if isinstance(repeat.get("mode"), str):
+        out["repeat"] = {"mode": repeat["mode"], **({"pause": repeat["pause"]} if _is_number(repeat.get("pause")) else {}),
+                         **({"conds": _conds(repeat["conds"]), "join": "or" if repeat.get("join") == "or" else "and"} if "conds" in repeat else {})}
+    if kept := {**({"screens": True} if tell.get("screens") is True else {}), **{k: tell[k] for k in ("pc", "text") if isinstance(tell.get(k), str)}}:
+        out["tell"] = kept
+    if _is_number(auto.get("cooldown")):
+        out["cooldown"] = auto["cooldown"]
+    return out
+
+
+def _sees(auto):
+    """A Vision automation reads the screen of the PC it was made on, with a permission given there."""
+    text = json.dumps(auto, default=str)
+    return '"vision":' in text or any(t.get("kind") == "vision" for t in starts(auto))
+
+
+def _reached(actions, sequences, automations):
+    """The actions and those of the sequences and automations they start."""
+    queue, seen = list(walk(actions)), set()
+    for action in queue:
+        yield action
+        kind = {"flow.call": "sequence", "flow.automation": "automation"}.get(action.get("do"))
+        target = (kind, str(action.get(kind)))
+        if kind and target not in seen:
+            seen.add(target)
+            queue += [a for x in (sequences if kind == "sequence" else automations) if str(x.get("id")) == target[1] and isinstance(x.get("actions"), list) for a in walk(x["actions"])]
+
+
+def _held(auto, sequences, automations, have):
+    """Whether an imported automation waits for approval instead of running by itself. One that stops every other, or that
+    fetches an address its author chose, waits too."""
+    return any(_review(a, have) or a.get("do") not in UNATTENDED or a["do"] == "flow.stop_automation" and not a.get("automation")
+               or a["do"] == "sound.play" and a.get("sound") == "url"
+               for a in _reached(auto["actions"], sequences, automations))
 
 
 def _apis_used(cfg, things):
@@ -153,53 +310,76 @@ def export(cfg, host, profile_id=None):
     ids = set(profile["pages"]) if profile else {p["id"] for p in cfg["pages"]}
     pages = copy.deepcopy([p for p in cfg["pages"] if p["id"] in ids])
     fields = _action_fields(host)
-    sequences, wanted = {s["id"]: s for s in cfg.get("sequences", [])}, set()
+    sequences, automations = {s["id"]: s for s in cfg.get("sequences", [])}, {a["id"]: a for a in cfg.get("automations", []) if a.get("id") and not _sees(a)}
+    wanted, started = set(), set()
 
     def calls(actions):
         for a in walk(actions):
-            if a.get("do") == "flow.call" and a.get("sequence") in sequences and a["sequence"] not in wanted:
-                wanted.add(a["sequence"])
-                calls(sequences[a["sequence"]]["actions"])
+            key, known, found = ("sequence", sequences, wanted) if a.get("do") == "flow.call" else ("automation", automations, started)
+            if a.get("do") in ("flow.call", "flow.automation") and a.get(key) in known and a[key] not in found:
+                found.add(a[key])
+                calls(known[a[key]]["actions"])
 
     for page in pages:
         for widget in tiles.of(page):
             calls([a for key in GESTURES for a in widget.get(key) or []])
+    calls([{"do": "flow.automation", "automation": aid} for aid in (profile.get("automations", []) if profile else automations)])
+    calls([{"do": "flow.call", "sequence": sid} for sid in (profile.get("sequences", []) if profile else sequences)])
+    autos = [_automation(a) for aid, a in automations.items() if aid in started]
+    for auto in autos:
+        if not _shown(auto.get("tell", {}).get("text", "")):
+            del auto["tell"]["text"]
     chosen = copy.deepcopy([s for s in cfg.get("sequences", []) if s["id"] in wanted])
     needs = set()
     for page in pages:
+        page.pop("layouts", None)
         page["widgets"] = [activity_share(w, export=True) for w in page["widgets"]]
         for widget in tiles.of(page):
             if "." in widget.get("type", ""):
                 needs.add(_plugin_of(widget["type"]))
             needs.update(_plugin_of(control) for control in widget_controls(widget))
+            needs |= declared_needs(widget)
             for a in _widget_actions(widget):
                 needs.add(_plugin_of(a.get("do")))
                 _share_action(a, fields)
-    for seq in chosen:
-        for a in walk(seq["actions"]):
+    for item in [*chosen, *autos]:
+        for a in walk(item["actions"]):
             needs.add(_plugin_of(a.get("do")))
             _share_action(a, fields)
+    needs.update(set(PATH_ROOT.findall(json.dumps(autos))) & set(host.plugins))
     builtin = {p.id for p in host.plugins.values() if p.builtin}
     return {
         "format": FORMAT, "version": VERSION, "exported": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "profile": {**{k: profile[k] for k in ("name", "icon", "apps", "exclude", "anyFullscreen", "immersive")}, "trigger": profile_trigger(profile),
-                    **{k: profile[k] for k in ("from", "to", "days", "only", "when", "hold") if k in profile},
-           "defaultPage": profile.get("defaultPage")}
-        if profile else {"name": i18n.t("core.all_pages"), "icon": "layers", "apps": [], "trigger": "manual"},
-        "pages": pages, "sequences": chosen, "apis": _apis_used(cfg, [pages, chosen]), "requires": sorted(needs - builtin - {""}),
+        "profile": {**{k: profile[k] for k in ("id", "name", "icon", "apps", "exclude", "anyFullscreen")}, "trigger": profile_trigger(profile),
+                    **{k: profile[k] for k in ("from", "to", "days", "hold", *NAV) if k in profile},
+                    **{k: {**profile[k], "conds": _conds(profile[k].get("conds"))} for k in ("only", "when") if isinstance(profile.get(k), dict)},
+           "defaultPage": profile.get("defaultPage"), "automations": [a.get("id") for a in autos], "sequences": [s["id"] for s in chosen]}
+        if profile else {"name": i18n.t("core.all_pages"), "icon": "layers", "apps": [], "trigger": "manual",
+                         "automations": [a.get("id") for a in autos], "sequences": [s["id"] for s in chosen]},
+        "pages": pages, "sequences": chosen, "automations": autos, "apis": _apis_used(cfg, [pages, chosen, autos]), "requires": sorted(needs - builtin - {""}),
     }
+
+
+def _too_deep(data):
+    level = [data]
+    for _ in range(MAX_DEPTH):
+        level = [v for x in level if isinstance(x, (dict, list)) for v in (x.values() if isinstance(x, dict) else x)]
+        if not level:
+            return False
+    return True
 
 
 def _read(data):
     if not isinstance(data, dict):
         raise ValueError(i18n.t("core.this_file_isnt_a_dashhub_profile"))
+    if _too_deep(data):
+        raise ValueError(i18n.t("core.this_file_is_too_large"))
     if data.get("format") == FORMAT:
         if not isinstance(data.get("version"), int) or data["version"] > VERSION:
             raise ValueError(i18n.t("core.this_profile_comes_from_a_newer"))
         profile = data.get("profile") if isinstance(data.get("profile"), dict) else {}
-        automations = []
     elif isinstance(data.get("pages"), list):
-        profile, automations = {}, [a for a in data.get("automations") or [] if isinstance(a, dict)]
+        profile = {}
     else:
         raise ValueError(i18n.t("core.this_file_isnt_a_dashhub_profile"))
     pages = [p for p in data.get("pages") or [] if isinstance(p, dict) and isinstance(p.get("widgets", []), list)]
@@ -208,6 +388,7 @@ def _read(data):
     if len(pages) > MAX_PAGES or sum(1 for p in pages for _ in tiles.of(p)) > MAX_WIDGETS:
         raise ValueError(i18n.t("core.this_file_is_too_large"))
     sequences = [s for s in data.get("sequences") or [] if isinstance(s, dict)]
+    automations = [_automation(a) for a in _dicts(data.get("automations"))[:MAX_AUTOMATIONS] if not _sees(a)]
     apis = [a for a in data.get("apis") or [] if isinstance(a, dict) and isinstance(a.get("name"), str) and a.get("url")][:50]
     parts = copy.deepcopy({"pages": pages, "sequences": sequences, "automations": automations, "apis": apis, "profiles": [profile]})
     migrate_http(parts)
@@ -225,7 +406,7 @@ def _sensitive(do):
 
 def _review(action, have):
     do = action.get("do")
-    return bool(action.get("todo")) or _sensitive(do) or (_plugin_of(do) not in have and do != "flow.call")
+    return bool(action.get("todo") or do == "mouse.click" and action.get("keys")) or _sensitive(do) or (_plugin_of(do) not in have and do != "flow.call")
 
 
 def _review_widget(widget, host):
@@ -247,12 +428,14 @@ def preview(data, host):
     needs, review = set(), []
     lists = [(page.get("name") or "", w.get("label") or w.get("type", ""), list(_widget_actions(w)))
              for page in pages for w in tiles.of(page)]
-    lists += [("", s.get("name") or "", list(walk(s.get("actions")))) for s in sequences]
+    lists += [("", s.get("name") or "", list(walk(s.get("actions")))) for s in [*sequences, *automations]]
+    needs.update(set(PATH_ROOT.findall(json.dumps(automations))) & {*host.plugins, *(r for r in data.get("requires") or [] if isinstance(r, str))})
     for page in pages:
         for w in tiles.of(page):
             if "." in str(w.get("type", "")):
                 needs.add(_plugin_of(w["type"]))
             needs.update(_plugin_of(control) for control in widget_controls(w))
+            needs |= declared_needs(w)
     for where, what, actions in lists:
         for a in actions:
             needs.add(_plugin_of(a.get("do")))
@@ -262,20 +445,22 @@ def preview(data, host):
                for page in pages for w in tiles.of(page) if _review_widget(w, host)]
     review += [{"page": "", "item": f"api.{a['name']}", "action": f"{a.get('method') or 'GET'} {urlsplit(str(a['url'])).netloc}"}
                for a in apis]
-    builtin = {p.id for p in host.plugins.values() if p.builtin}
+    builtin = {p.id for p in host.plugins.values() if p.builtin and host.enabled(p)}
     needs -= builtin | {""}
     return {
         "name": str(profile.get("name") or i18n.t("core.imported_profile"))[:60],
         "pages": [{"name": str(p.get("name") or ""), "widgets": len(p.get("widgets") or [])} for p in pages],
         "sequences": [str(s.get("name") or "") for s in sequences],
-        "automations": len(automations), "apis": [str(a["name"]) for a in apis],
+        "automations": [{"name": str(a.get("name") or i18n.t("core.automation"))[:80], "sensitive": _held(a, sequences, automations, have)} for a in automations],
+        "apis": [str(a["name"]) for a in apis],
         "requires": sorted(needs), "missing": sorted(needs - have),
         "review": review[:100], "legacy": data.get("format") != FORMAT,
     }
 
 
-def apply(cfg, data, host):
-    profile, pages, sequences, automations, apis = _read(data)
+def apply(cfg, data, host, automations=False):
+    """`automations` turns on those of the file, except the ones holding something to approve."""
+    profile, pages, sequences, autos, apis = _read(data)
     taken, renamed = {a.get("name") for a in cfg.get("apis", [])}, {}
     for api in apis:
         name = base = re.sub(r"\W", "_", api["name"])[:60] or "api"
@@ -289,36 +474,48 @@ def apply(cfg, data, host):
         api.update(id=new_id(), name=name, enabled=False, review=True)
     if renamed:
         swap = lambda m: f"api.{renamed.get(m.group(1), m.group(1))}"
-        pages, sequences, automations = json.loads(API_REF.sub(swap, json.dumps([pages, sequences, automations], ensure_ascii=False)))
-        for a in _runs(pages, sequences, automations):
+        pages, sequences, autos = json.loads(API_REF.sub(swap, json.dumps([pages, sequences, autos], ensure_ascii=False)))
+        for a in _runs(pages, sequences, autos):
             a["source"] = renamed.get(a["source"], a["source"])
     have = _available(host)
-    seq_ids = {}
+    ids = {"page": {}, "widget": {}, "sequence": {}, "automation": {}, "profile": {}}
+
+    def renew(kind, item):
+        old, item["id"] = item.get("id"), new_id()
+        if isinstance(old, str) and old:
+            ids[kind][old] = item["id"]
+
+    held = [_held(a, sequences, autos, have) for a in autos]
+    for page in pages:
+        renew("page", page)
+        page.pop("layouts", None)
+        page["widgets"] = [w for w in page.get("widgets") or [] if isinstance(w, dict)]
+        for w in tiles.of(page):
+            renew("widget", w)
     for seq in sequences:
-        seq_ids[seq.get("id")] = new_id()
-    for seq in sequences:
-        seq["id"] = seq_ids[seq.get("id")]
+        renew("sequence", seq)
         seq["actions"] = seq.get("actions") if isinstance(seq.get("actions"), list) else []
+    for auto in autos:
+        renew("automation", auto)
+    pid = new_id()
+    if isinstance(profile.get("id"), str):
+        ids["profile"][profile["id"]] = pid
 
     marked = []
 
     def mark(actions):
         for a in walk(actions):
-            if a.get("do") == "flow.call":
-                a["sequence"] = seq_ids.get(a.get("sequence"), a.get("sequence"))
+            kind = REFS.get(a.get("do"))
+            if kind and isinstance(ref := a.get(kind), str) and ref:
+                # A sequence or automation the file does not hold must not reach one of this deck.
+                a[kind] = ids[kind].get(ref, "-" if kind in ("sequence", "automation") else ref)
             if _review(a, have):
                 a["off"] = True
                 a["review"] = True
                 marked.append(a)
 
-    old_ids = [page.get("id") for page in pages]
-    page_ids = []
     for page in pages:
-        page["id"] = new_id()
-        page_ids.append(page["id"])
-        page["widgets"] = [w for w in page.get("widgets") or [] if isinstance(w, dict)]
         for w in tiles.of(page):
-            w["id"] = new_id()
             w.pop("review", None)
             if _review_widget(w, host):
                 w["review"] = True
@@ -327,24 +524,35 @@ def apply(cfg, data, host):
                 mark(w.get(key))
     for seq in sequences:
         mark(seq["actions"])
-    for auto in automations:
-        auto["id"] = new_id()
-        auto["enabled"] = False
-        auto["review"] = True
-        mark(auto.get("actions"))
-    new = {"id": new_id(), "name": str(profile.get("name") or i18n.t("core.imported_profile"))[:60],
-           "icon": str(profile.get("icon") or "layers")[:40], "pages": page_ids,
+    for auto, waits in zip(autos, held):
+        wanted = automations and auto.get("enabled") is not False
+        auto["enabled"] = wanted and not waits
+        if not auto["enabled"]:
+            auto["review"] = True
+        if wanted and waits:
+            auto["onApproval"] = True
+        for trigger in starts(auto):
+            if trigger.get("timer"):
+                trigger["timer"] = ids["widget"].get(trigger["timer"], trigger["timer"])
+        mark(auto["actions"])
+    new = {"id": pid, "name": str(profile.get("name") or i18n.t("core.imported_profile"))[:60],
+           "icon": str(profile.get("icon") or "layers")[:40], "pages": [p["id"] for p in pages],
            **{k: [str(a).lower()[:120] for a in profile.get(k) or [] if isinstance(a, str)][:20] for k in ("apps", "exclude")},
-           "anyFullscreen": profile.get("anyFullscreen") is True, "immersive": profile.get("immersive") is True,
+           "anyFullscreen": profile.get("anyFullscreen") is True,
            "trigger": profile_trigger(profile), **{k: profile[k] for k in ("only", "when") if isinstance(profile.get(k), dict)}, **({"hold": profile["hold"]} if "hold" in profile else {}),
-           **{k: profile[k] for k in ("from", "to", "days") if k in profile},
-           **({"review": True} if marked or apis else {})}
+           **{k: profile[k] for k in ("from", "to", "days", "immersive", *NAV) if k in profile},
+           **({"automations": [a["id"] for a in autos]} if autos else {}),
+           **({"sequences": [s["id"] for s in sequences]} if sequences else {}),
+           **({"review": True} if marked or apis or any(a.get("onApproval") for a in autos) else {})}
     default = profile.get("defaultPage")
-    if default and default in old_ids:
-        new["defaultPage"] = page_ids[old_ids.index(default)]
+    if isinstance(default, str) and default in ids["page"]:
+        new["defaultPage"] = ids["page"][default]
+    # The state of a timer is read under the id of its widget.
+    retime = lambda m: f"timer.{ids['widget'].get(m.group(1), m.group(1))}"
+    pages, sequences, autos, new = json.loads(TIMER_REF.sub(retime, json.dumps([pages, sequences, autos, new], ensure_ascii=False)))
     cfg["pages"] += pages
     cfg.setdefault("sequences", []).extend(sequences)
-    cfg.setdefault("automations", []).extend(automations)
+    cfg.setdefault("automations", []).extend(autos)
     cfg.setdefault("apis", []).extend({k: a[k] for k in (*API_KEYS, "id", "enabled", "review", "todo") if k in a} for a in apis)
     cfg.setdefault("profiles", []).append(new)
-    return new["id"]
+    return pid

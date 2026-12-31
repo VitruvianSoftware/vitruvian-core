@@ -134,6 +134,53 @@ package final class JunkCleaner: ObservableObject {
         }
     }
 
+    /// What a clean runs for each destructive step and inventory read:
+    /// `system` queries installed apps, moves items to the Trash, and delegates
+    /// stubborn files to Finder.
+    package struct Cleaning: Sendable {
+        package var installed: @Sendable () -> Set<String>
+        package var audioPluginIDs: @Sendable () -> Set<String>
+        package var emptyTrash: @Sendable () -> Bool
+        package var trashItem: @Sendable (URL) -> Bool
+        package var finderConsent: @Sendable () -> Bool
+        package var trashViaFinder: @Sendable ([URL]) -> Void
+        package var isConfirmedAbsent: @Sendable (URL) -> Bool
+        package var background: @Sendable (@escaping @Sendable () -> Void) -> Void
+        package var main: @Sendable (@escaping @MainActor @Sendable () -> Void) -> Void
+
+        package init(installed: @escaping @Sendable () -> Set<String>,
+                     audioPluginIDs: @escaping @Sendable () -> Set<String>,
+                     emptyTrash: @escaping @Sendable () -> Bool,
+                     trashItem: @escaping @Sendable (URL) -> Bool,
+                     finderConsent: @escaping @Sendable () -> Bool,
+                     trashViaFinder: @escaping @Sendable ([URL]) -> Void,
+                     isConfirmedAbsent: @escaping @Sendable (URL) -> Bool,
+                     background: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void,
+                     main: @escaping @Sendable (@escaping @MainActor @Sendable () -> Void) -> Void) {
+            self.installed = installed
+            self.audioPluginIDs = audioPluginIDs
+            self.emptyTrash = emptyTrash
+            self.trashItem = trashItem
+            self.finderConsent = finderConsent
+            self.trashViaFinder = trashViaFinder
+            self.isConfirmedAbsent = isConfirmedAbsent
+            self.background = background
+            self.main = main
+        }
+
+        package static func system(_ places: Places) -> Cleaning {
+            Cleaning(installed: { JunkCleaner.installedBundleIDs(places: places) },
+                     audioPluginIDs: { JunkCleaner.installedAudioPluginBundleIDs(places: places) },
+                     emptyTrash: { JunkCleaner.emptyTrash() },
+                     trashItem: { url in (try? FileManager.default.trashItem(at: url, resultingItemURL: nil)) != nil },
+                     finderConsent: { AppleScriptRunner.consentToAutomate(bundleID: "com.apple.finder") },
+                     trashViaFinder: { JunkCleaner.trashViaFinder($0) },
+                     isConfirmedAbsent: { UninstallerSupport.isConfirmedAbsent(at: $0) },
+                     background: { DispatchQueue.global(qos: .userInitiated).async(execute: $0) },
+                     main: { work in DispatchQueue.main.async { work() } })
+        }
+    }
+
     @Published package private(set) var phase: Phase = .idle
     @Published package var items: [Item] = []
     /// The category currently being scanned, for the progress line.
@@ -141,10 +188,12 @@ package final class JunkCleaner: ObservableObject {
 
     private let places: Places
     private let scanning: Scanning
+    private let cleaning: Cleaning
 
-    package init(places: Places = .system, scanning: Scanning? = nil) {
+    package init(places: Places = .system, scanning: Scanning? = nil, cleaning: Cleaning? = nil) {
         self.places = places
         self.scanning = scanning ?? .system(places)
+        self.cleaning = cleaning ?? .system(places)
     }
 
     /// Serializes scans so a re-scan started while one runs is ignored.
@@ -256,6 +305,30 @@ package final class JunkCleaner: ObservableObject {
         cleanSelected(escalate: pass.escalates)
     }
 
+    /// Each batch shares one app inventory across its serial removal checks.
+    nonisolated
+    private static func cachedAppLookup(_ load: @escaping () -> Set<String>) -> () -> Set<String> {
+        var cached: Set<String>?
+        return {
+            if let cached { return cached }
+            let apps = load()
+            cached = apps
+            return apps
+        }
+    }
+
+    nonisolated
+    private static func removalCheck(
+        for items: [Item],
+        places: Places,
+        installed: @escaping () -> Set<String>,
+        audioPluginIDs buildPlugins: () -> Set<String>
+    ) -> (Item) -> Bool {
+        let audioPluginIDs = audioPluginOracle(for: items, build: buildPlugins)
+        let installedApps = cachedAppLookup(installed)
+        return { mayRemove($0, installed: installedApps(), audioPluginIDs: audioPluginIDs, places: places) }
+    }
+
     /// `escalate: false` leaves whatever the Trash move refused in place
     /// instead of handing it to Finder, which is an administrator password
     /// prompt. No default: each caller says whether someone is there to answer.
@@ -264,17 +337,9 @@ package final class JunkCleaner: ObservableObject {
         guard !chosen.isEmpty else { return }
         phase = .cleaning
         let places = places
+        let cleaning = cleaning
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let fm = FileManager.default
-            // Refresh plugin ownership even for a cache-only selection. Share one
-            // fresh app inventory across the removal checks that need it.
-            // `stubborn` is a subset of `chosen`, so the second and third
-            // passes are covered by the same inventories.
-            let audioPluginIDs = Self.audioPluginOracle(for: chosen) {
-                Self.installedAudioPluginBundleIDs(places: places)
-            }
-            lazy var installedApps = Self.installedBundleIDs(places: places)
+        cleaning.background { [weak self] in
             var freed: Int64 = 0
             var failed = 0
             var stubborn: [Item] = []
@@ -284,56 +349,45 @@ package final class JunkCleaner: ObservableObject {
             // the very items this clean just made recoverable, which reads
             // as "nothing ever went to the Trash".
             for item in chosen where item.category == .trash {
-                if Self.emptyTrash() { freed += item.size } else { failed += 1 }
+                if cleaning.emptyTrash() { freed += item.size } else { failed += 1 }
             }
 
+            // Emptying the Trash may have waited for Finder. Read ownership after it returns.
+            let canRemove = Self.removalCheck(for: chosen, places: places,
+                                              installed: cleaning.installed,
+                                              audioPluginIDs: cleaning.audioPluginIDs)
             for item in chosen where item.category != .trash {
-                guard Self.mayRemove(item, installed: installedApps, audioPluginIDs: audioPluginIDs, places: places) else {
+                guard canRemove(item) else {
                     failed += 1
                     continue
                 }
-                if item.category == .loginItems {
-                    // Retire the job first so nothing keeps running from a
-                    // plist that is about to leave; then the regular move.
-                    Self.bootoutUserAgent(item.url, home: places.home)
-                    guard Self.mayRemove(item, installed: installedApps, audioPluginIDs: audioPluginIDs,
-                                         places: places) else {
-                        failed += 1
-                        continue
-                    }
-                }
-                do {
-                    try fm.trashItem(at: item.url, resultingItemURL: nil)
+                if cleaning.trashItem(item.url) {
                     freed += item.size
-                } catch {
+                } else {
                     stubborn.append(item)
                 }
             }
 
-            // Root owned files (system LaunchDaemons and friends) go through
-            // Finder, which shows the standard administrator prompt and moves
-            // them to the Trash exactly like a drag would. One batch, one
-            // prompt; a cancel leaves them in place and they count as failed.
-            if !escalate {
-                // Unattended pass: nobody can answer the prompt, so they
-                // stay put and count as failed.
+            // Finder may wait for an administrator password after receiving the URLs.
+            // A login item can regain its owner during that wait, so leave its plist in place.
+            let candidates = escalate ? stubborn.filter { $0.category != .loginItems && canRemove($0) } : []
+            if !candidates.isEmpty, cleaning.finderConsent() {
+                // An owner may have been installed while the consent prompt was open.
+                let stillSafe = candidates.filter(Self.removalCheck(
+                    for: candidates, places: places,
+                    installed: cleaning.installed,
+                    audioPluginIDs: cleaning.audioPluginIDs))
+                if !stillSafe.isEmpty {
+                    cleaning.trashViaFinder(stillSafe.map(\.url))
+                }
+                let removed = stillSafe.filter { cleaning.isConfirmedAbsent($0.url) }
+                freed += removed.reduce(0) { $0 + $1.size }
+                failed += stubborn.count - removed.count
+            } else {
                 failed += stubborn.count
-            } else if !stubborn.isEmpty {
-                let stillSafe = stubborn.filter {
-                    Self.mayRemove($0, installed: installedApps, audioPluginIDs: audioPluginIDs, places: places)
-                }
-                failed += stubborn.count - stillSafe.count
-                Self.trashViaFinder(stillSafe.map(\.url))
-                for item in stillSafe {
-                    if fm.fileExists(atPath: item.url.path) {
-                        failed += 1
-                    } else {
-                        freed += item.size
-                    }
-                }
             }
 
-            DispatchQueue.main.async { [weak self] in
+            cleaning.main { [weak self] in
                 guard let self, self.phase == .cleaning else { return }
                 self.items = []
                 self.phase = .done(freed: freed, failed: failed)
@@ -346,7 +400,7 @@ package final class JunkCleaner: ObservableObject {
     /// and leftovers, and adds the plugins to the leftover owners.
     nonisolated
     package static func audioPluginOracle(for chosen: [Item], build: () -> Set<String>) -> Set<String> {
-        chosen.contains { $0.category == .leftovers || $0.category == .caches } ? build() : []
+        chosen.contains { [.leftovers, .loginItems, .caches, .logs].contains($0.category) } ? build() : []
     }
 
     /// Exact match guard against ever removing a critical root, even if a
@@ -372,26 +426,33 @@ package final class JunkCleaner: ObservableObject {
               UninstallerSupport.fileIdentity(at: url) == expectedIdentity,
               !UninstallerSupport.isSymbolicLink(url),
               url.resolvingSymlinksInPath().standardizedFileURL.path == path else { return false }
-        let isLeftoverCache = item.category == .leftovers
-            && url.deletingLastPathComponent().lastPathComponent == "Caches"
+        let parent = url.deletingLastPathComponent()
+        let isLeftoverCache = item.category == .leftovers && parent.lastPathComponent == "Caches"
         if item.category == .caches || isLeftoverCache {
-            let name = url.lastPathComponent
-            guard !CleanerPolicy.isExcludedCacheEntry(name, audioPluginIDs: audioPluginIDs) else { return false }
-            // If the vendor's app was uninstalled, a fresh scan would now offer
-            // its sibling cache as an unchecked leftover.
-            if item.category == .caches, item.recommended, !audioPluginIDs.isEmpty,
-               let owner = leftoverOwner(entry: name, url: url, usesContainerMetadata: false),
-               !CleanerSupport.isProtectedBundleID(owner),
-               CleanerSupport.sharesVendorNamespace(candidate: owner, withInstalled: audioPluginIDs),
-               !hasLivingOwner(owner, installed: installedApps(), places: places) { return false }
+            guard !CleanerPolicy.isExcludedCacheEntry(url.lastPathComponent,
+                                                      audioPluginIDs: audioPluginIDs) else { return false }
         }
+        // A plugin alone cannot justify a recommendation that a fresh scan
+        // would now offer as an unchecked leftover.
+        if [.caches, .logs].contains(item.category), item.recommended, !audioPluginIDs.isEmpty,
+           let owner = leftoverOwner(entry: url.lastPathComponent, url: url, usesContainerMetadata: false),
+           !CleanerSupport.isProtectedBundleID(owner),
+           CleanerSupport.isOwned(candidate: owner, byInstalled: audioPluginIDs)
+               || CleanerSupport.sharesVendorNamespace(candidate: owner, withInstalled: audioPluginIDs),
+           !hasLivingOwner(owner, installed: installedApps(), places: places) { return false }
         if item.category == .leftovers {
-            let installed = isLeftoverCache ? installedApps() : installedApps().union(audioPluginIDs)
+            let apps = installedApps()
+            let installed = usesAppOwnersForLeftovers(in: parent, places: places) ? apps : apps.union(audioPluginIDs)
             guard isDirectLeftoverRootChild(url, places: places),
                   CleanerSupport.isAttributableBundleID(item.detail),
                   !CleanerSupport.isProtectedBundleID(item.detail),
                   !hasLivingLeftoverOwner(item.detail, at: url, installed: installed,
                                           places: places) else { return false }
+        }
+        if item.category == .loginItems {
+            // Only move the selected plist. launchd may have loaded another file with the same label.
+            let installed = installedApps().union(audioPluginIDs)
+            guard orphanedLaunchPlistDetail(at: url, installed: installed, places: places) == item.detail else { return false }
         }
         if item.category == .screenshots {
             guard isScreenshotFolderChild(url, places: places), isScreenCapture(url) else { return false }
@@ -402,8 +463,6 @@ package final class JunkCleaner: ObservableObject {
 
     nonisolated
     private static func trashViaFinder(_ urls: [URL]) {
-        guard !urls.isEmpty else { return }
-        guard AppleScriptRunner.consentToAutomate(bundleID: "com.apple.finder") else { return }
         let targets = urls
             .map { "set end of targets to POSIX file \(AppleScriptRunner.literal($0.path))" }
             .joined(separator: "\n")
@@ -421,26 +480,6 @@ package final class JunkCleaner: ObservableObject {
     private static func emptyTrash() -> Bool {
         guard AppleScriptRunner.consentToAutomate(bundleID: "com.apple.finder") else { return false }
         return AppleScriptRunner.run("tell application \"Finder\" to empty trash").ok
-    }
-
-    /// Unloads a user launch agent before its plist is trashed, so the job
-    /// does not keep running until logout. Best effort: a plist that was
-    /// never loaded simply makes launchctl exit nonzero, which is fine.
-    nonisolated
-    private static func bootoutUserAgent(_ plistURL: URL, home: String) {
-        guard plistURL.path.hasPrefix(home + "/Library/LaunchAgents/") else { return }
-        guard let plist = NSDictionary(contentsOf: plistURL) as? [String: Any],
-              let label = plist["Label"] as? String, !label.isEmpty,
-              !label.contains("/"), !label.contains("..") else { return }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        process.arguments = ["bootout", "gui/\(getuid())/\(label)"]
-        // A plist that was never loaded makes launchctl complain; that is
-        // expected and not worth a line in anyone's console.
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try? process.run()
-        process.waitUntilExit()
     }
 
     // MARK: - Installed apps oracle
@@ -618,9 +657,19 @@ package final class JunkCleaner: ObservableObject {
         }
     }
 
+    /// Plugin caches have a separate exclusion. The user log scanner recommends
+    /// eligible unclaimed entries, so only apps can establish ownership there.
+    nonisolated
+    private static func usesAppOwnersForLeftovers(in directory: URL, places: Places) -> Bool {
+        if directory.lastPathComponent == "Caches" { return true }
+        guard directory.lastPathComponent == "Logs" else { return false }
+        let userLibrary = URL(fileURLWithPath: places.home + "/Library", isDirectory: true)
+        return CleanerSupport.isDirectChild(directory, of: userLibrary)
+    }
+
     nonisolated
     /// `installed` is the installed apps; `audioPluginIDs` the installed audio
-    /// plugins, which own their data everywhere but in Caches.
+    /// plugins, which own their data everywhere but in Caches and the user's Logs.
     package static func scanLeftovers(installed installedApps: Set<String>, audioPluginIDs: Set<String> = [],
                                       places: Places) -> [Item] {
         let fm = FileManager.default
@@ -629,10 +678,8 @@ package final class JunkCleaner: ObservableObject {
         var found: [Item] = []
         for library in libraries {
             for root in leftoverRoots {
-                let dir = library + "/" + root.path
-                // Plugin cache families are excluded directly. Treating a plugin as a
-                // vendor-wide cache owner would promote its siblings to recommended caches.
-                let owners = root.path == "Caches" ? installedApps : installed
+                let dir = URL(fileURLWithPath: library + "/" + root.path, isDirectory: true)
+                let owners = usesAppOwnersForLeftovers(in: dir, places: places) ? installedApps : installed
                 appendLeftovers(in: dir,
                                 usesContainerMetadata: root.usesContainerMetadata,
                                 installed: owners,
@@ -646,14 +693,13 @@ package final class JunkCleaner: ObservableObject {
     }
 
     nonisolated
-    package static func appendLeftovers(in dir: String,
+    package static func appendLeftovers(in root: URL,
                                         usesContainerMetadata: Bool,
                                         installed: Set<String>,
                                         audioPluginIDs: Set<String> = [],
                                         places: Places,
                                         fm: FileManager,
                                         into found: inout [Item]) {
-        let root = URL(fileURLWithPath: dir, isDirectory: true)
         let keys: Set<URLResourceKey> = [.isSymbolicLinkKey]
         guard let entries = try? fm.contentsOfDirectory(at: root,
                                                         includingPropertiesForKeys: Array(keys),
@@ -717,27 +763,32 @@ package final class JunkCleaner: ObservableObject {
             guard let entries = try? fm.contentsOfDirectory(atPath: root) else { continue }
             for entry in entries where entry.hasSuffix(".plist") {
                 let url = URL(fileURLWithPath: root).appendingPathComponent(entry)
-                guard !UninstallerSupport.isSymbolicLink(url) else { continue }
-                guard let plist = NSDictionary(contentsOfFile: url.path) as? [String: Any] else { continue }
-                let label = plist["Label"] as? String
-                let executables = CleanerSupport.executablePaths(inLaunchPlist: plist)
-                guard CleanerSupport.launchPlistIsRemovableOrphan(
-                    label: label,
-                    executables: executables,
-                    // A missing binary on an external volume is inconclusive
-                    // (the volume may just be unmounted), so it counts as
-                    // present and the plist is left alone.
-                    executableExists: { $0.hasPrefix("/Volumes/") || fm.fileExists(atPath: $0) }) else { continue }
-                // Second signal: the label itself must not belong to anything
-                // installed either (a moved binary is not an uninstalled app).
-                if let label, hasLivingOwner(label, installed: installed, places: places) { continue }
+                guard !UninstallerSupport.isSymbolicLink(url),
+                      let detail = orphanedLaunchPlistDetail(at: url, installed: installed, places: places) else { continue }
                 found.append(Item(url: url, category: .loginItems,
                                   size: directorySize(of: url, fm: fm),
-                                  detail: label ?? entry,
+                                  detail: detail,
                                   recommended: CleanerPolicy.precheckLoginItems))
             }
         }
         return sorted(found)
+    }
+
+    /// Reads the current plist so a selected job must still qualify at cleanup.
+    nonisolated
+    private static func orphanedLaunchPlistDetail(at url: URL, installed: Set<String>, places: Places) -> String? {
+        guard let plist = NSDictionary(contentsOf: url) as? [String: Any] else { return nil }
+        let label = plist["Label"] as? String
+        let executables = CleanerSupport.executablePaths(inLaunchPlist: plist)
+        guard CleanerSupport.launchPlistIsRemovableOrphan(
+            label: label,
+            executables: executables,
+            executableIsConfirmedAbsent: { path in
+                UninstallerSupport.isConfirmedAbsent(at: URL(fileURLWithPath: path, isDirectory: false))
+            }
+        ) else { return nil }
+        if let label, hasLivingOwner(label, installed: installed, places: places) { return nil }
+        return label ?? url.lastPathComponent
     }
 
     nonisolated

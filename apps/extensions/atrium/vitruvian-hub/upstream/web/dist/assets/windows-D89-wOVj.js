@@ -1,0 +1,1 @@
+var e={"windows.open":`已打开的窗口`,"windows.none":`没有打开的窗口`,"windows.none_hint":`窗口打开后会显示在这里。`,"windows.unavailable":`无法列出窗口`,"windows.minimized":`已最小化`};export{e as default};

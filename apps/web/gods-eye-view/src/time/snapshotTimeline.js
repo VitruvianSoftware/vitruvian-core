@@ -105,6 +105,7 @@ export function snapshotAnswer(snapshot) {
  *   load: (atMs: number, options: {signal: AbortSignal, replace: boolean, quiet: boolean}) =>
  *     Promise<boolean|{reachMs: number}>,
  *   clear: () => void, resumeLive: () => boolean|Promise<boolean>,
+ *   onModeChange?: () => void,
  *   now?: () => number, setTimeout?: typeof globalThis.setTimeout,
  *   clearTimeout?: typeof globalThis.clearTimeout}} options `source`
  *   returns the layer's current source; it is read when the layer starts.
@@ -116,6 +117,7 @@ export function createSnapshotTimeline({
   load,
   clear,
   resumeLive,
+  onModeChange,
   now = () => globalThis.performance.now(),
   setTimeout = globalThis.setTimeout,
   clearTimeout = globalThis.clearTimeout,
@@ -524,6 +526,7 @@ export function createSnapshotTimeline({
       lastTimeMs = null;
       if (!wasActive) return;
       wasActive = false;
+      onModeChange?.();
       cancel();
       setGate(null);
       lead = null;
@@ -543,6 +546,7 @@ export function createSnapshotTimeline({
       state.jumps !== lastJumps ||
       (lastTimeMs !== null && timeMs < lastTimeMs);
     wasActive = true;
+    if (!wasFollowing) onModeChange?.();
     lastJumps = state.jumps;
     lastTimeMs = timeMs;
     if (jumped && wasFollowing && heldAt(timeMs)) scrubTo(timeMs, state);

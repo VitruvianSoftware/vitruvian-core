@@ -35,7 +35,9 @@ use std::path::PathBuf;
 use base64::Engine as _;
 use pilot_brain::frame::Frame;
 use pilot_brain::planner::{Message, ModelCall, Planner};
-use pilot_brain::providers::redact::{configured_secrets, error_line, redact_provider_text};
+use pilot_brain::providers::redact::{
+    configured_secrets, describe_error, error_line, redact_provider_text, redact_value,
+};
 use pilot_brain::providers::{Env, Model, check_base_url};
 use serde_json::Value;
 
@@ -167,6 +169,13 @@ fn every_recorded_model_call_matches_the_python_adapter() {
                 .collect::<String>()),
         };
         assert_eq!(got, want, "{name}: what the reply became");
+        if let Some(want_cost) = case.get("cost_usd").filter(|v| !v.is_null()) {
+            assert_eq!(
+                model.take_cost_usd(),
+                want_cost.as_f64(),
+                "{name}: usage.cost"
+            );
+        }
     }
 }
 
@@ -256,6 +265,27 @@ fn errors_are_scrubbed_as_in_python() {
             );
         } else {
             assert_eq!(error_line(text, &secrets, 300), "", "error_text({text:?})");
+        }
+    }
+    if let Some(cases) = f.get("describe_error").and_then(Value::as_array) {
+        for case in cases {
+            let got = describe_error(
+                case["type"].as_str().unwrap(),
+                case["msg"].as_str().unwrap(),
+                &secrets,
+                case["limit"].as_u64().unwrap() as usize,
+                case["with_type"].as_bool().unwrap(),
+            );
+            assert_eq!(got, case["out"].as_str().unwrap(), "describe_error({case})");
+        }
+    }
+    if let Some(cases) = f.get("redact_value").and_then(Value::as_array) {
+        for case in cases {
+            assert_eq!(
+                redact_value(&case["value"], &secrets),
+                case["out"],
+                "redact_value({case})"
+            );
         }
     }
 }

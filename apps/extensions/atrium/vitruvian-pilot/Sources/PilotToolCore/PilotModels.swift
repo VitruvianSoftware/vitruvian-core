@@ -135,7 +135,9 @@ public enum PilotModels {
         return (status: status, fraction: fraction, error: nil)
     }
 
-    /// Freefall's default computer-use model (`gemini_computer_use.py`).
+    /// The default computer-use model. Freefall 0.3.1 went to the smaller
+    /// `gemini-3.5-flash-lite`; Pilot keeps the newer one, as its brain does
+    /// (`gemini_computer_use.rs`).
     public static let geminiComputerUseDefault = "gemini-4-neon"
 
     /// The cloud vendors' models: Freefall's own default for each

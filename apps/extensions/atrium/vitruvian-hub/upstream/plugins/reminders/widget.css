@@ -130,7 +130,7 @@
 }
 
 .rm .rm-list {
-  padding-bottom: 52px;
+  margin-bottom: 52px;
 }
 
 .rm-empty .empty-state {
@@ -210,6 +210,10 @@
     display: none;
   }
 
+  .rm .rm-list {
+    margin-bottom: 44px;
+  }
+
   .key.rm-item {
     grid-template-columns: minmax(0, 1fr);
     padding: 6px 8px;
@@ -248,7 +252,7 @@
   }
 
   .rm .rm-list {
-    padding-bottom: 0;
+    margin-bottom: 0;
     overflow: hidden;
   }
 
@@ -258,5 +262,18 @@
 
   .key.rm-item {
     min-height: 44px;
+  }
+}
+
+/* The text stays above the + that sits in the corner. */
+@container (max-width: 360px) {
+  .rm-empty .empty-state {
+    padding-bottom: 68px;
+  }
+}
+
+@container (max-width: 360px) and (max-height: 260px) {
+  .rm-empty :is(.es-icon, .es-hint) {
+    display: none;
   }
 }

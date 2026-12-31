@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-22T19:45:42Z",
+  "generated": "2026-12-28T21:29:20Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -226,14 +226,14 @@
       "summary": {
         "en": "Pairs your Android phone with this Mac's Vitruvian Remote helper over Tailscale, manages push notifications and Claude Code permission prompts, and exposes the phone's MCP bridge."
       },
-      "version": "0.1.95",
+      "version": "0.1.96",
       "protocol": "2",
       "minimumAppVersion": "3.48.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mobile/vitruvian-remote",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.95/VitruvianRemote-0.1.95-tool.zip",
-        "sha256": "ba65eb54cb9646889f43312c2ef6a322efb0b535c40de35f36f4767d8ef1762c",
-        "size": 9195166
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.96/VitruvianRemote-0.1.96-tool.zip",
+        "sha256": "fc17d288df5906508c49187729f763f68488d74c0f4758dcc2dac3bfb8052e61",
+        "size": 9254274
       },
       "uses": ["notify", "clipboard.write", "open"],
       "commands": [
@@ -546,14 +546,14 @@
       "summary": {
         "en": "Build touch dashboards and cast them to Google Nest Hub and Cast displays over your local network (powered by DashHub)."
       },
-      "version": "0.1.21",
+      "version": "0.1.23",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-hub",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-hub-v0.1.21/VitruvianHub-0.1.21-tool.zip",
-        "sha256": "72ba76488e593a7dd5317b0568738d26ca0c2e72e21263b9db0dcd106863bd30",
-        "size": 9771317
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-hub-v0.1.23/VitruvianHub-0.1.23-tool.zip",
+        "sha256": "40f98bec5fc30a080a5971be40986aa3194a7409ff546208dc7177750fb201f7",
+        "size": 12457747
       },
       "uses": ["notify", "open", "storage"],
       "commands": [
@@ -599,14 +599,14 @@
       "summary": {
         "en": "Offline macOS speech-to-text: dictation with live preview and auto-paste, and meeting transcription (your microphone and the call, speakers told apart, notes, Markdown, MCP) powered by transcribe.cpp."
       },
-      "version": "0.1.9",
+      "version": "0.1.10",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-scribe",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-scribe-v0.1.9/VitruvianScribe-0.1.9-tool.zip",
-        "sha256": "41bea0f140bb56674c395873bb789e2fb5b6b133a18ccb76d0e2de33f4a8f571",
-        "size": 3092540
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-scribe-v0.1.10/VitruvianScribe-0.1.10-tool.zip",
+        "sha256": "e8bb74eee7367d3b405825dbf35ee0072ab925700931a0933273afac1d0559ef",
+        "size": 3093093
       },
       "uses": ["clipboard.write", "keystrokes", "notify", "open", "storage"],
       "commands": [
@@ -658,14 +658,14 @@
       "summary": {
         "en": "Preview of a screen agent for your Mac, built on the open-source Freefall project: type what to do and Pilot plans it with a model and acts through Vitruvian Atrium, in Dry run, Background or Drive."
       },
-      "version": "0.1.32",
+      "version": "0.1.34",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-pilot",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.32/VitruvianPilot-0.1.32-tool.zip",
-        "sha256": "4a0ff67ba5744fc3efba559b631345433106f298abab910e82549eceb7e5fcd5",
-        "size": 15531898
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.34/VitruvianPilot-0.1.34-tool.zip",
+        "sha256": "7dd895da289735d6682e01ba8171ef1086f1f790c8ef5c0b425a4834f28ae95c",
+        "size": 16820302
       },
       "uses": ["notify", "open", "storage"],
       "commands": [

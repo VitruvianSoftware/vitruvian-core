@@ -9,6 +9,7 @@ import { device as contract, type FirmwareInfo } from "#core/contract.ts";
 import { parseRc, sleep, wrapRc, type Device, type ShellResult } from "#core/device.ts";
 import { usbStateBusy, type Pipe } from "#core/link.ts";
 import { connected } from "#core/selinux.ts";
+import { NoDeviceChosenError, UsbHeld } from "#core/usb.ts";
 
 const filters = [{ vendorId: contract.usb.vid }];
 
@@ -20,6 +21,13 @@ function manager() {
 
 export function sameUsbDevice(a: USBDevice, b: USBDevice): boolean {
   return a === b || (!!a.serialNumber && a.vendorId === b.vendorId && a.serialNumber === b.serialNumber);
+}
+
+/** The device another driver gives for the same goggles as `usb`: by serial number, or the only one when a side has none. */
+export function sameGoggles(devices: USBDevice[], usb: USBDevice): USBDevice {
+  const found = devices.filter((d) => !d.serialNumber || !usb.serialNumber || sameUsbDevice(d, usb));
+  if (found.length !== 1) throw new Error("the connected goggles could not be told apart from other DJI devices on USB: unplug the others");
+  return found[0];
 }
 
 export async function grantedAdbDevice(expected?: USBDevice): Promise<AdbDaemonWebUsbDevice | undefined> {
@@ -56,7 +64,7 @@ async function claim(d: AdbDaemonWebUsbDevice): Promise<AdbDaemonWebUsbConnectio
         continue;
       }
       if (e instanceof AdbDaemonWebUsbDevice.DeviceBusyError)
-        throw new NeedsUser("The goggles' ADB is in use by another program; close it, then Connect again:\n" +
+        throw new UsbHeld("The goggles' ADB is in use by another program; close it, then Connect again:\n" +
           "- DJI Assistant 2 (on a PC) or DJI Fly (on an Android phone)\n" +
           "- An adb server: run `adb kill-server` (Android Studio and scrcpy start one)\n" +
           "- Another tab or window with tinkerglass");
@@ -122,7 +130,10 @@ export class WebAdbDevice implements Device {
   /** Connect to a granted device, or ask the user to pick one (needs a click). */
   static async connect(pick: boolean, expected?: USBDevice, platformHint?: string): Promise<WebAdbDevice> {
     let d = await grantedAdbDevice(expected);
-    if (!d && pick && !expected) d = await manager().requestDevice({ filters });
+    if (!d && pick && !expected) {
+      d = await manager().requestDevice({ filters });
+      if (!d) throw new NoDeviceChosenError();
+    }
     if (!d) throw new Error(expected ? "the connected goggles are not in ADB mode" : "no goggles in ADB mode");
     let known = expected ?? d.raw;   // the same goggles in every try, also when others are granted
     for (let left = CONNECT_TRIES - 1; ; left--) {
@@ -132,7 +143,7 @@ export class WebAdbDevice implements Device {
         try { await connected(dev, platformHint); } catch (e) { await dev.close(); throw e; }
         return dev;
       } catch (e) {
-        if (!left || e instanceof NeedsUser) throw e;
+        if (!left || e instanceof NeedsUser || e instanceof UsbHeld) throw e;
         await d?.raw.close().catch(() => {});
         await sleep(1000);
         d = await grantedAdbDevice(known);   // a new USBDevice after they re-enumerated
@@ -224,6 +235,20 @@ export class WebAdbDevice implements Device {
       let o = 0;
       for (const p of parts) { out.set(p, o); o += p.length; }
       return out;
+    } finally {
+      await sync.dispose();
+    }
+  }
+
+  async pullStream(path: string, onChunk: (chunk: Uint8Array) => void | Promise<void>): Promise<void> {
+    const sync = await this.adb.sync();
+    try {
+      const reader = sync.read(path).getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value.length) await onChunk(value);
+      }
     } finally {
       await sync.dispose();
     }

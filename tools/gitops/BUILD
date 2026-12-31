@@ -104,6 +104,17 @@ rust_test(
     env = {"GITOPS_CLI_BIN": "$(rootpath :gitops-cli)"},
 )
 
+# gitops-cmd exec end to end against a stub kubectl: arguments forwarded and
+# exit status propagated.
+rust_test(
+    name = "gitops_exec_test",
+    size = "small",
+    srcs = ["tests/gitops_exec.rs"],
+    data = [":gitops-cli"],
+    edition = "2021",
+    env = {"GITOPS_CLI_BIN": "$(rootpath :gitops-cli)"},
+)
+
 # ---------------------------------------------------------------------------
 # The GitOps tools, in Rust.
 #
@@ -146,6 +157,10 @@ TOOLS = {
     "diff": (
         "gitops-cmd.sh",
         ["diff"],
+    ),
+    "exec": (
+        "gitops-cmd.sh",
+        ["exec"],
     ),
     "get": (
         "gitops-cmd.sh",

@@ -352,4 +352,84 @@ final class FinderServiceTests: XCTestCase {
             .app
         )
     }
+
+    func testAgentSupervisorSkipsSpawnWhenPortAlreadyOpen() throws {
+        let dataDir = scratch.appendingPathComponent("sup-port-open/data", isDirectory: true)
+        let toolDir = scratch.appendingPathComponent("sup-port-open/tool", isDirectory: true)
+        let binDir = toolDir.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: binDir, withIntermediateDirectories: true)
+        let agentBin = binDir.appendingPathComponent("vitruvian-remote-agent")
+        let marker = scratch.appendingPathComponent("spawned.txt")
+        let script = "#!/bin/sh\necho spawned >> '\(marker.path)'\nexit 1\n"
+        try Data(script.utf8).write(to: agentBin)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agentBin.path)
+
+        let profile = RemoteProfile.extension(dataFolder: dataDir, toolFolder: toolDir, home: scratch)
+        let supervisor = AgentSupervisor(
+            profile: profile,
+            home: scratch,
+            allowChildSpawn: true,
+            portOpen: { _ in true }
+        )
+        defer { supervisor.stopSupervisedProcess() }
+
+        XCTAssertTrue(supervisor.startSupervisedProcess(settings: RemoteSettings()))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: profile.logURL.path))
+    }
+
+    func testAgentSupervisorReapsDeadChildClosesLogAndAppliesBackoff() throws {
+        let dataDir = scratch.appendingPathComponent("sup-backoff/data", isDirectory: true)
+        let toolDir = scratch.appendingPathComponent("sup-backoff/tool", isDirectory: true)
+        let binDir = toolDir.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: binDir, withIntermediateDirectories: true)
+        let agentBin = binDir.appendingPathComponent("vitruvian-remote-agent")
+        let countFile = scratch.appendingPathComponent("launches.txt")
+        let script = "#!/bin/sh\necho run >> '\(countFile.path)'\nexit 48\n"
+        try Data(script.utf8).write(to: agentBin)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agentBin.path)
+
+        final class ClockBox: @unchecked Sendable {
+            var now = Date(timeIntervalSince1970: 1_000_000)
+        }
+        let clock = ClockBox()
+        let profile = RemoteProfile.extension(dataFolder: dataDir, toolFolder: toolDir, home: scratch)
+        let supervisor = AgentSupervisor(
+            profile: profile,
+            home: scratch,
+            allowChildSpawn: true,
+            portOpen: { _ in false },
+            now: { clock.now }
+        )
+        defer { supervisor.stopSupervisedProcess() }
+
+        // First spawn starts, then exits immediately.
+        XCTAssertTrue(supervisor.startSupervisedProcess(settings: RemoteSettings()))
+        for _ in 0..<50 where supervisor.isSupervisedProcessRunning {
+            usleep(20_000)
+        }
+        XCTAssertFalse(supervisor.isSupervisedProcessRunning)
+
+        // Next call reaps the exited process, sets a 5s cooldown, and avoids spawning during cooldown.
+        XCTAssertFalse(supervisor.startSupervisedProcess(settings: RemoteSettings()))
+        XCTAssertFalse(supervisor.startSupervisedProcess(settings: RemoteSettings()))
+        let firstCount = (try? String(contentsOf: countFile, encoding: .utf8))?
+            .split(whereSeparator: \.isNewline).count ?? 0
+        XCTAssertEqual(firstCount, 1)
+
+        // Advancing past the 5s cooldown spawns once more (without leaking FDs).
+        clock.now = clock.now.addingTimeInterval(6)
+        XCTAssertTrue(supervisor.startSupervisedProcess(settings: RemoteSettings()))
+        for _ in 0..<50 where supervisor.isSupervisedProcessRunning {
+            usleep(20_000)
+        }
+        // Advancing only 6s after the second quick exit is still inside the 10s backoff window.
+        clock.now = clock.now.addingTimeInterval(6)
+        XCTAssertFalse(supervisor.startSupervisedProcess(settings: RemoteSettings()))
+        let secondCount = (try? String(contentsOf: countFile, encoding: .utf8))?
+            .split(whereSeparator: \.isNewline).count ?? 0
+        XCTAssertEqual(secondCount, 2)
+    }
 }

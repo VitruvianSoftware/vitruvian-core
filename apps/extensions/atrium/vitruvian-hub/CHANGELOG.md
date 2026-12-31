@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.23](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.22...vitruvian-hub-v0.1.23) (2026-12-28)
+
+
+### Features
+
+* **vitruvian-hub:** sync upstream DashHub to 92f45b8fb4 ([#7236](https://github.com/VitruvianSoftware/vitruvian-core/issues/7236)) ([d93cbec](https://github.com/VitruvianSoftware/vitruvian-core/commit/d93cbec097fb6503ddb729883550d4000ccc9e12))
+
+## [0.1.22](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.21...vitruvian-hub-v0.1.22) (2026-12-28)
+
+
+### Features
+
+* **vitruvian-hub:** sync upstream DashHub to f34125c4c2 ([#7209](https://github.com/VitruvianSoftware/vitruvian-core/issues/7209)) ([2a1d8bf](https://github.com/VitruvianSoftware/vitruvian-core/commit/2a1d8bfce78d5adf794e9c236a3e28db452f18d0))
+
 ## [0.1.21](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.20...vitruvian-hub-v0.1.21) (2026-12-21)
 
 

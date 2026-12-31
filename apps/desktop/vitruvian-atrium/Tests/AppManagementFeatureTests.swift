@@ -1018,14 +1018,27 @@ enum AppManagementFeatureTests {
             pluginBuilds += 1
             return ["com.vendor.synth"]
         }
+        let logRow = JunkCleaner.Item(url: oracleCache, category: .logs, size: 1,
+                                      detail: "com.vendor.editor", recommended: true)
+        let logPlugins = JunkCleaner.audioPluginOracle(for: [logRow]) {
+            pluginBuilds += 1
+            return ["com.vendor.synth"]
+        }
+        let loginItemRow = JunkCleaner.Item(url: oracleCache, category: .loginItems, size: 1,
+                                            detail: "com.vendor.editor", recommended: true)
+        let loginPlugins = JunkCleaner.audioPluginOracle(for: [loginItemRow]) {
+            pluginBuilds += 1
+            return ["com.vendor.synth"]
+        }
         let screenshotRow = JunkCleaner.Item(url: oracleCache, category: .screenshots, size: 1,
                                              detail: "com.vendor.editor", recommended: true)
         let screenshotPlugins = JunkCleaner.audioPluginOracle(for: [screenshotRow]) {
             pluginBuilds += 1
             return ["com.vendor.synth"]
         }
-        suite.expect(cachePlugins == ["com.vendor.synth"] && screenshotPlugins.isEmpty && pluginBuilds == 1,
-               "a clean refreshes plugin ownership even for a cache-only selection, and only when it can ask")
+        suite.expect(cachePlugins == ["com.vendor.synth"] && logPlugins == cachePlugins
+                     && loginPlugins == cachePlugins && screenshotPlugins.isEmpty && pluginBuilds == 3,
+               "a clean refreshes plugin ownership even for selections of login items, caches or logs, and only when it can ask")
         let oraclePlaces = JunkCleaner.Places(home: oracleRoot.path, screenshotFolders: { [] },
                                               isRegistered: { _ in false })
         var appLookups = 0
@@ -1315,22 +1328,26 @@ enum AppManagementFeatureTests {
                ])
         suite.expect(bareCommand.isEmpty
                && !CleanerSupport.launchPlistIsRemovableOrphan(label: "local.backup", executables: bareCommand,
-                                                               executableExists: { _ in false }),
+                                                               executableIsConfirmedAbsent: { _ in true }),
                "an agent that runs a bare command from launchd's search path is never offered as an orphan")
         suite.expect(CleanerSupport.launchPlistIsRemovableOrphan(label: "com.vendor.editor.launchdaemon",
                                                            executables: ["/Applications/Gone.app/x"],
-                                                           executableExists: { _ in false }),
+                                                           executableIsConfirmedAbsent: { _ in true }),
                "a plist whose executables are all gone is a removable orphan")
         suite.expect(!CleanerSupport.launchPlistIsRemovableOrphan(label: "com.vendor.editor.launchdaemon",
                                                             executables: ["/bin/ls"],
-                                                            executableExists: { _ in true }),
+                                                            executableIsConfirmedAbsent: { _ in false }),
                "a plist with a living executable is never an orphan")
+        suite.expect(!CleanerSupport.launchPlistIsRemovableOrphan(label: "local.backup",
+                                                           executables: ["/missing", "/Volumes/Work/backup"],
+                                                           executableIsConfirmedAbsent: { _ in true }),
+               "an agent with an executable on a possibly unmounted volume remains protected")
         suite.expect(!CleanerSupport.launchPlistIsRemovableOrphan(label: "com.apple.something",
                                                             executables: ["/gone"],
-                                                            executableExists: { _ in false })
+                                                            executableIsConfirmedAbsent: { _ in true })
                && !CleanerSupport.launchPlistIsRemovableOrphan(label: nil,
                                                                executables: [],
-                                                               executableExists: { _ in false }),
+                                                               executableIsConfirmedAbsent: { _ in true }),
                "system agents and undecidable plists are never offered")
         suite.expect(AutoQuitSupport.shouldDisplayException(
             bundleID: Defaults.phoneBundleIdentifier, isInstalled: false) == false,

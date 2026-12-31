@@ -35,6 +35,13 @@ load("@build_bazel_rules_swift//swift:swift_library.bzl", "swift_library")
 load("//tools/apple:defs.bzl", "APPLE_TOOLCHAIN_ONLY")
 load("//tools/swift-test-preferences:defs.bzl", "swift_test")
 
+# The names the window asks with. vrelay's own tests check that it takes them.
+# Not named .txt: CI takes a change to only .txt files for docs, and runs no tests.
+exports_files(
+    ["ask-keys.list"],
+    visibility = ["//apps/suites/vitruvian-relay/connector:__pkg__"],
+)
+
 # What the window shows and how it reaches vrelay: the rows, the bridge, the asker.
 # Swift 6 mode, as the MacPermissions package and the other Swift apps.
 swift_library(
@@ -63,7 +70,10 @@ swift_test(
     name = "VrelaySetupTests",
     size = "small",
     srcs = glob(["Tests/**/*.swift"]),
-    data = ["Info.plist"],
+    data = [
+        "Info.plist",
+        "ask-keys.list",
+    ],
     features = ["swift.enable_v6"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [

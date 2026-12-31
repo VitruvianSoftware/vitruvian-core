@@ -798,8 +798,7 @@ public final class AgentRunner {
             var address: URL?
             let deadline = Date().addingTimeInterval(15)
             while address == nil, Date() < deadline {
-                let chunk = handle.availableData
-                if chunk.isEmpty { break }  // the brain ended
+                guard let chunk = PipeRead.wait(handle) else { break }  // the brain ended
                 sink?.write(chunk)
                 buffer.append(chunk)
                 for line in String(decoding: buffer, as: UTF8.self).split(separator: "\n") {
@@ -815,11 +814,7 @@ public final class AgentRunner {
                 self.connect(address, token: token, mode: mode, targetApp: target)
             }
             // Keep draining what it prints, so it never blocks on a full pipe.
-            while true {
-                let chunk = handle.availableData
-                if chunk.isEmpty { break }
-                sink?.write(chunk)
-            }
+            while let chunk = PipeRead.wait(handle) { sink?.write(chunk) }
             try? sink?.close()
         }
     }

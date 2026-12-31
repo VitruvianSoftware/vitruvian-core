@@ -63,29 +63,48 @@ public enum ClaudeHookInspector {
 /// `token --rotate`, `install-claude-hook`) against a `RemoteProfile`.
 public final class AgentSupervisor: @unchecked Sendable {
     public typealias CommandRunner = @Sendable (URL, [String]) -> CommandResult
+    public typealias PortProbe = @Sendable (UInt16) -> Bool
+    public typealias Clock = @Sendable () -> Date
+
+    public static let defaultPort: UInt16 = 7411
+    public static let quickExitWindowSeconds: TimeInterval = 5.0
+    public static let initialBackoffSeconds: TimeInterval = 5.0
+    public static let maxBackoffSeconds: TimeInterval = 300.0
 
     public let profile: RemoteProfile
     public let home: URL
     public let claudeSettingsURL: URL
     public let allowChildSpawn: Bool
     private let runCommand: CommandRunner
+    private let port: UInt16
+    private let portOpen: PortProbe
+    private let now: Clock
     private let lock = NSLock()
     private var childProcess: Process?
     private var logFileHandle: FileHandle?
     private var lastStartedArgs: [String]?
+    private var lastSpawnedAt: Date?
+    private var consecutiveQuickExits = 0
+    private var spawnCooldownUntil: Date?
 
     public init(
         profile: RemoteProfile,
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         claudeSettingsURL: URL? = nil,
         allowChildSpawn: Bool = true,
-        runCommand: @escaping CommandRunner = Runner.runSync
+        runCommand: @escaping CommandRunner = Runner.runSync,
+        port: UInt16 = AgentSupervisor.defaultPort,
+        portOpen: @escaping PortProbe = { AgentSupervisor.isLoopbackPortOpen(port: $0) },
+        now: @escaping Clock = { Date() }
     ) {
         self.profile = profile
         self.home = home
         self.claudeSettingsURL = claudeSettingsURL ?? ClaudeHookInspector.defaultSettingsURL(home: home)
         self.allowChildSpawn = allowChildSpawn
         self.runCommand = runCommand
+        self.port = port
+        self.portOpen = portOpen
+        self.now = now
     }
 
     deinit {
@@ -100,8 +119,14 @@ public final class AgentSupervisor: @unchecked Sendable {
         return childProcess?.isRunning == true
     }
 
+    public static func backoffSeconds(forFailures failures: Int) -> TimeInterval {
+        guard failures > 0 else { return 0 }
+        let shift = min(failures - 1, 10)
+        return min(maxBackoffSeconds, initialBackoffSeconds * Double(1 << shift))
+    }
+
     /// Starts `vitruvian-remote-agent` as a supervised child process when not already
-    /// running with the same arguments. Returns `true` if the child is running after the call.
+    /// running with the same arguments. Returns `true` if an agent is running after the call.
     @discardableResult
     public func startSupervisedProcess(settings: RemoteSettings) -> Bool {
         guard allowChildSpawn else { return false }
@@ -111,15 +136,59 @@ public final class AgentSupervisor: @unchecked Sendable {
         }
         let args = settings.agentArguments(for: profile, home: home)
 
+        var exitedProcess: Process?
+        var exitedHandle: FileHandle?
+
         lock.lock()
-        if let existing = childProcess, existing.isRunning {
-            if lastStartedArgs == args {
+        if let existing = childProcess {
+            if existing.isRunning {
+                if lastStartedArgs == args {
+                    lock.unlock()
+                    return true
+                }
                 lock.unlock()
-                return true
+                stopSupervisedProcess()
+                lock.lock()
+            } else {
+                // Reap exited child and close its log descriptor before spawning again;
+                // leaving un-reaped Process objects retains NSConcreteTask and FileHandle FDs.
+                exitedProcess = existing
+                exitedHandle = logFileHandle
+                childProcess = nil
+                logFileHandle = nil
+                lastStartedArgs = nil
+                let ranFor = lastSpawnedAt.map { now().timeIntervalSince($0) } ?? 0
+                lastSpawnedAt = nil
+                if ranFor < Self.quickExitWindowSeconds {
+                    consecutiveQuickExits += 1
+                    let delay = Self.backoffSeconds(forFailures: consecutiveQuickExits)
+                    spawnCooldownUntil = now().addingTimeInterval(delay)
+                } else {
+                    consecutiveQuickExits = 0
+                    spawnCooldownUntil = nil
+                }
             }
-            lock.unlock()
-            stopSupervisedProcess()
+        }
+        let currentCooldown = spawnCooldownUntil
+        lock.unlock()
+
+        exitedProcess?.waitUntilExit()
+        try? exitedHandle?.close()
+
+        // If an agent (for instance, an orphaned child across an extension restart) is
+        // already serving on loopback, reuse it instead of opening log FDs and spawning
+        // duplicates that immediately fail to bind.
+        if portOpen(port) {
             lock.lock()
+            consecutiveQuickExits = 0
+            spawnCooldownUntil = nil
+            lock.unlock()
+            return true
+        }
+
+        let currentTime = now()
+        if let currentCooldown, currentTime < currentCooldown {
+            return false
         }
 
         do {
@@ -141,19 +210,74 @@ public final class AgentSupervisor: @unchecked Sendable {
                 p.standardError = FileHandle.nullDevice
             }
             p.standardInput = FileHandle.nullDevice
-            try p.run()
-            childProcess = p
-            logFileHandle = handle
-            lastStartedArgs = args
-            lock.unlock()
-            return true
+            p.terminationHandler = { [weak self] proc in
+                self?.recordChildExit(proc)
+            }
+            do {
+                try p.run()
+            } catch {
+                p.terminationHandler = nil
+                try? handle?.close()
+                throw error
+            }
+
+            lock.lock()
+            // Re-check after `p.run()`: fast-exiting children can trigger
+            // `terminationHandler` synchronously or before lock reacquisition.
+            if p.isRunning {
+                childProcess = p
+                logFileHandle = handle
+                lastStartedArgs = args
+                lastSpawnedAt = now()
+                lock.unlock()
+                return true
+            } else {
+                p.terminationHandler = nil
+                let prevQuick = consecutiveQuickExits + 1
+                consecutiveQuickExits = prevQuick
+                let delay = Self.backoffSeconds(forFailures: prevQuick)
+                spawnCooldownUntil = now().addingTimeInterval(delay)
+                lock.unlock()
+                p.waitUntilExit()
+                try? handle?.close()
+                return true
+            }
         } catch {
+            lock.lock()
+            consecutiveQuickExits += 1
+            let delay = Self.backoffSeconds(forFailures: consecutiveQuickExits)
+            spawnCooldownUntil = now().addingTimeInterval(delay)
             lock.unlock()
             return false
         }
     }
 
-    /// Stops the supervised child process if one is running.
+    private func recordChildExit(_ proc: Process) {
+        lock.lock()
+        guard childProcess === proc else {
+            lock.unlock()
+            return
+        }
+        let handle = logFileHandle
+        let ranFor = lastSpawnedAt.map { now().timeIntervalSince($0) } ?? 0
+        childProcess = nil
+        logFileHandle = nil
+        lastStartedArgs = nil
+        lastSpawnedAt = nil
+        if ranFor < Self.quickExitWindowSeconds {
+            consecutiveQuickExits += 1
+            let delay = Self.backoffSeconds(forFailures: consecutiveQuickExits)
+            spawnCooldownUntil = now().addingTimeInterval(delay)
+        } else {
+            consecutiveQuickExits = 0
+            spawnCooldownUntil = nil
+        }
+        lock.unlock()
+        proc.terminationHandler = nil
+        try? handle?.close()
+    }
+
+    /// Stops the supervised child process if one is running (or reaps an already-exited one).
     public func stopSupervisedProcess() {
         lock.lock()
         let proc = childProcess
@@ -161,17 +285,24 @@ public final class AgentSupervisor: @unchecked Sendable {
         childProcess = nil
         logFileHandle = nil
         lastStartedArgs = nil
+        lastSpawnedAt = nil
+        consecutiveQuickExits = 0
+        spawnCooldownUntil = nil
         lock.unlock()
 
-        if let proc, proc.isRunning {
-            proc.terminate()
-            let deadline = Date().addingTimeInterval(2.0)
-            while proc.isRunning && Date() < deadline {
-                usleep(50_000)
-            }
+        if let proc {
+            proc.terminationHandler = nil
             if proc.isRunning {
-                kill(proc.processIdentifier, SIGKILL)
+                proc.terminate()
+                let deadline = Date().addingTimeInterval(2.0)
+                while proc.isRunning && Date() < deadline {
+                    usleep(50_000)
+                }
+                if proc.isRunning {
+                    kill(proc.processIdentifier, SIGKILL)
+                }
             }
+            proc.waitUntilExit()
         }
         try? handle?.close()
     }

@@ -31,4 +31,4 @@ images:
   - name: ghcr.io/vitruviansoftware/tinkerglass
     newName: ghcr.io/vitruviansoftware/tinkerglass
     newTag: latest
-    digest: sha256:b49801e5ef7b9574ece49b3ea5836bf19f98ac5bcf08b465e1edf1941c770b37
+    digest: sha256:f48e2039d017c8ede9d4761514a3f46e78f21c8b46c7c6147c2b409ca1d04e9b

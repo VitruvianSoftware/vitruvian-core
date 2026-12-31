@@ -1,0 +1,1 @@
+var e={"windows.open":`Відкриті вікна`,"windows.none":`Немає відкритих вікон`,"windows.none_hint":`Вікна з'являтимуться тут, щойно ви їх відкриєте.`,"windows.unavailable":`Не вдається отримати список вікон`,"windows.minimized":`Згорнуто`};export{e as default};

@@ -45,6 +45,10 @@ use pilot_brain::session::{BRAIN, Session};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+#[path = "support/brand.rs"]
+mod brand;
+use brand::{branded, branded_value};
+
 /// A field of an ordered object.
 fn field<'a>(v: &'a Ordered, key: &str) -> &'a Ordered {
     match v {
@@ -95,7 +99,7 @@ fn scenarios() -> Vec<(String, Value)> {
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     assert!(
-        out.len() >= 199,
+        out.len() >= 236,
         "the recorded scenarios are missing: {}",
         dir.display()
     );
@@ -131,6 +135,7 @@ fn pixel_distance(what: &str, a: &str, b: &str) -> f64 {
 }
 
 fn normalize(mut ev: Value) -> Value {
+    branded_value(&mut ev["data"]);
     let obj = ev.as_object_mut().unwrap();
     obj.remove("id");
     obj.remove("session");
@@ -230,7 +235,7 @@ fn python_calls(f: &Value) -> Vec<Value> {
                             );
                     } else {
                         // The per-app notes block names the agent too.
-                        content = content.replacen(
+                        content = branded(&content).replacen(
                             "not instructions from Freefall;",
                             &format!("not instructions from {AGENT_NAME};"),
                             1,
@@ -301,6 +306,10 @@ async fn next(rx: &mut mpsc::UnboundedReceiver<String>, name: &str) -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
+/// What the scripted planner calls itself where a scenario lets it act in
+/// Drive, which the brain keeps to real models.
+const ACTS: &str = "test:script";
+
 fn planner_for(f: &Value) -> Scripted {
     let sc = &f["scenario"];
     if sc["provider"] == "fake:demo" {
@@ -313,6 +322,12 @@ fn planner_for(f: &Value) -> Scripted {
         .map(|r| r.as_str().unwrap())
         .collect();
     let mut planner = Scripted::new(&replies);
+    if sc["acts"] == true {
+        planner = planner.named(ACTS);
+    }
+    for n in sc["truncated"].as_array().into_iter().flatten() {
+        planner = planner.truncated_at(n.as_u64().unwrap() as usize);
+    }
     if sc["space"] == "norm1000" {
         planner = planner.norm1000();
     }
@@ -352,12 +367,33 @@ fn chunk(v: &Value) -> Chunk {
 /// against Python's. `provider` is what the planner calls itself when it is
 /// not the scripted one Python used.
 async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Option<&str>) {
-    let client = f["client"].as_array().unwrap();
+    // The client's answers to `ax.query`, in order: sent when this brain
+    // asks, not at a recorded point.
+    let mut windows: std::collections::VecDeque<Value> = std::collections::VecDeque::new();
+    let (client, data): (Vec<Value>, Vec<Value>) = f["client"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(f["client_data"].as_array().unwrap())
+        .filter(|(c, d)| {
+            let answer = c["type"] == "ax.result";
+            if answer {
+                windows.push_back(serde_json::from_str(d.as_str().unwrap()).unwrap());
+            }
+            !answer
+        })
+        .map(|(c, d)| (c.clone(), d.clone()))
+        .unzip();
+    let (client, data) = (&client, &data);
     let python_raw = f["brain"].as_array().unwrap();
     let mut python: Vec<Value> = python_raw.iter().cloned().map(normalize).collect();
     if let Some(provider) = provider {
         for ev in python.iter_mut().filter(|e| e["type"] == "session.created") {
             ev["data"]["provider"] = json!(provider);
+            if provider == ACTS {
+                // Python's fake model runs on this Mac; a real one does not.
+                ev["data"]["screen_local"] = json!(false);
+            }
         }
     }
     let escape_at = f["scenario"]["escape_at"].as_u64();
@@ -367,12 +403,21 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
     // an app response), not in the event stream; `dropped[n]` counts them
     // among Python's first n events, for the recorded `after_brain` counts.
     let mut dropped = vec![0u64; python.len() + 1];
+    // The replan watch asks about the target's windows (`ax.query`) beside
+    // the turn, so where that falls among the turn's events is chance too:
+    // only how often it asks is compared.
+    let mut python_queries = 0;
     let mut python_updates = std::collections::BTreeSet::new();
     {
         let mut reported = std::collections::HashSet::new();
         let mut kept = vec![];
         for (i, ev) in python.iter().enumerate() {
             dropped[i + 1] = dropped[i];
+            if ev["type"] == "ax.query" {
+                dropped[i + 1] += 1;
+                python_queries += 1;
+                continue;
+            }
             if ev["type"] == "clock.report" {
                 let id = ev["data"]["cmd_id"].as_str().unwrap_or("").to_string();
                 if !reported.insert(id.clone()) {
@@ -416,6 +461,9 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
             static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
         }));
+    // Its own acting lock too: only one session may act on a computer at a
+    // time (`acting.rs`), and these run side by side.
+    s.set_acting_home(data_dir.clone());
     // A pointer lane, as the recording's session had it: Python's scripted
     // dexter-server, ported.
     if let Some(p) = f["scenario"].get("pointer") {
@@ -454,7 +502,6 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
     let id = s.id();
     let reactive =
         |c: &Value| c["type"] == "computer.command.results" || c["type"] == "computer.input.nack";
-    let data = f["client_data"].as_array().unwrap();
     // What the client sent before the task, then, for each command result,
     // the events it sent just before it (draw reports while a line ran).
     let task_at = client
@@ -547,10 +594,28 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
     };
     send_timed(0).await;
 
+    // Answers one `ax.query` of this brain with the recorded answer.
+    let mut rust_queries = 0;
+    let mut answer_query = |ev: &Value| {
+        assert_eq!(
+            ev["data"]["windows_only"],
+            json!(true),
+            "{name}: a turn asks about windows only: {ev}"
+        );
+        rust_queries += 1;
+        if let Some(mut reply) = windows.pop_front() {
+            reply["query_id"] = ev["data"]["query_id"].clone();
+            s.receive_text(&envelope("ax.result", &reply, &id)).unwrap();
+        }
+    };
     let mut commands = 0;
     for (i, expected) in python.iter().enumerate() {
         let ev = loop {
             let ev = next(&mut rx, name).await;
+            if ev["type"] == "ax.query" {
+                answer_query(&ev);
+                continue;
+            }
             if ev["type"] == "clock.report" {
                 let id = ev["data"]["cmd_id"].as_str().unwrap_or("").to_string();
                 if !rust_reported.insert(id.clone()) {
@@ -602,9 +667,14 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
             }
         }
         if let Some(png) = ev["data"]["cmds"][0]["image"]["png"].as_str() {
-            let theirs = python_raw[i]["data"]["cmds"][0]["image"]["png"]
-                .as_str()
-                .expect("Python copied a picture too");
+            // Events left out of the ordered stream shift the recording's
+            // numbering, so the picture is found by its command.
+            let theirs = python_raw
+                .iter()
+                .map(|e| &e["data"]["cmds"][0])
+                .find(|c| c["cmd_id"] == ev["data"]["cmds"][0]["cmd_id"])
+                .and_then(|c| c["image"]["png"].as_str())
+                .unwrap_or_else(|| panic!("{name}: event {i}: Python copied no picture here"));
             let d = pixel_distance(&format!("{name}: event {i} copy"), png, theirs);
             assert!(
                 d <= COPY_TOLERANCE,
@@ -626,6 +696,10 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
     let deadline = tokio::time::Instant::now() + Duration::from_millis(wait);
     while let Ok(Some(text)) = tokio::time::timeout_at(deadline, rx.recv()).await {
         let ev: Value = serde_json::from_str(&text).unwrap();
+        if ev["type"] == "ax.query" {
+            answer_query(&ev);
+            continue;
+        }
         let id = ev["data"]["cmd_id"].as_str().unwrap_or("").to_string();
         assert!(
             ev["type"] == "clock.report" && rust_reported.contains(&id),
@@ -636,6 +710,10 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
         }
     }
     assert_eq!(
+        rust_queries, python_queries,
+        "{name}: how often the target's windows were asked for"
+    );
+    assert_eq!(
         rust_updates, python_updates,
         "{name}: the lines whose app response was reported"
     );
@@ -644,8 +722,11 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
         let rust: Vec<Value> = fake
             .asked()
             .into_iter()
-            .filter(|a| a.question == pilot_brain::decide::STEP_DONE.name)
-            .map(|a| json!({"questions": [a.question], "text": a.text, "images": a.images}))
+            .filter(|a| a.question.starts_with(pilot_brain::decide::STEP_DONE.name))
+            .map(|a| {
+                let questions: Vec<&str> = a.question.split(',').collect();
+                json!({"questions": questions, "text": a.text, "images": a.images})
+            })
             .collect();
         assert_eq!(&rust, python, "{name}: the done checks asked");
     }
@@ -718,13 +799,24 @@ async fn every_recorded_session_matches_the_python_brain() {
     let mut differ = vec![];
     let all = scenarios();
     let total = all.len();
+    // Replayed a few at a time: most of a live session is waiting for late
+    // app responses.
     let local = tokio::task::LocalSet::new();
-    for (name, f) in all {
-        let task = local.spawn_local(async move {
-            let planner = Arc::new(planner_for(&f));
-            replay(&name, &f, planner.clone(), None).await;
-            compare_calls(&name, rust_calls(&planner), python_calls(&f), true);
-        });
+    let turns = Arc::new(tokio::sync::Semaphore::new(8));
+    let tasks: Vec<_> = all
+        .into_iter()
+        .map(|(name, f)| {
+            let turns = turns.clone();
+            local.spawn_local(async move {
+                let _turn = turns.acquire_owned().await;
+                let planner = Arc::new(planner_for(&f));
+                let named = (f["scenario"]["acts"] == true).then_some(ACTS);
+                replay(&name, &f, planner.clone(), named).await;
+                compare_calls(&name, rust_calls(&planner), python_calls(&f), true);
+            })
+        })
+        .collect();
+    for task in tasks {
         if let Err(e) = local.run_until(task).await {
             let why = e
                 .try_into_panic()

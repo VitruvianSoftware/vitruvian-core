@@ -8,7 +8,7 @@
 # files upstream does not have. See upstream/README.md.
 #
 # change: added (only here), modified (both, but different), deleted (only upstream)
-# base	5cd23fccbf45224f97e856d9058906c6e30448e7	tree	99b923dba51060b268571dae2df440b264343e51
+# base	38365345a25111538690df01151ba5e3ca233501	tree	822bc4199719d6f2ab055203b382df4b7b8f3250
 # path	change	why
 .dockerignore	modified	Legacy local-context filter (superseded for repo-root builds by Dockerfile.dockerignore). Upstream ships its own for its dev container; this copy keeps the monorepo's.
 BUILD.bazel	added	Bazel targets. Named BUILD.bazel because a file named BUILD collides with upstream's build/ directory on case-insensitive file systems.
@@ -29,6 +29,9 @@ scripts/src/	added	Native Rust ports of the helper scripts (`build-military-name
 scripts/check-import-directions.mjs	deleted	Superseded by the native Rust port in `scripts/src/check_import_directions.rs` (`//apps/web/gods-eye-view:check_import_directions`, gated on the live tree by `:check_import_directions_test`). A sync that changes upstream's rules ports them there.
 scripts/module-analysis.mjs	deleted	Only `check-import-directions.mjs` used it; `analyze_module` in `scripts/src/check_import_directions.rs` is its port.
 scripts/check-package-boundaries.mjs	deleted	Superseded by the native Rust port in `scripts/src/check_package_boundaries.rs` (`//apps/web/gods-eye-view:check_package_boundaries`, gated on the live tree by `:check_package_boundaries_test`). It walks each group's import graph instead of running a Vite build; a sync that changes upstream's rules ports them there.
+src/data/iconSegmentAllocation.test.mjs	modified	Runs its predictable V8 with Node 24's Maglev inlining limits. Under Node 26, the repository's one Node version, V8 inlines functions of up to 100 bytes of bytecode, not 460, and only calls made at least 0.95 times a run, not 0.1, so the numbers a course glide's helpers return are boxed. Upstream tests on Node 24 only. What the test allows is unchanged.
+src/data/labelArbiterAllocation.test.mjs	modified	Accepts no roots boxed at all: Node 26's Maglev, the repository's one Node version, computes Math.sqrt in place, where Node 24's, upstream's only tested Node, calls the builtin and boxes its number and root. Anything else allocated still fails.
+src/render/cesium/gpuIconsAllocation.test.mjs	modified	The two settled-set tests warm up for 1500 frames, not 300: Node 26's V8, the repository's one Node version, optimizes them later than Node 24's, upstream's only tested Node, and after 300 the sample still sees numbers unoptimized code boxes. The budgets are unchanged.
 src/tooling/importDirections.test.mjs	deleted	Tested `check-import-directions.mjs` and `module-analysis.mjs`, which are not in this copy; its cases run against the Rust port in `check_import_directions::tests` and `tests::module_analysis_parses_imports_and_browser_globals` (`//apps/web/gods-eye-view:scripts_test`).
 src/tooling/packageBoundaries.test.mjs	deleted	Tested `check-package-boundaries.mjs`, which is not in this copy; its cases run against the Rust port in `check_package_boundaries::tests` (`//apps/web/gods-eye-view:scripts_test`).
 scripts/format-scope.json	modified	Drops the five boundary-check files above, which are not in this copy.
@@ -209,3 +212,6 @@ server/providers/airQualityFieldBom.test.mjs	modified	The field fixture is copie
 server/providers/airQualityFieldRevalidation.test.mjs	modified	The field fixture is copied dereferenced: under Bazel its files are runfiles symlinks, which the provider's containment check (realpath inside the folder) reads as outside the folder.
 server/providers/airQualityFieldRunSwitch.test.mjs	modified	The field fixture is copied dereferenced: under Bazel its files are runfiles symlinks, which the provider's containment check (realpath inside the folder) reads as outside the folder.
 src/data/detectionAllocation.test.mjs	modified	The globe-view solve test warms up for 80 runs, not 40: under Node 26, the repository's one Node version, V8 optimizes the solve later than under Node 24, upstream's only tested Node, and after 40 runs the sample still sees 1.5 KB of unoptimized frames against the 1 KB budget. The budget is unchanged.
+src/layers/satellites/records.js	modified	Hoists eachShown's per-call forEach/emit closures onto the layer instance so getNearbyRecords allocates below 512 B/read across V8 inlining profiles (Linux x86_64 Node 26).
+src/testSupport/predictableV8.mjs	modified	Reads resultsFile before asserting child exit status 0 so failures reported only via --test-reporter-destination surface in CI logs.
+src/testSupport/predictableV8Reporter.mjs	modified	Includes details.error message on failed child tests so predictableV8 allocation failures print exact sampled bytes and sites in CI logs.

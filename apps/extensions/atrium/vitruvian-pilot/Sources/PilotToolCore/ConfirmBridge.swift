@@ -37,8 +37,9 @@ public struct AgentConfirm: Equatable, Sendable {
 /// asks the user through its companion overlay's pill (without an overlay it
 /// answers every confirmation from a fixed policy: no). Pilot shows that
 /// pill and also offers the panel's Allow and Deny, answering the same
-/// confirmation. The overlay's own rules hold: a no always counts, a yes not in the
-/// first half second, and the countdown answers no when it runs out.
+/// confirmation. The overlay's own rules hold: a no always counts, a yes not in
+/// the first second, and the countdown answers no when it runs out. Only the
+/// pill's rule that the pointer rests on it cannot apply to a button elsewhere.
 public final class ConfirmBridge {
     public let model: BuddyModel
     private var watch: AnyCancellable?
@@ -60,7 +61,7 @@ public final class ConfirmBridge {
     @discardableResult
     public func answer(_ id: String, approved: Bool) -> Bool {
         guard model.confirm?.id == id else { return false }
-        model.answerConfirm(approved, source: .click)
+        model.answerConfirm(approved, source: .panel)
         return model.confirm == nil
     }
 }

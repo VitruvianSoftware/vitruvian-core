@@ -179,7 +179,7 @@ enum CleanerEligibilityTests {
     static func leftovers(in directory: URL, installed: Set<String>, places: JunkCleaner.Places,
                           metadata: Bool = false) -> [Item] {
         var items: [Item] = []
-        JunkCleaner.appendLeftovers(in: directory.path, usesContainerMetadata: metadata,
+        JunkCleaner.appendLeftovers(in: directory, usesContainerMetadata: metadata,
                                     installed: installed, places: places, fm: .default, into: &items)
         return items
     }
@@ -234,35 +234,111 @@ enum CleanerEligibilityTests {
 
     static func checkOrphanedAgents(_ suite: TestSuite, home: URL, places: JunkCleaner.Places) throws {
         let agents = home.appendingPathComponent("Library/LaunchAgents", isDirectory: true)
-        try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
-        let missingProgram = agents.appendingPathComponent("missing").path
+        let manager = FileManager.default
+        try manager.createDirectory(at: agents, withIntermediateDirectories: true)
+        let program = home.appendingPathComponent("agent-helper")
+        func launchPlist(_ label: String, program: URL) throws -> Data {
+            try PropertyListSerialization.data(fromPropertyList: ["Label": label, "Program": program.path],
+                                              format: .xml, options: 0)
+        }
         for label in ["test.editor", "editor.test"] {
-            try PropertyListSerialization.data(fromPropertyList: ["Label": label, "Program": missingProgram],
-                                               format: .xml, options: 0)
+            try launchPlist(label, program: program)
                 .write(to: agents.appendingPathComponent(label + ".plist"))
         }
-        let found = JunkCleaner.scanOrphanedLaunchPlists(installed: ["editor.test"], places: places)
-        suite.expect(found.map(\.detail) == ["test.editor"] && found.allSatisfy(\.recommended),
-                     "the orphaned agent is still offered while the installed label stays protected")
+        let systemAgents = URL(fileURLWithPath: places.systemLibrary).appendingPathComponent("LaunchAgents")
+        try manager.createDirectory(at: systemAgents, withIntermediateDirectories: true)
+        let liveProgram = home.appendingPathComponent("live-agent-helper")
+        try Data([1]).write(to: liveProgram)
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: liveProgram.path)
+        try launchPlist("test.editor", program: liveProgram)
+            .write(to: systemAgents.appendingPathComponent("test.editor.plist"))
+
+        let apps: Set<String> = ["editor.test"]
+        let found = CleanerScanFlowTests.scanFixture(places: places, installedApps: apps)
+            .filter { $0.category == .loginItems }
+        let orphan = agents.appendingPathComponent("test.editor.plist")
+        guard found.count == 1, let item = found.first, item.url == orphan,
+              item.detail == "test.editor", item.include else {
+            suite.expect(false, "only the orphaned user plist is listed when a live system agent has the same label")
+            return
+        }
+
+        func expectProtected(installed: Set<String>, _ reason: String) {
+            let fresh = CleanerScanFlowTests.scanFixture(places: places, installedApps: installed)
+            let (phase, actions) = CleanerScanFlowTests.cleanFixture(item, places: places, installedApps: installed)
+            suite.expect(!fresh.contains { $0.url == item.url } && actions.isEmpty
+                         && phase == .done(freed: 0, failed: 1),
+                         "\(reason) protects the previously selected agent from bootout and Trash")
+        }
+        expectProtected(installed: apps.union(["test.editor.app"]), "installing its app")
+
+        let plugin = home.appendingPathComponent("Library/Audio/Plug-Ins/Components/Editor.component")
+        let contents = plugin.appendingPathComponent("Contents")
+        try manager.createDirectory(at: contents, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "test.editor.instrument"],
+                                           format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+        expectProtected(installed: apps, "installing its plugin")
+        try manager.removeItem(at: plugin)
+
+        try Data([1]).write(to: program)
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
+        expectProtected(installed: apps, "restoring its executable")
+        let moved = home.appendingPathComponent("moved-helper")
+        try manager.moveItem(at: program, to: moved)
+
+        let (phase, actions) = CleanerScanFlowTests.cleanFixture(item, places: places, installedApps: apps)
+        suite.expect(actions == [.trash(orphan)] && phase == .done(freed: item.size, failed: 0),
+                     "cleaning the orphaned plist preserves the service with the same label")
+
+        let handle = try FileHandle(forWritingTo: item.url)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: launchPlist(item.detail, program: moved))
+        suite.expect(item.fileIdentity == UninstallerSupport.fileIdentity(at: item.url),
+                     "updating Program in place preserves the selected plist's identity")
+        expectProtected(installed: apps, "pointing the same plist at a living executable")
+    }
+
+    private static func checkUnresolvableAgentExecutable(_ suite: TestSuite, home: URL, places: JunkCleaner.Places) throws {
+        let directory = home.appendingPathComponent("helper-directory")
+        let program = directory.appendingPathComponent("agent")
+        let agents = home.appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+        try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
+        let plist = agents.appendingPathComponent("local.fixture.plist")
+        try PropertyListSerialization.data(fromPropertyList: ["Label": "local.fixture", "Program": program.path],
+                                           format: .xml, options: 0).write(to: plist)
+        guard let item = JunkCleaner.scanOrphanedLaunchPlists(installed: [], places: places)
+            .first(where: { $0.url == plist && $0.include }) else {
+            suite.expect(false, "a confirmed missing executable makes the fixture eligible")
+            return
+        }
+
+        // A loop in an ancestor makes the executable lookup fail even for a privileged test runner.
+        try FileManager.default.createSymbolicLink(atPath: directory.path, withDestinationPath: directory.path)
+        let fresh = JunkCleaner.scanOrphanedLaunchPlists(installed: [], places: places)
+        let (phase, actions) = CleanerScanFlowTests.cleanFixture(item, places: places, installedApps: [])
+        suite.expect(!fresh.contains { $0.url == plist } && actions.isEmpty && phase == .done(freed: 0, failed: 1),
+                     "an unresolvable executable protects the agent on rescan and before any cleanup action")
     }
 
     /// Scan the same fixture before and after a plugin is installed. Leftovers
-    /// claim paths first, then the cache scanner considers the remaining paths.
+    /// claim paths first, then the cache and log scanners consider the rest.
     static func checkAudioPlugins(_ suite: TestSuite, home: URL, places: JunkCleaner.Places) throws {
         let manager = FileManager.default
         func canRemove(_ item: Item, installed: @autoclosure () -> Set<String> = [],
                        audioPluginIDs: Set<String> = []) -> Bool {
             JunkCleaner.mayRemove(item, installed: installed(), audioPluginIDs: audioPluginIDs, places: places)
         }
-        /// An unattended scan through the production scan flow and category
+        /// A scan, unattended unless told otherwise, through the production scan flow and category
         /// scanners, with `installedApps` as the installed apps.
-        func scanFixture(installedApps: Set<String>) -> [Item] {
+        func scanFixture(installedApps: Set<String>, attended: Bool = false) -> [Item] {
             let system = JunkCleaner.Scanning.system(places)
             let scanning = JunkCleaner.Scanning(
                 installed: { installedApps }, screenshotSearch: { nil }, category: system.category,
                 background: { $0() }, main: { work in MainActor.assumeIsolated { work() } })
             let cleaner = JunkCleaner(places: places, scanning: scanning)
-            cleaner.scan(attended: false)
+            cleaner.scan(attended: attended)
             return cleaner.items
         }
         func plugin(_ path: String, id: String, in library: URL = home.appendingPathComponent("Library")) throws {
@@ -275,17 +351,31 @@ enum CleanerEligibilityTests {
         let apps: Set<String> = ["com.synthmaker.editor", "org.paper.canvas"]
         let synth = "com.synthmaker.Synth"
         let reverb = "com.reverbco.Reverb"
+        let compressor = "io.github.compco.Compressor"
         let sibling = "com.reverbco.Delay"
         let family = [synth, synth + ".state", "com.synthmaker", reverb]
         let ordinary = ["com.synthmaker.Editor", synth + "Lab", "org.paper.Canvas", "Homebrew", "com.reverbco.2026"]
         let optional = ["ms-playwright", "PlainVendorFolder", "com.apple.Music"]
         let excluded = "CloudKit.fixture"
+        let hostedLog = "io.github.compco.log"
         let caches = home.appendingPathComponent("Library/Caches", isDirectory: true)
-        for name in family + ordinary + optional + [sibling, excluded] {
+        for name in family + ordinary + optional + [sibling, excluded, hostedLog] {
             let folder = caches.appendingPathComponent(name, isDirectory: true)
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
             try Data(repeating: 7, count: 4096).write(to: folder.appendingPathComponent("license.fixture"))
         }
+        let logs = home.appendingPathComponent("Library/Logs", isDirectory: true)
+        let reports = logs.appendingPathComponent("DiagnosticReports", isDirectory: true)
+        try manager.createDirectory(at: reports, withIntermediateDirectories: true)
+        let vendorLogs = [sibling + ".log", reverb, reverb + ".log", reverb + ".helper.log", hostedLog]
+        let commonLogs = ["installer.log", "org.paper.Canvas.log"]
+        for name in vendorLogs + commonLogs + ["DiagnosticReports/report.ips"] {
+            try Data(repeating: 7, count: 4096).write(to: logs.appendingPathComponent(name))
+        }
+        let systemLogs = URL(fileURLWithPath: places.systemLibrary).appendingPathComponent("Logs", isDirectory: true)
+        try manager.createDirectory(at: systemLogs, withIntermediateDirectories: true)
+        let systemLog = systemLogs.appendingPathComponent(sibling + ".log")
+        try Data(repeating: 7, count: 4096).write(to: systemLog)
         let preferences = home.appendingPathComponent("Library/Preferences", isDirectory: true)
         try manager.createDirectory(at: preferences, withIntermediateDirectories: true)
         let preference = preferences.appendingPathComponent(reverb + ".plist")
@@ -308,23 +398,23 @@ enum CleanerEligibilityTests {
         suite.expect([oldLeftoverCache, oldPreference].allSatisfy {
             $0.category == .leftovers && !$0.recommended && canRemove($0, installed: apps)
         }, "without an installed Reverb, its cache and preference are optional leftovers")
-        let siblingURL = caches.appendingPathComponent(sibling)
-        let beforeSibling = before.filter { matches($0, siblingURL) }
-        suite.expect(beforeSibling.count == 1 && beforeSibling.allSatisfy {
-            $0.category == .leftovers && !$0.recommended && !$0.include
-        }, "the absent Delay plugin starts with one unchecked leftover cache")
 
         try plugin("Audio/Plug-Ins/Components/Synth.component", id: synth)
         try plugin("Audio/Plug-Ins/VST3/Vendor/Suite/Reverbs/Reverb.vst3", id: reverb,
                    in: URL(fileURLWithPath: places.systemLibrary))
-        try plugin("Application Support/Avid/Audio/Plug-Ins/Comp.aaxplugin", id: "com.compco.Comp",
+        try plugin("Application Support/Avid/Audio/Plug-Ins/Comp.aaxplugin", id: compressor,
                    in: URL(fileURLWithPath: places.systemLibrary))
         try plugin("Audio/Plug-Ins/Components/Readme.txt.d", id: "com.ignored.NotAPlugin")
         let pluginIDs = JunkCleaner.installedAudioPluginBundleIDs(places: places)
-        suite.expect(pluginIDs == [synth.lowercased(), reverb.lowercased(), "com.compco.comp"],
+        suite.expect(pluginIDs == [synth.lowercased(), reverb.lowercased(), compressor.lowercased()],
                      "the inventory includes deeply nested plugins and reads both libraries")
 
         let after = scanFixture(installedApps: apps)
+        let manual = scanFixture(installedApps: apps, attended: true)
+        suite.expect(before.contains { matches($0, systemLog) && $0.category == .leftovers
+                         && !canRemove($0, installed: apps, audioPluginIDs: pluginIDs) }
+                     && !after.contains { matches($0, systemLog) },
+                     "system logs have no second scan and retain plugin ownership at removal")
         suite.expect(!after.contains { matches($0, preference) }
                      && after.contains { matches($0, orphan) && $0.category == .leftovers },
                      "only the uninstalled plugin's preference is offered")
@@ -334,23 +424,39 @@ enum CleanerEligibilityTests {
             !canRemove($0, installed: apps, audioPluginIDs: pluginIDs)
         }, "installing Reverb protects its cache and preference even after a stale leftover selection")
         let listedCaches = after.filter { CleanerSupport.isDirectChild($0.url, of: caches) }
-        let afterSibling = listedCaches.filter { matches($0, siblingURL) }
-        suite.expect(afterSibling.count == 1 && afterSibling.allSatisfy { row in
-            var selected = row
-            selected.include = true
-            return row.category == .leftovers && !row.recommended && !row.include
-                && canRemove(selected, installed: apps, audioPluginIDs: pluginIDs)
-        }, "installing only Reverb leaves its sibling cache available solely for manual selection")
-        let vendorApps = apps.union([reverb.lowercased()])
-        let withApp = scanFixture(installedApps: vendorApps).filter { matches($0, siblingURL) }
-        suite.expect(withApp.count == 1 && withApp.allSatisfy { $0.category == .caches && $0.recommended && $0.include }
-                     && afterSibling.allSatisfy { !canRemove($0, installed: vendorApps, audioPluginIDs: pluginIDs) },
-                     "an app sharing the Reverb plugin ID owns sibling caches and invalidates the stale leftover")
-        if let selectedCache = withApp.first {
-            suite.expect(canRemove(selectedCache, installed: vendorApps, audioPluginIDs: pluginIDs),
-                         "the recommended sibling cache remains eligible while the vendor app is installed")
-            suite.expect(!canRemove(selectedCache, installed: apps, audioPluginIDs: pluginIDs),
-                         "removing the vendor app blocks the old recommendation when only its plugin remains")
+        let vendorApps = apps.union([reverb.lowercased(), compressor.lowercased()])
+        let withApp = scanFixture(installedApps: vendorApps)
+        let vendorRows: [(CleanerSupport.Category, URL)] =
+            [sibling, hostedLog].map { (.caches, caches.appendingPathComponent($0)) }
+            + vendorLogs.map { (.logs, logs.appendingPathComponent($0)) }
+        for (category, url) in vendorRows {
+            let name = url.lastPathComponent
+            let original = before.filter { matches($0, url) }
+            let pluginOnly = after.filter { matches($0, url) }
+            let reviewed = manual.filter { matches($0, url) }
+            let vendorInstalled = withApp.filter { matches($0, url) }
+            guard original.count == 1, var initial = original.first,
+                  pluginOnly.count == 1, let automatic = pluginOnly.first,
+                  reviewed.count == 1, var optional = reviewed.first,
+                  vendorInstalled.count == 1, let recommended = vendorInstalled.first else {
+                suite.expect(false, "every scan returns one row for \(category)/\(name)")
+                continue
+            }
+            suite.expect([initial, automatic, optional].allSatisfy {
+                $0.category == .leftovers && !$0.recommended && !$0.include
+            }, "installing the plugin alone keeps \(category)/\(name) unchecked in manual and unattended scans")
+            initial.include = true
+            optional.include = true
+            suite.expect(canRemove(initial, installed: apps, audioPluginIDs: pluginIDs),
+                         "installing the plugin preserves the explicit selection of \(category)/\(name)")
+            suite.expect(canRemove(optional, installed: apps, audioPluginIDs: pluginIDs),
+                         "the freshly reviewed \(category)/\(name) is eligible for manual removal")
+            suite.expect(!canRemove(optional, installed: vendorApps, audioPluginIDs: pluginIDs),
+                         "installing the app invalidates the leftover selection of \(category)/\(name)")
+            suite.expect(recommended.category == category && recommended.recommended && recommended.include
+                         && canRemove(recommended, installed: vendorApps, audioPluginIDs: pluginIDs)
+                         && !canRemove(recommended, installed: apps, audioPluginIDs: pluginIDs),
+                         "removing the app invalidates the earlier recommendation for \(category)/\(name)")
         }
         for name in family + [excluded] {
             suite.expect(!listedCaches.contains { $0.url.lastPathComponent == name }
@@ -376,8 +482,15 @@ enum CleanerEligibilityTests {
                     && canRemove(selected, installed: currentApps(for: name), audioPluginIDs: pluginIDs)
             }, "a review-only cache remains unchecked and can be selected manually: \(name)")
         }
+        for name in commonLogs + ["DiagnosticReports"] {
+            let rows = after.filter { matches($0, logs.appendingPathComponent(name)) }
+            suite.expect(rows.count == 1 && rows.allSatisfy {
+                $0.category == .logs && $0.recommended && $0.include
+                    && canRemove($0, installed: currentApps(for: name), audioPluginIDs: pluginIDs)
+            }, "ordinary logs remain selected and removable: \(name)")
+        }
         suite.expect(appLookups == ["com.synthmaker.Editor", synth + "Lab"],
-                     "only attributable cache siblings of a plugin consult the installed apps before removal")
+                     "ordinary logs and caches skip the app inventory unless they share a plugin owner or vendor")
         for category in [CleanerSupport.Category.caches, .leftovers] {
             let stale = item(caches.appendingPathComponent(excluded), category, detail: excluded)
             suite.expect(!canRemove(stale, installed: apps, audioPluginIDs: pluginIDs),
@@ -400,6 +513,7 @@ enum CleanerEligibilityTests {
             try manager.createDirectory(at: root, withIntermediateDirectories: true)
             try checkSupportDirectories(suite, home: root, places: places)
             try checkOrphanedAgents(suite, home: root, places: places)
+            try checkUnresolvableAgentExecutable(suite, home: root, places: places)
             let installed: Set<String> = ["editor.test"]
             for category in [CleanerSupport.Category.caches, .logs] {
                 let dir = root.appendingPathComponent(category == .caches ? "Library/Caches" : "Library/Logs")
@@ -410,7 +524,7 @@ enum CleanerEligibilityTests {
                     try Data(repeating: 1, count: 4096).write(to: folder.appendingPathComponent("data"))
                 }
                 var scanned: [Item] = []
-                JunkCleaner.appendLeftovers(in: dir.path, usesContainerMetadata: false,
+                JunkCleaner.appendLeftovers(in: dir, usesContainerMetadata: false,
                                             installed: [], places: places, fm: manager, into: &scanned)
                 let claimed = Set(scanned.map { $0.url.standardizedFileURL.path })
                 let found = category == .caches ? JunkCleaner.scanCaches(excluding: claimed, places: places)

@@ -12,7 +12,7 @@
   "media.word_by_word_lyrics_when_available": "可能な場合は単語単位の歌詞を表示",
   "media.whole_line_without_word_timing": "単語のタイミングがない曲は行全体を表示",
   "media.whole_line_help": "オフの場合、DashHub は行の長さから各単語が歌われるタイミングを推測します。オンの場合、単語のタイミングがない行はどの歌詞スタイルでも一度に表示されます。単語単位のタイミングがある曲はアニメーションが維持されます。",
-  "media.only_the_title_and_artist_are": "LRCLIB、Unison、lrc.red、lrcmux に送信されるのは曲名とアーティストだけで、画面に歌詞が表示されている場合のみです。",
+  "media.only_the_title_and_artist_are": "LRCLIB、Unison、lrc.red、ReccoBeats、iTunes、lrcmux に送信されるのは曲名とアーティストだけで、画面に歌詞が表示されている場合のみです。",
   "media.now_playing_any_app": "再生中 (すべてのアプリ)",
   "media.lyrics_text": "歌詞",
   "media.next_text": "次へ",
@@ -22,6 +22,11 @@
   "media.play_something_on_spotify_or_in": "Spotify かブラウザーで何か再生してください。歌詞とともにここに表示されます。",
   "media.play_something_on_spotify_or_in_2": "Spotify かブラウザーで何か再生してください。",
   "media.look_up_lyrics_online": "オンラインで歌詞を検索",
+  "media.lyrics_pick": "歌詞の選び方",
+  "media.lyrics_pick_auto": "自動: タイミングが最も正確なもの",
+  "media.lyrics_pick_order": "自分の順番: 曲が見つかった最初のサイト",
+  "media.lyrics_sites": "歌詞サイト（優先する順）",
+  "media.lyrics_sites_help": "タイミング情報のない歌詞は、タイミング付きの歌詞がどのサイトにもない場合だけ表示されます。",
   "media.system_now_playing_helper": "すべてのアプリの再生中の情報を読み取る",
   "media.system_now_playing_helper_help": "macOS に付属の Perl で動く小さなヘルパーを使い、ブラウザーや Podcast を含むあらゆるアプリの再生内容を表示します。Apple の非公開インターフェースを使っているため、macOS のアップデートで動作しなくなる可能性があります。その場合、DashHub は nowplaying-cli がインストールされていればそれを使い、なければミュージックと Spotify を使います。"
 }

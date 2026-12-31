@@ -72,6 +72,12 @@ pub trait Planner: Send + Sync {
         None
     }
 
+    /// Whether the last reply stopped at the token limit
+    /// (`timing.truncated`): its last line may be cut short.
+    fn take_truncated(&self) -> bool {
+        false
+    }
+
     /// The whole reply, each part of it once (through a [`StreamGuard`]).
     fn plan(&self, call: &ModelCall) -> Result<String, String> {
         let mut guard = StreamGuard::new();
@@ -103,6 +109,8 @@ pub struct Scripted {
     /// (a recording of Python's unreliable transport), instead of pieces of
     /// [`FAKE_CHUNK`] characters.
     pieces: Vec<(usize, Vec<Chunk>)>,
+    /// Model call numbers whose reply stops at the token limit.
+    truncated: Vec<usize>,
     space: &'static str,
 }
 
@@ -122,6 +130,7 @@ impl Scripted {
             served: Mutex::new(0),
             failures: vec![],
             pieces: vec![],
+            truncated: vec![],
             space: "pixels",
         }
     }
@@ -135,6 +144,7 @@ impl Scripted {
             served: Mutex::new(0),
             failures: vec![],
             pieces: vec![],
+            truncated: vec![],
             space: "pixels",
         }
     }
@@ -159,6 +169,18 @@ impl Scripted {
         self
     }
 
+    /// Reports itself as `provider`: Drive refuses the scripted one.
+    pub fn named(mut self, provider: &str) -> Scripted {
+        self.provider = provider.into();
+        self
+    }
+
+    /// Call `n` (from 1) stops at the token limit after its chunks.
+    pub fn truncated_at(mut self, n: usize) -> Scripted {
+        self.truncated.push(n);
+        self
+    }
+
     /// The model writes coordinates on the 0-1000 grid.
     pub fn norm1000(mut self) -> Scripted {
         self.space = "norm1000";
@@ -177,6 +199,10 @@ impl Planner for Scripted {
 
     fn coordinate_space(&self) -> &str {
         self.space
+    }
+
+    fn take_truncated(&self) -> bool {
+        self.truncated.contains(&self.calls.lock().unwrap().len())
     }
 
     fn stream(&self, call: &ModelCall, sink: &mut dyn FnMut(Chunk) -> bool) -> Result<(), String> {

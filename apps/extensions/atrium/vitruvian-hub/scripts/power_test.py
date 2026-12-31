@@ -61,6 +61,7 @@ def _load_web_on_power():
     aiohttp_mod.web = aiohttp_web
     aiohttp_mod.ClientTimeout = lambda **kw: kw
     aiohttp_mod.ClientSession = object
+    aiohttp_mod.ClientError = Exception
     aiohttp_mod.WSMsgType = object
 
     psutil_mod = types.ModuleType("psutil")
@@ -78,6 +79,13 @@ def _load_web_on_power():
     quartz_mod.kCGEventFlagMaskShift = 0x20000
     quartz_mod.kCGEventFlagMaskAlternate = 0x80000
     quartz_mod.kCGEventFlagMaskCommand = 0x100000
+    quartz_mod.kCGEventLeftMouseUp = 2
+    quartz_mod.kCGEventRightMouseUp = 4
+    quartz_mod.kCGEventOtherMouseUp = 26
+    quartz_mod.kCGScrollEventUnitLine = 0
+    quartz_mod.kCGMouseEventClickState = 1
+    quartz_mod.kCGEventMouseMoved = 5
+    quartz_mod.kCGMouseButtonLeft = 0
     appservices_mod = types.ModuleType("ApplicationServices")
     appservices_mod.AXIsProcessTrusted = lambda: False
 

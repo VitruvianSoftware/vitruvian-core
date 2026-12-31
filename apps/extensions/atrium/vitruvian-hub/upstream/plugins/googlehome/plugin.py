@@ -1,5 +1,7 @@
 import asyncio
+import copy
 import html
+import math
 import re
 import secrets
 import time
@@ -7,13 +9,10 @@ from urllib.parse import unquote, urlencode
 
 import aiohttp
 import certifi
-import h2.config
-import h2.connection
-import h2.events
-import h2.exceptions
 from aiohttp import web
 
 from dashhub import i18n, keyart
+from dashhub.cast import chromecast
 from dashhub.interfaces import interface_of, networks, refresh_allowed
 from dashhub.api import Plugin, action, button, control, field, player, slider
 from dashhub.net import ssl_context
@@ -154,7 +153,7 @@ def unpb(buf):
 
 def assist_request(text, language, state=b""):
     dialog = (pb(1, state) if state else b"") + pb(2, language) + (b"" if state else pb(7, True))
-    config = (pb(2, pb(1, 2) + pb(2, 24000) + pb(3, 100)) + pb(3, pb(1, "default") + pb(3, "default")) + pb(4, dialog)
+    config = (pb(2, pb(1, 2) + pb(2, 24000) + pb(3, 100)) + pb(3, dialog) + pb(4, pb(1, "default") + pb(3, "default"))
               + pb(6, text) + pb(8, pb(1, 3)))
     return pb(1, config)
 
@@ -189,6 +188,10 @@ def page_text(page):
 
 
 async def grpc(host, path, message, token, timeout=25):
+    import h2.config
+    import h2.connection
+    import h2.events
+
     context = ssl_context(cafile=certifi.where(), alpn=("h2",))
     reader, writer = await asyncio.wait_for(asyncio.open_connection(host, 443, ssl=context, server_hostname=host), 10)
     conn = h2.connection.H2Connection(h2.config.H2Configuration(client_side=True, header_encoding="utf-8"))
@@ -320,6 +323,7 @@ class CastListener:
 
 class GoogleHome(Plugin):
     id = "googlehome"
+    keywords = ["Nest", "Chromecast"]
     scope = "local"  # its sign-in sends the browser back to localhost, which a remote server never is
     opt_in = True
     always = True
@@ -410,7 +414,7 @@ class GoogleHome(Plugin):
         self.dlock = asyncio.Lock()
         self.timer = None
         self.problem = None
-        self.nest, self.nest_at, self.nest_problem = {}, 0.0, None
+        self.nest, self.nest_at, self.nest_problem = {}, -math.inf, None
         self.conversation, self.conversation_at = b"", 0.0
         self.jobs = set()
         self._publish()
@@ -430,7 +434,7 @@ class GoogleHome(Plugin):
             await asyncio.to_thread(self._undiscover)
             if self.config.get("speakers", True):
                 await asyncio.to_thread(self._discover)
-        self.nest_at = 0.0
+        self.nest_at = -math.inf
         self.refresh()
 
     def status(self):
@@ -486,7 +490,7 @@ class GoogleHome(Plugin):
             await self._grant(grant_type="authorization_code", code=req.query["code"], redirect_uri=self._local("callback"))
         except GoogleError as e:
             return self._page(str(e), 400)
-        self.pending, self.problem, self.nest_at = set(), None, 0.0
+        self.pending, self.problem, self.nest_at = set(), None, -math.inf
         self._publish()
         self.refresh()
         return self._page(self.t("googlehome.signed_in_close_tab"))
@@ -528,6 +532,8 @@ class GoogleHome(Plugin):
             return self.oauth["access"]
 
     async def assist(self, text, follow=False):
+        from h2.exceptions import ProtocolError
+
         text = str(text or "").strip()
         if not text:
             raise ValueError(self.t("googlehome.write_a_command"))
@@ -538,7 +544,7 @@ class GoogleHome(Plugin):
                 token = await self._token(token)
                 try:
                     headers, messages = await grpc(ASSISTANT, ASSIST, assist_request(text[:500], self._language(), state), token)
-                except (OSError, asyncio.TimeoutError, h2.exceptions.ProtocolError):
+                except (OSError, asyncio.TimeoutError, ProtocolError):
                     raise GoogleError(self.t("googlehome.assistant_isnt_answering")) from None
                 code = headers.get("grpc-status", "0" if messages else "")
                 if code != "16":
@@ -662,13 +668,17 @@ class GoogleHome(Plugin):
         self._browse()
 
     def _browse(self):
+        chromecast()
         from pychromecast.discovery import CastBrowser, SimpleCastListener
         self.browser = CastBrowser(SimpleCastListener(self._cast_found, self._cast_lost, self._cast_found), self.zc)
         self.browser.start_discovery()
 
     def _rebrowse(self):
         if self.browser:
-            self.browser.stop_discovery()
+            # stop_discovery() would also close Zeroconf, which the speakers and the next search share.
+            if self.browser._zc_browser:
+                self.browser._zc_browser.cancel()
+            self.browser.host_browser.stop.set()
         self._browse()
 
     def _undiscover(self):
@@ -998,7 +1008,7 @@ class GoogleHome(Plugin):
 
     async def _thermostats_route(self, _):
         if self.oauth and self.config.get("project") and not self.nest:
-            self.nest_at = 0.0
+            self.nest_at = -math.inf
             await self.poll()
         return web.json_response([{"value": key, "label": r["name"], "icon": "thermometer", "group": r.get("room")}
                                   for key, r in self.nest.items() if r.get("type") == "thermostat"])
@@ -1015,8 +1025,9 @@ class GoogleHome(Plugin):
             "speakers": len(casts), "playing": sum(1 for c in casts.values() if c.get("playing")), "problem": self.problem,
         })
         self.publish(casts, part="casts")
-        self.publish(self.remembered, part="devices")
-        self.publish(self.nest, part="nest")
+        # A command changes these in place: published as they are, the host would compare them with themselves and send nothing.
+        self.publish(copy.deepcopy(self.remembered), part="devices")
+        self.publish(copy.deepcopy(self.nest), part="nest")
         self.publish(self.home, part="home")
 
     def _spawn(self, job):

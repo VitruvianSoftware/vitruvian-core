@@ -212,6 +212,7 @@ package struct MonitorSpeakerVolumeRow: View {
     package let audio: BrightnessDisplay.Audio
     package let strings: BrightnessFeatureStrings
     package let compact: Bool
+    @State private var feedback = SpeakerSliderFeedback()
 
     // Spelled out because a memberwise initializer never leaves its module.
     package init(displayName: String, audio: BrightnessDisplay.Audio, strings: BrightnessFeatureStrings,
@@ -242,11 +243,11 @@ package struct MonitorSpeakerVolumeRow: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 16)
             }
-            Slider(value: Binding(get: { audio.volume }, set: {
-                BrightnessService.shared.requestSpeakers(.set(volume: $0, muted: nil), target: audio.target)
-            }),
-                   in: 0...1,
-                   onEditingChanged: { if !$0 { PreciseVolumeRollerService.playVolumeFeedback() } })
+            Slider(value: Binding(get: { audio.volume }, set: { volume in
+                let request = feedback.request()
+                BrightnessService.shared.requestSpeakers(.set(volume: volume, muted: nil),
+                                                         target: audio.target, sliderFeedback: request)
+            }), in: 0...1, onEditingChanged: feedback.editingChanged)
                 .controlSize(compact ? .small : .regular)
                 .accessibilityLabel("\(displayName) \(strings.volumeLabel)")
             Text("\(Int((audio.volume * 100).rounded()))%")
@@ -255,6 +256,8 @@ package struct MonitorSpeakerVolumeRow: View {
                 .fixedSize()
                 .frame(minWidth: compact ? 30 : 52, alignment: .trailing)
         }
+        .onChange(of: audio.target) { _, _ in feedback.cancel() }
+        .onDisappear { feedback.cancel() }
     }
 }
 

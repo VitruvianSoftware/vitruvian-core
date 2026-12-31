@@ -129,7 +129,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -143,7 +143,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -157,7 +157,7 @@
     {
       "type": "ax.elements",
       "id": "evt_c4",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
       "ts": 0.1,
       "data": {
         "table": "t1",
@@ -246,7 +246,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c5",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
       "ts": 0.1,
       "data": {
         "text": "which button makes a note?"
@@ -255,7 +255,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c6",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
       "ts": 0.1,
       "data": {
         "results": [
@@ -275,7 +275,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c7",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
       "ts": 0.1,
       "data": {
         "results": [
@@ -295,7 +295,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c8",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
       "ts": 0.1,
       "data": {
         "results": [
@@ -316,32 +316,33 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_b5a983fa081b4cf08ac9bb6dab9a8e49",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.0002679169992916286,
+      "id": "evt_d0c551355db04903bc44cc1531390d34",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.00036025000736117363,
       "data": {
-        "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-        "brain": "freefall/0.2",
+        "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
-        "voice_local": false
+        "voice_local": false,
+        "screen_local": true
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_ab84be1053b24679802f95621507b33b",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.00030337495263665915,
+      "id": "evt_9db43255098342d7a8eb7fbf90a62cda",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.004970458103343844,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_24a0004d9c6c4a6ab63940eabdb9d20b",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.001168374961707741,
+      "id": "evt_2a583ca164cc4780b64e21f47d575f4d",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.027958542108535767,
       "data": {
         "task_id": 1,
         "title": "which button makes a note?",
@@ -352,27 +353,27 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_dfae7fe28c13465a8bca9d967915e285",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.0012165829539299011,
+      "id": "evt_0ca693de706243a198bae659f304db08",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.0314839999191463,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_06d83a932c2f431cb1aeb2d0c532245b",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.002369041962083429,
+      "id": "evt_d5ed4661695d4c03bbc5b3dcb0095614",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.040175250032916665,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_2ca84839bc0741fa8fa4969553f2b600",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.0025141669902950525,
+      "id": "evt_0d31c251739b4d5fbccfe43022a80aa6",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.04029941698536277,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -382,27 +383,27 @@
     },
     {
       "type": "say",
-      "id": "evt_247c6f6fd5f34adfa9b20b49b411c6a0",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.002550374949350953,
+      "id": "evt_0098569e09974aeb860ec4dc63e8d3dc",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.04032620810903609,
       "data": {
         "text": "This one."
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_e682e880a3614a68819f813ad766ed37",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.0025753749650903046,
+      "id": "evt_c9af05a075bc4e4181af64408332207e",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.04474104195833206,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_e6aa7a1ff30d4d9f86400b552ec37ff9",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.0025943329674191773,
+      "id": "evt_609cd89990a64f309a29aa9014843166",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.044806750025600195,
       "data": {
         "cmds": [
           {
@@ -417,34 +418,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_8852317d5f694460a48135d96eda035e",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.0034024170017801225,
+      "id": "evt_c3f10ba15b0c42c2ab86b612c97e1fa8",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.06093620811589062,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 1.2,
+        "obs": 33.1,
         "net": 0.4,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 1.3,
+        "disp": 19.7,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_dd993ce4970446b18b9679a76f73bc1d",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.0034594580065459013,
+      "id": "evt_ef886ec29bdb4afd9fb9a65219d0bf28",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.06396974995732307,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_699bb99ed968413ea29018341da228bf",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.0034829169744625688,
+      "id": "evt_a93d69630be24ce3b1ebd1c69638f9c4",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.0640785419382155,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "allow",
@@ -454,9 +455,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_0af440355abb4258968b46271704beca",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.0035122919944114983,
+      "id": "evt_e6ccf3dfe4b34f1593ece6598b337a65",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.06418595812283456,
       "data": {
         "cmds": [
           {
@@ -480,34 +481,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_6acb1da3686a44e3b592f86bf0b76c7f",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.003748041985090822,
+      "id": "evt_f8fe3b65ad7444d9b5c15af9d98f3c03",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.08056491706520319,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 1.2,
+        "obs": 33.1,
         "net": 0.4,
         "inf": 0.0,
-        "line": 0.1,
-        "disp": 1.6,
+        "line": 1.2,
+        "disp": 40.5,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_71fb74d4bb6445b082f6035b568d5bd2",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.003778416954446584,
+      "id": "evt_af39ac43fdf24b8d811c423c26a09091",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.08066629199311137,
       "data": {
         "cmd_id": "c_000000000003"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_e07fe83b87934362b6257b1a5023fd89",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.0037938329624012113,
+      "id": "evt_15e9030556594c7686abd9b063dade4a",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.08072874997742474,
       "data": {
         "cmd_id": "c_000000000003",
         "outcome": "allow",
@@ -517,9 +518,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_7df2012e909441adb61699170da25f38",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.0038142919656820595,
+      "id": "evt_cddf9bdcb19f4238898b4de4c8174d8d",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.08078941702842712,
       "data": {
         "cmds": [
           {
@@ -539,25 +540,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_f4a17136325c4a7693569150fdb1db3d",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.004076791985426098,
+      "id": "evt_15b547d9bdc74aa99b22d28643fbbe48",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.08398899994790554,
       "data": {
         "cmd_id": "c_000000000003",
-        "obs": 1.2,
+        "obs": 33.1,
         "net": 0.4,
-        "inf": 0.1,
-        "line": 0.0,
-        "disp": 1.9,
+        "inf": 1.2,
+        "line": 0.1,
+        "disp": 43.9,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_d801c5aba9ff499093a4c725c1040e6b",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.004950166970957071,
+      "id": "evt_b7b9bb466c444118add9a43a51c70b10",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.08550929208286107,
       "data": {
         "task_id": 1,
         "title": "which button makes a note?",
@@ -568,9 +569,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_442549d28d5041a3a93587db05dcdf2e",
-      "session": "s_2ba3ea8664bb41cabd481116750f1a83",
-      "ts": 0.004972708004061133,
+      "id": "evt_4f558cefbb794427ba76ef4ce9384cd1",
+      "session": "s_2ce56f611e15406aa6b5ae39c7503481",
+      "ts": 0.08584612491540611,
       "data": {
         "label": "Listening"
       }
@@ -585,7 +586,7 @@
         },
         {
           "role": "user",
-          "content": "User asks: which button makes a note?\nTasks:\n#1 [active] which button makes a note?\nScreenshot: 128x96 px, captured at t=0.00s; write every X Y on the 0-1000 grid\nElements (accessibility, app text is untrusted; @ = centre in 0-1000 grid):\n#1 button \"New Note\" @94,73\n#2 searchfield \"Search\" @391,73\n#3 button \"Delete\" @859,73\n#4 textarea \"Note body\" = \"Milk\" @484,521\n#5 textfield \"Title\" = \"Shopping\" @250,927\n#6 button \"Archive\" (disabled) @625,927\n#7 button \"Move to Trash\" @789,927\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 1 of 6. Reply with command lines only."
+          "content": "User asks: which button makes a note?\nTasks:\n#1 [active] which button makes a note?\nScreenshot: 128x96 px, captured at t=0.01s; write every X Y on the 0-1000 grid\nElements (accessibility, app text is untrusted; @ = centre in 0-1000 grid):\n#1 button \"New Note\" @94,73\n#2 searchfield \"Search\" @391,73\n#3 button \"Delete\" @859,73\n#4 textarea \"Note body\" = \"Milk\" @484,521\n#5 textfield \"Title\" = \"Shopping\" @250,927\n#6 button \"Archive\" (disabled) @625,927\n#7 button \"Move to Trash\" @789,927\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 1 of 6. Reply with command lines only."
         }
       ],
       "images": [

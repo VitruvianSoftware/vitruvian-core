@@ -41,7 +41,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_50a9a79d42aa4d39b646f30550f9073d",
+      "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -55,7 +55,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_50a9a79d42aa4d39b646f30550f9073d",
+      "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -69,7 +69,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_50a9a79d42aa4d39b646f30550f9073d",
+      "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
       "ts": 0.1,
       "data": {
         "text": "remember that I like dark mode"
@@ -78,7 +78,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_50a9a79d42aa4d39b646f30550f9073d",
+      "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
       "ts": 0.1,
       "data": {
         "results": [
@@ -99,32 +99,33 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_8bf54a2ecc864896a50ab7c3063f6317",
-      "session": "s_50a9a79d42aa4d39b646f30550f9073d",
-      "ts": 0.0002567499759607017,
+      "id": "evt_dbe4d865448443fb993d252a8a5a1f3b",
+      "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
+      "ts": 0.0003465828485786915,
       "data": {
-        "session": "s_50a9a79d42aa4d39b646f30550f9073d",
-        "brain": "freefall/0.2",
+        "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
-        "voice_local": false
+        "voice_local": false,
+        "screen_local": true
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_7c71226423be4d98bc83528dd02eb30d",
-      "session": "s_50a9a79d42aa4d39b646f30550f9073d",
-      "ts": 0.000292415963485837,
+      "id": "evt_c2b2cc3451c64e639572ce47544d2872",
+      "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
+      "ts": 0.0005568747874349356,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_55f80c427f424e0b9c386a1cd210a171",
-      "session": "s_50a9a79d42aa4d39b646f30550f9073d",
-      "ts": 0.0011080830008722842,
+      "id": "evt_41efb28598d84d44b2163e45f4474fce",
+      "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
+      "ts": 0.0015617499593645334,
       "data": {
         "task_id": 1,
         "title": "remember that I like dark mode",
@@ -135,27 +136,27 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_8b49c7dee0d944a38f5284a66edc6700",
-      "session": "s_50a9a79d42aa4d39b646f30550f9073d",
-      "ts": 0.0011307079694233835,
+      "id": "evt_7d5631517f5e4c54bdfc94b6228a3c0d",
+      "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
+      "ts": 0.0016700827982276678,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_7b65c091dbd246adbaaa53e2fe5da1f4",
-      "session": "s_50a9a79d42aa4d39b646f30550f9073d",
-      "ts": 0.0015253750025294721,
+      "id": "evt_d6060cb39f5d4af9b4d69c3ceb1e329d",
+      "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
+      "ts": 0.0019295408856123686,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_13653caefbd54aac86ae61eb2dd528d8",
-      "session": "s_50a9a79d42aa4d39b646f30550f9073d",
-      "ts": 0.0016045409720391035,
+      "id": "evt_8e9bd18cf2b34cc58dea17f638730ccc",
+      "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
+      "ts": 0.0020064578857272863,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -165,18 +166,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_c2e2f019c59d4218bf70a942585f4eb3",
-      "session": "s_50a9a79d42aa4d39b646f30550f9073d",
-      "ts": 0.0016493329894728959,
+      "id": "evt_9a53bfba7e204223b8b9fd250851d67e",
+      "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
+      "ts": 0.0021323328837752342,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_fe5f63af198b4845ac81a3a05b9c7c96",
-      "session": "s_50a9a79d42aa4d39b646f30550f9073d",
-      "ts": 0.0016676659579388797,
+      "id": "evt_df16ae85556a43078bdb890fefb9bbb8",
+      "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
+      "ts": 0.002143999794498086,
       "data": {
         "cmds": [
           {
@@ -191,12 +192,12 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_7709fe7410af4d1dba7b842e13fb18af",
-      "session": "s_50a9a79d42aa4d39b646f30550f9073d",
-      "ts": 0.0018556659924797714,
+      "id": "evt_408b34f02bc64f65afd0c3bd383cb557",
+      "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
+      "ts": 0.002251790836453438,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 0.8,
+        "obs": 1.0,
         "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
@@ -207,9 +208,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_574f5aef8b6f45a7b341fa37bdd88883",
-      "session": "s_50a9a79d42aa4d39b646f30550f9073d",
-      "ts": 0.0019140829681418836,
+      "id": "evt_c711b2d32bcc46f1ac205bc3c3410ff4",
+      "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
+      "ts": 0.0023978748358786106,
       "data": {
         "task_id": 1,
         "title": "remember that I like dark mode",
@@ -220,9 +221,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_04bd663746f5464dafbe3e0fbb4c64a0",
-      "session": "s_50a9a79d42aa4d39b646f30550f9073d",
-      "ts": 0.002159958006814122,
+      "id": "evt_08a44c4fb0f642b480ebbffe324fdbd3",
+      "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
+      "ts": 0.002781457966193557,
       "data": {
         "task_id": 1,
         "title": "remember that I like dark mode",
@@ -233,9 +234,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_461559a02d1345b1b281bbbec3627fc7",
-      "session": "s_50a9a79d42aa4d39b646f30550f9073d",
-      "ts": 0.0021795000066049397,
+      "id": "evt_a9c72176cf28415ebb02215c291e31f7",
+      "session": "s_8fb3fc55aa5841dfb99c09bff0f74c2e",
+      "ts": 0.002960832789540291,
       "data": {
         "label": "Listening"
       }

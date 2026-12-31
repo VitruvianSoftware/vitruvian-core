@@ -150,6 +150,15 @@ package final class AppSwitcher: ObservableObject {
     private var sessionItems: [SwitcherItem] = []
     private var sessionWindowServerSnapshot: SwitcherWindowServerSnapshot?
 
+    /// Keep the first main-thread sample through inventory callbacks and activation.
+    private struct SessionOrigin {
+        let generation: UInt64
+        let pid: pid_t
+        let regularBundleIdentifier: String?
+        let displayScope: WindowEnumerator.DisplayScope?
+    }
+    private var sessionOrigin: SessionOrigin?
+
     // The tap lives on a dedicated thread: an active keyDown tap makes the
     // window server hold every keystroke in the login session until this
     // process answers, so the callback must never queue behind main-thread
@@ -238,6 +247,7 @@ package final class AppSwitcher: ObservableObject {
     /// Fires while the pointer stays on the last visible overflow icon.
     private var iconRowEdgeHoverWork: DispatchWorkItem?
     private var iconRowEdgeHoverIndex: Int?
+    private var previewCaptureTask: Task<Void, Never>?
     private var pendingPreviewUpdates: [CGWindowID: CGImage] = [:]
     private var previewBatchWorkItem: DispatchWorkItem?
 
@@ -282,10 +292,13 @@ package final class AppSwitcher: ObservableObject {
 
     private init() {
         SessionActivity.shared.onChange { [weak self] _ in self?.syncWithPreferences() }
-        windowInventory.onReady = { [weak self] in
-            guard let self,
-                  let generation = self.routeLock.withLock({ self.routePendingSessionStart?.generation }) else { return }
-            self.beginPendingSession(generation: generation)
+        windowInventory.onReady = { [weak self] items in
+            guard let self else { return }
+            if let generation = self.routeLock.withLock({ self.routePendingSessionStart?.generation }) {
+                self.beginPendingSession(generation: generation)
+            } else {
+                self.updateSessionTitles(from: items)
+            }
         }
     }
 
@@ -341,6 +354,7 @@ package final class AppSwitcher: ObservableObject {
             let panel = ensurePanel()
             panel.contentViewController?.view.layoutSubtreeIfNeeded()
             if !capturesPreviews {
+                cancelSessionPreviews()
                 WindowPreviewProvider.shared.stopWarming()
             } else {
                 WindowPreviewProvider.shared.startWarming()
@@ -994,7 +1008,8 @@ package final class AppSwitcher: ObservableObject {
             guard match != nil || hasPendingStart else {
                 return Unmanaged.passUnretained(event)
             }
-            guard let claim = claimPendingKey(match: match, secureInputReplay: secureInputReplay) else {
+            let isEscape = hasPendingStart && event.getIntegerValueField(.keyboardEventKeycode) == KeyCode.escape
+            guard let claim = claimPendingKey(match: match, isEscape: isEscape, secureInputReplay: secureInputReplay) else {
                 return Unmanaged.passUnretained(event)
             }
             switch claim.decision {
@@ -1024,12 +1039,14 @@ package final class AppSwitcher: ObservableObject {
     /// The window scan can hand the keyboard back while the tap is matching
     /// a shortcut. Check ownership under the same lock that claims the press.
     nonisolated private func claimPendingKey(match: (shortcut: GlobalShortcut, scope: SwitcherSessionScope, reversed: Bool)?,
+                                             isEscape: Bool = false,
                                              secureInputReplay: Bool) -> (decision: SwitcherPendingKeyDecision, generation: UInt64?)? {
         routeLock.withLock {
             guard routeCanStartSession, !routeCapturing, !routeYieldsToExclusiveFullscreen else { return nil }
             let decision = SwitcherSupport.pendingKeyDecision(
                 sessionIsActive: routeSessionActive, hasPendingStart: routePendingSessionStart != nil,
-                commitWhenReady: routePendingSessionStart?.commitWhenReady ?? false, matchesShortcut: match != nil)
+                commitWhenReady: routePendingSessionStart?.commitWhenReady ?? false, matchesShortcut: match != nil,
+                isEscape: isEscape)
             if decision == .cancelAndSwallow {
                 routePendingSessionStart = nil
                 secureInputReplays.invalidate()
@@ -1264,22 +1281,39 @@ package final class AppSwitcher: ObservableObject {
             ) else { return nil }
             return routePendingSessionStart
         }) else { return }
+        let origin: SessionOrigin
+        if let captured = sessionOrigin, captured.generation == generation {
+            origin = captured
+        } else {
+            guard let app = NSWorkspace.shared.frontmostApplication else {
+                discardPendingSessionStart(generation: generation)
+                return
+            }
+            let pid = app.processIdentifier
+            let useAppBundle = requested.scope == .frontmostApp
+                && (app.activationPolicy == .regular || pid == ProcessInfo.processInfo.processIdentifier)
+            origin = SessionOrigin(generation: generation, pid: pid,
+                                   regularBundleIdentifier: useAppBundle ? app.bundleIdentifier : nil,
+                                   displayScope: currentDisplayScope)
+            sessionOrigin = origin
+        }
+        if requested.scope == .frontmostApp,
+           windowInventory.excludesFrontmostApp(pid: origin.pid, regularBundleIdentifier: origin.regularBundleIdentifier) {
+            discardPendingSessionStart(generation: generation)
+            return
+        }
         guard guardSecureInputActions(for: requested.shortcut) else {
             discardPendingSessionStart(generation: generation)
             return
         }
-        guard let sourceApplication = NSWorkspace.shared.frontmostApplication else {
-            discardPendingSessionStart(generation: generation)
-            return
-        }
-        let reportedFrontPID = sourceApplication.processIdentifier
         guard windowInventory.readyForSession(currentSpaceOnly: UserDefaults.standard[Preferences.switcherCurrentSpaceOnly]) else { return }
-        let selection = windowInventory.selection(
+        guard let selection = windowInventory.selection(
+            for: generation,
             scope: requested.scope,
-            frontmostPID: reportedFrontPID,
-            displayScope: currentDisplayScope)
+            frontmostPID: origin.pid,
+            displayScope: origin.displayScope) else { return }
         finishPendingSession(generation: generation,
-                             reportedFrontPID: reportedFrontPID,
+                             reportedFrontPID: origin.pid,
                              focusedSourceWindowID: selection.focusedWindowID,
                              windows: selection.list.items,
                              sourceItems: selection.list.sourceItems,
@@ -1380,15 +1414,7 @@ package final class AppSwitcher: ObservableObject {
             return
         }
         scheduleShowPanel { [weak self] in
-            guard let self, self.capturesPreviews, self.sessionActive,
-                  self.routeLock.withLock({ self.sessionStartGeneration == generation }) else { return }
-            WindowPreviewProvider.shared.refreshPreviews(for: list, maxPixelSize: 640 * PreviewSizing.switcherScale,
-                                                        excludedAppsKey: DefaultsKey.switcherPreviewExcludedApps) { [weak self] windowID, image in
-                guard let self, self.sessionActive,
-                      self.routeLock.withLock({ self.sessionStartGeneration == generation }),
-                      self.sessionItems.contains(where: { $0.previewWindowID == windowID }) else { return }
-                self.enqueuePreviewUpdate(windowID: windowID, image: image)
-            }
+            self?.refreshSessionPreviews(for: list, generation: generation)
         }
     }
 
@@ -1401,6 +1427,7 @@ package final class AppSwitcher: ObservableObject {
                 generation: generation,
                 pendingGeneration: routePendingSessionStart?.generation
             ) else { return }
+            sessionOrigin = nil
             routePendingSessionStart = nil
             secureInputReplays.invalidate()
         }
@@ -1552,6 +1579,19 @@ package final class AppSwitcher: ObservableObject {
         isSearchPinned = true
         recomputeLayouts(for: windows)
         resizePanel()
+    }
+
+    private func updateSessionTitles(from current: [SwitcherItem]) {
+        guard sessionActive, let retitled = SwitcherSupport.adoptingTitles(from: current, in: sessionItems) else { return }
+        sessionItems = retitled
+        let previousIDs = windows.map(\.id)
+        applySearchFilter(preferredItemID: selectedItemID)
+        if !windows.lazy.map(\.id).elementsEqual(previousIDs) {
+            // A stationary pointer may now be over a different document.
+            hoveredWindowIndex = nil
+            hoverAnchor = NSEvent.mouseLocation
+            cancelIconRowEdgeHover()
+        }
     }
 
     private func applySearchFilter(preferredItemID: String?) {
@@ -1911,9 +1951,8 @@ package final class AppSwitcher: ObservableObject {
             .flatMap { id in windows.first { $0.id == id } }
         let source = sessionSourceContext
         let windowServerSnapshot = sessionWindowServerSnapshot
-        // A session can open without a source item (the app in front has no
-        // window left); the app in front still keeps the settling retry.
-        let handoffSourcePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        // The app that held the keyboard can be the source even without a listed window.
+        let handoffSourcePID = sessionOrigin?.pid
         let previousWindowID = sessionStartWindowID
         SwitcherSessionSteps.commit(
             selection,
@@ -1939,14 +1978,15 @@ package final class AppSwitcher: ObservableObject {
     }
 
     private func endSession() {
+        cancelSessionPreviews()
         stopObservingTermination()
         cancelLetterConfirmation()
         SwitcherAppIconCache.endSession()
         sessionActive = false
+        sessionOrigin = nil
         invalidateSecureInputReplays()
         pendingShow?.cancel()
         pendingShow = nil
-        cancelPendingPreviewBatch()
         panel?.orderOut(nil)
         unregisterSecureInputActionHotKeys()
         sessionItems = []
@@ -1977,6 +2017,21 @@ package final class AppSwitcher: ObservableObject {
         commitPendingForClose = false
     }
 
+    private func refreshSessionPreviews(for list: [SwitcherItem], generation: UInt64) {
+        guard capturesPreviews, sessionActive,
+              routeLock.withLock({ sessionStartGeneration == generation }) else { return }
+        previewCaptureTask?.cancel()
+        previewCaptureTask = WindowPreviewProvider.shared.refreshPreviews(
+            for: list, maxPixelSize: 640 * PreviewSizing.switcherScale,
+            excludedAppsKey: DefaultsKey.switcherPreviewExcludedApps
+        ) { [weak self] windowID, image in
+            guard let self, self.sessionActive,
+                  self.routeLock.withLock({ self.sessionStartGeneration == generation }),
+                  self.sessionItems.contains(where: { $0.previewWindowID == windowID }) else { return }
+            self.enqueuePreviewUpdate(windowID: windowID, image: image)
+        }
+    }
+
     private func enqueuePreviewUpdate(windowID: CGWindowID, image: CGImage) {
         pendingPreviewUpdates[windowID] = image
         guard previewBatchWorkItem == nil else { return }
@@ -1997,7 +2052,9 @@ package final class AppSwitcher: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: work)
     }
 
-    private func cancelPendingPreviewBatch() {
+    private func cancelSessionPreviews() {
+        previewCaptureTask?.cancel()
+        previewCaptureTask = nil
         previewBatchWorkItem?.cancel()
         previewBatchWorkItem = nil
         pendingPreviewUpdates.removeAll()

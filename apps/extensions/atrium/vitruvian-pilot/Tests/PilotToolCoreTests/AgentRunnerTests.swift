@@ -397,7 +397,7 @@ final class AgentRunnerTests: XCTestCase {
         var front: pid_t = 20
         var activated: [pid_t] = []
         ex.frontmostPID = { front }
-        ex.activateApp = { pid in activated.append(pid); front = pid }
+        ex.bringForward = { pid in activated.append(pid); front = pid }
         let click = [OSEvent(.mouseMove, x: 980, y: 690), OSEvent(.mouseDown, x: 980, y: 690), OSEvent(.mouseUp, x: 980, y: 690)]
         ex.activateBeforeClick = false
         ex.bringClickedAppForward(click)
@@ -423,7 +423,7 @@ final class AgentRunnerTests: XCTestCase {
         var front: pid_t = 20
         var postedBeforeActivation: Int?
         ex.frontmostPID = { front }
-        ex.activateApp = { pid in postedBeforeActivation = poster.log.count; front = pid }
+        ex.bringForward = { pid in postedBeforeActivation = poster.log.count; front = pid }
         let screen = DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 7680, heightPt: 2160, scale: 1)
         let out = ex.execute(.click(x: 980, y: 690, button: .left, count: 1),
                              mapping: Mapping(shotW: 7680, shotH: 2160, display: screen))

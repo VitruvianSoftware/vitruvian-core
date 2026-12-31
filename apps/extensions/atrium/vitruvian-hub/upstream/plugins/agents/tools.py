@@ -10,7 +10,7 @@ from . import edits
 LOCALES = Path(__file__).parent / "locales"
 ALIASES = {
     "bash": "Bash", "shell": "Bash", "powershell": "Bash", "run_shell_command": "Bash", "exec_command": "Bash",
-    "local_shell": "Bash", "local_shell_call": "Bash", "read_file": "Read", "view": "Read", "read": "Read",
+    "local_shell": "Bash", "local_shell_call": "Bash", "read_file": "Read", "view": "Read", "read": "Read", "view_image": "Read",
     "write_file": "Write", "write": "Write", "create": "Write", "edit": "Edit", "replace": "Edit", "apply_diff": "Edit",
     "str_replace_editor": "Edit", "str_replace_based_edit_tool": "Edit", "multiedit": "MultiEdit", "grep": "Grep",
     "rg": "Grep", "search_code": "Grep", "grep_search": "Grep", "search_file_content": "Grep", "glob": "Glob",
@@ -19,7 +19,7 @@ ALIASES = {
     "todowrite": "TodoWrite", "update_plan": "TodoWrite", "task": "Task", "skill": "Skill", "use_mcp_tool": "MCP",
     "web__run": "WebSearch",
 }
-HIDDEN = {"write_stdin", "view_image"}
+HIDDEN = {"write_stdin"}
 CODE_CALL = re.compile(r"\btools\.(\w+)\s*\(")
 CODE_ARG = re.compile(r"""\b(cmd|command|q|query|url|path)["']?\s*:\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`)""")
 WRAPPERS = re.compile(r"^(?:(?:/usr)?/bin/)?(?:ba|z)?sh\s+-l?c\s+|^(?:pwsh|powershell)(?:\.exe)?\s+(?:-NoProfile\s+)?-Command\s+", re.I)
@@ -63,6 +63,13 @@ def relative(file, cwd=""):
 
 def _file(args):
     return next((args[k] for k in ("file_path", "filePath", "absolute_path", "path", "notebook_path") if isinstance(args.get(k), str)), "")
+
+
+def shell_text(payload):
+    raw = payload.get("arguments") or payload.get("input") or payload.get("action")
+    if payload.get("name") == "exec" and isinstance(raw, str):
+        return "\n".join(m.group(2)[1:-1].replace("\\n", "\n") for m in CODE_ARG.finditer(raw) if m.group(1) in ("cmd", "command"))
+    return edits.command_of(_args(raw))
 
 
 def _code(script):
@@ -110,7 +117,7 @@ def describe(tool, raw=None, cwd=""):
         return (described, line, "terminal") if described else (line or t("agents.tool_runs_a_command"), "", "terminal")
     if name == "apply_patch" or (kind == "Edit" and isinstance(args.get("input"), str)):
         patch = edits.patch_text(args.get("input") or args.get("patch"))
-        files = [f for f, _ in edits.from_patch(patch)] if patch else []
+        files = [c.file for c in edits.from_patch(patch)] if patch else []
         if len(files) == 1:
             return t("agents.tool_edits", file=relative(files[0], cwd)), "", "type"
         if files:

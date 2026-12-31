@@ -69,7 +69,8 @@ export function droneAirspaceAnchorDegrees(polygons) {
   return { lon: lon / count, lat: lat / count };
 }
 
-function altitudeLine(row) {
+/** The height range of a zone in words, or null when neither limit is known. */
+export function airspaceAltitudeLine(row) {
   const lower = row.lowerAltitude;
   const upper = row.upperAltitude;
   if (lower && upper) return t('{lower} to {upper}', { lower, upper });
@@ -91,7 +92,7 @@ function placeLine(row) {
  */
 export function buildDroneAirspaceCard(row) {
   const facts = [row.type ? t(row.type) : row.typeCode].filter(Boolean);
-  const altitude = altitudeLine(row);
+  const altitude = airspaceAltitudeLine(row);
   if (altitude) facts.push(altitude);
   if (row.timesOfUse) facts.push(row.timesOfUse);
 

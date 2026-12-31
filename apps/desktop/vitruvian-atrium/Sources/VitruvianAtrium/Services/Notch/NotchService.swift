@@ -13,6 +13,7 @@ package struct NotchNotice: Equatable {
     package let title: String
     package let detail: String
     package let symbol: String
+    package var accessibilityDetail: String? = nil
     package var level: Double? = nil
     package var notification: NotchNotificationContent? = nil
     package var notificationID: UUID? = nil
@@ -87,7 +88,7 @@ package struct NotchNotice: Equatable {
     package var cameraGap: CGFloat { event == .battery ? 16 : readsFromEnds ? 6 : 0 }
 
     package var accessibilityText: String {
-        notification?.accessibilityText ?? [title, detail].filter { !$0.isEmpty }.joined(separator: ", ")
+        notification?.accessibilityText ?? [title, accessibilityDetail ?? detail].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     /// Room a closed notice keeps inside its curved ends, which a side as
@@ -112,11 +113,12 @@ package struct NotchNotice: Equatable {
     }
 
     // Spelled out because a memberwise initializer never leaves its module.
-    package init(event: NotchEvent, title: String, detail: String, symbol: String, level: Double? = nil, notification: NotchNotificationContent? = nil, notificationID: UUID? = nil, agent: AgentProvider? = nil, mascot: NotchMascotReaction? = nil, minimumWings: NotchNoticeWings = .zero) {
+    package init(event: NotchEvent, title: String, detail: String, symbol: String, accessibilityDetail: String? = nil, level: Double? = nil, notification: NotchNotificationContent? = nil, notificationID: UUID? = nil, agent: AgentProvider? = nil, mascot: NotchMascotReaction? = nil, minimumWings: NotchNoticeWings = .zero) {
         self.event = event
         self.title = title
         self.detail = detail
         self.symbol = symbol
+        self.accessibilityDetail = accessibilityDetail
         self.level = level
         self.notification = notification
         self.notificationID = notificationID
@@ -4424,9 +4426,10 @@ package final class NotchService: ObservableObject {
             show(NotchNotice(event: .agents, title: "\(provider.displayName) · \(window(limit))",
                              detail: text.limitRenewed, symbol: "arrow.clockwise", agent: provider, mascot: .celebrate))
             reactMascot(.celebrate)
-        case .budgetReached(let spent, _):
-            show(NotchNotice(event: .agents, title: text.budgetTitle, detail: AgentFormat.cost(spent),
-                             symbol: "dollarsign.circle.fill"))
+        case .budgetReached(let spent, _, let partial):
+            let amount = AgentFormat.cost(spent, partial: partial)
+            show(NotchNotice(event: .agents, title: text.budgetTitle, detail: amount, symbol: "dollarsign.circle.fill",
+                             accessibilityDetail: text.costDescription(amount, partial: partial)))
         }
     }
 

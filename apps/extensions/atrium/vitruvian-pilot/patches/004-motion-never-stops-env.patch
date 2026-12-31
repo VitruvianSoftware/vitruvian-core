@@ -1,8 +1,7 @@
 diff --git a/app/Sources/FreefallCore/Safety.swift b/app/Sources/FreefallCore/Safety.swift
-index 0000000..0000000 100644
 --- a/app/Sources/FreefallCore/Safety.swift
 +++ b/app/Sources/FreefallCore/Safety.swift
-@@ -102,6 +102,10 @@ public struct InputArbiter: Sendable {
+@@ -102,6 +102,10 @@
      /// window to the newest one before motion counts; 0 = any distance.
      /// Without locations on the events the count alone decides.
      public var minTravel = 0.0
@@ -13,7 +12,7 @@ index 0000000..0000000 100644
      private var moves: [(time: Double, x: Double?, y: Double?)] = []
      public private(set) var lastUserInput: Double?
      /// Modifier state from the last untagged `flagsChanged` event that
-@@ -141,6 +145,7 @@ public struct InputArbiter: Sendable {
+@@ -141,6 +145,7 @@
          case .keyDown, .mouseDown, .scroll, .mouseDrag, .flagsChanged:
              return .interrupt
          case .mouseMove:

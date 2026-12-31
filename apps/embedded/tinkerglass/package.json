@@ -1,7 +1,7 @@
 {
   "name": "tinkerglass",
   "private": true,
-  "version": "0.3.4",
+  "version": "0.3.5",
   "type": "module",
   "license": "AGPL-3.0-or-later",
   "description": "Install, configure and run mods on the DJI Goggles 3 over USB",
@@ -50,11 +50,13 @@
     "@yume-chan/stream-extra": "^2.6.1",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
+    "commander": "^15.1.0",
     "fflate": "^0.8.3",
+    "koffi": "^3.5.0",
     "semver": "^7.7.2"
   },
   "optionalDependencies": {
-    "koffi": "^3.5.0",
+    "sharp": "^0.35.6",
     "usb": "^2.19.2"
   }
 }

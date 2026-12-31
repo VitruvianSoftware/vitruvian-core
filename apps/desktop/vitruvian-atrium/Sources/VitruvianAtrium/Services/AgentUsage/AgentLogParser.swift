@@ -30,6 +30,24 @@ package enum AgentLogEntry: Equatable {
     case reset(Date)
 }
 
+/// A reply without usable counters, identified across stream updates and transcript copies.
+package struct CursorUnmeteredResponse: Equatable {
+    package var minute: Int?
+    package var model = ""
+    package var undatedThrough: Date?
+
+    package var observation: Date {
+        minute.map { Date(timeIntervalSince1970: Double($0) * 60) } ?? undatedThrough ?? .distantPast
+    }
+
+    // Spelled out because a memberwise initializer never leaves its module.
+    package init(minute: Int? = nil, model: String = "", undatedThrough: Date? = nil) {
+        self.minute = minute
+        self.model = model
+        self.undatedThrough = undatedThrough
+    }
+}
+
 /// Per-file context carried from line to line.
 package struct AgentLogState: Equatable {
     package var session = ""
@@ -63,11 +81,20 @@ package struct AgentLogState: Equatable {
     package var copilotReportedRequests: [String: Int] = [:]
     package var copilotTurnID: String?
     package var copilotFinalResponse = false
-    /// Cursor's transcript has no message IDs. The ordinal and optional
-    /// prompt timestamp identify the turn when Cursor rewrites the file.
+    /// The prompt ordinal and optional timestamp identify the turn when Cursor rewrites the file.
     package var cursorPromptCount = 0
     package var cursorPromptTimestamp: Date?
     package var cursorLastActivity: Date?
+    /// Absolute minutes with an explicitly dated reply that supplied no usable counters.
+    package var cursorUnmeteredMinutes = IndexSet()
+    /// Latest dated gap for each model explicitly named by an unmetered reply.
+    package var cursorUnmeteredModelMinutes: [String: Int] = [:]
+    /// A file observation only bounds an undated reply; it cannot place it in a chart cell.
+    package var cursorUndatedResponseThrough: Date?
+    /// An identified reply can report counters in a later update or a second copy.
+    package private(set) var cursorUnmeteredResponses: [String: CursorUnmeteredResponse] = [:]
+    /// Derived from the responses; a usual append need not inspect them all for expiry.
+    package private(set) var cursorEarliestUnmeteredResponse: Date?
     /// The parent session when a database row belongs to a subagent.
     package var parentSession = ""
     /// OpenCode stores all sessions in one database, tracking per-session state.
@@ -91,6 +118,44 @@ package struct AgentLogState: Equatable {
         self.codexTotalsSession = codexTotalsSession
         self.parentSession = parentSession
         self.openCodeSessions = openCodeSessions
+    }
+
+    package mutating func setUnmeteredResponse(_ response: CursorUnmeteredResponse?, id: String) {
+        let previous = cursorUnmeteredResponses[id]
+        guard previous != response else { return }
+        cursorUnmeteredResponses[id] = response
+        if let previous, previous.observation == cursorEarliestUnmeteredResponse,
+           response.map({ $0.observation > previous.observation }) ?? true {
+            cursorEarliestUnmeteredResponse = cursorUnmeteredResponses.values.lazy.map(\.observation).min()
+        } else if let response {
+            cursorEarliestUnmeteredResponse = min(cursorEarliestUnmeteredResponse ?? response.observation, response.observation)
+        }
+    }
+
+    package mutating func restoreUnmeteredResponses(_ responses: [String: CursorUnmeteredResponse]) {
+        cursorUnmeteredResponses = responses
+        cursorEarliestUnmeteredResponse = responses.values.lazy.map(\.observation).min()
+    }
+
+    @discardableResult
+    package mutating func dropCursorCoverage(before horizon: Date) -> Bool {
+        var changed = false
+        let cutoff = Int((horizon.timeIntervalSince1970 / 60).rounded(.down))
+        if let first = cursorUnmeteredMinutes.first, first < cutoff {
+            cursorUnmeteredMinutes.remove(integersIn: 0..<cutoff)
+            cursorUnmeteredModelMinutes = cursorUnmeteredModelMinutes.filter { $0.value >= cutoff }
+            changed = true
+        }
+        let firstMinute = Date(timeIntervalSince1970: Double(cutoff) * 60)
+        if let earliest = cursorEarliestUnmeteredResponse, earliest < firstMinute {
+            restoreUnmeteredResponses(cursorUnmeteredResponses.filter { $0.value.observation >= firstMinute })
+            changed = true
+        }
+        if let through = cursorUndatedResponseThrough, through < horizon {
+            cursorUndatedResponseThrough = nil
+            return true
+        }
+        return changed
     }
 }
 

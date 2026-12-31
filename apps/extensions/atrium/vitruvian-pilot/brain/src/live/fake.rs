@@ -80,6 +80,7 @@ pub struct FakeBackend {
     silence_s: f64,
     think: Duration,
     full_duplex: bool,
+    late_user_transcripts: bool,
     tx: mpsc::UnboundedSender<LiveEvent>,
     rx: tokio::sync::Mutex<mpsc::UnboundedReceiver<LiveEvent>>,
     state: Mutex<State>,
@@ -95,6 +96,7 @@ impl FakeBackend {
             silence_s: f64::from(silence_ms) / 1000.0,
             think: Duration::ZERO,
             full_duplex: false,
+            late_user_transcripts: false,
             tx,
             rx: tokio::sync::Mutex::new(rx),
             state: Mutex::new(State {
@@ -113,6 +115,12 @@ impl FakeBackend {
     /// A full-duplex model: no `interrupted`, no cancelled calls of its own.
     pub fn duplex(mut self) -> FakeBackend {
         self.full_duplex = true;
+        self
+    }
+
+    /// Behave like OpenAI Realtime input transcription for verdict wait tests.
+    pub fn late_transcripts(mut self) -> FakeBackend {
+        self.late_user_transcripts = true;
         self
     }
 
@@ -169,6 +177,9 @@ impl Backend for FakeBackend {
     fn full_duplex(&self) -> bool {
         self.full_duplex
     }
+    fn late_user_transcripts(&self) -> bool {
+        self.late_user_transcripts
+    }
 
     fn connect<'a>(
         &'a self,
@@ -211,6 +222,7 @@ impl Backend for FakeBackend {
                 self.push(LiveEvent::TranscriptIn {
                     text: format!("(utterance {})", s.utterance + 1),
                     is_final: true,
+                    last: None,
                 });
                 let reply = s.script.get(s.utterance).cloned();
                 s.utterance += 1;

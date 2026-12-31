@@ -194,6 +194,7 @@ rust_test(
         ":plugin_files",
         "//apps/suites/vitruvian-relay/connector/dc:package.json",
         "//apps/suites/vitruvian-relay/connector/dc:pnpm-lock.yaml",
+        "//apps/suites/vitruvian-relay/connector/setup:ask-keys.list",
         "//apps/suites/vitruvian-relay/relay:deploy/chart/values.yaml",
         "//gitops/argocd/platform/relay:values.yaml",
         "//tools/ci:chart-render/vitruvian-relay.values.yaml",

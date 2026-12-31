@@ -88,6 +88,7 @@ export function createVesselLayer({ source, services, options = {} } = {}) {
     setSourceLabel: (source) => {
       layer.source = source;
     },
+    invalidatePanel: () => vesselState._panel?.invalidate(),
     followsClock: () => followsClock(vesselState),
     timedAnswer: snapshotAnswer,
     reloadAtClock: () => vesselState.timeline.reload(),
@@ -97,6 +98,9 @@ export function createVesselLayer({ source, services, options = {} } = {}) {
     id: 'ais-live-vessels',
     clock: worldClock,
     source: () => vesselState._source,
+    onModeChange: () => {
+      if (vesselState.state.feed.countCap) vesselState._panel?.invalidate();
+    },
     load: (atMs, { signal, replace, quiet, applying }) =>
       parts.ingestion.loadAt(atMs, { signal, replace, quiet, applying }),
     clear: () => {
@@ -109,6 +113,9 @@ export function createVesselLayer({ source, services, options = {} } = {}) {
       state.feed.count = state.records.all.length;
       state.feed.lastUpdate = null;
       state.feed.loadedCountArea = undefined;
+      const hadCap = Boolean(state.feed.countCap);
+      state.feed.countCap = null;
+      if (hadCap) vesselState._panel?.invalidate();
     },
     resumeLive: () => parts.ingestion.resumeLive(vesselState.state.viewer),
   });

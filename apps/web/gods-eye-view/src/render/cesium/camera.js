@@ -276,6 +276,7 @@ export function createCesiumCamera({
       applyFov();
       // Measured already, unless the scene has no `preUpdate`.
       measureChanged();
+      following?.showLift();
       cameraEvents.stepMoveDetection(now());
       measured = false;
     }),
@@ -527,6 +528,12 @@ export function createCesiumCamera({
       return following?.followFramed ?? false;
     },
     followOffset: following?.followOffset ?? NO_FOLLOW_OFFSET,
+    get followLift() {
+      return following?.lift ?? 0;
+    },
+    set followLift(lift) {
+      if (following) following.lift = lift;
+    },
     controls: controlsPart.controls,
     release() {
       command('release');
@@ -749,6 +756,8 @@ export function createCesiumCamera({
     up: { ...pose.up },
     right: { ...pose.right },
   });
+  if (capabilities && !capabilities.has('followLift'))
+    delete cameraPort.followLift;
   // The memoised pose's height: nothing made while the camera stands.
   if (!capabilities || capabilities.has('eyeHeight'))
     cameraPort.eyeHeight = () => sharedPose().height;

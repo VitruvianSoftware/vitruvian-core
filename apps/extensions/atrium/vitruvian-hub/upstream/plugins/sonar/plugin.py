@@ -23,11 +23,12 @@ MIX = field("mix", "sonar.mix", kind="select", choices=MIXES, default="monitorin
 
 class Sonar(Plugin):
     id = "sonar"
+    keywords = ["Arctis", "Sonar"]
     name = "sonar.steelseries_sonar" if WINDOWS else "sonar.steelseries_arctis"
     icon = "steelseries"
     description = "sonar.volume_and_mute_for_each_sonar" if WINDOWS else "sonar.volume_and_mute_for_each_channel_of"
     interval = 1
-    on_demand = True
+    on_demand = shown_only = True
     presets = (
         [slider(label, icon, "sonar.volume", channel=channel, mix="monitoring")
          for channel, label, icon in (("master", "sonar.master", "volume"), ("game", "sonar.game", "gamepad"), ("chatRender", "sonar.chat", "chat"),

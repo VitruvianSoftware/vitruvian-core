@@ -9,9 +9,11 @@ from .. import elevate, i18n, pulse, xdg
 from . import input as linput
 from .. import dbus
 from ..appwatch import AppWatch
+from ..focus import whole
 from ..capture import Capture
 from ..api import Plugin, action, button, control, field, slider
 from ..pc.integration import SETTINGS as PC_SETTINGS, PcIntegration
+from ..pc.windowing import PRESETS as WINDOW_PRESETS
 
 SETTINGS_PAGES = [["", "core.home"], ["sound", "core.sound"], ["display", "core.display"], ["bluetooth", "core.bluetooth_devices"],
                   ["network", "core.network"], ["windowsupdate", "core.system_updates"], ["nightlight", "core.night_light"],
@@ -51,7 +53,7 @@ def flatpaks_running():
 
 
 def running_processes():
-    names = {(p.info["name"] or "").lower() for p in psutil.process_iter(["name"])}
+    names = {whole(p.info["name"]).lower() for p in psutil.process_iter(["name"])}
     if any(a["flatpak"] for a in _app_list()):
         names |= flatpaks_running()
     return names
@@ -75,7 +77,7 @@ def running_apps():
 def process_list():
     found = {}
     for p in psutil.process_iter(["name", "exe"]):
-        name = p.info["name"]
+        name = whole(p.info["name"])
         if name:
             entry = found.setdefault(name, {"name": name, "count": 0, "exe": ""})
             entry["count"] += 1
@@ -149,6 +151,7 @@ def _launch(*cmd):
 
 class Linux(PcIntegration, Capture, Plugin):
     id = "windows"
+    keywords = ["Linux"]
     name = "core.computer"
     icon = "monitor"
     description = "core.apps_volume_power_system_shortcuts_and"
@@ -165,6 +168,7 @@ class Linux(PcIntegration, Capture, Plugin):
         button("core.app", "app", "windows.app", mode="toggle", path="", process=""),
         button("core.folder_or_website", "folder", "windows.open", target=""),
         button("core.command", "terminal", "windows.command", cmd=""),
+        *WINDOW_PRESETS,
     ]
 
     async def start(self):
@@ -175,18 +179,22 @@ class Linux(PcIntegration, Capture, Plugin):
     async def poll(self):
         elevate.watch(self.host.deck)
         out = {"running": await self.apps.state(self.host.deck)}
-        try:
-            out["volume"], out["muted"] = await master_volume()
-        except Exception:
-            pass
-        try:
-            _, out["mic_muted"] = await master_volume(microphone=True)
-        except Exception:
-            pass
-        try:
-            out["audio"] = {await pulse.default("sink"): True, await pulse.default("source"): True}
-        except Exception:
-            pass
+        volume, microphone, devices = self.audio_wanted()
+        if volume:
+            try:
+                out["volume"], out["muted"] = await master_volume()
+            except Exception:
+                pass
+        if microphone:
+            try:
+                _, out["mic_muted"] = await master_volume(microphone=True)
+            except Exception:
+                pass
+        if devices:
+            try:
+                out["audio"] = {await pulse.default("sink"): True, await pulse.default("source"): True}
+            except Exception:
+                pass
         return await self.pc_poll(out)
 
     async def stop(self):
@@ -198,9 +206,15 @@ class Linux(PcIntegration, Capture, Plugin):
     async def _audio_devices(self, req):
         return web.json_response(await self.audio_devices(req.query.get("kind")))
 
+    async def audio_defaults(self):
+        speaker = await pulse.default("sink")
+        found = {"pc": next((n for n in await pulse.nodes("sinks") if n["name"] == speaker), None),
+                 "mic": await pulse.twin(await pulse.default("source"))}
+        return {key: n and (n["name"], n["description"] or n["name"]) for key, n in found.items()}
+
     async def audio_devices(self, kind=None):
-        outputs, inputs = ([(n["name"], n["description"] or n["name"]) for n in await pulse.nodes(nodes) if not n["monitor"]]
-                           for nodes in ("sinks", "sources"))
+        outputs, inputs = [[(n["name"], n["description"] or n["name"]) for n in await pulse.nodes(nodes) if not n["monitor"]]
+                           for nodes in ("sinks", "sources")]
         groups = (("output", outputs, "core.outputs", "speaker"), ("input", inputs, "core.microphones", "mic"))
         return [{"value": value, "label": label, "group": i18n.t(group), "icon": icon}
                 for name, devices, group, icon in groups if kind in (None, name) for value, label in devices]

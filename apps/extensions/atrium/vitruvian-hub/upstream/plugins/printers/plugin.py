@@ -347,6 +347,7 @@ class Printer:
 
 class Printers(Plugin):
     id = "printers"
+    keywords = ["Bambu Lab", "Klipper", "OctoPrint", "Moonraker"]
     scope = "network"
     name = "printers.name"
     description = "printers.description"
@@ -547,7 +548,8 @@ class Printers(Plugin):
             status, body = await self._get(p, "/server/files/metadata?filename=" + quote(filename))
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError, PermissionError):
             return now + META_RETRY
-        p.meta = obj(body, "result") if status == 200 else None
+        found = obj(body, "result") if status == 200 else {}
+        p.meta = {k: found.get(k) for k in ("estimated_time", "layer_count")}
         return 0
 
     async def _read_octoprint(self, p):

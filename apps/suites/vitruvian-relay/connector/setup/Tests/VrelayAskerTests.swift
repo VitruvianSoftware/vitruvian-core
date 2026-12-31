@@ -36,9 +36,10 @@ final class VrelayAskerTests: XCTestCase {
     }
 
     func testEveryExitButSixtyFourMeansReadTheRowAgain() async throws {
-        // 0 asked and answered; 1 agent not running; 2 not taken or answered in time; 74 couldn't write;
+        // 0 asked and answered; 1 agent not running; 2 not taken or answered in time;
+        // 3 the agent lost the request; 74 couldn't write;
         // 75 another request waiting; 129, 130, 143 cancelled by a signal.
-        for status: Int32 in [0, 1, 2, 74, 75, 129, 130, 143] {
+        for status: Int32 in [0, 1, 2, 3, 74, 75, 129, 130, 143] {
             let opened = OpenedURLs()
             let handled = await asker(FakeRunner(status: status), opened: opened).askHelper(try row("vrelay.desktop"))
             XCTAssertTrue(handled, "exit \(status)")
@@ -69,8 +70,8 @@ final class VrelayAskerTests: XCTestCase {
         XCTAssertEqual(
             runner.calls.map(\.arguments),
             [
-                ["permissions", "--ask", "desktop"], ["permissions", "--ask", "documents"],
-                ["permissions", "--ask", "downloads"], ["permissions", "--ask", "applescript"],
+                ["permissions", "--ask", "desktop_folder"], ["permissions", "--ask", "documents_folder"],
+                ["permissions", "--ask", "downloads_folder"], ["permissions", "--ask", "automation"],
             ])
     }
 

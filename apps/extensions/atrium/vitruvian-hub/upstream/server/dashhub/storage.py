@@ -19,6 +19,8 @@ def _authorize(action, arg1, arg2, db, source):
 
 
 def _connect(path):
+    path.touch(mode=0o600)  # it may hold sign-ins
+    path.chmod(0o600)
     db = sqlite3.connect(path, isolation_level=None)
     try:
         db.execute("PRAGMA journal_mode=WAL")
@@ -75,7 +77,7 @@ class Storage:
     async def set(self, key, value):
         if not isinstance(key, str):
             raise TypeError("storage keys are strings")
-        text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        text = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace").decode()
         await self._run(self._rows, f"INSERT INTO {KV} VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, text))
 
     async def delete(self, key):

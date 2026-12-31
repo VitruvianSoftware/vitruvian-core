@@ -316,6 +316,21 @@ DECODE = [
     P(with_(GOOD_ACTIONS, rows=[[0, 0, 0, 0, float("inf")]])),
     P(with_(GOOD_ACTIONS, rows=[(1, 2, 3, 4, 5)])),
     P(with_(GOOD_ACTIONS, rows=[[0, 0, 0, 0, 0]], step_status="bad")),
+    P(with_(GOOD_CONFIG, play={**GOOD_CONFIG["play"], "button_threshold": 2.0})),
+    P(with_(GOOD_CONFIG, play={**GOOD_CONFIG["play"], "button_threshold": -0.5})),
+    P(with_(GOOD_CONFIG, play={**GOOD_CONFIG["play"], "scroll_threshold": 5.0})),
+    P(with_(GOOD_CONFIG, play={**GOOD_CONFIG["play"], "cursor_deadzone": -1.0})),
+    P(with_(GOOD_CONFIG, play={**GOOD_CONFIG["play"], "scroll_gain": 1e9})),
+    P(with_(GOOD_CONFIG, play={**GOOD_CONFIG["play"], "scroll_gain": -2.0})),
+    P(with_(GOOD_CONFIG, play={**GOOD_CONFIG["play"], "scroll_gain": 0.0})),
+    P(with_(GOOD_ACTIONS, rows=[[5.0, 0.5, 0, 0, 0]])),
+    P(with_(GOOD_ACTIONS, rows=[[-0.1, 0.5, 0, 0, 0]])),
+    P(with_(GOOD_ACTIONS, rows=[[0.5, 1.5, 0, 0, 0]])),
+    P(with_(GOOD_ACTIONS, rows=[[0.5, 0.5, 2.0, 0, 0]])),
+    P(with_(GOOD_ACTIONS, rows=[[0.5, 0.5, 0, -1.0, 0]])),
+    P(with_(GOOD_ACTIONS, rows=[[0.5, 0.5, 0, 0, 3.0]])),
+    P(with_(GOOD_ACTIONS, rows=[[0.5, 0.5, 0, 0, -1.5]])),
+    P(with_(GOOD_ACTIONS, rows=[[0.5, 0.5, 0, 0, -1.0], [0.5, 0.5, 0, 0, -0.6]])),
     P(with_(GOOD_ACTIONS, first_frame_id=9)),
     P(with_(GOOD_ACTIONS, first_frame_id=8)),
     P(with_(GOOD_ACTIONS, session_id="s 1")),
@@ -395,6 +410,8 @@ CLASSIFY = [
     ([R(s=0.5)], False, 0.5, 0.5, 0.5),
     ([R(s=0.9)], False, 0.5, 0.5, 3.0),
     ([R(s=-0.9)], False, 0.5, 0.5, 0.25),
+    ([R(s=1.0)] * 64, False, 0.5, 0.5, 100.0),
+    ([R(s=-1.0)] * 64, False, 0.5, 0.5, 100.0),
 ]
 TO_PX = [
     (0, 0, [0, 0, 100, 50]),
@@ -538,6 +555,12 @@ SPECS = [
     ("dexter", "ws://127.0.0.1/ws", False, "0x1,0,1,1"),
     ("dexter", "ws://127.0.0.1/ws", False, "1_,0,1,1"),
     ("dexter", "ws://127.0.0.1/ws", False, "-0,+0,- 1,1"),
+    ("dexter", "ws://127.0.0.1/ws", False, "300,220,100,80"),
+    ("dexter", "ws://127.0.0.1/ws", False, "100,220,300,80"),
+    ("dexter", "ws://127.0.0.1/ws", False, "100,80,100,220"),
+    ("dexter", "ws://127.0.0.1/ws", False, "100,80,300,80"),
+    ("dexter", "ws://127.0.0.1/ws", False, "-5,0,100,100"),
+    ("dexter", "ws://127.0.0.1/ws", False, "0,0,0,0"),
 ]
 
 

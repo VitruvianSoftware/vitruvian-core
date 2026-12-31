@@ -1,0 +1,448 @@
+{
+  "scenario": {
+    "name": "bg_routine_no_fresh_frame",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "Mail",
+      "capabilities": [
+        "ax.query",
+        "ax.elements",
+        "live",
+        "voice.out",
+        "routines"
+      ],
+      "mode": "background",
+      "modes": ["dry-run", "background"],
+      "capture": "app"
+    },
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Archive"
+          },
+          {
+            "n": 2,
+            "role": "AXButton",
+            "x": 30,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Send"
+          },
+          {
+            "n": 3,
+            "role": "AXSearchField",
+            "x": 60,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "title": "Search messages"
+          },
+          {
+            "n": 4,
+            "role": "AXButton",
+            "x": 2,
+            "y": 20,
+            "w": 20,
+            "h": 10,
+            "title": "Delete",
+            "enabled": false
+          },
+          {
+            "n": 5,
+            "role": "AXStaticText",
+            "x": 2,
+            "y": 40,
+            "w": 60,
+            "h": 10,
+            "title": "Inbox"
+          }
+        ]
+      }
+    ],
+    "replies": ["done \"unused\""],
+    "routines_set": {
+      "routines": [
+        {
+          "name": "Archive",
+          "plan": {
+            "request": "search invoices then archive the first one",
+            "target": "Mail",
+            "steps": [
+              {
+                "action": "type",
+                "role": "AXSearchField",
+                "label": "Search messages",
+                "word": 2
+              },
+              {
+                "action": "press",
+                "role": "AXButton",
+                "label": "Archive"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "text": "run archive"
+  },
+  "app_notes_file": null,
+  "client": [
+    {
+      "type": "session.create",
+      "data": {
+        "client": "Freefall.app/0.3",
+        "displays": [
+          {
+            "id": 1,
+            "width_pt": 1512,
+            "height_pt": 982,
+            "scale": 2,
+            "origin": [0, 0]
+          }
+        ],
+        "modes": ["dry-run", "background"],
+        "mode": "background",
+        "input_backend": "dry-run",
+        "capabilities": [
+          "ax.query",
+          "ax.elements",
+          "live",
+          "voice.out",
+          "routines"
+        ],
+        "target_app": "Mail",
+        "capture": "app"
+      }
+    },
+    {
+      "binary": {
+        "kind": 1,
+        "ts": 0.5,
+        "seq": 17,
+        "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
+      }
+    },
+    {
+      "type": "media.frame.meta",
+      "id": "evt_c2",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 0.1,
+      "data": {
+        "seq": 17,
+        "width": 128,
+        "height": 96,
+        "display": 1,
+        "scale": 2.0,
+        "changed_rect": []
+      }
+    },
+    {
+      "type": "client.state",
+      "id": "evt_c3",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 0.1,
+      "data": {
+        "held": [],
+        "frontmost_app": null,
+        "pointer": {
+          "x": 10,
+          "y": 10
+        }
+      }
+    },
+    {
+      "type": "ax.elements",
+      "id": "evt_c4",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 0.1,
+      "data": {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Archive"
+          },
+          {
+            "n": 2,
+            "role": "AXButton",
+            "x": 30,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Send"
+          },
+          {
+            "n": 3,
+            "role": "AXSearchField",
+            "x": 60,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "title": "Search messages"
+          },
+          {
+            "n": 4,
+            "role": "AXButton",
+            "x": 2,
+            "y": 20,
+            "w": 20,
+            "h": 10,
+            "title": "Delete",
+            "enabled": false
+          },
+          {
+            "n": 5,
+            "role": "AXStaticText",
+            "x": 2,
+            "y": 40,
+            "w": 60,
+            "h": 10,
+            "title": "Inbox"
+          }
+        ]
+      }
+    },
+    {
+      "type": "routines.set",
+      "id": "evt_c5",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 0.1,
+      "data": {
+        "routines": [
+          {
+            "name": "Archive",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Archive"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "input.text.append",
+      "id": "evt_c6",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 0.1,
+      "data": {
+        "text": "run archive"
+      }
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c7",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000001",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 8
+    }
+  ],
+  "brain": [
+    {
+      "type": "session.created",
+      "id": "evt_a7095de042174124a20f8f459e5b68ae",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 0.00033900002017617226,
+      "data": {
+        "session": "s_9f55044c21994d3db4c419cbf411951c",
+        "brain": "freefall/0.3.1",
+        "provider": "fake:script",
+        "decider": "fake",
+        "stt": "fake:search",
+        "voice_local": false,
+        "screen_local": true,
+        "routines": true
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_6a7ba8a8b6424678ae4ec42bb43dba9e",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 0.0006057911086827517,
+      "data": {
+        "label": "Listening"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_4b9bd766e3764722a866639a812ac222",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 0.0022133751772344112,
+      "data": {
+        "task_id": 1,
+        "title": "run archive",
+        "state": "active",
+        "notes": [],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_7a5debfe47d74f7fab377393cecdf725",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 0.0023210830986499786,
+      "data": {
+        "label": "Thinking"
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_402849fb2ba64f478244e139aa65c069",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 0.002614041091874242,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "target": {
+          "x": 80,
+          "y": 7,
+          "display": 1
+        },
+        "frame_seq": 17
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_198a1483fad44b8cb1e350132149f734",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 0.0029052081517875195,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "outcome": "allow",
+        "risk": null,
+        "reason": "fast path: one line into searchfield \"Search messages\""
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_b252d03eafa14d3a9798c1ee44ed82bb",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 0.0030502500012516975,
+      "data": {
+        "label": "Working"
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_a318a502d6b348008593e0affe398b24",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 0.0030625001527369022,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000001",
+            "line": "type #3 \"invoices\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "background",
+            "target": {
+              "x": 80,
+              "y": 7,
+              "display": 1
+            },
+            "element": {
+              "table": "t1",
+              "n": 3
+            },
+            "ax_only": true
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_1eb9efe897cc423d845a140bee69b239",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 0.0031702909618616104,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "obs": 1.8,
+        "net": 0.0,
+        "inf": 0.0,
+        "line": 0.0,
+        "disp": 0.5,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "error",
+      "id": "evt_cad5d0171a4d410ca734cfcad972d831",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 1.503867041086778,
+      "data": {
+        "code": "stopped",
+        "message": "Task stopped: No fresh screen arrived after the routine action"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_282f5d6c6023446d9d59567163086fd9",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 1.5041331250686198,
+      "data": {
+        "task_id": 1,
+        "title": "run archive",
+        "state": "stopped",
+        "notes": [
+          "Task stopped: No fresh screen arrived after the routine action"
+        ],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_7f4d7b10c5684ba8860cea100668b021",
+      "session": "s_9f55044c21994d3db4c419cbf411951c",
+      "ts": 1.5042788330465555,
+      "data": {
+        "label": "Listening"
+      }
+    }
+  ],
+  "model_calls": [],
+  "decisions": []
+}

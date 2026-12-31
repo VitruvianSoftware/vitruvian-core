@@ -472,6 +472,8 @@ package enum DefaultsKey {
     // Machine-only recovery state. A true value means the helper must confirm
     // automatic fan control before this marker can be cleared.
     package static let fanControlRecoveryNeeded = "fanControlRecoveryNeeded"
+    package static let fanControlInterruptedStop = "fanControlInterruptedStop"
+    package static let fanControlDismissedStop = "fanControlDismissedStop"
     package static let fanControlHelperVersion = "fanControlHelperVersion"
     // System monitor — per-metric history graphs (each independently toggleable).
     package static let monitorGraphCPU = "monitorGraphCPU"
@@ -679,10 +681,19 @@ package enum DefaultsKey {
     package static let scratchpadDocument = "scratchpadDocument"     // Data: ScratchpadDocument JSON, including named tabs
     package static let scratchpadTextSize = "scratchpadTextSize"     // pad-wide point size (ScratchpadSupport.textSizeRange)
     package static let micMuteActive = "micMuteActive"               // mic muted by the app (survives relaunch)
+    package static let micMuteReleasePending = "micMuteReleasePending" // Mute request UUID or true for release. Older stores used false or micMuteActive.
+    package static let micMuteReleasedUIDs = "micMuteReleasedUIDs"   // legacy list of verified releases awaiting cleanup
     package static let micMuteSavedVolume = "micMuteSavedVolume"     // input volume to restore on unmute (pre 3.2.0 state)
     package static let micMuteSavedVolumes = "micMuteSavedVolumes"   // [device uid: input volume] to restore on unmute
     package static let micMuteSavedChannelVolumes = "micMuteSavedChannelVolumes" // [device uid: [channel: input volume]] to restore on unmute
-    package static let micMuteSavedControls = "micMuteSavedControls" // [device uid: [selector:element: original value]] pending restoration
+    // Per UID, a dictionary holds restore targets and "changing" marks a write with an unknown result.
+    // A release checkpoint also records which targets still lack a reliable readback.
+    package static let micMuteSavedControls = "micMuteSavedControls"
+    // Channel elements to preserve on a pending master restore, by UID.
+    package static let micMuteProtectedChannels = "micMuteProtectedChannels"
+    package static let micMutePendingLegacyControls = "micMutePendingLegacyControls" // unresolved pre-3.2 default input and its controls
+    package static let micMuteMixerHandoffUID = "micMuteMixerHandoffUID" // legacy UID of an interrupted mixer handoff
+    package static let micMuteManualCheckNeeded = "micMuteManualCheckNeeded" // previous input settings need a manual check
     package static let micMuteMutedDevices = "micMuteMutedDevices"   // uids of the devices this app muted
     package static let micMuteMenuBarIndicator = "micMuteMenuBarIndicator" // badge the status icon while muted
     package static let quickLauncherShortcutEnabled = "quickLauncherShortcutEnabled"

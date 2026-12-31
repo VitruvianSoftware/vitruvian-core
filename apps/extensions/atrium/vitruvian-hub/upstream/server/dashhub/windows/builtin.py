@@ -7,18 +7,18 @@ import subprocess
 import psutil
 from aiohttp import web
 
-from .. import i18n
+from .. import focus, i18n
 from .. import elevate
-from . import input as winput
+from . import input as winput, sound
 from ..appwatch import AppWatch
 from ..capture import Capture
-from ..deck import all_actions
 from ..api import Plugin, action, button, control, field, slider
 from ..pc.integration import SETTINGS as PC_SETTINGS, PcIntegration
+from ..pc.windowing import PRESETS as WINDOW_PRESETS
 
 
 def running_processes():
-    return {(p.info["name"] or "").lower() for p in psutil.process_iter(["name"])}
+    return set(focus.programs().values())
 
 
 def process_of(path, process=""):
@@ -52,6 +52,8 @@ def running_apps():
     import win32gui
     import win32process
 
+    from .windowing import _described
+
     found = {}
 
     def visit(hwnd, _):
@@ -59,13 +61,14 @@ def running_apps():
         if not win32gui.IsWindowVisible(hwnd) or not title or win32gui.GetWindow(hwnd, 4):
             return
         try:
-            exe = psutil.Process(win32process.GetWindowThreadProcessId(hwnd)[1]).exe()
+            pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+            exe = psutil.Process(pid).exe()
         except (psutil.Error, OSError):
             return
         process = os.path.basename(exe)
         if process.lower() not in ("applicationframehost.exe", "textinputhost.exe", "explorer.exe"):
             found.setdefault(exe.lower(), {"name": process[:-4] if process.lower().endswith(".exe") else process,
-                                           "title": title[:70], "path": exe, "process": process, "exe": exe})
+                                           "title": title[:70], "path": exe, "process": process, "exe": exe, "pid": pid, "label": _described(exe)})
 
     win32gui.EnumWindows(visit, None)
     return sorted(found.values(), key=lambda a: a["name"].lower())
@@ -88,7 +91,7 @@ _icons = {}
 def app_icon(exe, process=""):
     key = os.path.normcase(os.path.abspath(exe)) if exe else ""
     if key not in _icons:
-        _icons[key] = _extract_icon(key) if key.endswith(".exe") and os.path.isfile(key) else None
+        _icons[key] = next(filter(None, (_extract_icon(*source) for source in _icon_sources(key))), None)
     if _icons[key] is None and process:
         name = process.lower()
         for p in psutil.process_iter(["name", "exe"]):
@@ -97,37 +100,59 @@ def app_icon(exe, process=""):
     return _icons[key]
 
 
-def _extract_icon(exe):
+def _icon_sources(path):
+    """Where Windows takes the icon of a program: its .exe, or for a shortcut the picture it names, then its target."""
+    if not os.path.isfile(path):
+        return []
+    if not path.endswith(".lnk"):
+        return [(path, 0)] if path.endswith(".exe") else []
+    import pythoncom
+    from win32com.client import Dispatch
+
+    pythoncom.CoInitialize()
+    try:
+        shortcut = Dispatch("WScript.Shell").CreateShortCut(path)
+        named, _, index = shortcut.IconLocation.rpartition(",")
+        found = [(os.path.expandvars(named), int(index))] if named else []
+        return [*found, *([(shortcut.Targetpath, 0)] if shortcut.Targetpath.lower().endswith(".exe") else [])]
+    except Exception:
+        return []
+
+
+def _extract_icon(source, index=0):
+    import ctypes
     import io
 
     import win32gui
     import win32ui
     from PIL import Image
 
+    side, handle = 256, ctypes.c_void_p()
     try:
-        large, small = win32gui.ExtractIconEx(exe, 0)
-    except Exception:
+        found = ctypes.windll.user32.PrivateExtractIconsW(ctypes.c_wchar_p(source), index, side, side, ctypes.byref(handle), None, 1, 0)
+    except (OSError, ValueError):
         return None
-    if not large:
+    if found in (0, 0xFFFFFFFF, -1) or not handle.value:
         return None
+    desktop = win32gui.GetDC(0)
     try:
-        screen = win32ui.CreateDCFromHandle(win32gui.GetDC(0))
+        screen = win32ui.CreateDCFromHandle(desktop)
         bitmap = win32ui.CreateBitmap()
-        bitmap.CreateCompatibleBitmap(screen, 32, 32)
+        bitmap.CreateCompatibleBitmap(screen, side, side)
         memory = screen.CreateCompatibleDC()
         memory.SelectObject(bitmap)
-        memory.DrawIcon((0, 0), large[0])
-        image = Image.frombuffer("RGBA", (32, 32), bitmap.GetBitmapBits(True), "raw", "BGRA", 0, 1)
+        win32gui.DrawIconEx(memory.GetSafeHdc(), 0, 0, handle.value, side, side, 0, 0, 3)
+        image = Image.frombuffer("RGBA", (side, side), bitmap.GetBitmapBits(True), "raw", "BGRA", 0, 1)
         if image.getextrema()[3][1] == 0:
             image.putalpha(image.convert("L").point(lambda v: 255 if v else 0))
         out = io.BytesIO()
-        image.save(out, "PNG")
+        image.resize((192, 192), Image.LANCZOS).save(out, "PNG")
         return out.getvalue()
     except Exception:
         return None
     finally:
-        for handle in list(large) + list(small):
-            win32gui.DestroyIcon(handle)
+        win32gui.ReleaseDC(0, desktop)
+        win32gui.DestroyIcon(handle.value)
 
 
 def browse_program():
@@ -150,85 +175,29 @@ SETTINGS_PAGES = [["", "core.home"], ["sound", "core.sound"], ["display", "core.
 
 
 def master_volume(volume=None, mute=None, *, microphone=False):
-    import comtypes
-    from pycaw.constants import CLSID_MMDeviceEnumerator, ERole
-    from pycaw.pycaw import IAudioEndpointVolume, IMMDeviceEnumerator
-
-    comtypes.CoInitialize()
-    try:
-        enumerator = comtypes.CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
-        device = enumerator.GetDefaultAudioEndpoint(1 if microphone else 0, ERole.eMultimedia.value)
-        endpoint = device.Activate(IAudioEndpointVolume._iid_, comtypes.CLSCTX_ALL, None).QueryInterface(IAudioEndpointVolume)
-        if volume is not None:
-            endpoint.SetMasterVolumeLevelScalar(min(1.0, max(0.0, float(volume))), None)
-        if mute is not None:
-            endpoint.SetMute(bool(mute), None)
-        return round(endpoint.GetMasterVolumeLevelScalar(), 2), bool(endpoint.GetMute())
-    finally:
-        endpoint = device = enumerator = None
-        comtypes.CoUninitialize()
+    return sound.volume(volume, mute, sound.INPUT if microphone else sound.OUTPUT)
 
 
 def audio_devices():
-    import comtypes
-    from pycaw.pycaw import AudioUtilities
-
-    comtypes.CoInitialize()
-    try:
-        return [[(d.id, d.FriendlyName) for d in AudioUtilities.GetAllDevices(flow, 1)] for flow in (0, 1)]
-    finally:
-        comtypes.CoUninitialize()
+    return [[(device, name) for device, name, _ in sound.devices(flow)] for flow in (sound.OUTPUT, sound.INPUT)]
 
 
 def audio_defaults():
-    import comtypes
-    from pycaw.constants import ERole
-    from pycaw.pycaw import AudioUtilities
-
-    instance = "{B3F8FA53-0004-438E-9003-51A46E139BFC} 2"
-    comtypes.CoInitialize()
-    try:
-        enumerator = AudioUtilities.GetDeviceEnumerator()
-        ids = []
-        for flow in (0, 1):
-            try:
-                ids.append(enumerator.GetDefaultAudioEndpoint(flow, ERole.eMultimedia.value).GetId())
-            except comtypes.COMError:
-                ids.append(None)
-        outputs, inputs = ([(d.id, d.FriendlyName, d.properties.get(instance)) for d in AudioUtilities.GetAllDevices(flow, 1)] for flow in (0, 1))
-        speaker = next(((i, n) for i, n, _ in outputs if i == ids[0]), None)
-        mic = next((m for m in inputs if m[0] == ids[1]), None)
-        twin = mic and next(((i, n) for i, n, k in outputs if n == mic[1] and k == mic[2]), None)
-        return {"pc": speaker, "mic": twin or None}
-    finally:
-        enumerator = None
-        comtypes.CoUninitialize()
+    (speaker, mic), outputs, inputs = sound.defaults(), sound.devices(sound.OUTPUT), sound.devices(sound.INPUT)
+    used = next((m for m in inputs if m[0] == mic), None)
+    twin = used and next(((i, n) for i, n, k in outputs if n == used[1] and k == used[2]), None)
+    return {"pc": next(((i, n) for i, n, _ in outputs if i == speaker), None), "mic": twin or None}
 
 
 def default_devices(switch=None):
-    import comtypes
-    from pycaw.constants import ERole
-    from pycaw.pycaw import AudioUtilities
-
-    comtypes.CoInitialize()
-    enumerator, found = None, set()
-    try:
-        if switch:
-            AudioUtilities.SetDefaultDevice(switch, [ERole.eConsole, ERole.eMultimedia])
-        enumerator = AudioUtilities.GetDeviceEnumerator()
-        for flow in (0, 1):
-            try:
-                found.add(enumerator.GetDefaultAudioEndpoint(flow, ERole.eMultimedia.value).GetId())
-            except comtypes.COMError:
-                pass
-        return found
-    finally:
-        enumerator = None
-        comtypes.CoUninitialize()
+    if switch:
+        sound.make_default(switch)
+    return {device for device in sound.defaults() if device}
 
 
 class Windows(PcIntegration, Capture, Plugin):
     id = "windows"
+    keywords = ["Windows"]
     name = "core.computer"
     icon = "monitor"
     description = "core.apps_volume_power_system_shortcuts_and"
@@ -245,32 +214,29 @@ class Windows(PcIntegration, Capture, Plugin):
         button("core.app", "app", "windows.app", mode="toggle", path="", process=""),
         button("core.folder_or_website", "folder", "windows.open", target=""),
         button("core.command", "terminal", "windows.command", cmd=""),
+        *WINDOW_PRESETS,
     ]
 
     async def start(self):
         self.apps = AppWatch(process_of, running_processes)
-        self.audio_deck = self.audio_used = None
         elevate.watch(self.host.deck)
         await self.pc_start()
 
     async def poll(self):
         elevate.watch(self.host.deck)
-        if self.host.deck is not self.audio_deck:
-            self.audio_deck = self.host.deck
-            self.audio_used = any(a.get("do") == "windows.audio_device" for a in all_actions(self.audio_deck))
         out = {"running": await self.apps.state(self.host.deck)}
-        reads = self.host.usage.reads
-        if reads("windows", "volume", "muted", "mute"):
+        volume, microphone, devices = self.audio_wanted()
+        if volume:
             try:
                 out["volume"], out["muted"] = await asyncio.to_thread(master_volume)
             except Exception:
                 pass
-        if reads("windows", "mic_muted", "mic_mute"):
+        if microphone:
             try:
                 _, out["mic_muted"] = await asyncio.to_thread(master_volume, microphone=True)
             except Exception:
                 pass
-        if self.audio_used:
+        if devices:
             try:
                 out["audio"] = dict.fromkeys(await asyncio.to_thread(default_devices), True)
             except Exception:

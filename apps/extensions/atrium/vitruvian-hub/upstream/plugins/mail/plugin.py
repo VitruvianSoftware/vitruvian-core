@@ -2,7 +2,6 @@
 
 import asyncio
 import base64
-import imaplib
 import re
 import socket
 import ssl
@@ -12,9 +11,8 @@ from dashhub import keyart
 from dashhub.api import Plugin, action, field, preset
 from dashhub.net import ssl_context
 
-# Looked up at call time, so the tests can put fake servers in their place.
-IMAP4 = imaplib.IMAP4
-IMAP4_SSL = imaplib.IMAP4_SSL
+# The tests put fake servers here, None is the real one.
+IMAP4 = IMAP4_SSL = None
 clock = time.monotonic
 wall = time.time
 
@@ -76,11 +74,18 @@ def counts(data):
     return {k.upper(): int(v) for k, v in zip(words[::2], words[1::2]) if v.isdigit()}
 
 
+# Cached SSLContext shared across every mail check via dashhub.net.
+def tls():
+    return ssl_context()
+
+
 def connect(host, port):
+    import imaplib
+
     context = ssl_context()
     try:
         if port == 143:
-            box = IMAP4(host, port, timeout=TIMEOUT)
+            box = (IMAP4 or imaplib.IMAP4)(host, port, timeout=TIMEOUT)
             try:
                 box.starttls(ssl_context=context)
             except (imaplib.IMAP4.error, ssl.SSLError, OSError) as e:
@@ -92,7 +97,7 @@ def connect(host, port):
                     raise
                 raise Failure("mail.no_starttls") from None
             return box
-        return IMAP4_SSL(host, port, ssl_context=context, timeout=TIMEOUT)
+        return (IMAP4_SSL or imaplib.IMAP4_SSL)(host, port, ssl_context=context, timeout=TIMEOUT)
     except ssl.SSLCertVerificationError:
         raise Failure("mail.bad_certificate") from None
     except socket.gaierror:
@@ -104,6 +109,8 @@ def connect(host, port):
 
 
 def fetch(host, port, user, password, folders):
+    import imaplib
+
     box = connect(host, port)
     try:
         try:
@@ -160,6 +167,7 @@ def server(text):
 
 class Mail(Plugin):
     id = "mail"
+    keywords = ["Gmail", "Outlook", "iCloud", "Yahoo", "Fastmail"]
     scope = "network"
     name = "mail.name"
     description = "mail.description"

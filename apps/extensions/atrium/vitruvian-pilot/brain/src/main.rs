@@ -111,7 +111,10 @@ fn main() {
         }
         let bridge = Arc::new(pilot_brain::mcp::SocketBridge::from_env());
         if let Err(e) = pilot_brain::mcp::serve_stdio(bridge) {
-            eprintln!("pilot-brain mcp: {e}");
+            eprintln!(
+                "{}",
+                pilot_brain::typed_text::scrub(&format!("pilot-brain mcp: {e}"))
+            );
             std::process::exit(1);
         }
         return;
@@ -121,7 +124,7 @@ fn main() {
         let args: Vec<String> = std::env::args().skip(2).collect();
         let out = pilot_brain::image_gen::run_cli(&args, &Env::from_process());
         print!("{}", out.stdout);
-        eprint!("{}", out.stderr);
+        eprint!("{}", pilot_brain::typed_text::scrub(&out.stderr));
         std::process::exit(out.code);
     }
     // Started by an app (`FREEFALL_EXIT_WITH_APP=1`): exit when it goes away.
@@ -140,7 +143,10 @@ async fn run(owner: Option<String>) {
     let data_dir = match app_notes::data_dir() {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("pilot-brain: {e}");
+            eprintln!(
+                "{}",
+                pilot_brain::typed_text::scrub(&format!("pilot-brain: {e}"))
+            );
             std::process::exit(2);
         }
     };
@@ -151,8 +157,8 @@ async fn run(owner: Option<String>) {
             app_notes::enabled(),
             app_notes::running_apps,
         );
-        print!("{}", out.stdout);
-        eprint!("{}", out.stderr);
+        print!("{}", pilot_brain::typed_text::scrub(&out.stdout));
+        eprint!("{}", pilot_brain::typed_text::scrub(&out.stderr));
         std::process::exit(out.code);
     }
     // `pilot-brain chatgpt status|login`: the panel's ChatGPT plan checks.
@@ -167,7 +173,7 @@ async fn run(owner: Option<String>) {
             Some("login") => match pilot_brain::providers::harness::chatgpt_login(&env) {
                 Ok(()) => std::process::exit(0),
                 Err(e) => {
-                    eprintln!("{e}");
+                    eprintln!("{}", pilot_brain::typed_text::scrub(&e));
                     std::process::exit(1);
                 }
             },
@@ -194,9 +200,9 @@ async fn run(owner: Option<String>) {
             })
         });
         match reply {
-            Ok(r) => println!("{r}"),
+            Ok(r) => println!("{}", pilot_brain::typed_text::scrub(&r)),
             Err(e) => {
-                eprintln!("{e}");
+                eprintln!("{}", pilot_brain::typed_text::scrub(&e));
                 std::process::exit(1);
             }
         }
@@ -221,7 +227,10 @@ async fn run(owner: Option<String>) {
         }) {
             Ok(model) => Arc::new(model),
             Err(e) => {
-                eprintln!("pilot-brain: {e}");
+                eprintln!(
+                    "{}",
+                    pilot_brain::typed_text::scrub(&format!("pilot-brain: {e}"))
+                );
                 std::process::exit(2);
             }
         },
@@ -236,21 +245,32 @@ async fn run(owner: Option<String>) {
         match pilot_brain::decide::from_spec(&decider_spec, &Env::from_process()) {
             Ok(d) => Arc::from(d),
             Err(e) => {
-                eprintln!("pilot-brain: {e}");
+                eprintln!(
+                    "{}",
+                    pilot_brain::typed_text::scrub(&format!("pilot-brain: {e}"))
+                );
                 std::process::exit(2);
             }
         };
     let pointer = match pilot_brain::point::from_env(|k| std::env::var(k).ok()) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("pilot-brain: {}", e.0);
+            eprintln!(
+                "{}",
+                pilot_brain::typed_text::scrub(&format!("pilot-brain: {}", e.0))
+            );
             std::process::exit(2);
         }
     };
     let listener = match pilot_brain::server::bind(port).await {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("pilot-brain: cannot listen on 127.0.0.1:{port}: {e}");
+            eprintln!(
+                "{}",
+                pilot_brain::typed_text::scrub(&format!(
+                    "pilot-brain: cannot listen on 127.0.0.1:{port}: {e}"
+                ))
+            );
             std::process::exit(1);
         }
     };
@@ -316,7 +336,10 @@ async fn run(owner: Option<String>) {
             println!("pilot-brain: MCP control on {}", path.display());
             tokio::spawn(pilot_brain::control::serve(control, hub.clone()));
         }
-        Err(e) => eprintln!("pilot-brain: no MCP control channel: {e}"),
+        Err(e) => eprintln!(
+            "{}",
+            pilot_brain::typed_text::scrub(&format!("pilot-brain: no MCP control channel: {e}"))
+        ),
     }
     let options = pilot_brain::server::Options {
         notes: app_notes::enabled().then(|| AppNotes::in_data_dir(&data_dir)),
@@ -343,7 +366,10 @@ async fn run(owner: Option<String>) {
         pilot_brain::server::serve_configured(listener, planner, decider, &decider_spec, options)
             .await
     {
-        eprintln!("pilot-brain: {e}");
+        eprintln!(
+            "{}",
+            pilot_brain::typed_text::scrub(&format!("pilot-brain: {e}"))
+        );
         std::process::exit(1);
     }
 }

@@ -54,15 +54,35 @@ enum BrightnessRig {
         var speakerMaximum: UInt16 = 100
         /// The MCCS mute; nil when the monitor has no such control.
         var speakerMuted: Bool?
+        /// What an unmuted speaker reports on the mute control (2 by MCCS, 0 on zero-latched monitors).
+        var speakerUnmutedReads = BrightnessSupport.audioUnmutedValue
         /// Takes speaker volume writes and then keeps its old level.
         var ignoresSpeakerLevel = false
+        var rejectsSpeakerVolume = false
+        var rejectsSpeakerUnmute = false
+        var rejectsSpeakerMute = false
+        var answersSpeakerVolumeRead = true
+        /// What the MCCS version control (`0xDF`) answers, if any.
+        var mccsVersion: UInt16?
+        var speakerMuteImageByte: UInt8 = 0
+        var speakerMuteMaximum: UInt16 = 2
+        private(set) var versionReadAttempts = 0
         /// The level some firmware puts back when it is unmuted.
         var levelOnUnmute: UInt16?
+        /// Takes the command that mutes and stays audible.
+        var ignoresMute = false
+        /// Runs once an unmute has landed, before the monitor answers again.
+        var afterUnmute: (() -> Void)?
         /// Runs at each speaker write, before it lands.
         var onSpeakerWrite: (() -> Void)?
+        /// Runs on each speaker DDC read request.
+        var onSpeakerRead: ((UInt8) -> Void)?
         /// Every speaker write that reached the monitor, once per command:
         /// "volume:<raw>" or "mute:on" / "mute:off".
         private(set) var speakerWrites: [String] = []
+        /// Every physical speaker write call before retry deduplication.
+        private(set) var speakerSendAttempts: [String] = []
+        private(set) var lastSpeakerPacket: [UInt8] = []
         /// The speaker control the last read request asked about.
         private var speakerRequest: UInt8?
         /// Every luminance value written, once per command: the service
@@ -86,6 +106,8 @@ enum BrightnessRig {
         func forgetWrites() {
             written = []
             speakerWrites = []
+            speakerSendAttempts = []
+            lastSpeakerPacket = []
             lastPacket = nil
         }
 
@@ -105,8 +127,12 @@ enum BrightnessRig {
                 lastPacket = nil
                 return 0
             }
-            for code in [BrightnessSupport.audioVolumeCode, BrightnessSupport.audioMuteCode]
+            for code in [BrightnessSupport.audioVolumeCode, BrightnessSupport.audioMuteCode,
+                         BrightnessSupport.mccsVersionCode]
                 where packet == BrightnessSupport.readRequestPacket(code: code) {
+                if code == BrightnessSupport.mccsVersionCode, speakerRequest != code {
+                    versionReadAttempts += 1
+                }
                 speakerRequest = code
                 requested = false
                 lastPacket = nil
@@ -115,15 +141,26 @@ enum BrightnessRig {
             if packet.count == 6, speakerLevel != nil,
                packet[2] == BrightnessSupport.audioVolumeCode || packet[2] == BrightnessSupport.audioMuteCode {
                 let value = UInt16(packet[3]) << 8 | UInt16(packet[4])
+                lastSpeakerPacket = packet
+                speakerSendAttempts.append(packet[2] == BrightnessSupport.audioVolumeCode ? "volume:\(value)"
+                                           : (value == BrightnessSupport.audioMutedValue ? "mute:on" : "mute:off"))
                 if packet != lastPacket {
-                    onSpeakerWrite?()
                     if packet[2] == BrightnessSupport.audioVolumeCode {
+                        if rejectsSpeakerVolume { return 1 }
+                        onSpeakerWrite?()
                         speakerWrites.append("volume:\(value)")
                         if !ignoresSpeakerLevel { speakerLevel = value }
                     } else if speakerMuted != nil {
+                        if value == BrightnessSupport.audioUnmutedValue && rejectsSpeakerUnmute { return 1 }
+                        if value == BrightnessSupport.audioMutedValue && rejectsSpeakerMute { return 1 }
+                        onSpeakerWrite?()
                         speakerWrites.append(value == BrightnessSupport.audioMutedValue ? "mute:on" : "mute:off")
-                        speakerMuted = value == BrightnessSupport.audioMutedValue
-                        if value == BrightnessSupport.audioUnmutedValue, let levelOnUnmute { speakerLevel = levelOnUnmute }
+                        let mutes = value == BrightnessSupport.audioMutedValue
+                        if !mutes || !ignoresMute { speakerMuted = mutes }
+                        if value == BrightnessSupport.audioUnmutedValue {
+                            if let levelOnUnmute { speakerLevel = levelOnUnmute }
+                            afterUnmute?()
+                        }
                     }
                 }
                 lastPacket = packet
@@ -141,14 +178,20 @@ enum BrightnessRig {
         func read(_ bytes: UnsafeMutableRawPointer, count: UInt32) -> Int32 {
             if let code = speakerRequest {
                 speakerRequest = nil
+                onSpeakerRead?(code)
+                if code == BrightnessSupport.mccsVersionCode {
+                    guard answersReads, let mccsVersion else { return 1 }
+                    return reply(code: code, current: mccsVersion, maximum: 0, into: bytes, count: count)
+                }
                 guard answersReads, let level = speakerLevel else { return 1 }
                 if code == BrightnessSupport.audioVolumeCode {
+                    guard answersSpeakerVolumeRead else { return 1 }
                     return reply(code: code, current: level, maximum: speakerMaximum, into: bytes, count: count)
                 }
                 guard let muted = speakerMuted else { return 1 }
-                return reply(code: code, current: muted ? BrightnessSupport.audioMutedValue
-                                                        : BrightnessSupport.audioUnmutedValue,
-                             maximum: 2, into: bytes, count: count)
+                let audio = muted ? BrightnessSupport.audioMutedValue : speakerUnmutedReads
+                return reply(code: code, current: UInt16(speakerMuteImageByte) << 8 | audio,
+                             maximum: speakerMuteMaximum, into: bytes, count: count)
             }
             guard answersReads, requested else { return 1 }
             requested = false
@@ -181,6 +224,9 @@ enum BrightnessRig {
         var fingerprint: String
         /// Where it hangs off the IORegistry, which keys its DDC path.
         var location: String
+        /// The registry entry of its DDC endpoint; another one once the
+        /// monitor left and came back, nil when it has none.
+        var registryEntryID: UInt64?
         /// The level the system pipeline reports; nil when it does not answer.
         var systemLevel: Float?
         var monitor: Monitor?
@@ -198,6 +244,7 @@ enum BrightnessRig {
             self.monitor = monitor
             self.systemLevel = systemLevel
             fingerprint = "monitor-\(id)"
+            registryEntryID = UInt64(id)
             location = "port-\(id)"
         }
 
@@ -282,6 +329,8 @@ enum BrightnessRig {
         /// may have changed, and whether the volume keys may have.
         var soundRouteChanges = 0
         var volumeKeyChanges = 0
+        var speakerFeedbackClicks = 0
+        var endpointLookups = 0
         private var soundOutputChanged: (@MainActor () -> Void)?
         var isWatchingSoundOutput: Bool { soundOutputChanged != nil }
 
@@ -372,7 +421,8 @@ enum BrightnessRig {
                     return { [unowned self] in self.soundOutputChanged = nil }
                 },
                 routeChanged: { [unowned self] in self.soundRouteChanges += 1 },
-                keysChanged: { [unowned self] in self.volumeKeyChanges += 1 })
+                keysChanged: { [unowned self] in self.volumeKeyChanges += 1 },
+                playVolumeFeedback: { [unowned self] in self.speakerFeedbackClicks += 1 })
         }
 
         private var hardware: BrightnessService.Hardware {
@@ -428,11 +478,15 @@ enum BrightnessRig {
                         return BrightnessService.ExternalService(
                             identity: BrightnessSupport.ServiceIdentity(ioDisplayLocation: display.location,
                                                                         ordinal: index + 1),
-                            service: monitor,
+                            service: monitor, registryEntryID: display.registryEntryID,
                             chipAddress: BrightnessSupport.ddcChipAddress(
                                 epicProviderClass: monitor.behindConverter
                                     ? BrightnessSupport.hdmiConverterProviderClass : nil))
                     }
+                },
+                endpointIsConnected: { [unowned self] entry in
+                    self.endpointLookups += 1
+                    return entry != nil && self.displays.contains { $0.online && $0.registryEntryID == entry }
                 },
                 writeI2C: { [unowned self] service, chip, _, bytes, count in
                     let monitor = service as! Monitor

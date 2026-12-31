@@ -1,8 +1,7 @@
 diff --git a/app/Sources/FreefallClient/ClientSession.swift b/app/Sources/FreefallClient/ClientSession.swift
-index 0000000..0000000 100644
 --- a/app/Sources/FreefallClient/ClientSession.swift
 +++ b/app/Sources/FreefallClient/ClientSession.swift
-@@ -259,9 +259,15 @@ public final class ClientSession {
+@@ -326,9 +326,15 @@
          overlay?.drawing.store.clear(byUser: true)
      }
  
@@ -16,9 +15,9 @@ index 0000000..0000000 100644
          var c = Freefall.capabilities
 +        if keepsRoutines { c.append("routines") }
          if overlay != nil {
+             c.append("say.stream")  // the bubble shows a say line's words as they stream
              c.append("draw")
-             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
-@@ -595,6 +601,13 @@ public final class ClientSession {
+@@ -824,6 +830,13 @@
      public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
  
      /// Planner context from the local memory ("" clears it on the brain).

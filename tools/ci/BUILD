@@ -1153,7 +1153,10 @@ rust_test(
 # gitops-values-render
 rust_library(
     name = "gitops_values_render_lib",
-    srcs = ["src/gitops_values_render/lib.rs"],
+    srcs = [
+        "src/gitops_values_render/kinds.rs",
+        "src/gitops_values_render/lib.rs",
+    ],
     crate_name = "gitops_values_render",
     crate_root = "src/gitops_values_render/lib.rs",
     edition = "2021",
@@ -1177,7 +1180,11 @@ rust_test(
     name = "gitops_values_render_lib_test",
     size = "small",
     crate = ":gitops_values_render_lib",
+    data = ["//tools/ci/prometheus-rule-tests:pyyaml_python"],
     edition = "2021",
+    env = {
+        "PYYAML_PYTHON": "$(rootpath //tools/ci/prometheus-rule-tests:pyyaml_python)",
+    },
 )
 
 # image-sbom-scan

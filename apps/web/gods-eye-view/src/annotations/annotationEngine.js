@@ -27,6 +27,8 @@ import { fromDegrees } from '../geo/ellipsoid.js';
 import { sphereFromPoints } from '../geo/sphere.js';
 import { distance, hypot3, toRadians, wrapLongitude } from '../geo/vector.js';
 import { greatCircleMeters } from '../geoDistance.js';
+import { cleanReach, reachPolygons, reachRadiusKm } from '../data/reachArea.js';
+import { reachTitle } from '../ui/reachText.js';
 import {
   holdContinuousRender,
   releaseContinuousRender,
@@ -49,7 +51,7 @@ import {
   recordWorkSlice,
 } from '../sources/phaseTiming.js';
 import { formatAreaText, formatDistanceText } from '../data/distanceFormat.js';
-import { ANNOTATION_COLORS } from './annotationPalette.js';
+import { ANNOTATION_COLORS, HIGHLIGHT_COLOR } from './annotationPalette.js';
 import { drawMarkAt } from './drawMarks.js';
 
 /**
@@ -65,7 +67,7 @@ import { drawMarkAt } from './drawMarks.js';
  */
 
 let _seq = 0;
-const COLORS = new Set(ANNOTATION_COLORS);
+const COLORS = new Set([...ANNOTATION_COLORS, HIGHLIGHT_COLOR]);
 // Entity FACTS the voice model may attach to an annotation (annotate_map.entityKind) —
 // what kind of thing the target IS, routing the resolver (e.g. point_feature keeps a
 // monument point-first). Unknown values are dropped, never guessed.
@@ -648,6 +650,8 @@ export function createAnnotationEngine({
           // stacked. De-dup runs BEFORE the cap so a re-narration still refreshes when full.
           const dup = findDuplicate(anno);
           if (dup) {
+            // The same circle asked again may now name its aircraft, or not.
+            if (anno.reach) dup.reach = anno.reach;
             // A persistent mark (kept search, voice, or manual) is never downgraded
             // to transient — nor given a TTL — by a subsequent plain search matching
             // the same place.
@@ -1156,6 +1160,9 @@ export function createAnnotationEngine({
       longitude: spec.longitude,
       screenX: spec.screenX,
       screenY: spec.screenY,
+      // The very OpenStreetMap object a place search listed (deixis.js).
+      osmId: typeof spec.osmId === 'string' ? spec.osmId : null,
+      osmTags: Array.isArray(spec.osmTags) ? spec.osmTags : [],
       footprint: wantFootprint,
       intent:
         spec.intent === 'around_the_thing' ? 'around_the_thing' : 'the_thing',
@@ -1581,6 +1588,14 @@ export function createAnnotationEngine({
           if ((ex.footprintKind || null) !== (anno.footprintKind || null))
             continue;
           if (!outlinesEqual(ex, anno)) continue;
+          // Two listed places side by side, neither with an outline.
+          if (
+            !ex.ring &&
+            !anno.ring &&
+            ex.osmId !== anno.osmId &&
+            (ex.osmId || anno.osmId)
+          )
+            continue;
         }
       } else if (anno.type === 'arrow') {
         if (!near(ex.to, anno.to)) continue;
@@ -1677,6 +1692,8 @@ export function createAnnotationEngine({
       // `keep(id)` flips `transient` to false in place.
       transient: spec?.transient === true,
       selected: false,
+      // The one thing a voice or chat answer points at speaks in a bubble.
+      bubble: spec?.bubble === true,
     };
 
     if (type === 'route') {
@@ -1766,6 +1783,9 @@ export function createAnnotationEngine({
       // never this drawing (see voice/areaActions.js).
       areaId:
         typeof spec?.areaId === 'string' ? spec.areaId.slice(0, 120) : null,
+      // A flight-time area (data/reachArea.js): what its page says and what
+      // its circle is drawn from.
+      reach: spec?.manual === true ? cleanReach(spec.reach) : null,
       // Who made the outline: the draw tool, a voice area handle, or a voice
       // annotation resolved from a name.
       origin:
@@ -1784,9 +1804,10 @@ export function createAnnotationEngine({
       outlineUnavailable: Boolean(resolved.outlineUnavailable),
       // Which THING + SHAPE was asked for — the dedup identity while geometry is still
       // pending (see findDuplicate). targetKey is the normalized place name with trailing
-      // locality qualifiers stripped ("California, United States" ≡ "California"; null for
-      // coord/pixel specs, which never pending-collapse).
-      targetKey: normalizeTargetKey(spec?.target),
+      // locality qualifiers stripped ("California, United States" ≡ "California"), or the
+      // OpenStreetMap id; null for coord/pixel specs, which never pending-collapse.
+      targetKey: normalizeTargetKey(spec?.target ?? spec?.osmId),
+      osmId: spec?.osmId ?? null,
       intentKey: spec?.intent === 'around_the_thing' ? 'around' : 'thing',
       // Places viewport (lat/lng box framing the feature) — sizes the flyTo range while
       // no ring exists yet.
@@ -2117,12 +2138,21 @@ export function createAnnotationEngine({
   }
 
   /**
-   * Rename or recolour a hand-drawn mark. The renderers build a mark's look
+   * Rename or recolour a hand-drawn mark, or give a flight-time area another
+   * aircraft (`reachBy`; refused past the farthest reach drawn). The renderers build a mark's look
    * when it is added, so the mark is added again with the new look.
    */
-  function restyle(id, { name, color } = {}) {
+  function restyle(id, { name, color, reachBy } = {}) {
     const anno = annotations.get(id);
     if (!anno?.manual) return false;
+    if (reachBy !== undefined) {
+      const reach = anno.reach && cleanReach({ ...anno.reach, by: reachBy });
+      if (!reach) return false;
+      // A name of the person's own stays.
+      if (anno.name === cleanLabel(reachTitle(anno.reach)))
+        anno.name = anno.label = cleanLabel(reachTitle(reach));
+      Object.assign(anno, { reach, ...reachShape(reach) });
+    }
     if (name !== undefined) {
       anno.name = cleanLabel(name) || null;
       anno.label =
@@ -2290,13 +2320,15 @@ export function createAnnotationEngine({
       // No ring yet (progressive outline still resolving) → size the flight from the
       // Places viewport box when we have one, so a big compound isn't framed at
       // building scale while its outline is traced. Never re-fly when the ring lands.
-      const range = anno.ring
-        ? ringRange(
-            anno.polygons?.length
-              ? anno.polygons.flatMap((poly) => poly[0])
-              : anno.ring,
-          )
-        : viewportRange(anno.viewport) || 600;
+      const range = anno.reach
+        ? reachRadiusKm(anno.reach) * 1000
+        : anno.ring
+          ? ringRange(
+              anno.polygons?.length
+                ? anno.polygons.flatMap((poly) => poly[0])
+                : anno.ring,
+            )
+          : viewportRange(anno.viewport) || 600;
       const camera = cameraOf(viewer);
       const rawH =
         Number.isFinite(anno.anchor.height) &&
@@ -2306,8 +2338,10 @@ export function createAnnotationEngine({
           : sampleGroundHeight(viewer, target.lon, target.lat);
       const groundH =
         Number.isFinite(rawH) && rawH > -430 && rawH < 9000 ? rawH : 0;
-      const pitchDeg = anno.ring ? -48 : -35;
-      const rangeMul = anno.ring ? 2.5 : 2.4;
+      // A circle this wide is seen from above: aslant, its far side is over
+      // the horizon.
+      const pitchDeg = anno.reach ? -89 : anno.ring ? -48 : -35;
+      const rangeMul = anno.reach ? 3.6 : anno.ring ? 2.5 : 2.4;
       camera.flyToBounds(
         {
           center: fromDegrees(target.lon, target.lat, groundH),
@@ -2933,6 +2967,18 @@ function resolveManualSpec(spec, type, viewer) {
     };
   }
   if (type === 'area') {
+    const reach = cleanReach(spec.reach);
+    if (reach)
+      return {
+        lon: reach.lon,
+        lat: reach.lat,
+        height: sampleGroundHeight(viewer, reach.lon, reach.lat),
+        ...reachShape(reach),
+        footprintKind: 'area',
+        buildingHeight: null,
+        synthesized: true,
+        source: 'manual',
+      };
     const polygons =
       spec.origin === 'area' ? areaPolygons(spec.polygons) : null;
     const ring = polygons ? polygons[0][0] : manualPairs(spec.ring);
@@ -2969,6 +3015,12 @@ function resolveManualSpec(spec, type, viewer) {
     ring: null,
     source: 'manual',
   };
+}
+
+/** A flight-time area's outline, as a mark holds it. */
+function reachShape(reach) {
+  const polygons = reachPolygons(reach);
+  return { ring: polygons[0][0], polygons };
 }
 
 /** The ring's distinct positions: a closing vertex that repeats the first is dropped. */

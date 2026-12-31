@@ -161,6 +161,7 @@ function Controls({ p, w, k, th }) {
   const real = [th.media?.playing, th.media?.muted, th.on];
   useEffect(() => setFlip({}), real);
   useEffect(() => {
+    if (!Object.keys(flip).length) return;
     const id = setTimeout(() => setFlip({}), 5000);
     return () => clearTimeout(id);
   }, [flip]);
@@ -560,7 +561,7 @@ function Remote({ p, w }) {
   const volume = th.level?.name === "volume" ? th.level : null;
   const sources = th.choices?.find((c) => c.intent === "source");
   return html`
-    <div class="hm-remote" data-noswipe>
+    <div class="hm-remote">
       <div class="hm-remote-head">
         ${th.power && (th.assumed ? html`<${OnOff} go=${go} />` : html`<button class="hm-power${th.on ? " on" : ""}" aria-pressed=${Boolean(th.on)} aria-label=${t(th.on ? "shared.home_turn_off" : "shared.home_turn_on")}
           onClick=${() => go("toggle")}><${Icon} name="power" size=${22} /></button>`)}
@@ -608,7 +609,7 @@ function Alarm({ p, w }) {
         <${Icon} name=${a.level === "armed" ? "shield" : a.level === "triggered" ? "siren" : "lock-open"} size=${28} />
         <span><span class="hm-alarm-name" data-fit="0.8">${w.name || th.name}</span><span class="hm-alarm-word" data-fit="0.8">${th.text}</span></span>
       </button>
-      <div class="hm-alarm-modes" data-noswipe>
+      <div class="hm-alarm-modes">
         ${(th.commands ?? []).map(([intent, icon, text, on]) => html`<${Button} key=${intent} icon=${icon} text=${text} on=${on}
           onClick=${() => live(p, w)(intent, key)} />`)}
       </div>
@@ -633,7 +634,7 @@ function Energy({ p, w }) {
         ${meters.map(([k, th]) => html`
           <button key=${k} class="hm-energy-item" onClick=${() => openSheet(Sheet, { p, w, key: k })}>
             <span class="hm-energy-name" data-fit="0.8">${th.name}</span><span>${fmt(th.watts, 0)} W</span>
-            <span class="hm-bar"><span style=${{ width: `${(Math.max(0, th.watts) / top) * 100}%` }} /></span>
+            <span class="hm-bar"><span style=${{ transform: `translateX(${(Math.max(0, th.watts) / top) * 100 - 100}%)` }} /></span>
           </button>`)}
       </div>
     </div>`;

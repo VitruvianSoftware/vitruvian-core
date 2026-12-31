@@ -79,41 +79,51 @@ enum MonitorVolumeKeySettingsTests {
         speakers.apply(.set(volume: 0.8, muted: nil))
         suite.expect(speakers.raw == 80, "the explicit monitor slider still reaches its full range")
 
-        speakers = Speakers(raw: 40, muted: true)
+        for (initial, target): (UInt16, UInt16) in [(40, 5), (0, 1)] {
+            speakers = Speakers(raw: initial, muted: true)
+            speakers.apply(.toggleMute, settings: onePercent)
+            suite.expect(speakers.writes == ["volume:\(target)", "mute:off"] && speakers.muted == false,
+                         "a capped unmute confirms a positive level even when the original level was zero")
+        }
+        speakers = Speakers(raw: 0, maximum: 10, muted: true)
         speakers.apply(.toggleMute, settings: onePercent)
-        suite.expect(speakers.writes == ["volume:5", "mute:off"] && speakers.muted == false,
-                     "native unmute confirms the new ceiling before releasing mute")
+        suite.expect(speakers.writes.isEmpty && speakers.muted == true,
+                     "a ceiling below one hardware unit leaves native mute engaged")
+        speakers = Speakers(raw: 0, muted: true)
+        speakers.apply(.toggleMute)
+        suite.expect(speakers.writes == ["mute:off"] && speakers.muted == false && speakers.raw == 0,
+                     "without a ceiling the mute key can release native mute independently of a zero level")
         speakers = Speakers(raw: 40, muted: true)
         speakers.ignoresLevel = true
         suite.expect(speakers.apply(.toggleMute, settings: onePercent) == nil
                      && speakers.writes == ["volume:5"] && speakers.muted == true,
                      "an ignored level write cannot release mute at the old loud level")
+        for restored: UInt16 in [0, 40] {
+            speakers = Speakers(raw: 40, muted: true)
+            speakers.levelOnUnmute = restored
+            suite.expect(speakers.apply(.toggleMute, settings: onePercent) == nil
+                         && speakers.writes == ["volume:5", "mute:off", "mute:on"] && speakers.muted == true,
+                         "firmware that restores a loud or default level cannot confirm capped unmute")
+        }
         speakers = Speakers(raw: 40, muted: true)
-        speakers.levelOnUnmute = 40
-        suite.expect(speakers.apply(.toggleMute, settings: onePercent) == nil
+        suite.expect(speakers.apply(.toggleMute, settings: onePercent, unmuteCeiling: { _ in 3 }) == nil
                      && speakers.writes == ["volume:5", "mute:off", "mute:on"] && speakers.muted == true,
-                     "a monitor that restores a loud level on native unmute is muted again after readback")
-        let quiet = MonitorVolumeKeySettings(stepPercent: 1, minimumPercent: 3, maximumPercent: 5)
-        speakers = Speakers(raw: 40, muted: nil)
-        speakers.apply(.toggleMute, settings: quiet)
-        speakers.apply(.toggleMute, settings: quiet)
-        suite.expect(speakers.writes == ["volume:0", "volume:5"],
-                     "volume-only mute can silence below the floor and restores at most the ceiling")
+                     "a ceiling lowered during the unmute silences a level that is now above it")
     }
 
     /// The production service reads the settings at each key's transaction:
     /// a ceiling lowered while the key waits, or while its write waits for
     /// the bus, stops the write.
     private static func serviceChecks(_ suite: TestSuite) {
-        func makeDesk() -> (Rig.Desk, BrightnessService, Rig.Monitor, BrightnessSupport.SpeakerTarget?) {
+        func makeDesk(level: UInt16 = 4, muted: Bool = false) -> (Rig.Desk, BrightnessService, Rig.Monitor, BrightnessSupport.SpeakerTarget?) {
             let desk = Rig.Desk()
             desk.defaults.set(true, forKey: DefaultsKey.displayVolumeEnabled)
             desk.defaults.set(true, forKey: DefaultsKey.displayVolumeKeysEnabled)
             desk.defaults.set(1.0, forKey: DefaultsKey.ddcVolumeStep)
             desk.defaults.set(5, forKey: DefaultsKey.ddcVolumeMaximum)
             let monitor = Rig.Monitor(current: 50)
-            monitor.speakerLevel = 4
-            monitor.speakerMuted = false
+            monitor.speakerLevel = level
+            monitor.speakerMuted = muted
             desk.displays = [Rig.Display(id: 7, monitor: monitor)]
             desk.screenNames = [7: "Monitor A"]
             desk.soundOutput = BrightnessService.SoundOutput.Device(id: 31, name: "Monitor A",
@@ -161,6 +171,162 @@ enum MonitorVolumeKeySettingsTests {
             } else {
                 suite.expect(false, "the monitor carries the sound")
             }
+        }
+        // Once the monitor took an unmute, its restored level is still
+        // checked and a loud one silenced, whoever the keys belong to now.
+        func unmute(restoring level: UInt16, maximum: UInt16 = 100, ignoresMute: Bool = false,
+                    rejectsMute: Bool = false,
+                    then change: @escaping (Rig.Desk, BrightnessService) -> Void) -> Rig.Monitor {
+            let (desk, service, monitor, target) = makeDesk(level: min(40, maximum), muted: true)
+            defer { desk.tearDown() }
+            monitor.speakerMaximum = maximum
+            suite.expect(target != nil, "a muted monitor carries the sound")
+            guard let target else { return monitor }
+            monitor.levelOnUnmute = level
+            monitor.ignoresMute = ignoresMute
+            monitor.rejectsSpeakerMute = rejectsMute
+            monitor.afterUnmute = { [unowned desk, unowned service] in change(desk, service) }
+            service.requestSpeakers(.toggleMute, target: target, requiresKeys: true)
+            desk.drain()
+            monitor.afterUnmute = nil
+            return monitor
+        }
+        let keysOff: (Rig.Desk, BrightnessService) -> Void = { desk, _ in
+            desk.defaults.set(false, forKey: DefaultsKey.displayVolumeKeysEnabled)
+        }
+        let quiet = unmute(restoring: 5, then: keysOff)
+        suite.expect(quiet.speakerWrites == ["volume:5", "mute:off"] && quiet.speakerMuted == false,
+                     "keys disabled just after an unmute leave a quiet monitor open, found \(quiet.speakerWrites)")
+        let loud = unmute(restoring: 80, then: keysOff)
+        suite.expect(loud.speakerWrites == ["volume:5", "mute:off", "mute:on"] && loud.speakerMuted == true,
+                     "keys disabled just after an unmute still silence a restored loud level, found \(loud.speakerWrites)")
+        let lowered = unmute(restoring: 5, then: { desk, _ in
+            desk.defaults.set(3, forKey: DefaultsKey.ddcVolumeMaximum)
+        })
+        suite.expect(lowered.speakerWrites == ["volume:5", "mute:off", "mute:on"] && lowered.speakerMuted == true,
+                     "a ceiling lowered just after an unmute silences a monitor still above it, "
+                     + "found \(lowered.speakerWrites)")
+        let elsewhere = unmute(restoring: 80, ignoresMute: true, then: { desk, _ in
+            desk.soundOutput = BrightnessService.SoundOutput.Device(id: 32, name: "Monitor B",
+                                                               transport: kAudioDeviceTransportTypeHDMI)
+        })
+        suite.expect(elsewhere.speakerWrites == ["volume:5", "mute:off", "mute:on", "volume:5"]
+                        && elsewhere.speakerLevel == 5,
+                     "after the output changes, an ignored re-mute falls back to the safe level on the original monitor, "
+                     + "found \(elsewhere.speakerWrites)")
+        let replaced = unmute(restoring: 80, then: { desk, _ in desk.displays[0].fingerprint = "replacement" })
+        suite.expect(replaced.speakerWrites == ["volume:5", "mute:off"],
+                     "a monitor that replaced the original never receives its re-mute, found \(replaced.speakerWrites)")
+
+        for maximum: UInt16 in [20, 100] {
+            let monitor = unmute(restoring: maximum, maximum: maximum, rejectsMute: true) { desk, _ in
+                desk.defaults.set(3, forKey: DefaultsKey.ddcVolumeMaximum)
+            }
+            let expected = ["volume:\(maximum / 20)", "mute:off"] + (maximum == 100 ? ["volume:3"] : [])
+            suite.expect(monitor.speakerWrites == expected && monitor.speakerLevel == (maximum == 100 ? 3 : maximum),
+                         "the latest ceiling bounds the recovery level and a ceiling below one unit prevents the write, found \(monitor.speakerWrites)")
+        }
+
+        for (maximum, ignoresWrite): (UInt16, Bool) in [(100, false), (100, true), (20, false)] {
+            let restored = min(80, maximum)
+            let (desk, service, monitor, target) = makeDesk(level: min(40, maximum), muted: true)
+            defer { desk.tearDown() }
+            monitor.speakerMaximum = maximum
+            monitor.levelOnUnmute = restored
+            monitor.rejectsSpeakerMute = true
+            monitor.afterUnmute = {
+                monitor.onSpeakerRead = { code in
+                    guard code == BrightnessSupport.audioVolumeCode,
+                          monitor.speakerSendAttempts.last == "mute:on" else { return }
+                    monitor.onSpeakerRead = nil
+                    desk.beforePause = {
+                        desk.beforePause = nil
+                        desk.defaults.set(3, forKey: DefaultsKey.ddcVolumeMaximum)
+                        monitor.ignoresSpeakerLevel = ignoresWrite
+                    }
+                }
+            }
+            service.requestSpeakers(.toggleMute, target: target!, requiresKeys: true)
+            desk.drain()
+            let recovery = maximum == 100 ? ["volume:3"] : []
+            let expectedWrites = ["volume:\(maximum / 20)", "mute:off"] + recovery
+            suite.expect(monitor.speakerWrites == expectedWrites
+                         && monitor.speakerSendAttempts.contains("mute:on")
+                         && monitor.speakerSendAttempts.filter { $0 == "volume:3" } == recovery
+                         && monitor.speakerLevel == (maximum == 100 && !ignoresWrite ? 3 : restored),
+                         "a ceiling lowered during recovery pacing sets a representable live level once, found \(monitor.speakerWrites)")
+        }
+
+        // Turning the speaker controls off, or display control itself, lets
+        // an accepted unmute finish its check and nothing else.
+        let speakersOff: (Rig.Desk, BrightnessService) -> Void = { desk, service in
+            desk.defaults.set(false, forKey: DefaultsKey.displayVolumeEnabled)
+            service.syncSpeakers()
+        }
+        for (name, turnOff) in [("speaker controls", speakersOff),
+                                ("display control", { $1.stop(disablingControls: true) })] {
+            let quiet = unmute(restoring: 5, then: turnOff)
+            suite.expect(quiet.speakerWrites == ["volume:5", "mute:off"] && quiet.speakerMuted == false,
+                         "turning off \(name) leaves a quiet unmute alone, found \(quiet.speakerWrites)")
+            let loud = unmute(restoring: 80, then: turnOff)
+            suite.expect(loud.speakerWrites == ["volume:5", "mute:off", "mute:on"] && loud.speakerMuted == true,
+                         "turning off \(name) still silences a restored loud level, found \(loud.speakerWrites)")
+            let deaf = unmute(restoring: 80, ignoresMute: true, then: turnOff)
+            suite.expect(deaf.speakerWrites == ["volume:5", "mute:off", "mute:on", "volume:5"] && deaf.speakerLevel == 5,
+                         "turning off \(name) still recovers to the verified level when mute is ignored, found \(deaf.speakerWrites)")
+        }
+        let losses: [(String, (Rig.Desk, BrightnessService) -> Void)] = [
+            ("sleep", { desk, _ in desk.displays[0].asleep = true }),
+            ("a replacement display", { desk, _ in desk.displays[0].fingerprint = "replacement" }),
+            ("a new DDC endpoint on the same port", { desk, _ in desk.displays[0].registryEntryID = 99 }),
+            ("an explicit stop", { $1.stop() }),
+        ]
+        for (reason, lose) in losses {
+            let lost = unmute(restoring: 80, then: { desk, service in
+                speakersOff(desk, service)
+                lose(desk, service)
+            })
+            suite.expect(lost.speakerWrites == ["volume:5", "mute:off"],
+                         "after the speaker controls are off, \(reason) ends the check, found \(lost.speakerWrites)")
+        }
+
+        // An endpoint that could not be found again is never unmuted.
+        do {
+            let (desk, service, monitor, target) = makeDesk(level: 40, muted: true)
+            defer { desk.tearDown() }
+            if let target {
+                monitor.onSpeakerWrite = { [unowned desk] in desk.displays[0].registryEntryID = 99 }
+                service.requestSpeakers(.toggleMute, target: target, requiresKeys: true)
+                desk.drain()
+                monitor.onSpeakerWrite = nil
+            }
+            suite.expect(monitor.speakerWrites == ["volume:5"] && monitor.speakerMuted == true,
+                         "an endpoint that vanished after the level write is not unmuted, found \(monitor.speakerWrites)")
+        }
+
+        // Physical disconnects during recovery pacing cancel the fallback volume write.
+        for (reason, disconnect) in losses {
+            let (desk, service, monitor, target) = makeDesk(level: 40, muted: true)
+            defer { desk.tearDown() }
+            monitor.levelOnUnmute = 80
+            monitor.ignoresMute = true
+            var interrupted = false
+            monitor.afterUnmute = {
+                monitor.onSpeakerRead = { code in
+                    guard code == BrightnessSupport.audioMuteCode,
+                          monitor.speakerWrites.last == "mute:on" else { return }
+                    monitor.onSpeakerRead = nil
+                    desk.beforePause = {
+                        desk.beforePause = nil
+                        disconnect(desk, service)
+                        interrupted = true
+                    }
+                }
+            }
+            service.requestSpeakers(.toggleMute, target: target!, requiresKeys: true)
+            desk.drain()
+            suite.expect(interrupted && monitor.speakerWrites == ["volume:5", "mute:off", "mute:on"],
+                         "\(reason) during recovery pacing cancels the fallback volume write, found \(monitor.speakerWrites)")
         }
     }
 

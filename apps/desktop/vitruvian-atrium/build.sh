@@ -510,8 +510,9 @@ if (( TEST )); then
         Sources/VitruvianAtrium/Core/QuickTools/QuickToolsSupport.swift
         Sources/VitruvianAtrium/Core/CommandBar/CommandBarSupport.swift
         Sources/VitruvianAtrium/Services/CommandBar/CommandBarPreferences.swift
-        Sources/VitruvianAtrium/Services/CommandBar/CommandBarMath.swift
-        Sources/VitruvianAtrium/Services/CommandBar/CommandBarUnits.swift
+        Sources/VitruvianAtrium/Services/CommandBar/CommandBarUnitCatalog.swift
+        Sources/VitruvianAtrium/Services/CommandBar/CommandBarExpressions.swift
+        Sources/VitruvianAtrium/Services/CommandBar/CommandBarCalculator.swift
         Sources/VitruvianAtrium/Services/CommandBar/CommandBarColors.swift
         Sources/VitruvianAtrium/Services/CommandBar/CommandBarEmoji.swift
         Sources/VitruvianAtrium/Services/CommandBar/CommandBarLinks.swift

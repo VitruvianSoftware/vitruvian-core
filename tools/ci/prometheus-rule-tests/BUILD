@@ -47,6 +47,7 @@ py_binary(
     name = "pyyaml_python",
     srcs = ["src/pyyaml_exec.py"],
     main = "src/pyyaml_exec.py",
+    visibility = ["//tools/ci:__pkg__"],
     deps = ["@pip//pyyaml"],
 )
 

@@ -1,0 +1,1 @@
+var e={"windows.open":`Açık pencereler`,"windows.none":`Açık pencere yok`,"windows.none_hint":`Pencereler, sen açtıkça burada görünür.`,"windows.unavailable":`Pencereler listelenemiyor`,"windows.minimized":`Simge durumunda`};export{e as default};

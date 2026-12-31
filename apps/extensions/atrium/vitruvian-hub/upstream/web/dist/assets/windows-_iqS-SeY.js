@@ -1,0 +1,1 @@
+var e={"windows.open":`Janelas abertas`,"windows.none":`Nenhuma janela aberta`,"windows.none_hint":`As janelas aparecem aqui conforme você as abre.`,"windows.unavailable":`Não é possível listar as janelas`,"windows.minimized":`Minimizada`};export{e as default};

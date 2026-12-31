@@ -43,7 +43,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -57,7 +57,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -71,7 +71,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
       "ts": 0.1,
       "data": {
         "text": "how do I make a new note?"
@@ -80,7 +80,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
       "ts": 0.1,
       "data": {
         "results": [
@@ -100,7 +100,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c6",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
       "ts": 0.1,
       "data": {
         "results": [
@@ -121,32 +121,33 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_768eb3844a4947c8ad3301648ca45d04",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-      "ts": 0.00027712498558685184,
+      "id": "evt_4ee74d760b4b47529af3014deab89cc0",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+      "ts": 0.00033562490716576576,
       "data": {
-        "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-        "brain": "freefall/0.2",
+        "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+        "brain": "freefall/0.3.1",
         "provider": "fake:script",
         "decider": "fake",
         "stt": "fake:search",
-        "voice_local": false
+        "voice_local": false,
+        "screen_local": true
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_5ff7430e515e4433ba5622613cd7c149",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-      "ts": 0.00031350000062957406,
+      "id": "evt_12bb4eec247646a288283aba91f659f9",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+      "ts": 0.0006315000355243683,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_513e525ea062453f958c6b93e15dbb82",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-      "ts": 0.003621040959842503,
+      "id": "evt_c63cdaae131b4550aa15f0a5eac76cfc",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+      "ts": 0.0019739160779863596,
       "data": {
         "task_id": 1,
         "title": "how do I make a new note?",
@@ -157,27 +158,27 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_9665a6b6ef0d437e99b758b169a371b1",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-      "ts": 0.003865790960844606,
+      "id": "evt_4359881041834e87b90c73ae62d96bd6",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+      "ts": 0.002099375007674098,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_b3c6d20cc9594c26a74ffa44bb2c4129",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-      "ts": 0.006264708004891872,
+      "id": "evt_17ce89e32d1a42de85dc6060f0fd0cf3",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+      "ts": 0.0024790409952402115,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_c89b084d6b6941bc9d67785aaa43c9ca",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-      "ts": 0.006489790976047516,
+      "id": "evt_980efa7433644239a956259496c699fb",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+      "ts": 0.002566083101555705,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -187,27 +188,27 @@
     },
     {
       "type": "say",
-      "id": "evt_1495b05ae2c143818598f8db5cfe049a",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-      "ts": 0.00655583298066631,
+      "id": "evt_83f74431d0084f6bb9c1f82865898e6c",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+      "ts": 0.0025912499986588955,
       "data": {
         "text": "Click File."
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_2c8041fea42246e9835686a038f22707",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-      "ts": 0.006613124976865947,
+      "id": "evt_42bcc64a09b442d8a0e0f9ca77747470",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+      "ts": 0.002786291064694524,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_786ee071fabb43eba91507340ecbd0ff",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-      "ts": 0.006663415988441557,
+      "id": "evt_0c183267d31347168c33739279b89467",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+      "ts": 0.0028034579008817673,
       "data": {
         "cmds": [
           {
@@ -222,34 +223,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_f365e30a191e44da91f93062706c9f30",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-      "ts": 0.007383832999039441,
+      "id": "evt_2446ff071e66484a85aae4b75f80f6de",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+      "ts": 0.0029959999956190586,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 5.3,
-        "net": 0.3,
+        "obs": 1.4,
+        "net": 0.1,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 1.3,
+        "disp": 0.6,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_61adfa558ddc4c6e969d927f3243846a",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-      "ts": 0.007440207991749048,
+      "id": "evt_efc8249c7e754e4f8d0a1082bf0c90b2",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+      "ts": 0.0030698750633746386,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_47f4d758c1d44cb6a76693b98e19dd64",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-      "ts": 0.007463499961886555,
+      "id": "evt_f710b32dd60d419fba40c3a8587eec02",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+      "ts": 0.0031230829190462828,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "allow",
@@ -259,9 +260,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_fa3ce38d20de46cba5f0ad3c92f78aa6",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-      "ts": 0.007491457974538207,
+      "id": "evt_3ab174bfee0b4fdd8c0efa561106a9a8",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+      "ts": 0.0031782910227775574,
       "data": {
         "cmds": [
           {
@@ -281,25 +282,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_beff5e7a10cd4e78b1b052826a5f71ee",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-      "ts": 0.00804016599431634,
+      "id": "evt_7ffc04d8e4a646ae9f3b0dc329a78377",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+      "ts": 0.0033704161178320646,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 5.3,
-        "net": 0.3,
+        "obs": 1.4,
+        "net": 0.1,
         "inf": 0.0,
-        "line": 0.1,
-        "disp": 1.9,
+        "line": 0.0,
+        "disp": 0.9,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_a24ee6f832e349b8a65a13d8bfb91d3d",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-      "ts": 0.008735540963243693,
+      "id": "evt_1cb4e85f6f844cfabe0101c5468bc15b",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+      "ts": 0.0045892910566180944,
       "data": {
         "task_id": 1,
         "title": "how do I make a new note?",
@@ -310,9 +311,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_f19a8dedd0414f428c2ecd74e9e28ed0",
-      "session": "s_b7bcf5ac95ca40038d287657ef3fde34",
-      "ts": 0.008784915960859507,
+      "id": "evt_55f5c4bab6a24366b376163d1b62dead",
+      "session": "s_37c4858372bd42e7aa5d9c299abc118b",
+      "ts": 0.004748458042740822,
       "data": {
         "label": "Listening"
       }

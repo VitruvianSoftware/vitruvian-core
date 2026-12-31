@@ -178,7 +178,9 @@ pub fn append_metric(path: &std::path::Path, record: &TaskMetricRecord) -> std::
         opts.mode(0o600);
     }
     let mut file = opts.open(path)?;
-    let line = serde_json::to_string(record).map_err(std::io::Error::other)?;
+    let raw = serde_json::to_value(record).map_err(std::io::Error::other)?;
+    let scrubbed = crate::typed_text::scrub_obj(&raw, &[]);
+    let line = serde_json::to_string(&scrubbed).map_err(std::io::Error::other)?;
     writeln!(file, "{line}")
 }
 
@@ -283,7 +285,7 @@ pub fn build_otlp_metrics_payload(record: &TaskMetricRecord) -> Value {
             }
         }));
     }
-    json!({
+    let payload = json!({
         "resourceMetrics": [{
             "resource": {
                 "attributes": [
@@ -295,7 +297,8 @@ pub fn build_otlp_metrics_payload(record: &TaskMetricRecord) -> Value {
                 "metrics": metrics,
             }]
         }]
-    })
+    });
+    crate::typed_text::scrub_obj(&payload, &[])
 }
 
 /// Records locally to `metrics.jsonl` and optionally spawns a short-timeout OTLP push.

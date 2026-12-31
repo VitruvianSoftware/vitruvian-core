@@ -302,6 +302,10 @@ rust_test(
     name = "scripts_test",
     size = "small",
     crate = ":scripts_lib",
+    compile_data = [
+        "src/app/constructCatalog.js",
+        "src/standalone/catalog.js",
+    ],
     edition = "2021",
     deps = [
         "@crates//:image",

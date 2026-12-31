@@ -192,8 +192,11 @@ export function installRecentImageryWorkflow({
       ownOff -= 1;
     }
   };
+  // A run is turning the layer on: it comes on for that run or for none.
+  let ownOn = 0;
   const turnOn = async () => {
     if (dataManager.isEnabled?.(IMAGERY_LAYER)) return;
+    ownOn += 1;
     try {
       await dataManager.setEnabled(IMAGERY_LAYER, true, { origin: 'user' });
     } catch (error) {
@@ -201,6 +204,8 @@ export function installRecentImageryWorkflow({
         '[RecentImageryWorkflow] turning the layer on failed:',
         error,
       );
+    } finally {
+      ownOn -= 1;
     }
   };
   /** The layer's Detail and Max cloud as the run's settings. */
@@ -228,7 +233,7 @@ export function installRecentImageryWorkflow({
     return layer.setBox(area.box);
   };
 
-  async function start({ place, params, run }) {
+  async function start({ place, params, run, signal }) {
     // No summary: the run's head line already says where.
     const summary = { summary: '' };
     // An area the layer turned on with: keep it, its pins and its settings.
@@ -284,6 +289,12 @@ export function installRecentImageryWorkflow({
       if (pick) applyParams(pick);
     }
     await turnOn();
+    // Removed or replaced meanwhile: the map is no longer this run's.
+    if (signal?.aborted) return summary;
+    if (dataManager.isEnabled?.(IMAGERY_LAYER) === false)
+      return {
+        refused: t('{name} could not start.', { name: t('Recent imagery') }),
+      };
     // Framing is a courtesy: imagery shows even where the camera cannot fly.
     try {
       await layer.flyToBox?.({ insetsFor: mapViewInsets });
@@ -485,6 +496,11 @@ export function installRecentImageryWorkflow({
     }
     if (change.enabled !== true || runs.liveRun(RECENT_IMAGERY_WORKFLOW))
       return;
+    // The run it was coming on for has gone: so does the imagery.
+    if (ownOn) {
+      void turnOff();
+      return;
+    }
     if (!layer.getSnapshot?.()?.box) layer.useCurrentView?.();
     const restored = change.origin in ADOPTED_NAMES;
     // A reload left the layer on with a kept run on its area: that run is

@@ -49,6 +49,7 @@
  */
 import * as Cesium from 'cesium';
 import { acquireCameraInput } from './cameraInput.js';
+import { canvasSizeOf } from './canvasSize.js';
 import { sameEye } from './common.js';
 import { reuseEyeGroundHeight } from './eyeGroundHeight.js';
 
@@ -224,10 +225,13 @@ export function createControlledCamera({
         up: plain(eye.up),
       };
     },
-    viewport: () => ({
-      width: canvas.clientWidth || canvas.width,
-      height: canvas.clientHeight || canvas.height,
-    }),
+    viewport() {
+      const size = canvasSizeOf(scene);
+      return {
+        width: size.clientWidth || canvas.width,
+        height: size.clientHeight || canvas.height,
+      };
+    },
     requestRender,
     ...(query.pickPosition
       ? { pickPosition: (x, y) => query.pickPosition(x, y) }

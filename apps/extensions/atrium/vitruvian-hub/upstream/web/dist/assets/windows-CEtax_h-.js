@@ -1,0 +1,1 @@
+var e={"windows.open":`Open vensters`,"windows.none":`Geen open vensters`,"windows.none_hint":`Vensters verschijnen hier zodra je ze opent.`,"windows.unavailable":`Vensters kunnen niet worden getoond`,"windows.minimized":`Geminimaliseerd`};export{e as default};

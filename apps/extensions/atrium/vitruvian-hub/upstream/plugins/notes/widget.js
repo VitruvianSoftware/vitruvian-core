@@ -1,4 +1,4 @@
-const { html, hooks, state, editing, registerWidget, run, guess, Key, Icon, Empty, TextField, openSheet, t } = window.DashHub;
+const { html, hooks, live: state = window.DashHub.state, editing, registerWidget, run, guess, Key, Icon, Empty, TextField, openSheet, t } = window.DashHub;
 
 const keyOf = (name) => (name ?? "").trim().split(/\s+/).join(" ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_+|_+$/g, "") || "main";
 const titleOf = (w, list) => list?.name || w.list || t("notes.notes");
@@ -63,7 +63,7 @@ function Checklist({ w, list }) {
       <${Icon} name="plus" size=${22} />
     <//>`;
   if (!items.length) {
-    return html`<div class="nt nt-empty"><${Empty} icon="list" title=${t("notes.empty_list")} hint=${t("notes.add_hint")} />${adder}</div>`;
+    return html`<div class="nt nt-empty"><${Empty} icon="list" title=${w.list || t("notes.empty_list")} hint=${t("notes.add_hint")} />${adder}</div>`;
   }
   const toggle = (i, at) => {
     if (editing.value) return;

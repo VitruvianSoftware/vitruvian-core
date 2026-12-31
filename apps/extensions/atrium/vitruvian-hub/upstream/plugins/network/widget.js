@@ -1,4 +1,4 @@
-const { html, state, registerWidget, run, render, Empty, Icon, t, locale, editing } = window.DashHub;
+const { html, live: state = window.DashHub.state, registerWidget, run, render, Empty, Icon, t, locale, editing } = window.DashHub;
 
 const STATUS = { up: "network.status_up", down: "network.status_down", unknown: "network.status_unknown" };
 
@@ -51,7 +51,7 @@ function Stat({ w, text, bad }) {
 	}
 	return html` <div class=${`net-stat ${x?.status ?? "unknown"}`}>
 		<span class=${`net-big${x && bad(x) ? " bad" : ""}`} data-fit>${x ? text(x) : "-"}</span>
-		<span class="net-name">${w.target}</span>
+		<span class="net-name">${w.label || w.target}</span>
 	</div>`;
 }
 
@@ -81,6 +81,7 @@ function Service({ w }) {
 }
 
 const PHASE = { ping: "network.testing_ping", download: "network.testing_download", upload: "network.testing_upload" };
+const when = (at) => at && at.slice(0, 11) + new Date(`2000-01-01T${at.slice(11)}`).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
 const rate = (v) => (v == null ? "-" : v.toLocaleString(locale(), { maximumFractionDigits: v >= 100 ? 0 : 1 }));
 
 function Speed({ w }) {
@@ -108,7 +109,7 @@ function Speed({ w }) {
 		${s.error
 			? html`<span class="net-speed-error">${s.error}</span>`
 			: s.time
-				? html`<span class="net-speed-label">${s.server ? html`<span class="net-speed-when">${s.time} - </span>${s.server}` : s.time}</span>`
+				? html`<span class="net-speed-label">${s.server ? html`<span class="net-speed-when">${when(s.time)} - </span>${s.server}` : when(s.time)}</span>`
 				: null}
 		<button class="net-speed-button" onClick=${start}>
 			<${Icon} name="speed" size=${18} />

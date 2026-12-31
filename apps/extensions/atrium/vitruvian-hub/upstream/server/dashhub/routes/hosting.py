@@ -18,7 +18,7 @@ from ..link_client import parse_link
 from ..link_server import _name
 from ..mirror import filled
 from ..paths import raw_settings, save_settings
-from .base import shared_address
+from .base import _announce, shared_address
 
 routes = web.RouteTableDef()
 
@@ -92,7 +92,7 @@ SHELL = """<!doctype html>
 <html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#08070d"><title>{title} · DashHub</title>
 <style>
-:root{{--accent:oklch(36% .12 18);--accent-hi:oklch(72% .13 20);--on-accent:#f1e7e4;--ground:color-mix(in oklab,var(--accent) 8%,#050506);
+:root{{--accent:#86393f;--accent-hi:#f0989a;--on-accent:#f1e7e4;--ground:color-mix(in oklab,var(--accent) 8%,#050506);
 --panel:color-mix(in oklab,var(--accent) 12%,#0a0a0b);--field:color-mix(in oklab,var(--accent) 6%,#1c1c1e);
 --line:color-mix(in oklab,var(--accent) 16%,#323235);--text:#d8d0cd;--text-2:#a0978f;--bad:#ef8a7d;--ease:cubic-bezier(.16,1,.3,1)}}
 *{{box-sizing:border-box}}
@@ -446,7 +446,7 @@ async def hosting_pair(req):
     host = host if host and host not in ("localhost",) and not host.startswith("127.") else settings["pc_ip"]
     shown = f"[{host}]" if ":" in host else host
     link = f"https://{shown}:{req.app['tls_port']}/link#ca={hub.authority.ca_fingerprint()}&code={quote(code)}"
-    return web.json_response({"code": code, "link": link, "expires": expires, "fingerprint": hub.authority.ca_fingerprint(),
+    return web.json_response({"code": code, "link": link, "expires": expires, "left": round(expires - time.time()), "fingerprint": hub.authority.ca_fingerprint(),
                               "grants": permissions.clean_grants(grants)})
 
 
@@ -547,6 +547,7 @@ async def device_name(req):
         raise web.HTTPBadRequest() from None
     if not found:
         raise web.HTTPNotFound()
+    _announce(req.app, "settings")
     hub = req.app.get("link_hub")
     for cid in list(hub.sockets) if hub else []:
         hub.send_overview(cid)
@@ -652,7 +653,9 @@ def _to_review(cfg):
     widgets = list(tiles.every(cfg))
     actions = [a for w in widgets for key in profiles.GESTURES for a in walk(w.get(key))]
     actions += [a for s in cfg.get("sequences") or [] if isinstance(s, dict) for a in walk(s.get("actions"))]
-    return sum(x.get("review") is True for x in [*widgets, *actions, *(cfg.get("apis") or [])] if isinstance(x, dict))
+    autos = [a for a in cfg.get("automations") or [] if isinstance(a, dict)]
+    actions += [a for auto in autos for a in walk(auto.get("actions"))]
+    return sum(x.get("review") is True for x in [*widgets, *actions, *autos, *(cfg.get("apis") or [])] if isinstance(x, dict))
 
 
 def copy_pages(cfg, deck, host, name, machine=None):
@@ -733,7 +736,7 @@ async def link_client_after_done(req):
 async def link_client_manage(req):
     client = _client(req)
     body = await _json(req)
-    change = {k: body[k] for k in ("op", "device", "pc", "allow", "can", "name", "grants", "sources") if k in body}
+    change = {k: body[k] for k in ("op", "device", "pc", "allow", "can", "on", "name", "grants", "sources") if k in body}
     before = client.overview
     try:
         await client.manage(change)

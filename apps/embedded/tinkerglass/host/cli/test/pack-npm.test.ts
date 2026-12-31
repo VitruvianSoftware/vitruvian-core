@@ -46,10 +46,12 @@ test("the package holds the compiled CLI, the site and the notices, at the bundl
   assert.equal(pkg.version, `${version}-dev-abc12345`);
   assert.deepEqual(pkg.bin, { tg: "dist/tg.js" });
   assert.equal(pkg.publishConfig.provenance, true);
-  assert.deepEqual(Object.keys(pkg.optionalDependencies).sort(), ["koffi", "usb"]);
-  assert.equal(pkg.dependencies, undefined);
+  assert.deepEqual(Object.keys(pkg.optionalDependencies).sort(), ["sharp", "usb"]);
+  assert.deepEqual(Object.keys(pkg.dependencies), ["koffi"]);
   for (const f of ["dist/tg.js", "site/index.html", "site/bundle/tinkerglass.zip", "LICENSE", "NOTICE", "THIRD-PARTY-NOTICES", "README.md"])
     assert.ok(existsSync(join(r.out, f)), f);
+  const notices = readFileSync(join(r.out, "THIRD-PARTY-NOTICES"), "utf8");
+  for (const name of ["commander", "semver", "fflate"]) assert.equal(notices.match(new RegExp(`^${name} \\d`, "gm"))?.length, 1, `${name}'s license, once`);
   const js = readFileSync(join(r.out, "dist/tg.js"), "utf8");
   assert.ok(js.startsWith("#!/usr/bin/env node\n"));
   assert.match(js, /from "usb"|import\("usb"\)/);   // native: installed beside it, not bundled
@@ -74,7 +76,7 @@ test("a bundle of another version than package.json's is refused", () => {
 
 test("the compiled CLI runs away from the checkout, and refuses what needs one", () => {
   const { out } = pack(site(version));
-  assert.match(tg(out, "help").stdout, /^tg — tinkerglass CLI/);
+  assert.match(tg(out, "--help").stdout, /^Usage: tg /);
   const doctor = tg(out, "doctor", "--json");
   assert.match(doctor.stdout, /"dependencies"/);
   // Node 24.11 (the CI container) says "SQLite is experimental" on stderr: only git's complaint is meant
@@ -84,7 +86,7 @@ test("the compiled CLI runs away from the checkout, and refuses what needs one",
     assert.equal(r.status, 1, args.join(" "));
     assert.match(r.stdout, /needs a checkout/, args.join(" "));
   }
-  assert.match(tg(out, "web", "--port", "--json").stdout, /--port needs a port number/);
+  assert.match(tg(out, "web", "--port=abc", "--json").stdout, /--port.*must be an integer/);
   assert.equal(tg(out, "self-update").status, 2);   // gone: `npm i -g tinkerglass@latest`
 });
 

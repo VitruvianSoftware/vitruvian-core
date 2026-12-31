@@ -895,6 +895,36 @@ package struct SwitcherSessionOpening: Equatable {
 }
 
 package enum SwitcherSupport {
+    /// `sessionItems` with the titles `current` gives the same windows, or nil
+    /// when none changed. An open session keeps its order, its frames and the
+    /// windows it already dropped, and a window that changed hands keeps its title.
+    package static func adoptingTitles(from current: [SwitcherItem], in sessionItems: [SwitcherItem]) -> [SwitcherItem]? {
+        let byID = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+        var items = sessionItems
+        var changed = false
+        for index in items.indices {
+            let item = items[index]
+            guard let updated = byID[item.id], updated.pid == item.pid,
+                  updated.windowOwnerPID == item.windowOwnerPID, updated.title != item.title else { continue }
+            items[index].title = updated.title
+            changed = true
+        }
+        return changed ? items : nil
+    }
+
+    /// The processes with a listed window whose title nothing watches, so
+    /// their titles have to be read again. One whose watch is still being set
+    /// up counts as unwatched. The app's own need no watching.
+    package static func ownersWithUnobservedTitles(in items: [SwitcherItem], observed: [pid_t: Set<CGWindowID>],
+                                                   pending: Set<pid_t> = [], ownPID: pid_t) -> Set<pid_t> {
+        Set(items.compactMap { item -> pid_t? in
+            let owner = item.windowOwnerPID
+            guard let id = item.windowID, item.pid != ownPID, owner != ownPID,
+                  pending.contains(owner) || observed[owner]?.contains(id) != true else { return nil }
+            return owner
+        })
+    }
+
     /// How long the shortcut must be held before the panel appears. A quick
     /// press can still switch directly without flashing the panel, while zero
     /// gives users who prefer immediate visual feedback an instant surface.
@@ -2185,10 +2215,8 @@ package enum SwitcherSupport {
         })
     }
 
-    /// Source app for the delayed focus guards only. A session source wins;
-    /// otherwise the app a caller saw in front when the activation began keeps
-    /// the handoff retry settling, without reclaiming focus after a later
-    /// unrelated activation. The target and this process are never a handoff.
+    /// Source app for delayed focus checks. Fall back to the foreground app
+    /// captured by the caller so an unrelated activation can end the retry.
     package static func focusRetrySourcePID(sessionSourcePID: pid_t?,
                                     handoffSourcePID: pid_t?,
                                     targetPID: pid_t,
@@ -2267,10 +2295,11 @@ package enum SwitcherSupport {
     package static func pendingKeyDecision(sessionIsActive: Bool,
                                    hasPendingStart: Bool,
                                    commitWhenReady: Bool,
-                                   matchesShortcut: Bool) -> SwitcherPendingKeyDecision {
+                                   matchesShortcut: Bool,
+                                   isEscape: Bool = false) -> SwitcherPendingKeyDecision {
         if sessionIsActive { return .handleActiveSession }
         guard hasPendingStart, !matchesShortcut else { return .routeShortcut }
-        return commitWhenReady ? .cancelAndSwallow : .swallow
+        return isEscape || commitWhenReady ? .cancelAndSwallow : .swallow
     }
 
     /// The explicit takeover setting is the authority to change WindowServer's

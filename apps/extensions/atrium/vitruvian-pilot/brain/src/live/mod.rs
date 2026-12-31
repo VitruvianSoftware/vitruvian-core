@@ -49,6 +49,7 @@
 
 pub mod agent;
 pub mod duplex;
+pub mod echo;
 pub mod fake;
 pub mod gemini;
 pub mod openai;
@@ -271,10 +272,22 @@ pub struct ToolSpec {
 #[derive(Debug, Clone, PartialEq)]
 pub enum LiveEvent {
     /// What the user said, as heard so far; `is_final` once the utterance ends.
+    /// `last` carries the last non-empty piece for backends (Gemini) that
+    /// accumulate pieces into the full utterance on `is_final`.
     TranscriptIn {
         text: String,
         is_final: bool,
+        last: Option<String>,
     },
+    /// User speech transcript tied to a conversation `item_id` (OpenAI Realtime).
+    TranscriptItem {
+        text: String,
+        is_final: bool,
+        last: Option<String>,
+        item_id: Option<String>,
+    },
+    /// No final transcript is coming for a speech (transcription failed).
+    TranscriptFailed(Option<String>),
     /// More of the agent's reply, as text.
     TranscriptOut(String),
     /// The agent's voice: PCM16 mono at 24 kHz.
@@ -290,6 +303,8 @@ pub enum LiveEvent {
     Interrupted,
     /// The user started (true) or stopped (false) talking.
     Activity(bool),
+    /// User speech start/stop tied to a conversation `item_id`.
+    SpeechItem(bool, Option<String>),
     TurnComplete,
     Usage(Usage),
     Error(String),
@@ -434,6 +449,11 @@ pub trait Backend: Send + Sync + 'static {
     /// The model talks and listens at once and sends no `interrupted`: the
     /// agent handles barge-in and spoken stops itself.
     fn full_duplex(&self) -> bool {
+        false
+    }
+    /// Final user transcripts come on their own schedule, often after a reply's
+    /// tool calls, so LiveAgent holds acting calls briefly to judge echoes.
+    fn late_user_transcripts(&self) -> bool {
         false
     }
     /// Seconds since the brain last sent anything (keepalive frames).

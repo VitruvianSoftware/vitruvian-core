@@ -5,7 +5,7 @@ import sys
 import threading
 import time
 
-from .paths import LOG
+from .paths import FROZEN, LOG
 
 
 LIMIT = 1_000_000
@@ -37,6 +37,10 @@ class Stamped:
         # Copied then emptied in place: faulthandler writes to this same handle, and Windows will not rename an open file.
         try:
             self.file.flush()
+            # The Clear button of the editor empties the file without this counter.
+            self.size = os.fstat(self.file.fileno()).st_size
+            if self.size <= LIMIT:
+                return
             shutil.copyfile(self.file.name, self.old)
             self.file.truncate(0)
         except OSError:
@@ -82,13 +86,18 @@ def admin_command(args):
 
 
 def main():
-    from multiprocessing import freeze_support
+    if FROZEN:
+        from multiprocessing import freeze_support
 
-    freeze_support()
+        freeze_support()
     if sys.argv[1:] == ["--vision-worker"]:
         from .vision_worker import run_stdio
 
         return run_stdio()
+    if "--bluetooth-worker" in sys.argv:
+        from .macos.rfcomm import main as bluetooth_worker
+
+        return bluetooth_worker(sys.argv[sys.argv.index("--bluetooth-worker") + 1])
     if "--script" in sys.argv:
         return run_script()
     if "admin" in sys.argv[1:]:
@@ -102,7 +111,7 @@ def main():
                 old.unlink()
         except OSError:
             pass
-        log = open(LOG, "a", encoding="utf-8", buffering=1)
+        log = open(LOG, "a", encoding="utf-8", errors="backslashreplace", buffering=1)
         faulthandler.enable(log)
         sys.stdout = sys.stderr = Stamped(log, old)
         if os.environ.get("DASHHUB_LAST_EXIT"):

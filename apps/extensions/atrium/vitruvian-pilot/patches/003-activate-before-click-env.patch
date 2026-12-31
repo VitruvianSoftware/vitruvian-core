@@ -1,8 +1,7 @@
 diff --git a/app/Sources/FreefallClient/Executor.swift b/app/Sources/FreefallClient/Executor.swift
-index eb795d14c..4d564846d 100644
 --- a/app/Sources/FreefallClient/Executor.swift
 +++ b/app/Sources/FreefallClient/Executor.swift
-@@ -138,6 +138,53 @@ public final class Executor {
+@@ -251,6 +251,50 @@
  
      /// The frontmost app's pid: where drive-mode key events land.
      public var frontmostPID: () -> pid_t? = { Apps.frontmost?.processIdentifier }
@@ -12,10 +11,6 @@ index eb795d14c..4d564846d 100644
 +    /// macOS spends the click making the app active and the page under it
 +    /// never sees it (a YouTube video stayed paused). Unset, as upstream.
 +    public var activateBeforeClick: Bool = ProcessInfo.processInfo.environment["FREEFALL_ACTIVATE_BEFORE_CLICK"] == "1"
-+    /// Brings the app with this pid forward. Replaceable in tests.
-+    public var activateApp: (pid_t) -> Void = { pid in
-+        _ = NSRunningApplication(processIdentifier: pid)?.activate()
-+    }
 +    /// The on-screen windows, front to back (CGWindowListCopyWindowInfo
 +    /// rows). Replaceable in tests.
 +    public var windowRows: () -> [[String: Any]] = {
@@ -50,15 +45,16 @@ index eb795d14c..4d564846d 100644
 +        guard let owner = Self.clickOwner(windowRows(), at: p, own: ownPID,
 +                                          ownClickThrough: OwnWindows.snapshot().clickThrough),
 +              frontmostPID() != owner else { return }
-+        activateApp(owner)
++        bringForward(owner)
 +        _ = waitFrontmost(owner)
 +    }
-     /// Private mode: the process instance capture is bound to (the app the
-     /// user shares). The session sets it; nil falls back to the target app
-     /// by name, taken once per command.
-@@ -346,6 +393,7 @@ public final class Executor {
-                 // A release goes where its key went down.
-                 keysTo = keyPID.map { .process($0) }
++
+     /// Asks macOS to bring a process to the front. The accessibility request
+     /// is the fallback: macOS may decline `activate` from an app that is not
+     /// active itself.
+@@ -508,6 +552,7 @@
+                 return ExecOutcome(ok: false, error: "stale_target", via: "none", observed: ["detail": why],
+                                    planned: planned, cursor: cursor)
              }
 +            bringClickedAppForward(planned)
              let t = clock.now()

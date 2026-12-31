@@ -39,7 +39,7 @@ use crate::state::test_dir;
 type LookPath = dyn Fn(&str) -> Option<PathBuf>;
 type Setup = fn(&Rig);
 
-fn runfile(rel: &str) -> PathBuf {
+pub(crate) fn runfile(rel: &str) -> PathBuf {
     let base = std::env::var("TEST_SRCDIR").expect("run under bazel test");
     PathBuf::from(base)
         .join("_main/apps/suites/vitruvian-relay/connector")

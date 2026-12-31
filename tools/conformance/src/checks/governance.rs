@@ -417,7 +417,8 @@ pub fn check_project_kind_allowlist(ctx: &Context) {
             if !Path::new(&d).is_dir() {
                 continue;
             }
-            // Skip chart directories.
+            // Not chart directories: their kinds are known only once rendered,
+            // which //tools/ci:gitops_values_render does and checks.
             if Path::new(&format!("{}/Chart.yaml", d)).is_file() {
                 continue;
             }

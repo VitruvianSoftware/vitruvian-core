@@ -434,4 +434,81 @@ final class RemoteMenuCoreTests: XCTestCase {
 
         XCTAssertThrowsError(try store.setNotifyKindOnDisk("bogus", true))
     }
+
+    func testAgentClientPOSIXHttpGetAndSnapshotSync() throws {
+        let listenFD = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(listenFD, 0)
+        defer { Darwin.close(listenFD) }
+
+        var reuse: Int32 = 1
+        Darwin.setsockopt(listenFD, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(listenFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        XCTAssertEqual(bound, 0)
+        XCTAssertEqual(Darwin.listen(listenFD, 16), 0)
+
+        var boundAddr = sockaddr_in()
+        var addrLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &boundAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.getsockname(listenFD, $0, &addrLen)
+            }
+        }
+        let port = Int(UInt16(bigEndian: boundAddr.sin_port))
+        let healthBody = healthJSON
+        let phoneBody = phoneJSON
+
+        let serverQueue = DispatchQueue(label: "test.agent.client.http")
+        nonisolated(unsafe) var stopServer = false
+        serverQueue.async {
+            while !stopServer {
+                var pfd = pollfd(fd: listenFD, events: Int16(POLLIN), revents: 0)
+                if Darwin.poll(&pfd, 1, 50) <= 0 { continue }
+                let conn = Darwin.accept(listenFD, nil, nil)
+                if conn < 0 { continue }
+                var reqBuf = [UInt8](repeating: 0, count: 2048)
+                let n = Darwin.recv(conn, &reqBuf, reqBuf.count, 0)
+                let reqText = n > 0 ? String(decoding: reqBuf.prefix(n), as: UTF8.self) : ""
+                let body: String
+                if reqText.hasPrefix("GET /healthz") {
+                    body = healthBody
+                } else if reqText.hasPrefix("GET /v1/phone") {
+                    body = phoneBody
+                } else {
+                    body = "{}"
+                }
+                let reply = "HTTP/1.1 200 OK\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                _ = reply.withCString { ptr in
+                    Darwin.send(conn, ptr, strlen(ptr), 0)
+                }
+                Darwin.close(conn)
+            }
+        }
+        defer {
+            stopServer = true
+            serverQueue.sync {}
+        }
+
+        let tmpBin = FileManager.default.temporaryDirectory.appendingPathComponent("agent-bin-\(UUID().uuidString)")
+        FileManager.default.createFile(atPath: tmpBin.path, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+        defer { try? FileManager.default.removeItem(at: tmpBin) }
+
+        let client = AgentClient(
+            baseURL: URL(string: "http://127.0.0.1:\(port)")!,
+            binaryURL: tmpBin
+        )
+        let snap = client.snapshotSync(checkTailnet: false, fallbackTailnet: false)
+        XCTAssertEqual(snap.state, .running(version: "1.8.0"))
+        XCTAssertEqual(snap.phone?.device?.model, "Pixel Fold")
+        XCTAssertEqual(snap.tailnetReachable, false)
+    }
 }

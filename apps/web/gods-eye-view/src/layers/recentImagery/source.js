@@ -414,7 +414,7 @@ export function createRecentImagerySource({
           probeHalf(
             thumbnailUrl({
               product: candidate.product,
-              day: timeOf(candidate),
+              day: timeOf(candidate, candidate.probeMinute),
               box: half,
               width: size,
               height: size,

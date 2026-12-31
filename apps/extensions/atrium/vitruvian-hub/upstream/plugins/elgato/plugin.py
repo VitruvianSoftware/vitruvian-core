@@ -5,8 +5,6 @@ import re
 
 import aiohttp
 from aiohttp import web
-from zeroconf import IPVersion, ServiceStateChange
-from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo, AsyncZeroconf
 
 from dashhub.api import Plugin, action, button, control, field, slider
 from dashhub.interfaces import interface_of, networks, refresh_allowed
@@ -43,6 +41,8 @@ def rgb(color):
 
 class Elgato(Plugin):
     id = "elgato"
+    category = "lights"
+    keywords = ["Elgato Key Light", "Ring Light", "Light Strip"]
     scope = "network"
     opt_in = True
     name = "elgato.name"
@@ -84,6 +84,8 @@ class Elgato(Plugin):
     async def _listen(self):
         if not MDNS:
             return
+        from zeroconf.asyncio import AsyncServiceBrowser, AsyncZeroconf
+
         ips = list(dict.fromkeys(n["ip"] for n in await self._nets()))
         for options in ({"interfaces": ips}, {}) if ips else ({},):
             try:
@@ -141,7 +143,7 @@ class Elgato(Plugin):
                                   "scanned": [{"name": n["name"], "ip": n["ip"], "kind": n["kind"]} for n in nets]})
 
     def _seen(self, zeroconf, service_type, name, state_change):
-        if state_change is ServiceStateChange.Removed:
+        if state_change.name == "Removed":
             self.found.pop(name, None)
         else:
             self.found[name] = None
@@ -153,6 +155,9 @@ class Elgato(Plugin):
     async def _poll(self):
         for name, address in list(self.found.items()):
             if address is None:
+                from zeroconf import IPVersion
+                from zeroconf.asyncio import AsyncServiceInfo
+
                 info = AsyncServiceInfo(SERVICE, name)
                 if self.zc and await info.async_request(self.zc.zeroconf, 1000) and info.parsed_addresses(IPVersion.V4Only):
                     self.found[name] = f"{info.parsed_addresses(IPVersion.V4Only)[0]}:{info.port}"
@@ -209,6 +214,28 @@ class Elgato(Plugin):
                 r.raise_for_status()
         except (aiohttp.ClientError, OSError) as e:
             raise ConnectionError(self.t("elgato.isnt_answering", name=target["name"])) from e
+
+    # ---- For the Lights extension, which drives these lights together with the others ----
+
+    def lamps(self):
+        out = {}
+        for k, light in self.lights.items():
+            s = light.get("state")
+            out[k] = {"name": light["name"], "color": light["strip"], "white": not light["strip"] or bool((s or {}).get("temperature")), "state": s and {
+                "on": bool(s.get("on")), "level": s.get("brightness", 0) / 100,
+                **({"kelvin": round(1e6 / s["temperature"])} if s.get("temperature") else {"hue": s.get("hue", 0), "saturation": s.get("saturation", 0)})}}
+        return out
+
+    async def set_lamp(self, lamp, fade=0, soft=False, on=None, level=None, color=None, kelvin=None):
+        values = {} if soft else {"on": int(on is not False)}
+        if level is not None:
+            values["brightness"] = max(1, round(level * 100))
+        if color is not None:
+            hue, saturation, _ = colorsys.rgb_to_hsv(*(c / 255 for c in color))
+            values.update(hue=round(hue * 360), saturation=round(saturation * 100))
+        if kelvin is not None:
+            values["temperature"] = max(143, min(344, round(1e6 / kelvin)))
+        await self._put(lamp, values)
 
     @action("light", "elgato.light_action", icon="sun", active="elgato.on.{light}", fields=[
         LIGHT, field("mode", "elgato.what_to_do", kind="select", default="toggle", choices=MODES),

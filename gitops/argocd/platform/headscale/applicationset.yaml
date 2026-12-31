@@ -286,7 +286,12 @@ spec:
             persistence:
               config:
                 enabled: true
-                storageClass: local-path
+                # nfs, not local-path: a local-path PV pins this pod to the
+                # node that first bound it (james-mbp16), so Headscale went
+                # down whenever that laptop slept (2026-12-28/29). The nfs
+                # class (csi-driver-nfs, NAS 192.168.86.200) has no node
+                # affinity, so the pod can schedule on any node.
+                storageClass: nfs
                 size: 1Gi
               socket:
                 enabled: true

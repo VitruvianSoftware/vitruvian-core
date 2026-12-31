@@ -94,7 +94,7 @@ end run
 """
         try:
             result = subprocess.run(["/usr/bin/osascript", "-e", script, str(path)],
-                                    capture_output=True, text=True, timeout=10)
+                                    capture_output=True, text=True, errors="replace", timeout=10)
             if result.returncode or not path.is_file() or path.stat().st_size > 20_000_000:
                 return None
             with Image.open(path) as image:
@@ -208,15 +208,17 @@ class Backend:
                 except (OSError, RuntimeError, subprocess.SubprocessError):
                     pass
             candidates, errors = ([state], []) if state else ([], [])
-            for name in names if not state else ():
+            preferred = str(prefer or "").lower()
+            for name in sorted(names, key=lambda n: n.lower() != preferred) if not state else ():
                 try:
                     found = await self._read_script(name, now)
                     if found:
                         candidates.append(found)
+                        if found["playing"] and name.lower() == preferred:
+                            break
                 except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                     errors.append(error)
             self.last_at, self.prefer = now, prefer
-            preferred = str(prefer or "").lower()
             self.last = min(candidates, key=lambda x:(not x["playing"], x["app"].lower() != preferred), default=None)
             if not self.last and errors:
                 raise RuntimeError("Allow Music or Spotify control in macOS Privacy & Security > Automation") from None

@@ -35,6 +35,9 @@
  * What the model receives stays English (`analystHeadline` feeds the spoken
  * answer); the card shows the same answer in the active language.
  *
+ * An application may install a presenter (`setResultPresenter`) to replace
+ * the card for any result; with none installed Core's cards are unchanged.
+ *
  * Pure: no DOM, no Cesium.
  * @module voice/resultDisplay
  */
@@ -394,6 +397,9 @@ const FIXED_NOTES = new Map(
     msg('the flights layer loads by viewport'),
     msg('the ships layer loads by viewport'),
     msg('distance is ground distance, not overhead'),
+    // A loading zero the live feed counted (gevRealtime.js).
+    msg('counted by the live feed'),
+    msg('the map is still loading'),
     msg(
       'the count is a lower bound because at least one layer reached its retained limit.',
     ),
@@ -458,6 +464,17 @@ const NOTE_PATTERNS = [
     /^listed the first ([\d,]+)$/,
     ([, limit]) =>
       t('listed the first {limit}', { limit: formatNumber(countOf(limit)) }),
+  ],
+  [
+    // The kind is the preset's English noun, as in the card's title.
+    /^no (.+) mapped around here$/,
+    ([, kind]) =>
+      t('no {kind} mapped around here', { kind: spokenLabel(kind, 32) }),
+  ],
+  [
+    /^checked the first ([\d,]+)$/,
+    ([, limit]) =>
+      t('checked the first {limit}', { limit: formatNumber(countOf(limit)) }),
   ],
   [
     /^counted over the bounding box of (.+), not its outline$/,
@@ -694,7 +711,9 @@ function areaCard(result, args = {}) {
   const km2 = Number(result.areaKm2);
   return {
     display: {
-      title: `${result.name ? spokenLabel(result.name, 48) : t('Area', { context: 'voice area' })}${result.country ? `, ${spokenLabel(result.country, 24)}` : ''}`,
+      title:
+        display.title ||
+        `${result.name ? spokenLabel(result.name, 48) : t('Area', { context: 'voice area' })}${result.country ? `, ${spokenLabel(result.country, 24)}` : ''}`,
       lines: [
         Number.isFinite(km2) && km2 > 0 ? `${formatNumber(km2)} km²` : null,
         shownLine(display.basis),
@@ -732,15 +751,18 @@ function imageryCard(result) {
         result.area
           ? t('Over {area}', { area: spokenLabel(result.area, 48) })
           : null,
-        tn(
-          Number(result.total) || 0,
-          '{count} of {total} acquisitions match',
-          '{count} of {total} acquisitions match',
-          {
-            count: formatNumber(Number(result.count) || 0),
-            total: formatNumber(Number(result.total) || 0),
-          },
-        ),
+        // A switch of kind or preset searched nothing to count.
+        result.total === undefined
+          ? null
+          : tn(
+              Number(result.total) || 0,
+              '{count} of {total} acquisitions match',
+              '{count} of {total} acquisitions match',
+              {
+                count: formatNumber(Number(result.count) || 0),
+                total: formatNumber(Number(result.total) || 0),
+              },
+            ),
         capitalized(shownLine(display.window)),
       ]
     : [
@@ -773,7 +795,8 @@ function imageryCard(result) {
 function osmCard(result) {
   if (!result?.ok) return null;
   const display = result.display || {};
-  const count = Number(result.count);
+  // Null when the search was cut before it reached a place that counts.
+  const count = result.count === null ? NaN : Number(result.count);
   // The kind is the preset's English noun, the model's data; one place takes
   // its singular ("1 hospital").
   const kind = spokenLabel(
@@ -795,6 +818,19 @@ function osmCard(result) {
         result.area
           ? t('In {area}', { area: spokenLabel(result.area, 48) })
           : null,
+        // Like the kind, the parts and facts are the model's English data.
+        result.criteria
+          ? t('Matching: {criteria}', {
+              criteria: spokenLabel(result.criteria, 64),
+            })
+          : null,
+        ...(Array.isArray(result.facts) ? result.facts : []).map((fact) =>
+          t('{fact}: known for {known} of {total}', {
+            fact: spokenLabel(fact.label, 32),
+            known: formatNumber(fact.known),
+            total: formatNumber(fact.of),
+          }),
+        ),
         shownLine(display.merged),
       ].filter(Boolean),
       notes: notesOf(display.caveat).map(shownNote),
@@ -827,6 +863,19 @@ const ADAPTERS = Object.freeze({
 export function presentResult(name, result, args = {}) {
   if (!result || typeof result !== 'object' || result.cancelled) return null;
   if (result.schedule === 'silent') return null;
+  const card = coreCard(name, result, args);
+  if (!presenter) return card;
+  try {
+    const value = presenter(name, result, args || {}, card);
+    if (value?.display?.title) return value;
+  } catch {
+    /* A presenter never breaks a result. */
+  }
+  return card;
+}
+
+/** The card Core itself builds for a result, or null. */
+function coreCard(name, result, args) {
   const adapter = ADAPTERS[name];
   if (adapter) {
     try {
@@ -842,4 +891,23 @@ export function presentResult(name, result, args = {}) {
     display: result.display,
     referents: Array.isArray(result.referents) ? result.referents : [],
   };
+}
+
+let presenter = null;
+
+/**
+ * Let an application look at each tool result before its card is shown. The
+ * presenter receives `(name, result, args, card)` where `card` is what Core
+ * would show (or null) and returns a replacement card, or null/undefined to
+ * keep Core's. A card may carry `kind` (a string) and `extra` (an object);
+ * both are passed through to the card view untouched. A presenter that
+ * throws, or returns a card without a title, is ignored. Cancelled and silent
+ * results never reach it. Pass null to remove it. The presented card is also
+ * what the numbered references read (`referents.js` calls `presentResult`), so
+ * a card that drops `referents` leaves nothing to number. The presenter must
+ * be pure and must not depend on `args`, which only some callers pass.
+ * @param {((name: string, result: object, args: object, card: object|null) => object|null|undefined)|null} fn
+ */
+export function setResultPresenter(fn) {
+  presenter = typeof fn === 'function' ? fn : null;
 }

@@ -32,6 +32,10 @@ public struct KeyTarget: Equatable, Sendable {
         self.field = field
     }
 
+    /// Whether keys go to whatever app is in front: Drive, unless it is kept
+    /// to one app, whose own process then gets them.
+    public static func followsFront(drive: Bool, keptToTarget: Bool) -> Bool { drive && !keptToTarget }
+
     /// Why keys would land somewhere else in `now`, or nil. An app that named
     /// no field when the user was asked is compared by its window alone.
     public func changed(to now: KeyTarget) -> String? {

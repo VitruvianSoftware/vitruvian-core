@@ -444,6 +444,7 @@ impl State {
                     self.queued.push_back(LiveEvent::TranscriptIn {
                         text: text.to_string(),
                         is_final: false,
+                        last: None,
                     });
                 } else {
                     self.queued
@@ -468,6 +469,7 @@ impl State {
                         self.queued.push_back(LiveEvent::TranscriptIn {
                             text: stream.text,
                             is_final: true,
+                            last: None,
                         });
                     }
                     self.queued.push_back(LiveEvent::Activity(false));
@@ -1156,10 +1158,12 @@ mod tests {
                 LiveEvent::TranscriptIn {
                     text: "stop".into(),
                     is_final: false,
+                    last: None,
                 },
                 LiveEvent::TranscriptIn {
                     text: "stop".into(),
                     is_final: true,
+                    last: None,
                 },
                 LiveEvent::Activity(false),
                 LiveEvent::TurnComplete,

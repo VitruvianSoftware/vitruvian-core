@@ -8,6 +8,7 @@ import json
 import os
 import re
 import struct
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode
 
 from aiohttp import web
@@ -234,17 +235,27 @@ async def screens(req):
                               for ip in sorted((configured | names.keys() | app["viewers"].keys()) - LOCAL)])
 
 
+@routes.get("/api/admin/canvases")
+async def canvases(req):
+    return web.json_response(devices.canvases(req.app, req.query.get("deck") == "server"))
+
+
 @routes.get("/api/admin/speakers")
 async def speakers(req):
     app = req.app
     addresses = {cast["ip"] for cast in app["settings"]["casts"]} | app["viewers"].keys()
     names = known_names(app, addresses)
-    return web.json_response(_host(req).speaker_choices(addresses, lambda ip: address_label(ip, names)))
+    # The sound of a Custom HTML page also plays where it was started, or on the PC.
+    page = [{"value": "", "label": i18n.t("core.the_screen_you_touch"), "icon": "tablet"},
+            {"value": "pc", "label": i18n.t("core.the_pcs_sound_output"), "icon": "computer"}] if req.query.get("page") else []
+    return web.json_response(page + _host(req).speaker_choices(addresses, lambda ip: address_label(ip, names)))
 
 
 @routes.get("/sounds/{name}.wav")
 async def builtin_sound(req):
     name = req.match_info["name"]
+    if made := _host(req).plugins["sound"].page_wav(name):
+        return web.Response(body=made, content_type="audio/wav", headers={"Cache-Control": "no-store"})
     if name not in SOUNDS:
         raise web.HTTPNotFound()
     return web.Response(body=await asyncio.to_thread(wav, name), content_type="audio/wav",
@@ -287,7 +298,7 @@ IMPORT_BYTES = 200_000_000
 async def _import_body(req):
     try:
         return await req.clone(client_max_size=IMPORT_BYTES).json()
-    except ValueError:
+    except (ValueError, RecursionError):
         raise web.HTTPBadRequest(text=i18n.t("core.this_file_isnt_a_dashhub_profile")) from None
 
 
@@ -330,7 +341,7 @@ async def import_profile(req):
     body = await _import_body(req)
     try:
         await _import_photos(host, body, bool(remote))
-        pid = profiles.apply(cfg, body, host)
+        pid = profiles.apply(cfg, body, host, req.query.get("automations") == "1")
         if remote:
             rev = await host.mirror.save(cfg)
         else:
@@ -417,6 +428,41 @@ async def automation_run(req):
     return web.json_response(await req.app["automations"].manual(auto))
 
 
+@routes.post("/api/admin/automation/{aid}/stop")
+async def automation_stop(req):
+    if req.query.get("deck") == "server":
+        return await _server_automations(req, {"op": "stop", "aid": req.match_info["aid"]}, 10)
+    req.app["automations"].halt(req.match_info["aid"])
+    return web.json_response({"errors": []})
+
+
+# What is typed on this PC only goes to an editor open on this PC, never to one on another device.
+def _recorder(req):
+    # A browser signed in to a DashHub server passes for a local one, wherever it is.
+    if req.remote not in LOCAL or "session" in req:
+        raise web.HTTPForbidden(text=i18n.t("core.record_on_this_pc_only"))
+    return req.app["automations"].recorder
+
+
+@routes.get("/api/admin/record")
+async def record_read(req):
+    return web.json_response(_recorder(req).read(), headers={"Cache-Control": "no-store"})
+
+
+@routes.post("/api/admin/record")
+async def record_start(req):
+    recorder, body = _recorder(req), await req.json()
+    recorder.start(bool(body.get("clicks", True)), bool(body.get("places", True)))
+    return web.json_response(recorder.read())
+
+
+@routes.post("/api/admin/record/stop")
+async def record_stop(req):
+    recorder, body = _recorder(req), await req.json()
+    recorder.stop(str(body.get("pressed") or ""))
+    return web.json_response(recorder.read(), headers={"Cache-Control": "no-store"})
+
+
 @routes.get("/api/admin/automations/activity")
 async def automation_activity(req):
     if req.query.get("deck") == "server":
@@ -493,15 +539,39 @@ def _app_icon_kind(data):
     return "image/svg+xml" if b"<svg" in data[:2048] else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/png"
 
 
+def _icon_stem(label):
+    return re.sub(r"[^\w.-]", "_", label).strip("._-")[:48] or "app"
+
+
+def _png_side(data):
+    return struct.unpack(">I", data[16:20])[0] if data[:4] == b"\x89PNG" and len(data) > 24 else 0
+
+
+async def sharpen_icons(app):
+    """Program icons used to be saved 32 pixels wide. Once, those get today's picture under the same name, so every button and page keeps its icon."""
+    done = ICONS / ".sharpened"
+    if done.exists():
+        return
+    small = [p for p in ICONS.glob("*.png") if re.search(r"-[0-9a-f]{16}$", p.stem) and _png_side(p.read_bytes()[:32]) == 32]
+    programs = {}
+    for program in await _installed(app) if small else []:
+        programs.setdefault(_icon_stem(program["name"]), program)
+    for path in small:
+        if program := programs.get(path.stem[:-17]):
+            data = await asyncio.to_thread(app_icon, program.get("exe") or program["path"], program.get("process", ""))
+            if data and _png_side(data) > 32:
+                path.write_bytes(data)
+    done.touch()
+
+
 def _save_program_icon(data, label):
     if len(data) > 1_000_000:
         raise web.HTTPBadRequest(text=i18n.t("core.image_too_large_1_mb_max"))
     kind = _app_icon_kind(data)
     if kind == "image/png" and not data.startswith(b"\x89PNG\r\n\x1a\n"):
         raise web.HTTPUnsupportedMediaType(text=i18n.t("core.unsupported_image_format"))
-    stem = re.sub(r"[^\w.-]", "_", label).strip("._-")[:48] or "app"
     suffix = {"image/svg+xml": "svg", "image/jpeg": "jpg", "image/png": "png"}[kind]
-    name = f"{stem}-{hashlib.sha256(data).hexdigest()[:16]}.{suffix}"
+    name = f"{_icon_stem(label)}-{hashlib.sha256(data).hexdigest()[:16]}.{suffix}"
     path = ICONS / name
     if not path.exists():
         path.write_bytes(data)
@@ -570,6 +640,10 @@ async def upload_photo(req):
     return web.json_response({"name": name})
 
 
+# One copy is made at a time, away from the threads the rest of DashHub shares: a wall asks for many at once.
+_resizer = ThreadPoolExecutor(1, thread_name_prefix="photos")
+
+
 @routes.get("/photos/{name}")
 async def photo(req):
     name = req.match_info["name"]
@@ -588,7 +662,14 @@ async def photo(req):
     if path is None:
         raise web.HTTPNotFound()
     # A file of a folder keeps its own name, IMG_1.JPG or photo.jpeg: the type is the one its checked name says.
-    return web.FileResponse(path, headers={"Content-Type": photos.TYPES[name.rsplit(".", 1)[1]], "X-Content-Type-Options": "nosniff",
+    ext = name.rsplit(".", 1)[1]
+    size = [req.query.get(side) for side in "wh"]
+    if all(side in photos.SIDES for side in size):
+        copy = photos.CACHE / f"{name}.{'x'.join(size)}.jpg"
+        if copy.is_file() or await asyncio.get_running_loop().run_in_executor(_resizer, photos.resize, path, copy, *map(int, size)):
+            os.utime(copy)
+            path, ext = copy, "jpg"
+    return web.FileResponse(path, headers={"Content-Type": photos.TYPES[ext], "X-Content-Type-Options": "nosniff",
                                            "Cache-Control": "private, max-age=31536000, immutable"})
 
 

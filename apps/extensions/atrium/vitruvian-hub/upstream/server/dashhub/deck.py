@@ -10,6 +10,7 @@ from .paths import DATA, read_json, write_json
 
 FILE = DATA / "deck.json"
 DEFAULT_IDLE = {"seconds": 90, "level": 0.6, "wake_only": False}
+ACCENT = "#86393f"
 SAVERS = ("dim", "clock", "photos", "page", "black")
 OVERLAYS = ("time", "music", "notification")
 HOUR = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
@@ -108,6 +109,19 @@ def revision(cfg):
     return hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()[:16]
 
 
+SIDES = ("left", "right", "top", "bottom")
+BARS = ("show", "swipe", "button")
+NAV = ("bar", "side", "nav", "dots", "dotsAt", "swipe")
+
+
+def _nav(own):
+    for key, known in (("side", SIDES), ("bar", BARS), ("nav", ("full", "slim")), ("dotsAt", SIDES), ("swipe", ("x", "y"))):
+        if own.get(key) not in known:
+            own.pop(key, None)
+    if not isinstance(own.get("dots"), bool):
+        own.pop("dots", None)
+
+
 class Conflict(Exception):
     pass
 
@@ -115,13 +129,14 @@ class Conflict(Exception):
 def clean(cfg):
     if not isinstance(cfg, dict) or not isinstance(cfg.get("pages"), list) or not cfg["pages"]:
         raise ValueError(i18n.t("core.you_need_at_least_one_page"))
-    cfg.setdefault("theme", {}).setdefault("accent", "#6b1a22")
+    cfg.setdefault("theme", {}).setdefault("accent", ACCENT)
     theme = cfg["theme"]
     if theme.get("mode") not in ("light", "hours", "sun", "system"):
         theme.pop("mode", None)
     for key in ("from", "to"):
         if not (isinstance(theme.get(key), str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", theme[key])):
             theme.pop(key, None)
+    _nav(theme)
     if not (isinstance(theme.get("image"), str) and photos.IMAGE.fullmatch(theme["image"])):
         theme.pop("image", None)
         theme.pop("dim", None)
@@ -141,6 +156,7 @@ def clean(cfg):
     cfg["sounds"] = {k: v for k, v in (sounds if isinstance(sounds, dict) else {}).items()
                      if k in ("where", *SOUND_EVENTS) and isinstance(v, str) and len(v) <= 200}
     cfg.pop("machine", None)
+    cfg.pop("layout_key", None)
     cfg.pop("rev", None)
     for page in cfg["pages"]:
         page.setdefault("id", new_id())
@@ -151,11 +167,17 @@ def clean(cfg):
         page.setdefault("icon", "grid")
         page.setdefault("cols", 8)
         page.setdefault("rows", 5)
+        view = None if page.get("target") else _view(page)
+        page.pop("view", None)
+        if view:
+            page["view"] = view
         for widget in page.setdefault("widgets", []):
             _widget(widget)
             if widget.get("type") == tiles.STACK:
                 _stack(widget)
+        _layouts(page)
     _streamdeck(cfg)
+    _desktop(cfg)
     _profiles(cfg)
     if "defaultProfile" in cfg and cfg["defaultProfile"] not in [p["id"] for p in cfg["profiles"]]:
         cfg.pop("defaultProfile")
@@ -169,11 +191,43 @@ def clean(cfg):
         if not isinstance(auto.get("trigger"), dict):
             auto["trigger"] = {}
         auto["trigger"].setdefault("kind", "time")
+        if "also" in auto:
+            auto["also"] = [t for t in auto["also"] if isinstance(t, dict)] if isinstance(auto["also"], list) else []
         auto.setdefault("actions", [])
+    # What travels with a profile when it is exported. It does not change when an automation runs.
+    for key in ("automations", "sequences"):
+        known = {x.get("id") for x in cfg[key]}
+        for profile in cfg["profiles"]:
+            ids = profile.get(key)
+            if kept := list(dict.fromkeys(i for i in ids if isinstance(i, str) and i in known)) if isinstance(ids, list) else []:
+                profile[key] = kept
+            else:
+                profile.pop(key, None)
     migrate_http(cfg)
     migrate_games(cfg)
+    migrate_clocks(cfg)
+    migrate_holds(cfg)
     _apis(cfg)
     return cfg
+
+
+def migrate_clocks(cfg):
+    if cfg.get("clocks_follow"):
+        return
+    for widget in tiles.every(cfg):
+        if widget.get("type") in ("clock", "worldclock") and widget.get("hours") == "24":
+            del widget["hours"]
+    cfg["clocks_follow"] = True
+
+
+def migrate_holds(cfg):
+    # The editor used to leave the duration of a condition on a trigger changed to keys, where it now asks for a long press.
+    if cfg.get("holds_press"):
+        return
+    for auto in cfg["automations"]:
+        if auto["trigger"]["kind"] in ("keys", "click"):
+            auto["trigger"].pop("hold", None)
+    cfg["holds_press"] = True
 
 
 # ---- The game library, before 0.4.4 part of the Steam extension ----
@@ -212,7 +266,7 @@ def _games(node, name=None, paths=True):
 def migrate_games(cfg):
     """The library widgets, the actions that start and stop a game and the readings about the game being played moved
     from "steam" to "games". Friends stay with Steam."""
-    for key in ("pages", "sequences", "automations", "profiles"):
+    for key in ("pages", "desktop", "sequences", "automations", "profiles"):
         _games(cfg.get(key))
     # An API's path is a path in its own answer, not a reading.
     _games(cfg.get("apis"), paths=False)
@@ -238,7 +292,7 @@ def migrate_http(cfg):
             for value in node.values():
                 visit(value)
 
-    visit([cfg.get(k) for k in ("pages", "sequences", "automations")])
+    visit([cfg.get(k) for k in ("pages", "desktop", "sequences", "automations")])
     if not found:
         return
     taken = {a.get("name"): a for a in apis if isinstance(a, dict)}
@@ -277,7 +331,7 @@ def migrate_http(cfg):
         return f"api.{name}.{path}" if part == "value" and path else f"api.{name}"
 
     if renamed:
-        for key in ("pages", "sequences", "automations", "apis"):
+        for key in ("pages", "desktop", "sequences", "automations", "apis"):
             if key in cfg:
                 cfg[key] = json.loads(HTTP_REF.sub(swap, json.dumps(cfg[key], ensure_ascii=False)))
 
@@ -352,8 +406,61 @@ def _idle(cfg):
 def _whole(value, low, high, default):
     try:
         return min(max(int(value), low), high)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
+
+
+# A screen and the way it is held (portrait, landscape), or a size in CSS pixels for every screen that has it.
+LAYOUT = re.compile(r"(?:(?:(?:[0-9a-f]{8}|server)/)?(?:pc|[cab]:[\w.:%-]{1,80})@[pl]|\d{2,5}x\d{2,5})")
+MAX_LAYOUTS = 256
+SCROLL_ROWS = 400
+
+
+def _view(page):
+    """How many rows show at once, the others scroll. 0 says they all fit, None that nobody chose."""
+    view = page.get("view")
+    return min(max(view, 0), 12) if type(view) is int else None
+
+
+def _layouts(page):
+    """Where a page's widgets are on the screens that do not follow the page itself. Only places: the widgets are the page's."""
+    raw = page.pop("layouts", None)
+    if page.get("target") or not isinstance(raw, dict):
+        return
+    ids, out = {w["id"] for w in page["widgets"]}, {}
+    for key, layout in list(raw.items())[:MAX_LAYOUTS]:
+        if not LAYOUT.fullmatch(key) or not isinstance(layout, dict) or not isinstance(layout.get("at"), dict):
+            continue
+        cols, scroll = _whole(layout.get("cols"), 2, 12, 8), layout.get("scroll") is True
+        view = _view(layout)
+        rows = _whole(layout.get("rows"), 1, SCROLL_ROWS, 5)
+        at = {wid: box for wid, box in layout["at"].items()
+              if wid in ids and isinstance(box, list) and len(box) == 4 and all(type(n) is int for n in box)
+              and min(box[:2]) >= 0 and min(box[2:]) >= 1 and box[0] + box[2] <= cols * 2 and box[1] + box[3] <= rows * 2}
+        out[key] = {"cols": cols, "rows": rows, **({"scroll": True} if scroll else {}), **({"view": view} if view is not None else {}), "at": at}
+    if out:
+        page["layouts"] = out
+
+
+def only_layouts(page, keep):
+    """The page with the places kept by size and those of the screens to `keep`: the others' names go no further."""
+    if "layouts" not in page:
+        return page
+    mine = {k: v for k, v in page["layouts"].items() if "@" not in k or keep(k)}
+    return {**{k: v for k, v in page.items() if k != "layouts"}, **({"layouts": mine} if mine else {})}
+
+
+def move_layouts(cfg, old, new):
+    """A deck whose layouts follow a screen to its new address, or None when that screen has none."""
+    def named(key):
+        name, at, side = key.rpartition("@")
+        return f"{new}@{side}" if at and name == old else key
+    def moved(layouts):
+        # What an earlier screen left under the new address gives way.
+        mine = any(k.rpartition("@")[0] == old for k in layouts)
+        return {named(k): v for k, v in layouts.items() if not (mine and k.rpartition("@")[0] == new)}
+    pages = [{**p, "layouts": moved(p["layouts"])} if "layouts" in p else p for p in cfg.get("pages") or []]
+    return {**cfg, "pages": pages} if pages != (cfg.get("pages") or []) else None
 
 
 def _streamdeck(cfg):
@@ -380,6 +487,39 @@ def _streamdeck(cfg):
         page["widgets"] = [w for w in page["widgets"] if w.get("type") != "dial"]
         for cell in range(dials):
             page["widgets"].append({"id": new_id(), "mode": "follow", **knobs.get(cell, {}), "type": "dial", "x": cell * 2, "y": rows * 2 + 1, "w": 2, "h": 1})
+
+
+DESKTOP_PAGES, DESKTOP_SIDE, DESKTOP_LEAST = 24, 32000, 24
+
+
+def _desktop(cfg):
+    """The pages of the computer's own desktop, one per monitor. They are kept away from cfg["pages"], so no screen, no linked
+    machine and no older DashHub ever takes one for a page of its own. Places are in CSS pixels of the monitor's work area."""
+    raw = cfg.pop("desktop", None)
+    pages, taken = [], {p["id"] for p in cfg["pages"]}
+    for page in raw["pages"] if isinstance(raw, dict) and isinstance(raw.get("pages"), list) else ():
+        monitor = page.get("monitor") if isinstance(page, dict) else None
+        if not isinstance(monitor, dict) or not isinstance(monitor.get("id"), str) or not monitor["id"]:
+            continue
+        pid = page.get("id") if isinstance(page.get("id"), str) and page["id"] not in taken else new_id()
+        taken.add(pid)
+        kept = {"id": pid, "name": str(page.get("name") or monitor.get("name") or "")[:120], "icon": str(page.get("icon") or "computer")[:200],
+                "monitor": {"id": monitor["id"][:400], "name": str(monitor.get("name") or "")[:120],
+                            "w": _whole(monitor.get("w"), 100, DESKTOP_SIDE, 1920), "h": _whole(monitor.get("h"), 100, DESKTOP_SIDE, 1080)},
+                "widgets": []}
+        if isinstance(page.get("image"), str) and photos.IMAGE.fullmatch(page["image"]):
+            kept["image"] = page["image"]
+        for widget in page["widgets"] if isinstance(page.get("widgets"), list) else ():
+            if not isinstance(widget, dict) or widget.get("type") == "dial":
+                continue
+            _widget(widget)
+            if widget.get("type") == tiles.STACK:
+                _stack(widget)
+            widget.update({k: _whole(widget.get(k), 0, DESKTOP_SIDE, 0) for k in "xy"}, **{k: _whole(widget.get(k), DESKTOP_LEAST, DESKTOP_SIDE, 184) for k in "wh"})
+            kept["widgets"].append(widget)
+        pages.append(kept)
+    if pages:
+        cfg["desktop"] = {"pages": pages[:DESKTOP_PAGES]}
 
 
 def _widget(widget):
@@ -436,9 +576,12 @@ def _profiles(cfg):
             profile.pop("defaultPage", None)
         for key in ("apps", "exclude"):
             apps = profile.get(key)
-            profile[key] = [str(a).strip().lower()[:120] for a in apps if str(a).strip()][:20] if isinstance(apps, list) else []
+            profile[key] = [str(a).strip().lower()[:120] for a in apps if str(a).strip()][:40] if isinstance(apps, list) else []
         profile["anyFullscreen"] = profile.get("anyFullscreen") is True
-        profile["immersive"] = profile.get("immersive") is True
+        # What a full screen profile was called before the bar had its own settings.
+        if profile.pop("immersive", False) is True:
+            profile.setdefault("bar", "swipe")
+        _nav(profile)
         profile["trigger"] = profile_trigger(profile)
         for key in ("only", "when"):
             only = profile.get(key) if isinstance(profile.get(key), dict) else {}
@@ -516,11 +659,44 @@ def find(cfg, wid):
     return next((widget for widget in tiles.every(cfg) if widget.get("id") == wid), None)
 
 
+# The volume a player shows on the side of its full screen.
+PLAYER_VOLUMES = {"media.player": "windows.volume", "spotify.player": "spotify.volume", "sonos.player": "sonos.volume",
+                  "googlehome.player": "googlehome.volume", "homeassistant.player": "homeassistant.level"}
+
+
 def hold_slider(widget):
+    if control := PLAYER_VOLUMES.get(str(widget.get("type"))):
+        return {**widget, "control": control}
     slider = widget.get("holdSlider")
     if widget.get("type") == "button" and isinstance(slider, dict) and isinstance(slider.get("control"), str) and slider["control"]:
         return slider
     return {}
+
+
+def with_others(cfg, wid, slider):
+    """A slider set to "others" skips the apps the other sliders of its page already set with the same control on the same
+    machine. `skip` is never taken from the saved slider."""
+    slider = {k: v for k, v in slider.items() if k != "skip"}
+    if slider.get("target") != "others":
+        return slider
+    for page in tiles.pages(cfg):
+        mates = list(tiles.of(page))
+        me = next((w for w in mates if w.get("id") == wid), None)
+        if me is None:
+            continue
+        aim = lambda w: (w.get("control") if w.get("type") == "slider" else hold_slider(w).get("control"), w.get("machine") or page.get("machine"))  # noqa: E731
+        skip = set()
+        for w in mates:
+            if w is me or aim(w) != aim(me):
+                continue
+            s = w if w.get("type") == "slider" else hold_slider(w)
+            target = s.get("target") or "app"
+            if target == "app" and isinstance(s.get("app"), str):
+                skip.add(s["app"])
+            elif target == "group" and isinstance(s.get("apps"), list):
+                skip.update(a for a in s["apps"] if isinstance(a, str))
+        return {**slider, "skip": sorted(skip)}
+    return {**slider, "skip": []}
 
 
 def widget_controls(widget):
@@ -545,10 +721,11 @@ def page(name, icon, widgets=()):
 
 def empty():
     return {
-        "theme": {"accent": "#6b1a22"},
+        "theme": {"accent": ACCENT},
         "idle": DEFAULT_IDLE.copy(),
         "pages": [page("core.page", "grid")],
         "profiles": [],
         "sequences": [],
         "automations": [],
+        "clocks_follow": True,
     }

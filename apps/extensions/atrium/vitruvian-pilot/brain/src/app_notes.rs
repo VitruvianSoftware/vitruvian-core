@@ -75,13 +75,17 @@ pub type Notes = Vec<(String, Vec<String>)>;
 /// not matter ("Mail", "mail.app"). Matching is exact otherwise, so notes for
 /// "Mail" never reach "Mailspring".
 pub fn app_key(name: &str) -> String {
-    let mut key = text::lower(text::strip(name));
+    let mut key = text::strip(name).to_string();
     for suffix in [".app", ".exe"] {
-        if let Some(rest) = key.strip_suffix(suffix) {
-            key = rest.to_string();
+        let len = suffix.len();
+        if key.len() >= len
+            && key.is_char_boundary(key.len() - len)
+            && key[key.len() - len..].eq_ignore_ascii_case(suffix)
+        {
+            key.truncate(key.len() - len);
         }
     }
-    text::strip(&key).to_string()
+    text::lower(text::strip(&key))
 }
 
 /// The name macOS shows for a running app that `app` names only by its

@@ -338,8 +338,19 @@ pub fn guard_box(spec: &str) -> Result<Option<(i64, i64, i64, i64)>, PointerErro
     }
     let parts: Vec<Option<i64>> = spec.split(',').map(py_int).collect();
     match parts[..] {
-        [Some(a), Some(b), Some(c), Some(d)] => Ok(Some((a, b, c, d))),
-        _ => err("pointer_guard_box must be x0,y0,x1,y1"),
+        [Some(x0), Some(y0), Some(x1), Some(y1)] => {
+            if x0.min(y0) < 0 || x1 <= x0 || y1 <= y0 {
+                return err(format!(
+                    "pointer_guard_box must be x0,y0,x1,y1 with 0 <= x0 < x1 and 0 <= y0 < y1 (got {})",
+                    text::repr(spec)
+                ));
+            }
+            Ok(Some((x0, y0, x1, y1)))
+        }
+        _ => err(format!(
+            "pointer_guard_box must be x0,y0,x1,y1 (got {})",
+            text::repr(spec)
+        )),
     }
 }
 

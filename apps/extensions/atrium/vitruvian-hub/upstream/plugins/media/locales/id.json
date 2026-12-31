@@ -12,7 +12,7 @@
   "media.word_by_word_lyrics_when_available": "Lirik kata per kata jika tersedia",
   "media.whole_line_without_word_timing": "Tampilkan seluruh baris jika lagu tidak memiliki waktu per kata",
   "media.whole_line_help": "Tanpa ini, DashHub menebak kapan setiap kata dinyanyikan dari panjang baris. Dengan ini, baris yang tidak memiliki waktu per kata muncul sekaligus, di semua gaya lirik. Lagu dengan waktu kata per kata tetap memakai animasinya.",
-  "media.only_the_title_and_artist_are": "Hanya judul dan artis yang dikirim ke LRCLIB, Unison, lrc.red, dan lrcmux, dan hanya saat layar menampilkan lirik.",
+  "media.only_the_title_and_artist_are": "Hanya judul dan artis yang dikirim ke LRCLIB, Unison, lrc.red, ReccoBeats, iTunes, dan lrcmux, dan hanya saat layar menampilkan lirik.",
   "media.now_playing_any_app": "Sedang diputar (aplikasi apa pun)",
   "media.lyrics_text": "Lirik",
   "media.next_text": "Berikutnya",
@@ -22,6 +22,11 @@
   "media.play_something_on_spotify_or_in": "Putar sesuatu di Spotify atau di browser Anda. Akan muncul di sini, beserta liriknya.",
   "media.play_something_on_spotify_or_in_2": "Putar sesuatu di Spotify atau di browser Anda.",
   "media.look_up_lyrics_online": "Cari lirik secara online",
+  "media.lyrics_pick": "Pilihan lirik",
+  "media.lyrics_pick_auto": "Otomatis: waktu yang paling presisi",
+  "media.lyrics_pick_order": "Urutan saya: situs pertama yang punya lagunya",
+  "media.lyrics_sites": "Situs lirik, favorit lebih dulu",
+  "media.lyrics_sites_help": "Lirik tanpa waktu hanya tampil jika tidak ada situs yang punya lirik dengan waktu.",
   "media.system_now_playing_helper": "Baca Sedang Diputar dari semua aplikasi",
   "media.system_now_playing_helper_help": "Menampilkan apa yang diputar aplikasi mana pun, termasuk browser dan Podcast, melalui helper kecil yang berjalan di dalam Perl bawaan macOS. Helper ini bergantung pada antarmuka privat Apple yang dapat rusak oleh pembaruan macOS. DashHub lalu memakai nowplaying-cli jika terpasang, atau Music dan Spotify."
 }

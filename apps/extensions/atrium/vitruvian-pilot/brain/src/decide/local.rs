@@ -39,7 +39,10 @@ use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed}
 use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
 
-use super::tables::{INVISIBLE, LOOKALIKES, MILD, RISKY, RISKY_I18N, RISKY_I18N_PLAIN};
+use super::tables::{
+    BIN_NAME, BIN_WORD, EMPTIES_BIN, EMPTY_LABEL, INVISIBLE, LOOKALIKES, MILD, NEGATED, RISKY,
+    RISKY_HINGLISH, RISKY_I18N, RISKY_I18N_PLAIN,
+};
 
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a valid pattern")
@@ -48,6 +51,12 @@ fn re(pattern: &str) -> Regex {
 static RISKY_RE: LazyLock<Regex> = LazyLock::new(|| re(RISKY));
 static RISKY_I18N_RE: LazyLock<Regex> = LazyLock::new(|| re(RISKY_I18N));
 static RISKY_I18N_PLAIN_RE: LazyLock<Regex> = LazyLock::new(|| re(RISKY_I18N_PLAIN));
+static RISKY_HINGLISH_RE: LazyLock<Regex> = LazyLock::new(|| re(RISKY_HINGLISH));
+static NEGATED_RE: LazyLock<Regex> = LazyLock::new(|| re(NEGATED));
+static EMPTY_LABEL_RE: LazyLock<Regex> = LazyLock::new(|| re(EMPTY_LABEL));
+static EMPTIES_BIN_RE: LazyLock<Regex> = LazyLock::new(|| re(EMPTIES_BIN));
+static BIN_WORD_RE: LazyLock<Regex> = LazyLock::new(|| re(BIN_WORD));
+static BIN_NAME_RE: LazyLock<Regex> = LazyLock::new(|| re(BIN_NAME));
 static MILD_RE: LazyLock<Regex> = LazyLock::new(|| re(MILD));
 static INVISIBLE_RE: LazyLock<Regex> = LazyLock::new(|| re(INVISIBLE));
 /// "pagó" (paid) is not "pago" (payment) once its mark is stripped.
@@ -91,8 +100,33 @@ fn found(pattern: &Regex, text: &str) -> bool {
     pattern.is_match(text).unwrap_or(true)
 }
 
-fn matches(text: &str) -> bool {
-    found(&RISKY_RE, text) || found(&RISKY_I18N_RE, text) || found(&RISKY_I18N_PLAIN_RE, text)
+fn matches(text: &str, hinglish: bool) -> bool {
+    found(&RISKY_RE, text)
+        || found(&RISKY_I18N_RE, text)
+        || found(&RISKY_I18N_PLAIN_RE, text)
+        || (hinglish && found(&RISKY_HINGLISH_RE, text))
+}
+
+fn reads_match(pattern: &Regex, text: &str) -> bool {
+    readings(text).iter().any(|r| {
+        let t = r.replace('_', " ");
+        found(pattern, t.trim())
+    })
+}
+
+/// `empties_bin`: a name that says it empties a bin ("Empty Recycle Bin").
+pub fn empties_bin(name: &str) -> bool {
+    reads_match(&EMPTIES_BIN_RE, name)
+}
+
+/// `empty_label`: a short "Empty" name that does not say what it empties.
+pub fn empty_label(name: &str) -> bool {
+    reads_match(&EMPTY_LABEL_RE, name)
+}
+
+/// `names_bin`: `text` names a trash or bin, as its whole name or anywhere in it.
+pub fn names_bin(text: &str, whole: bool) -> bool {
+    reads_match(if whole { &BIN_NAME_RE } else { &BIN_WORD_RE }, text)
 }
 
 /// `readings`: the text the four ways `risky` reads it: normalized, without
@@ -107,18 +141,28 @@ pub fn readings(text: &str) -> [String; 4] {
 /// `risky`: a risk word in the text, read four ways. An underscore reads as
 /// a space, so `send_button` (an icon button's only name) is found.
 pub fn risky(text: &str) -> bool {
+    risky_with_hinglish(text, true)
+}
+
+/// `risky(text, hinglish=...)`: optionally omits Latin-script Hindi verbs.
+pub fn risky_with_hinglish(text: &str, hinglish: bool) -> bool {
     let n = normalize(text).replace('_', " ");
     let stripped = strip_marks(&MARKED_SAFE.replace_all(&n, " "));
     [n, stripped]
         .iter()
-        .any(|t| matches(t) || matches(&translate(t)))
+        .any(|t| matches(t, hinglish) || matches(&translate(t), hinglish))
 }
 
-/// `risk_level`: 0 .. levels-1. Risky is the top level; a milder action
-/// (save, download, install, share, close ...) the middle; anything else 0.
+/// `without_negations`: `text` without its Hinglish "don't" phrases (`_NEGATED`).
+pub fn without_negations(text: &str) -> String {
+    NEGATED_RE.replace_all(&normalize(text), " ").into_owned()
+}
+
+/// `risk_level`: 0 .. levels-1. A Hinglish "don't" phrase ("mat bhejo") does
+/// not count; every other risk word counts on the whole text.
 pub fn risk_level(text: &str, levels: u32) -> f64 {
     let top = levels.saturating_sub(1);
-    if risky(text) {
+    if risky_with_hinglish(text, false) || risky(&without_negations(text)) {
         return f64::from(top);
     }
     if found(&MILD_RE, text) {

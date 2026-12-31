@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use pilot_brain::acting::{ActingError, acting_at, lock_path};
-use pilot_brain::egress::{Choices, Kind, check};
+use pilot_brain::egress::{Choices, Kind, check, screen_stays_local};
 use pilot_brain::providers::Env;
 use pilot_brain::session::posts_input;
 use serde_json::Value;
@@ -72,6 +72,9 @@ fn the_allow_list_answers_as_python_does() {
                 live_provider: r["live_provider"].as_str().unwrap().into(),
                 allowed_providers: strings(&r["allowed_providers"]),
                 allowed_deciders: strings(&r["allowed_deciders"]),
+                pointer: String::new(),
+                dexter_url: String::new(),
+                dexter_allow_cleartext: false,
                 env: Env(env),
             },
         );
@@ -95,6 +98,40 @@ fn the_allow_list_answers_as_python_does() {
             got, want,
             "{} {} {:.40}",
             case["config"], case["kind"], case["spec"]
+        );
+    }
+}
+
+#[test]
+fn screen_stays_local_matches_python() {
+    let f = fixture();
+    let Some(cases) = f.get("screen_local").and_then(Value::as_array) else {
+        return;
+    };
+    assert!(cases.len() >= 25, "{} screen_local cases", cases.len());
+    for case in cases {
+        let r = &case["resolved"];
+        let env: BTreeMap<String, String> = case["env"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+            .collect();
+        let choices = Choices {
+            provider: r["provider"].as_str().unwrap().into(),
+            decider: r["decider"].as_str().unwrap().into(),
+            live_provider: r["live_provider"].as_str().unwrap().into(),
+            allowed_providers: strings(&r["allowed_providers"]),
+            allowed_deciders: strings(&r["allowed_deciders"]),
+            pointer: r["pointer"].as_str().unwrap().into(),
+            dexter_url: r["dexter_url"].as_str().unwrap().into(),
+            dexter_allow_cleartext: r["dexter_allow_cleartext"].as_bool().unwrap(),
+            env: Env(env),
+        };
+        assert_eq!(
+            screen_stays_local(&choices),
+            case["local"].as_bool().unwrap(),
+            "{case}"
         );
     }
 }
